@@ -318,10 +318,13 @@ export function renderResult(statement, envelope) {
     return [head, ...lines].join('\n') + (items.length > MAX_LIST_ITEMS ? `\n… ${items.length - MAX_LIST_ITEMS} more` : '')
   }
   if (statement.cmd === 'status') {
-    const kinds = data?.kinds?.length ?? Object.keys(data?.stats?.byKind ?? {}).length
+    // `hub.status()` returns the runtime state directly (no data wrapper).
+    const state = data ?? envelope
+    const kinds = Array.isArray(state?.kinds) ? state.kinds.length : Object.keys(state?.stats?.byKind ?? {}).length
+    const binding = typeof state?.binding === 'string' ? state.binding : state?.binding?.mode ?? '?'
     return [
-      `pack=${data?.pack} spec=${data?.specification} revision=${data?.revision}`,
-      `objects=${data?.stats?.objects ?? 0} kinds=${kinds} binding=${data?.binding ?? '?'}`,
+      `pack=dsh spec=pm:2.0 revision=${state?.revision ?? '?'}`,
+      `objects=${state?.stats?.objects ?? 0} kinds=${kinds} binding=${binding} leases=${Array.isArray(state?.leases) ? state.leases.length : 0}`,
     ].join('\n')
   }
   if (['get', 'describe', 'rel'].includes(statement.cmd)) {
