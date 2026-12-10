@@ -108,7 +108,18 @@ const parsed = parse(process.argv.slice(2))
 if (parsed.help) { console.log(HELP); process.exit(0) }
 if (parsed.version) { console.log('pmctl 0.2.0'); process.exit(0) }
 if (parsed.commands) {
-  try { print(await fetchCommands(parsed.options), parsed.json) } catch (error) { console.log(`ERR  ${error.message}`); process.exitCode = 1 }
+  try {
+    const listing = await fetchCommands(parsed.options)
+    if (parsed.json) {
+      console.log(JSON.stringify(listing, null, 2))
+    } else if (Array.isArray(listing?.commands)) {
+      console.log(`endpoint: ${listing.endpoint ?? parsed.options.url}`)
+      console.log(`actor:    ${listing.actor ?? 'human'}\n`)
+      for (const command of listing.commands) console.log(`  ${command}`)
+    } else {
+      console.log(JSON.stringify(listing, null, 2))
+    }
+  } catch (error) { console.log(`ERR  ${error.message}`); process.exitCode = 1 }
   process.exit()
 }
 if (parsed.interactive) {
