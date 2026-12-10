@@ -1,0 +1,3 @@
+- insert:
+    - id: programmatter-skill
+      name: '@local/programmatter'

@@ -1,0 +1,333 @@
+# ProgramMatter 架构（当前实现 · monorepo）
+
+> 仓库结构：`packages/core`（与 DSH 无关的运行时内核）、`packages/host`（可安装的 DSH 插件包）、`tests/`（离线套件）、`scripts/`。下文中的路径均相对仓库根。
+
+> 本文描述 `programmatter-pack` 这个 DSH 插件在**当前**代码上的真实结构，不是规范愿景。规范原文在 `packages/host/skills/programmatter/`，运行时行为以本文与代码为准。
+>
+> 版本：package.json 0.2.0 · 22 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 12 个离线测试套件。
+
+---
+
+## 0. 仓库布局（monorepo）
+
+```
+programmatter/
+├─ package.json              # 工作区根（private，workspaces: packages/*）
+├─ pnpm-workspace.yaml
+├─ .gitignore
+├─ packages/
+│  ├─ core/                  # @local/pm-core：与 DSH 无关的运行时内核
+│  │  └─ src/{core,store,runtime,policy,lease,intent,binding,control}.js
+│  └─ host/                  # @local/programmatter：可安装的 DSH 插件包
+│     ├─ index.js            # Cordis 入口（apply/createBus）
+│     ├─ client.js           # Web 客户端模块（面板 + 后台调和循环）
+│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke}.js
+│     ├─ src/providers/*.js  # 22 个对象种类的 Provider
+│     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
+│     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
+│     └─ ARCHITECTURE.md / README.md
+├─ tests/                    # 12 个离线套件（82 个文件级检查点以上）
+└─ scripts/run-tests.mjs     # 一键跑全部套件
+```
+
+| 包 | 名称 | 依赖 | 说明 |
+|---|---|---|---|
+| `packages/core` | `@local/pm-core` | 无（纯 JS） | 可单独复用于非 DSH 宿主：Store/Hub/Policy/Lease/Intent/Binding/Control |
+| `packages/host` | `@local/programmatter` | `@local/pm-core`（workspace） | 真正被 DSH 安装的包：声明 `dsh.bundle` 与 `dsh.client`，运行时把 Provider 挂到 core 的 Hub 上 |
+
+安装方式不变：把 `packages/host` 链接进 profile（`link:@local/programmatter`），Loader 解析 `@local/programmatter` → `packages/host`，包内 `node_modules/@local/pm-core` 指向 `packages/core`。
+
+---
+
+## 1. 定位：一个插件，两种身份
+
+这个包同时是两件东西：
+
+| 身份 | 载体 | 作用 |
+|---|---|---|
+| **知识包（Skill）** | `packages/host/skills/programmatter/SKILL.md` + 13 章 + schemas/types/examples/templates | 让 AI 学会 ProgramMatter 规范：对象模型、动词、Pack、策略、投影、成熟度 |
+| **运行时（Matter Bus）** | `packages/host/index.js` + `pm/` + `packages/host/client.js` | 把 DSH 自身的可操控对象投影成 Matter，用恒定动词开放给 AI、人与自动化 |
+
+两者共用同一个 `apply(ctx)`：先建总线，再注册 skill 与 `pm` 工具。
+
+---
+
+## 2. 目录与职责
+
+### 2.1 入口与清单
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `packages/host/index.js` | ~397 | Cordis 入口：`apply()`、`createBus()`、`defaultControls()`、注册顺序与拆解 |
+| `packages/host/client.js` | ~779 | 浏览器端模块：状态条 + 17 控件 + 后台调和循环（无构建步骤，手写 `__ModuleLoader__` 工厂） |
+| package.json | — | `dsh.bundle`（Host patch）、`dsh.client`（Web 平台、immediately、inject conversation） |
+| cordis.patch.yml | — | 把本包作为一行插入 profile 的 Loader |
+| locale/{en,zh}.json | — | 插件详情页文案（≤500 字符） |
+| mcp-tools.json | — | 12 个 MCP 工具声明（规范 §8.1.5 固定集合） |
+| icon.svg | — | 插件图标 |
+| `README.md` / `ARCHITECTURE.md` | — | 使用说明 / 本文 |
+
+### 2.2 运行时核心（`pm/`）
+
+| 模块 | 行数 | 职责 |
+|---|---|---|
+| `core.js` | 184 | 结果封装 `ok/fail`、`RESULT_CODES`、`hlc` 时钟、URI 解析/构造、`meta`、`brief`、`projectView`、`stripUndefined` |
+| `store.js` | 241 | Matter 快照存储：version/generation/observedGeneration、字段 diff、事件日志（seq）、watch、freshness、`eventsSince` |
+| `runtime.js` | 774 | `PmHub`：13 个动词 + sync/query/relations/lease/batch saga、幂等缓存、binding 门、租约门、`status()` |
+| `policy.js` | 232 | actor×risk 矩阵、预算、互锁、审批桥、dryRun 短路、R4 拒绝 |
+| `lease.js` | 137 | TTL 租约、优先级抢占、持有者标识（`actor:session`） |
+| `intent.js` | 349 | `plan`/`exec`/`verify`、`$param` 插值、步骤编排 |
+| `tool.js` | 278 | 唯一 `pm` 工具定义：参数校验、乐观锁、指标记录、错误映射 |
+| `binding.js` | 318 | `real`/`replay`/`shadow` 三种绑定模式与写入门 |
+| `telemetry.js` | 256 | §10.3 指标（calls/duration/events/lease）、OTel 可选导出、`programmatter/event` 事件桥 |
+| `takeover.js` | 761 | UI 接管状态机（begin/progress/awaiting/celebrate/end/interrupt）+ TTL 自动结束 |
+| `control.js` | 293 | 控制注册表：desired `spec`、`revision`、浏览器回报 `appliedRevision`、一次性动作队列 |
+| `channel.js` | 271 | 鉴权写回通道 `POST /pm-rpc/<endpoint>`：`connection.admit` → owner Peer → 策略路径 |
+| `http.js` | 230 | 只读投影：`/pm/status`、`/pm/objects`、`/pm/events`(SSE)，字段脱敏 |
+| `mcp.js` | 669 | MCP 投影：12 工具映射到动词 + 最小 stdio JSON-RPC 服务器 |
+| `pack.js` | 764 | `pm.pack.yaml` 解析（YAML→JSON 回退）+ V1–V8 校验器 |
+| `registry.js` | 618 | Pack 注册表：sha256 摘要 + Ed25519 签名/校验 + refresh 状态 |
+| `invoke.js` | 83 | 通过 DSH 工具服务转发调用（Provider 复用内置工具） |
+
+### 2.3 Provider（`pm/providers/`，共 22 个对象种类）
+
+| 文件 | 种类 | 行数 |
+|---|---|---|
+| `hub.js` | `dsh/hub`（根对象，控制 binding/capture/replay/telemetry/mcp） | 135 |
+| `tools.js` | `dsh/tool`（invoke，delegated 策略） | 108 |
+| `skills.js` | `dsh/skill`（load） | 96 |
+| `jobs.js` | `dsh/job`（output/kill） | 102 |
+| `sessions.js` | `dsh/session`（tail / **create** / **prompt**） | 165 |
+| `agents.js` | `dsh/agent`（inject/cancel） | 109 |
+| `fs.js` | `dsh/fs`（read/write/edit） | 148 |
+| `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/workspace`、`dsh/permission`、`dsh/web`、`dsh/subagent` | 556 |
+| `settings.js` | `dsh/setting`、`dsh/command` | 165 |
+| `ops.js` | `dsh/mcp`、`dsh/team` | 203 |
+| `pack.js` | `dsh/pack`（validate/reload） | 289 |
+| `takeover.js` 中 | `dsh/takeover`（状态机动作） | — |
+| `registry.js` | `dsh/registry`（verify/refresh/register） | 344 |
+| `ui.js` | `dsh/ui`（17 个控件，spec/status 收敛 + 动作） | 120 |
+
+---
+
+## 3. 启动与生命周期
+
+```
+Cordis Loader
+  └─ apply(ctx)                     (index.js)
+       ├─ createBus(ctx)            (index.js)
+       │    ├─ new PmHub(ctx)                        运行时内核
+       │    ├─ createTelemetry + createEventBridge   ① 遥测/事件桥（最先，覆盖后续所有调用）
+       │    ├─ new Bindings                           ② 绑定模式
+       │    ├─ createTakeoverRegistry + createMcpProjection  ③ 接管与 MCP
+       │    ├─ ControlRegistry + defaultControls()    ④ 17 个 UI 控件
+       │    ├─ createRegistry(file)                   ⑤ Pack 注册表
+       │    ├─ createHttpProjection                   ⑥ 只读 HTTP/SSE（无 webServer 自动跳过）
+       │    ├─ mountControlChannel                    ⑦ 鉴权写回通道（无 connection 自动跳过）
+       │    └─ ctx.effect → registerProvider × 22     ⑧ Provider 注册（可随 fiber 拆解）
+       ├─ ctx.effect → skills.registerProvider(...)   skill 供应商
+       └─ ctx.effect → tools.register(createPmTool)   pm 工具
+```
+
+**拆解约定**：每个 effect 自带 dispose；路由（http/channel）在创建后**立即**注册 teardown，这样即使后续 activation 抛错也不会残留路由。注册顺序不可随意调换（遥测必须最先，binding 必须在写路径之前）。
+
+---
+
+## 4. 分层视图
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ 调用方                                                                │
+│  ① AI：pm 工具（Host 工具表）      ② 浏览器面板（client.js）           │
+│  ③ MCP 客户端（12 工具）            ④ 自动化/脚本（HTTP 只读 + RPC）    │
+└───────────────┬──────────────────────────────┬───────────────────────┘
+                │ 统一动词（13）                │ 控制面（17 控件 + 动作）
+┌───────────────▼──────────────────────────────▼───────────────────────┐
+│ PmHub（runtime.js）                                                   │
+│  读：list / query / get / describe / relations / watch / subscribe    │
+│  写：create / update / delete / invoke                                │
+│  编排：batch(saga) / plan+exec(intent) / lease / status               │
+│  横切：sync（Provider→Store）、幂等缓存、binding 门、租约门、deadline     │
+└───────┬─────────────────────┬───────────────────┬────────────────────┘
+        │ 授权                 │ 观测               │ 记录
+┌───────▼──────┐   ┌──────────▼───────┐   ┌───────▼────────┐
+│ PolicyLayer  │   │ Provider 契约     │   │ PmStore         │
+│ 矩阵/预算/    │   │ list/get/describe │   │ 快照+版本+事件   │
+│ 互锁/审批/    │   │ create/update/    │   │ seq/diff/watch  │
+│ dryRun/R4    │   │ delete/actions    │   └───────┬────────┘
+└───────┬──────┘   └──────────┬───────┘           │
+        │                     │ 22 个 Provider     │ 事件
+┌───────▼─────────────────────▼───────────────────▼────────────────────┐
+│ DSH 服务（skills/tools/sessions/agents/jobs/fs/settings/plugins/...） │
+└──────────────────────────────────────────────────────────────────────┘
+        │                       │                       │
+┌───────▼──────┐   ┌───────────▼──────┐   ┌────────────▼─────────────┐
+│ 投影层        │   │ 分发层            │   │ 反馈层                   │
+│ MCP 12 工具   │   │ Pack 校验+注册表   │   │ 接管状态机 + UI 控件      │
+│ HTTP/SSE 只读 │   │ sha256+Ed25519   │   │ desired/observed/actions │
+└──────────────┘   └──────────────────┘   └──────────────────────────┘
+```
+
+---
+
+## 5. 数据流
+
+### 5.1 读路径
+
+```
+list/get/describe
+  → hub.sync(exec, {force?})        节流 1s；遍历 Provider.list() → store.upsert(raw)
+  → store 计算 version/generation/observedGeneration 与 diff
+  → 只有变化才发事件；未变化不产生噪声
+  → projectView(matter, brief|spec|status|full) → ok(envelope)
+```
+
+### 5.2 写路径（create/update/delete/invoke）
+
+```
+verb(uri, payload, exec)
+  1. 解析 URI → 找到 Provider 与该对象快照
+  2. sync 一次，确保操作基于最新快照
+  3. 风险 = provider.opRisk/actionRisk/默认 → authorizeWrite
+       ├─ 租约检查（holder = actor:session）
+       └─ PolicyLayer.authorize：矩阵 → 预算 → 互锁 → 审批 → dryRun 短路
+  4. binding 门：replay 拒写 / shadow 写只入影子
+  5. withIdempotency（exec.idempotencyKey）→ provider.update/action
+  6. 成功后 sync(force) 刷新快照；失败/超时保留事件与可重试 hint
+  7. 返回值附带 uri/version/trace；指标与动作事件落库
+```
+
+### 5.3 UI 控制面（desired / observed / actions）
+
+```
+pm update pm://dsh/ui/<id> { … }
+  → ControlRegistry.update：spec 合并、revision+1、pending 入队（值相同则不推进）
+  → 浏览器（每 4–5s）
+       ├─ 后台调和循环：拉 /pm-rpc/controls → 应用「会话无关」控件 → report
+       └─ React 面板：应用其余字段控件 + 渲染状态条
+  → report(appliedRevision) → appliedRevision 收敛 → quality good
+  → 动作（cancel/send/open/kill/workspace）走一次性队列：执行 → report(actionKey) → 结算
+```
+
+关键语义：`meta.generation` 由 store 统计 **spec 变化次数**；`status.revision/appliedRevision` 统计 **期望写入序号** 与浏览器已应用序号；两者独立，`applied=false` 时 quality 为 `uncertain`。
+
+### 5.4 鉴权写回通道（`/pm-rpc`）
+
+```
+POST /pm-rpc/<endpoint>
+  → ctx.connection.admit(req)     Host/Origin 栅栏 + 签名 HttpOnly 会话 cookie
+      ├─ 401 unauthorized / 403 forbidden
+      └─ peer.principal.kind === 'owner' 才继续（非 owner → pm/forbidden）
+  → endpoint: controls | control/update | control/action | control/report | pm/verb | web/status
+  → pm/verb 复用 Hub 动词，exec = { actor:'human', source:'ui', session? }
+```
+
+只读投影 `/pm/status|objects|events` 在 `/api` 栅栏之外，因此**只暴露聚合字段**（无会话 id、无自由文本），并带 `x-pm-access: read-only-unauthenticated-redacted`。
+
+---
+
+## 6. 安全模型
+
+| 机制 | 实现 | 语义 |
+|---|---|---|
+| 风险分级 | R0–R4 | R0 只读 / R1 本地可逆 / R2 有副作用 / R3 高风险 / R4 禁止自动化 |
+| actor 矩阵 | `policy.js` MATRIX | `human` 允许 R0–R3，R4 ask；`ai` R2+ ask、R4 deny；`automation` R2+ deny；`local-operator` 全允许 |
+| 预算 | `{maxOps,maxRisk}` | 超出返回 `BUDGET_EXCEEDED` |
+| 互锁 | `provider.interlocks` | 状态前置条件，失败 `PRECONDITION_FAILED` |
+| 审批 | dryRun → approval 票据 | 未获批返回 `APPROVAL_REQUIRED`（retryable） |
+| dryRun | 短路写副作用 | 返回 `wouldX` 与 `prediction` |
+| 租约 | TTL + 优先级抢占 | 冲突 `LEASE_CONFLICT`；holder 为 `actor:session` |
+| 绑定 | real/replay/shadow | replay 下写被拒；shadow 写只落影子副本 |
+| 幂等 | `idempotencyKey` 缓存 | 同键重放返回原结果 |
+| 截止时间 | `deadline` + AbortSignal | 超时 `DEADLINE_EXCEEDED`，提示可能已产生副作用 |
+| 浏览器写 | `/pm-rpc` owner Peer | 越权/未登录直接 401/403，未到业务层 |
+
+---
+
+## 7. 投影与分发
+
+| 通道 | 形态 | 说明 |
+|---|---|---|
+| `pm` 工具 | 13 动词 + plan/exec | AI 的唯一入口；返回标准 envelope（code/hint/retryable/details） |
+| MCP | 12 个固定工具 | `pm_status`/`pm_list`/`pm_get`/`pm_describe`/`pm_create`/`pm_update`/`pm_delete`/`pm_invoke`/`pm_plan`/`pm_exec`/`pm_lease`/`pm_subscribe`；附最小 stdio 服务器 |
+| HTTP | `/pm/status`、`/pm/objects`、`/pm/events` | 只读、有界（limit≤500）、SSE 心跳 15s / ≤32 客户端 |
+| RPC | `/pm-rpc/*` | 鉴权写回（面板专用） |
+| Pack | `pm.pack.yaml` V1–V8 | 目录扫描 + 校验 + 注册表（sha256/Ed25519） |
+| 事件 | `programmatter/event` + SSE | 创建/更新/生命周期/质量/动作事件 |
+
+---
+
+## 8. 浏览器端（`packages/host/client.js`）
+
+```
+factory(require)
+  ├─ callHost(ctx, endpoint, payload)      → POST /pm-rpc/<endpoint>（同源 cookie）
+  ├─ applyControl(ctx, control, sessionId) → 17 控件字段收敛（theme/model/draft/…）
+  ├─ applyAction(ctx, request, sessionId)  → cancel/send/open/kill/workspace.*
+  ├─ createDock(ctx) → React 组件
+  │     ├─ 状态条：对象数 / kind 数 / binding / 接管阶段 / 事件计数
+  │     └─ 展开面板：17 控件的下拉、勾选、数字、按钮
+  └─ apply(ctx)
+        ├─ installLocale（en+zh，经 ctx.locale）
+        ├─ slots.inject('conversation.composer.dock') → register
+        └─ 后台调和循环（setInterval 4s）
+              ├─ 拉 controls → 应用会话无关控件（theme/typography/font-family/locale/sidebar/rightbar/main-panel）
+              └─ 排空动作队列（唯一动作消费者）
+```
+
+**硬约束**：可选服务一律 `ctx.get(name)`；直接读未注入的 `ctx.<name>` 会被 Cordis 代理抛错（曾导致客户端 `apply` 第一行即失败）。`pm.client.test.mjs` 用抛错代理守卫该规则。
+
+**已知限制**：React 面板偶发不挂载（宿主重启后页面未刷新时），此时字段控件仅覆盖会话无关项、`draft` 等需要 composer 的控件不会应用；动作仍由后台循环完成。
+
+---
+
+## 9. 测试矩阵（12 套，离线；在模拟 Cordis 上下文上运行）
+
+| 套件 | 检查数 | 覆盖 |
+|---|---|---|
+| `pm.conformance.mjs` | **76/76** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17） |
+| `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
+| `pm.controls.test.mjs` | 66/66 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
+| `pm.client.test.mjs` | 20/20 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫 |
+| `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
+| `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
+| `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
+| `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
+| `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |
+| `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
+| `pm.smoke.mjs` / `programmatter-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
+
+---
+
+## 10. 关键不变量
+
+1. **写必过策略**：任何 `create/update/delete/invoke` 都经过 `authorizeWrite`（租约 + 策略 + binding）。
+2. **快照由 store 定版本**：Provider 只提供观测；version/generation 由 store 计算，Provider 给的 generation 会被忽略。
+3. **改动才有事件**：相同观测 `upsert` 不产生事件、不递增 version（防 diff 噪声）。
+4. **一个动作一个消费者**：UI 动作仅由后台调和循环排空；组件不再重复消费。
+5. **可选服务不裸读**：客户端只用 `ctx.get`；Host 侧 Channel/HTTP 同样用 `ctx.get` 发现可选服务。
+6. **路由失败不留残骸**：路由 teardown 在创建后立即注册 effect；重复路径会被回收（我们自己的命名空间）。
+7. **规范化信封**：成功 `{ok,code:'OK',data,uri,hint?,trace}`；失败 `{ok:false,code,message,hint?,retryable?,details?}`。
+
+---
+
+## 11. 扩展点（怎么加东西）
+
+| 想加什么 | 改哪里 |
+|---|---|
+| 新对象种类 | `pm/providers/<name>.js` 实现 `list/get/describe/actions`，在 `packages/host/index.js` providers 数组注册 |
+| 新 UI 控件 | `defaultControls()` 加描述（fields/actions/risk）+ `packages/host/client.js` 的 `fieldEntries` 与 `applyControl`/`applyAction` 各加一条分支 |
+| 新风险/策略 | `packages/core/src/policy.js` 的 MATRIX 与预算；Provider 用 `opRisk`/`actionRisk` 声明 |
+| 新投影 | 仿 `packages/host/src/mcp.js`（工具映射）或 `packages/host/src/http.js`（只读路由） |
+| 新 Pack 校验 | `packages/host/src/pack.js` 的 V1–V8 规则表 + 反例测试 |
+
+---
+
+## 12. 已知限制与待办
+
+1. **React 面板挂载不稳**：宿主重启后页面不刷新时面板不渲染；字段控件退化为会话无关子集，`draft` 等不可用（动作不受影响）。
+2. **`list` 不返回逐对象动作子集**：brief 视图只有 kind 级动作；精确子集需要 `describe` 或 `status.actions`（可考虑给 `list` 加 `includeActions`）。
+3. **`subscribe` 无 WebSocket 推送**：当前游标 + 长轮询；SSE 只覆盖事件流。
+4. **Pack 注册表无远程下载/信任根**：仅本地文件 + 摘要/签名校验。
+5. **审批依赖交互式 seam**：非交互会话里 R2+ 会被自动拒绝，符合 fail-closed，但限制了自动化。
+6. **takeover 与 UI 的联动**依赖客户端刷新，状态机本身可独立运行（Host 侧事件）。

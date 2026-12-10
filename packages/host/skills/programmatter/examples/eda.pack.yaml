@@ -1,0 +1,221 @@
+pm: "2.0"
+pack: eda
+version: 2.0.0
+title: HB PCB Designer EDA 引擎
+description: 将离线 C++17 EDA 工程、板卡、器件、网络与走线投影为 ProgramMatter 对象。
+owner: eda-team@example.com
+license: MIT
+maturity: L4
+requires:
+  hub: ">=2.0 <3"
+  traits:
+    Container: 1
+    Positionable: 1
+    Focusable: 1
+    Runnable: 1
+    Verifiable: 1
+permissions:
+  - transport: ipc
+    reason: 连接本地 C++17 离线 EDA 引擎
+kinds:
+  - kind: project
+    title: EDA 工程
+    uri: "pm://eda/project/{name}"
+    root: true
+    reconcile: direct
+    traits: [Container, Verifiable, Runnable, Exportable]
+    sync: { strategy: full-sync }
+    fields:
+      spec.title: { type: string, access: rw, risk: R1, description: 工程标题 }
+      status.componentCount: { type: int, access: r, description: 器件数量 }
+      status.netCount: { type: int, access: r, description: 网络数量 }
+      status.ercErrors: { type: int, access: r, description: 最近一次 ERC 错误数 }
+      status.drcErrors: { type: int, access: r, description: 最近一次 DRC 错误数 }
+    actions:
+      verify:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        args:
+          level: { type: string, enum: [erc, drc, all], default: all }
+        returns: result
+        compensate: none
+        description: 运行原生 C++17 ERC/DRC 离线规则检查
+      autoroute:
+        risk: R1
+        idempotent: true
+        allowedIn: [ready]
+        args:
+          net: { type: string, description: 可选，仅重布指定网络 }
+        returns: job
+        compensate: { action: restore_snapshot, args: { snapshot: "$before.snapshot" } }
+      save:
+        risk: R1
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+      export:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        args:
+          format: { type: string, enum: [gerber, bom, step, pdf], required: true }
+        returns: blob
+        compensate: none
+    relations:
+      - { role: contains, to: eda/board }
+
+  - kind: board
+    title: PCB 板卡
+    uri: "pm://eda/board/{name}"
+    reconcile: direct
+    traits: [Container, Runnable]
+    fields:
+      spec.width: { type: quantity, unit: mm, range: [5, 500], access: rw, risk: R1, description: 板宽 }
+      spec.height: { type: quantity, unit: mm, range: [5, 500], access: rw, risk: R1, description: 板高 }
+      spec.solderResist: { type: enum, enum: [green, black, red, blue, white, purple], access: rw, risk: R1, description: 阻焊颜色 }
+      status.routingCompletion: { type: quantity, unit: "%", range: [0, 100], access: r, description: 布通率 }
+    actions:
+      autoroute:
+        risk: R1
+        idempotent: true
+        allowedIn: [ready]
+        returns: job
+        compensate: { action: clear_traces }
+      clear_traces:
+        risk: R1
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+      add_plane:
+        risk: R1
+        idempotent: false
+        allowedIn: [ready]
+        args:
+          net: { type: string, required: true }
+          layer: { type: string, enum: [top, bottom], default: bottom }
+        returns: result
+        compensate: none
+    relations:
+      - { role: belongs_to, to: eda/project }
+      - { role: contains, to: eda/component }
+      - { role: contains, to: eda/net }
+      - { role: contains, to: eda/trace }
+
+  - kind: component
+    title: 电子元器件
+    uri: "pm://eda/component/{ref}"
+    reconcile: direct
+    traits: [Positionable, Focusable]
+    fields:
+      spec.x: { type: quantity, unit: mm, range: [-500, 500], access: rw, risk: R1, description: PCB X 坐标 }
+      spec.y: { type: quantity, unit: mm, range: [-500, 500], access: rw, risk: R1, description: PCB Y 坐标 }
+      spec.rotation: { type: quantity, unit: deg, range: [0, 360], access: rw, risk: R1, description: 旋转角度 }
+      spec.flip: { type: bool, access: rw, risk: R1, description: 是否放置于底层 }
+      spec.value: { type: string, access: rw, risk: R1, description: 标称值（如 10k） }
+      status.package: { type: string, access: r, description: 封装名称 }
+    actions:
+      rotate:
+        risk: R1
+        idempotent: false
+        allowedIn: [ready]
+        args: { angle: { type: quantity, unit: deg, default: 90 } }
+        returns: result
+        compensate: { action: rotate, args: { angle: "-$args.angle" } }
+      connect:
+        risk: R1
+        idempotent: true
+        allowedIn: [ready]
+        args:
+          pin: { type: string, required: true }
+          net: { type: string, required: true }
+        returns: result
+        compensate: none
+      focus:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+    relations:
+      - { role: belongs_to, to: eda/board }
+
+  - kind: net
+    title: 电气网络
+    uri: "pm://eda/net/{name}"
+    reconcile: direct
+    traits: [Focusable, Runnable]
+    fields:
+      spec.nominalVoltage: { type: quantity, unit: V, range: [-100, 100], access: rw, risk: R1, description: 标称电压（跨 Pack 调试用） }
+      status.routed: { type: bool, access: r, description: 是否全部布通 }
+      status.airwires: { type: int, access: r, description: 剩余飞线数 }
+    actions:
+      reroute:
+        risk: R1
+        idempotent: true
+        allowedIn: [ready]
+        returns: job
+        compensate: none
+    relations:
+      - { role: belongs_to, to: eda/board }
+      - { role: connected_to, to: "*" }
+
+  - kind: trace
+    title: 铜箔走线
+    uri: "pm://eda/trace/{id}"
+    reconcile: direct
+    traits: [Focusable]
+    fields:
+      spec.layer: { type: enum, enum: [top, bottom], access: rw, risk: R1, description: 所在铜层 }
+      spec.width: { type: quantity, unit: mm, range: [0.1, 10], access: rw, risk: R1, description: 走线宽度 }
+    actions:
+      toggle_layer:
+        risk: R1
+        idempotent: false
+        allowedIn: [ready]
+        returns: result
+        compensate: { action: toggle_layer }
+    relations:
+      - { role: belongs_to, to: eda/board }
+      - { role: connected_to, to: eda/net }
+
+monitors:
+  - id: eda.drc_errors
+    severity: error
+    when: { kind: eda/project, field: status.drcErrors, gt: 0 }
+    message: "工程 {label} 存在 DRC 违规"
+  - id: eda.unrouted_board
+    severity: warn
+    when: { kind: eda/board, field: status.routingCompletion, lt: 100 }
+    message: "板卡 {label} 尚未 100% 布通"
+
+intents:
+  - id: eda.place_and_connect
+    patterns: ["放置 {pkg} 命名 {ref} 连接到 {net}", "place {pkg} name={ref} net={net}"]
+    params:
+      pkg: { type: string }
+      ref: { type: string }
+      net: { type: string }
+    plan:
+      - { verb: create, kind: eda/component, spec: { package: "$pkg", ref: "$ref" } }
+      - { verb: invoke, uri: "pm://eda/component/$ref", action: connect, args: { pin: "1", net: "$net" } }
+      - { verb: invoke, uri: "pm://eda/net/$net", action: reroute }
+    verify:
+      - { uri: "pm://eda/project/@active", action: verify, args: { level: drc } }
+    explain: "放置器件 {ref}，连接引脚 1 到网络 {net} 并重布线"
+
+resources:
+  - uri: "pm://eda/project/@active"
+    title: 当前激活的 EDA 工程
+  - uri: "pm://eda/board/@default"
+    title: 当前激活的 PCB 板卡
+
+legacy:
+  aliases:
+    "pm://project/active": "pm://eda/project/@active"
+    "pm://board/default": "pm://eda/board/@default"
+    "pm://component/{id}": "pm://eda/component/{id}"
+    "pm://net/{id}": "pm://eda/net/{id}"
+    "pm://trace/{id}": "pm://eda/trace/{id}"

@@ -1,0 +1,556 @@
+/**
+ * Matter providers for DSH platform services: plugins, schedule, goals,
+ * workspace, permissions, web, and subagents.
+ */
+
+import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { invokeDshTool } from '../invoke.js'
+
+const json = value => {
+  try { return JSON.parse(JSON.stringify(value)) } catch { return String(value) }
+}
+
+function agentOf(ctx, sessionId) {
+  const agents = ctx.get('agents')
+  return agents === undefined ? undefined : agents.get(sessionId)
+}
+
+/** `dsh/plugin` — installed bundles and their enable state. */
+export function pluginsProvider(ctx) {
+  const manager = ctx.get('pluginManager')
+  return {
+    kind: 'plugin',
+    title: 'DSH plugin bundle',
+    description: 'An installed plugin bundle. Enabling or disabling goes through the plugin_manager tool, so its approval policy applies.',
+    traits: ['Describable'],
+    policyMode: 'delegated',
+    actionSpecs: {
+      set_enabled: { risk: 'R2', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+    },
+    async list() {
+      if (manager === undefined) return []
+      const bundles = await manager.listBundles()
+      return bundles.map(bundle => ({
+        uri: makeUri('plugin', bundle.name),
+        kind: 'dsh/plugin',
+        id: bundle.name,
+        label: bundle.name,
+        tags: ['dsh', 'plugin', bundle.enabled ? 'enabled' : 'disabled'],
+        traits: ['Describable'],
+        spec: { enabled: bundle.enabled },
+        status: json({
+          version: bundle.version,
+          enabled: bundle.enabled,
+          installed: bundle.installed,
+          official: bundle.official,
+          optional: bundle.optional,
+          removable: bundle.removable,
+          availability: bundle.availability,
+          source: bundle.source,
+          description: bundle.description,
+          rows: (bundle.rows ?? []).map(row => ({ rowId: row.rowId, moduleName: row.moduleName })),
+          overrides: bundle.overrides ?? [],
+          error: bundle.error?.code,
+        }),
+        meta: meta('plugin-manager', {
+          version: 1,
+          lifecycle: bundle.enabled ? 'ready' : 'retired',
+          ...(bundle.error === undefined ? {} : { quality: 'bad' }),
+        }),
+        relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+      }))
+    },
+    async get(hub, id) {
+      if (manager === undefined) return undefined
+      const bundles = await manager.listBundles()
+      const bundle = bundles.find(item => item.name === id)
+      if (bundle === undefined) return undefined
+      return (await this.list()).find(m => m.id === id)
+    },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: { 'spec.enabled': { type: 'bool', access: 'rw', risk: 'R2', description: 'Whether the bundle layer is selected' } },
+        actions: {
+          set_enabled: { risk: 'R2', idempotent: true, allowedIn: ['ready'], args: { enabled: { type: 'bool', required: true } }, returns: 'result', compensate: { action: 'set_enabled' } },
+        },
+        lifecycle: { states: ['ready', 'retired'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'set_enabled', args: { enabled: false } }],
+      }
+    },
+    kindDescribe() {
+      return { reconcile: 'direct', actions: { set_enabled: { risk: 'R2', returns: 'result' } } }
+    },
+    actions: {
+      async set_enabled(hub, m, args) {
+        if (typeof args?.enabled !== 'boolean') return fail('INVALID_ARGUMENT', 'set_enabled requires enabled:boolean')
+        const result = await invokeDshTool(ctx, 'plugin_manager', { action: 'set_bundle', target: m.id, enabled: args.enabled })
+        if (!result.ok) return result
+        return ok(json(result.data), { uri: m.uri, message: result.message })
+      },
+    },
+  }
+}
+
+/** `dsh/schedule` — durable reminders and recurring tasks. */
+export function scheduleProvider(ctx) {
+  const schedule = ctx.get('schedule')
+  const toMatter = entry => ({
+    uri: makeUri('schedule', entry.id),
+    kind: 'dsh/schedule',
+    id: String(entry.id),
+    label: entry.title ?? String(entry.id),
+    tags: ['dsh', 'schedule', entry.status],
+    traits: ['Describable', 'Lifecycle'],
+    spec: { active: entry.status === 'active' },
+    status: json({
+      title: entry.title,
+      prompt: entry.prompt,
+      rrule: entry.rrule,
+      status: entry.status,
+      scheduledAt: entry.scheduledAt,
+      target: entry.target,
+      lastDelivery: entry.lastDelivery,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+    }),
+    meta: meta('schedule', {
+      version: 1,
+      lifecycle: entry.status === 'active' ? 'ready' : entry.status === 'paused' ? 'maintenance' : 'retired',
+    }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  })
+  return {
+    kind: 'schedule',
+    title: 'DSH scheduled task',
+    description: 'A durable scheduled task. Create needs title/prompt/timing; pause, resume, run, and delete are actions.',
+    traits: ['Describable', 'Lifecycle'],
+    actionSpecs: {
+      run: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result' },
+      pause: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      resume: { risk: 'R1', idempotent: true, allowedIn: ['maintenance'], returns: 'result' },
+      delete: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'maintenance', 'retired'], returns: 'result' },
+    },
+    intents: [{
+      id: 'schedule.pause',
+      patterns: ['pause schedule {title}', '暂停计划 {title}'],
+      params: { title: { type: 'string' } },
+      plan: [{ verb: 'invoke', uri: 'pm://dsh/schedule/$title', action: 'pause' }],
+      explain: 'Pause scheduled task $title',
+    }],
+    async list() {
+      if (schedule === undefined) return []
+      return (await schedule.catalog()).map(toMatter)
+    },
+    async get(hub, id) {
+      if (schedule === undefined) return undefined
+      const view = await schedule.view({ id })
+      if (view === undefined || view.code === 'schedule_not_found') return undefined
+      return toMatter(view)
+    },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: { 'spec.active': { type: 'bool', access: 'rw', risk: 'R1', description: 'Pause or resume the task' } },
+        actions: {
+          run: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
+          pause: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
+          resume: { risk: 'R1', idempotent: true, allowedIn: ['maintenance'], returns: 'result', compensate: 'none' },
+          delete: { risk: 'R2', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['ready', 'maintenance', 'retired'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'pause', args: {} }],
+      }
+    },
+    kindDescribe() {
+      return {
+        reconcile: 'direct',
+        actions: {
+          run: { risk: 'R2', returns: 'result' }, pause: { risk: 'R1', returns: 'result' },
+          resume: { risk: 'R1', returns: 'result' }, delete: { risk: 'R2', returns: 'result' },
+        },
+      }
+    },
+    async create(hub, spec, exec) {
+      if (schedule === undefined) return fail('NOT_SUPPORTED', 'schedule service is not mounted')
+      const { title, prompt, timing, target } = spec ?? {}
+      if (typeof title !== 'string' || typeof prompt !== 'string' || timing === undefined) {
+        return fail('INVALID_ARGUMENT', 'create requires title, prompt, and timing', { details: { example: { title: 'standup', prompt: 'Summarize today', timing: { kind: 'every', every_seconds: 3600 } } } })
+      }
+      try {
+        const entry = await schedule.create({ title, prompt, timing, ...target === undefined ? {} : { target } }, exec.agent?.session?.id, exec.signal)
+        return { uri: makeUri('schedule', entry.id), data: json(entry) }
+      } catch (error) {
+        return fail('INVALID_ARGUMENT', String(error?.message ?? error))
+      }
+    },
+    actions: {
+      async run(hub, m, args, exec) {
+        try {
+          const outcome = await schedule.run({ id: m.id }, exec.signal)
+          return ok(json(outcome), { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
+      },
+      async pause(hub, m) { return editSchedule(schedule, m, { active: false }) },
+      async resume(hub, m) { return editSchedule(schedule, m, { active: true }) },
+      async delete(hub, m) {
+        try {
+          const outcome = await schedule.edit({ id: m.id, action: 'delete' })
+          if (outcome?.code === 'schedule_conflict') return fail('CONFLICT', 'schedule changed since it was read', { retryable: true })
+          return ok(json(outcome), { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
+      },
+    },
+  }
+}
+
+async function editSchedule(schedule, m, patch) {
+  if (schedule === undefined) return fail('NOT_SUPPORTED', 'schedule service is not mounted')
+  try {
+    const outcome = await schedule.edit({ id: m.id, action: 'update', patch, expectedUpdatedAt: m.status.updatedAt ?? null })
+    if (outcome?.code === 'schedule_conflict') return fail('CONFLICT', 'schedule changed since it was read', { retryable: true, details: { current: outcome } })
+    return ok(json(outcome), { uri: m.uri })
+  } catch (error) {
+    return fail('UNAVAILABLE', String(error?.message ?? error))
+  }
+}
+
+/** `dsh/goal` — the persisted same-session goal, per agent. */
+export function goalsProvider(ctx) {
+  const goals = ctx.get('goals')
+  const agents = ctx.get('agents')
+  const toMatter = (agent, view) => ({
+    uri: makeUri('goal', agent.session.id),
+    kind: 'dsh/goal',
+    id: String(agent.session.id),
+    label: `goal of ${agent.session.id}`,
+    tags: ['dsh', 'goal', view.phase],
+    traits: ['Describable', 'Lifecycle'],
+    spec: { objective: view.objective, maxGoalRounds: view.maxGoalRounds },
+    status: json({
+      id: view.id, revision: view.revision, phase: view.phase,
+      roundsStarted: view.roundsStarted, maxGoalRounds: view.maxGoalRounds,
+      objective: view.objective, blockedReason: view.blockedReason,
+      activation: view.activation, updatedAt: view.updatedAt,
+    }),
+    meta: meta('goals', {
+      version: 1,
+      lifecycle: view.phase === 'active' ? 'busy' : view.phase === 'complete' ? 'ready' : view.phase === 'paused' ? 'maintenance' : 'fault',
+    }),
+    relations: [{ role: 'belongs_to', uri: makeUri('agent', agent.session.id) }],
+  })
+  return {
+    kind: 'goal',
+    title: 'DSH session goal',
+    description: 'The persisted goal of one agent session. Pause, resume, complete, or block it with the matching action.',
+    traits: ['Describable', 'Lifecycle'],
+    actionSpecs: {
+      pause: { risk: 'R1', idempotent: true, allowedIn: ['busy'], returns: 'result' },
+      resume: { risk: 'R1', idempotent: true, allowedIn: ['maintenance'], returns: 'result' },
+      complete: { risk: 'R1', idempotent: true, allowedIn: ['busy'], returns: 'result' },
+      block: { risk: 'R1', idempotent: true, allowedIn: ['busy'], returns: 'result' },
+    },
+    async list() {
+      if (goals === undefined || agents === undefined) return []
+      const out = []
+      for (const agent of agents.list()) {
+        try {
+          const view = goals.get(agent)
+          if (view !== undefined) out.push(toMatter(agent, view))
+        } catch { /* no goal for this agent */ }
+      }
+      return out
+    },
+    async get(hub, id) {
+      const agent = agentOf(ctx, id)
+      if (agent === undefined || goals === undefined) return undefined
+      const view = goals.get(agent)
+      return view === undefined ? undefined : toMatter(agent, view)
+    },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          pause: { risk: 'R1', idempotent: true, allowedIn: ['busy'], returns: 'result', compensate: 'none' },
+          resume: { risk: 'R1', idempotent: true, allowedIn: ['maintenance'], returns: 'result', compensate: 'none' },
+          complete: { risk: 'R1', idempotent: true, allowedIn: ['busy'], returns: 'result', compensate: 'none' },
+          block: { risk: 'R1', idempotent: true, allowedIn: ['busy'], args: { code: { type: 'string' }, message: { type: 'string' } }, returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['busy', 'maintenance', 'ready', 'fault'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'pause', args: {} }],
+      }
+    },
+    kindDescribe() {
+      return {
+        reconcile: 'direct',
+        actions: {
+          pause: { risk: 'R1', returns: 'result', compensate: 'none' },
+          resume: { risk: 'R1', returns: 'result', compensate: 'none' },
+          complete: { risk: 'R1', returns: 'result', compensate: 'none' },
+          block: { risk: 'R1', returns: 'result', compensate: 'none' },
+        },
+      }
+    },
+    actions: {
+      async pause(hub, m) { return goalOp(ctx, 'pause', m) },
+      async resume(hub, m) { return goalOp(ctx, 'resume', m) },
+      async complete(hub, m) { return goalOp(ctx, 'complete', m) },
+      async block(hub, m, args) {
+        const code = typeof args?.code === 'string' ? args.code : 'blocked'
+        const message = typeof args?.message === 'string' ? args.message : 'blocked by policy'
+        return goalOp(ctx, 'block', m, { code, message })
+      },
+    },
+  }
+}
+
+function goalOp(ctx, action, m, extra) {
+  const goals = ctx.get('goals')
+  if (goals === undefined) return fail('NOT_SUPPORTED', 'goal service is not mounted')
+  const agent = agentOf(ctx, m.id)
+  if (agent === undefined) return fail('NOT_FOUND', `goal owner for ${m.id} is not live`)
+  const ref = { id: m.status.id, revision: m.status.revision }
+  try {
+    const view = extra === undefined ? goals[action](agent, ref) : goals[action](agent, ref, extra)
+    return ok(json(view), { uri: m.uri })
+  } catch (error) {
+    return fail('PRECONDITION_FAILED', String(error?.message ?? error), {
+      retryable: true,
+      hint: 'Re-read the goal; its revision may have changed.',
+    })
+  }
+}
+
+/** `dsh/workspace` — the agent's working directory. */
+export function workspaceProvider(ctx) {
+  const workingDirectory = ctx.get('workingDirectory')
+  const agents = ctx.get('agents')
+  const toMatter = (agent, cwd) => ({
+    uri: makeUri('workspace', agent.session.id),
+    kind: 'dsh/workspace',
+    id: String(agent.session.id),
+    label: `workspace ${cwd ?? agent.session.id}`,
+    tags: ['dsh', 'workspace'],
+    traits: ['Describable'],
+    spec: { cwd },
+    status: json({ cwd, session: String(agent.session.id), default: workingDirectory?.defaultDirectory }),
+    meta: meta('working-directory', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: makeUri('agent', agent.session.id) }],
+  })
+  return {
+    kind: 'workspace',
+    title: 'DSH agent workspace',
+    description: 'The working directory of one agent session. Invoke set to change it.',
+    traits: ['Describable'],
+    actionSpecs: { set: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' } },
+    list() {
+      if (workingDirectory === undefined || agents === undefined) return []
+      return agents.list().map(agent => toMatter(agent, workingDirectory.get?.(agent.session)))
+    },
+    get(hub, id) {
+      const agent = agentOf(ctx, id)
+      if (agent === undefined || workingDirectory === undefined) return undefined
+      return toMatter(agent, workingDirectory.get?.(agent.session))
+    },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: { 'spec.cwd': { type: 'string', access: 'rw', risk: 'R1', description: 'Absolute working directory' } },
+        actions: { set: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { cwd: { type: 'string', required: true } }, returns: 'result', compensate: 'none' } },
+        lifecycle: { states: ['ready'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'set', args: { cwd: '/opt/dsh/Basic' } }],
+      }
+    },
+    kindDescribe() { return { reconcile: 'direct', actions: { set: { risk: 'R1' } } } },
+    actions: {
+      async set(hub, m, args, exec) {
+        if (workingDirectory === undefined) return fail('NOT_SUPPORTED', 'working-directory service is not mounted')
+        const agent = agentOf(ctx, m.id)
+        if (agent === undefined) return fail('NOT_FOUND', `agent ${m.id} is not live`)
+        const cwd = typeof args?.cwd === 'string' ? args.cwd : args?.path
+        if (typeof cwd !== 'string') return fail('INVALID_ARGUMENT', 'set requires cwd')
+        try {
+          const next = await workingDirectory.set(agent, cwd, exec.signal)
+          return ok({ cwd: next }, { uri: m.uri })
+        } catch (error) { return fail('INVALID_ARGUMENT', String(error?.message ?? error)) }
+      },
+    },
+  }
+}
+
+/** `dsh/permission` — the session's permission preset. */
+export function permissionsProvider(ctx) {
+  const presets = ctx.get('permissionPresets')
+  const agents = ctx.get('agents')
+  const toMatter = (agent, current, catalog) => ({
+    uri: makeUri('permission', agent.session.id),
+    kind: 'dsh/permission',
+    id: String(agent.session.id),
+    label: `permissions ${current}`,
+    tags: ['dsh', 'permission', current],
+    traits: ['Describable'],
+    spec: { preset: current },
+    status: json({
+      current,
+      session: String(agent.session.id),
+      options: (catalog?.options ?? []).map(option => ({ value: option.value, name: option.name })),
+      defaultPreset: catalog?.defaultPreset,
+    }),
+    meta: meta('permission-presets', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: makeUri('agent', agent.session.id) }],
+  })
+  return {
+    kind: 'permission',
+    title: 'DSH permission preset',
+    description: 'The permission preset of one session (sandbox mode plus approval policy). Invoke set to switch it.',
+    traits: ['Describable'],
+    actionSpecs: { set: { risk: 'R2', idempotent: true, allowedIn: ['ready'], returns: 'result' } },
+    list() {
+      if (presets === undefined || agents === undefined) return []
+      const catalog = presets.catalog()
+      return agents.list().map(agent => toMatter(agent, presets.current(agent.session), catalog))
+    },
+    get(hub, id) {
+      const agent = agentOf(ctx, id)
+      if (agent === undefined || presets === undefined) return undefined
+      return toMatter(agent, presets.current(agent.session), presets.catalog())
+    },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: { 'spec.preset': { type: 'string', access: 'rw', risk: 'R2', description: 'Preset key from status.options' } },
+        actions: { set: { risk: 'R2', idempotent: true, allowedIn: ['ready'], args: { preset: { type: 'string', required: true } }, returns: 'result', compensate: { action: 'set' } } },
+        lifecycle: { states: ['ready'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'set', args: { preset: 'auto' } }],
+      }
+    },
+    kindDescribe() { return { reconcile: 'direct', actions: { set: { risk: 'R2' } } } },
+    actions: {
+      async set(hub, m, args) {
+        if (presets === undefined) return fail('NOT_SUPPORTED', 'permission-presets service is not mounted')
+        const agent = agentOf(ctx, m.id)
+        if (agent === undefined) return fail('NOT_FOUND', `agent ${m.id} is not live`)
+        const preset = args?.preset ?? args?.name
+        if (typeof preset !== 'string') return fail('INVALID_ARGUMENT', 'set requires preset')
+        try {
+          presets.set(agent.session, preset)
+          return ok({ preset: presets.current(agent.session) }, { uri: m.uri })
+        } catch (error) { return fail('INVALID_ARGUMENT', String(error?.message ?? error)) }
+      },
+    },
+  }
+}
+
+/** `dsh/web` — the web search/fetch capability seam. */
+export function webProvider(ctx) {
+  const web = ctx.get('web')
+  const self = () => ({
+    uri: 'pm://dsh/web/self',
+    kind: 'dsh/web',
+    id: 'self',
+    label: 'DSH web capability',
+    tags: ['dsh', 'web'],
+    traits: ['Describable'],
+    spec: {},
+    status: json({ providers: web === undefined ? undefined : web.listProviders() }),
+    meta: meta('web', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  })
+  return {
+    kind: 'web',
+    title: 'DSH web capability',
+    description: 'Registered web search and fetch providers, with search/fetch actions.',
+    traits: ['Describable'],
+    actionSpecs: {
+      search: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      fetch: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+    },
+    list() { return web === undefined ? [] : [self()] },
+    get() { return web === undefined ? undefined : self() },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'observe',
+        fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          search: { risk: 'R0', idempotent: true, allowedIn: ['ready'], args: { query: { type: 'string', required: true }, maxResults: { type: 'int' } }, returns: 'result', compensate: 'none' },
+          fetch: { risk: 'R0', idempotent: true, allowedIn: ['ready'], args: { url: { type: 'string', required: true } }, returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['ready'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'search', args: { query: 'ProgramMatter' } }],
+      }
+    },
+    kindDescribe() { return { reconcile: 'observe', actions: { search: { risk: 'R0' }, fetch: { risk: 'R0' } } } },
+    actions: {
+      async search(hub, m, args, exec) {
+        if (web === undefined) return fail('NOT_SUPPORTED', 'web service is not mounted')
+        if (typeof args?.query !== 'string') return fail('INVALID_ARGUMENT', 'search requires query')
+        try {
+          const outcome = await web.search({ query: args.query, ...args.maxResults === undefined ? {} : { maxResults: args.maxResults } }, exec.signal)
+          return ok(json(outcome), { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error), { retryable: true }) }
+      },
+      async fetch(hub, m, args, exec) {
+        if (web === undefined) return fail('NOT_SUPPORTED', 'web service is not mounted')
+        if (typeof args?.url !== 'string') return fail('INVALID_ARGUMENT', 'fetch requires url')
+        try {
+          const outcome = await web.fetch({ url: args.url }, exec.signal)
+          return ok(json(outcome), { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error), { retryable: true }) }
+      },
+    },
+  }
+}
+
+/** `dsh/subagent` — delegated child agents of the live tree. */
+export function subagentsProvider(ctx) {
+  const subagents = ctx.get('subagents')
+  const agents = ctx.get('agents')
+  const toMatter = entry => {
+    const sessionId = entry.sessionId ?? entry.id ?? entry.session
+    return {
+    uri: makeUri('subagent', sessionId),
+    kind: 'dsh/subagent',
+    id: String(sessionId),
+    label: entry.name ?? entry.label ?? String(sessionId),
+    tags: ['dsh', 'subagent'],
+    traits: ['Describable'],
+    spec: {},
+    status: json(entry),
+    meta: meta('subagents', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+    }
+  }
+  return {
+    kind: 'subagent',
+    title: 'DSH subagent',
+    description: 'A delegated descendant agent. Read-only in this projection; continue it with the subagent tools.',
+    traits: ['Describable'],
+    async list() {
+      if (subagents === undefined || agents === undefined) return []
+      const out = []
+      for (const agent of agents.list()) {
+        try {
+          const descendants = await subagents.listDescendants(agent.session.id)
+          for (const entry of descendants ?? []) out.push(toMatter(entry))
+        } catch { /* not a tree root or unsupported provider */ }
+      }
+      const unique = new Map(out.map(m => [m.uri, m]))
+      return [...unique.values()]
+    },
+    async get(hub, id) {
+      const all = await this.list()
+      return all.find(m => m.id === id)
+    },
+    async describe(hub, id, m) {
+      return { version: '1.0.0', reconcile: 'observe', fields: {}, actions: {}, lifecycle: { states: ['ready'] } }
+    },
+    actions: {},
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ProgramMatter 知识包",
+    "description": "ProgramMatter v2.0 技能 + 实时 PM 总线：`pm` 工具把 DSH 的 21 类对象（工具、技能、任务、会话、Agent、文件、插件、计划、目标、工作区、权限、Web、子代理、配置、命令、MCP 服务器、团队任务、Pack、接管、注册表、Hub）投影为 Matter，提供恒定动词与策略、租约、意图、绑定、遥测、12 工具 MCP 投影与 V1–V8 Pack 校验；并在 Web 同源提供只读 `/pm/status`、`/pm/objects`、`/pm/events`（SSE）与输入框状态条。"
+  }
+}

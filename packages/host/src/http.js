@@ -1,0 +1,230 @@
+/**
+ * ProgramMatter HTTP read projection: status, object listing and an SSE event
+ * stream served from the same Web origin as the DSH GUI.
+ *
+ * These routes are read-only and deliberately redacted: they sit outside the
+ * browser-trust fence, so they expose aggregates only (no session ids, no free
+ * text). Every write goes through the authenticated `/pm-rpc` Connection
+ * channel instead (see `channel.js`).
+ */
+
+const SSE_HEARTBEAT_MS = 15_000
+const MAX_SSE_CLIENTS = 32
+const DEFAULT_BASE = '/pm'
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-pm-access': 'read-only-unauthenticated-redacted',
+    },
+  })
+}
+
+export function createHttpProjection(ctx, hub, options = {}) {
+  const server = ctx.get?.('webServer')
+  const base = (options.base ?? DEFAULT_BASE).replace(/\/$/, '')
+  if (server === undefined || server === null || typeof server.register !== 'function') {
+    return { mounted: false, base, routes: [], dispose() {} }
+  }
+
+  const clients = new Set()
+  const disposers = []
+  const previousHook = hub.emitHook
+  // Diagnostics: proves whether the browser module runs at all, even when its
+  // authenticated control channel is failing.
+  const page = { hits: 0, lastAt: undefined, lastError: undefined, probes: {} }
+
+  // Chain the SSE fan-out after whatever bridge is already installed.
+  hub.emitHook = (event) => {
+    try { previousHook?.(event) } catch { /* an earlier bridge never blocks the stream */ }
+    for (const client of clients) {
+      try { client(event) } catch { /* drop only the failing client */ }
+    }
+  }
+
+  const statusPayload = async () => {
+    // Refresh once so an idle server still reports current objects.
+    try { await hub.sync?.({}, { force: true }) } catch { /* report the last snapshot */ }
+    const stats = hub.store.stats()
+    let takeovers = []
+    try {
+      takeovers = (hub.takeover?.list?.() ?? []).map(item => ({
+        phase: item?.phase,
+        step: item?.step,
+        of: item?.of,
+      }))
+    } catch { takeovers = [] }
+    let telemetry = null
+    try { telemetry = hub.telemetry?.snapshot?.() ?? null } catch { telemetry = null }
+    let client
+    try {
+      const modules = ctx.get?.('clientModules')
+      const path = modules?.clientPath?.('@local/programmatter')
+      const row = modules?.graph?.()?.entries?.find?.(entry => entry.id === '@local/programmatter')
+      client = {
+        composed: typeof path === 'string',
+        path: typeof path === 'string' ? path.split('/').pop() : undefined,
+        ...typeof row?.url === 'string' ? { url: row.url } : {},
+        ...row?.rev === undefined ? {} : { rev: row.rev },
+      }
+    } catch { client = { composed: false } }
+    let registry = null
+    try { registry = hub.registry?.status?.() ?? null } catch { registry = null }
+
+    return {
+      ok: true,
+      page: { ...page },
+      client,
+      registry,
+      revision: hub.revision,
+      binding: hub.bindingMode,
+      objects: stats.objects,
+      kinds: hub.kinds(),
+      stats,
+      leases: hub.leases.list().map(item => ({ id: item.id, expiresAt: item.expiresAt })),
+      takeovers,
+      telemetry,
+      channel: hub.channel === undefined ? undefined : { mounted: hub.channel.mounted, channel: hub.channel.channel },
+      controls: hub.controls === undefined ? undefined : {
+        count: hub.controls.list().length,
+        clientConnected: hub.controls.clientConnected(),
+      },
+      spec: 'pm:2.0',
+    }
+  }
+
+  const STATUS_ROUTE = {
+    kind: 'exact',
+    path: `${base}/status`,
+    resource: async (request) => {
+      try {
+        const url = new URL(request?.url ?? `${base}/status`, 'http://x')
+        if (url.searchParams.get('page') === '1') {
+          page.hits += 1
+          page.lastAt = new Date().toISOString()
+          const probe = url.searchParams.get('probe') ?? 'unknown'
+          page.probes[probe] = (page.probes[probe] ?? 0) + 1
+          const error = url.searchParams.get('error')
+          if (typeof error === 'string' && error.length > 0) page.lastError = `${probe}: ${error.slice(0, 200)}`
+        }
+      } catch { /* diagnostics only */ }
+      return json(await statusPayload())
+    },
+  }
+
+  const EVENTS_ROUTE = {
+    kind: 'exact',
+    path: `${base}/events`,
+    handler: (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { allow: 'GET, HEAD', 'cache-control': 'no-store' })
+        res.end()
+        return
+      }
+      if (clients.size >= MAX_SSE_CLIENTS) {
+        res.writeHead(503, { 'cache-control': 'no-store' })
+        res.end()
+        return
+      }
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-store',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      })
+      if (req.method === 'HEAD') { res.end(); return }
+      res.write(': connected\n\n')
+      const send = (event) => {
+        try {
+          res.write(`data: ${JSON.stringify(event)}\n\n`)
+        } catch {
+          cleanup()
+        }
+      }
+      const heartbeat = setInterval(() => {
+        try { res.write(': heartbeat\n\n') } catch { cleanup() }
+      }, SSE_HEARTBEAT_MS)
+      heartbeat.unref?.()
+      let closed = false
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        clients.delete(send)
+        clearInterval(heartbeat)
+        try { res.end() } catch { /* already gone */ }
+      }
+      clients.add(send)
+      req.on('close', cleanup)
+      res.on('close', cleanup)
+      res.on('error', cleanup)
+    },
+  }
+
+  const OBJECTS_ROUTE = {
+    kind: 'exact',
+    path: `${base}/objects`,
+    resource: async (request) => {
+      let url
+      try { url = new URL(request.url) } catch { return json({ ok: false, code: 'INVALID_ARGUMENT' }, 400) }
+      const kind = url.searchParams.get('kind') ?? undefined
+      const trait = url.searchParams.get('trait') ?? undefined
+      const view = url.searchParams.get('view') ?? 'brief'
+      const limitRaw = url.searchParams.get('limit')
+      const limit = limitRaw === null ? 50 : Math.max(1, Math.min(Number(limitRaw) || 50, 500))
+      try {
+        const listed = await hub.list({ kind, trait, view, limit })
+        if (!listed.ok) return json(listed, 200)
+        return json({ ok: true, ...listed.data })
+      } catch (error) {
+        return json({ ok: false, code: 'INTERNAL', message: String(error?.message ?? error) }, 500)
+      }
+    },
+  }
+
+  /**
+   * Register one route, reclaiming our own path when an aborted activation left
+   * a stale registration behind (the Web server refuses duplicate paths, and a
+   * thrown `apply` cannot dispose what it registered afterwards).
+   */
+  const registerRoute = (route) => {
+    try {
+      return server.register(route)
+    } catch (error) {
+      if (!/duplicate/i.test(String(error?.message ?? error))) throw error
+      for (const table of [server.exact, server.prefixes]) {
+        try {
+          if (table !== null && typeof table === 'object' && typeof table.delete === 'function') table.delete(route.path)
+        } catch { /* private table, keep the original error */ }
+      }
+      return server.register(route)
+    }
+  }
+
+  for (const route of [STATUS_ROUTE, EVENTS_ROUTE, OBJECTS_ROUTE]) {
+    try {
+      const dispose = registerRoute(route)
+      if (typeof dispose === 'function') disposers.push(dispose)
+    } catch (error) {
+      // A duplicate path we cannot reclaim means another owner; expose the rest.
+      options.onError?.(route.path, error)
+    }
+  }
+
+  return {
+    mounted: disposers.length > 0,
+    base,
+    routes: [STATUS_ROUTE.path, EVENTS_ROUTE.path, OBJECTS_ROUTE.path],
+    status: statusPayload,
+    clientCount: () => clients.size,
+    dispose() {
+      for (const dispose of disposers.reverse()) { try { dispose() } catch { /* ignore */ } }
+      disposers.length = 0
+      for (const client of [...clients]) { try { client({ type: 'closed' }) } catch { /* ignore */ } }
+      clients.clear()
+      hub.emitHook = previousHook
+    },
+  }
+}

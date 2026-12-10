@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://programmatter.dev/schemas/v2.0/manifest.schema.json",
+  "title": "ProgramMatter Pack Manifest v2.0",
+  "description": "Declarative manifest schema for a ProgramMatter Pack (pm.pack.yaml).",
+  "type": "object",
+  "required": ["pm", "pack", "version", "title", "owner"],
+  "additionalProperties": false,
+  "properties": {
+    "pm": {
+      "type": "string",
+      "pattern": "^2\\.[0-9]+$",
+      "description": "ProgramMatter specification version."
+    },
+    "pack": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "description": "Globally unique pack namespace (lowercase)."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?$"
+    },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "owner": { "type": "string", "minLength": 1 },
+    "safetyOwner": { "type": "string" },
+    "license": { "type": "string" },
+    "maturity": {
+      "type": "string",
+      "enum": ["L0", "L1", "L2", "L3", "L4", "L5"]
+    },
+    "requires": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hub": { "type": "string" },
+        "packs": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "traits": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["transport"],
+        "properties": {
+          "transport": {
+            "type": "string",
+            "enum": ["in-process", "ipc", "serial", "usb", "can", "tcp", "udp", "ble", "http", "https", "ws", "fs", "subprocess"]
+          },
+          "hosts": { "type": "array", "items": { "type": "string" } },
+          "paths": { "type": "array", "items": { "type": "string" } },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/configField" }
+    },
+    "kinds": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/kindSpec" }
+    },
+    "interlocks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/interlockSpec" }
+    },
+    "monitors": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/monitorSpec" }
+    },
+    "intents": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/intentSpec" }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["uri", "title"],
+        "properties": {
+          "uri": { "type": "string" },
+          "title": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "legacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "riskLevel": {
+      "type": "string",
+      "enum": ["R0", "R1", "R2", "R3", "R4", "inherit"]
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h|d)$"
+    },
+    "configField": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "enum": ["bool", "int", "float", "string", "duration", "quantity", "enum", "secret", "array", "object"] },
+        "default": {},
+        "unit": { "type": "string" },
+        "enum": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" }
+      }
+    },
+    "fieldSpec": {
+      "type": "object",
+      "required": ["type", "access"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["bool", "int", "float", "string", "enum", "quantity", "uri", "blob", "secret", "time", "duration", "object", "array"]
+        },
+        "unit": { "type": "string", "minLength": 1 },
+        "range": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "step": { "type": "number", "exclusiveMinimum": 0 },
+        "precision": { "type": "number", "exclusiveMinimum": 0 },
+        "tolerance": { "type": "number", "minimum": 0 },
+        "enum": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "access": { "type": "string", "enum": ["r", "rw", "w"] },
+        "risk": { "$ref": "#/$defs/riskLevel" },
+        "riskBy": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["when", "risk"],
+            "properties": {
+              "when": { "type": "object" },
+              "risk": { "$ref": "#/$defs/riskLevel" }
+            }
+          }
+        },
+        "volatile": { "type": "boolean" },
+        "clamp": { "type": "boolean" },
+        "maxAge": { "$ref": "#/$defs/duration" },
+        "slewRate": { "type": "number", "exclusiveMinimum": 0 },
+        "safeValue": {},
+        "sensitive": { "type": "boolean" },
+        "taint": { "type": "string", "enum": ["trusted", "external", "user"] },
+        "description": { "type": "string" }
+      }
+    },
+    "actionSpec": {
+      "type": "object",
+      "required": ["risk"],
+      "additionalProperties": false,
+      "properties": {
+        "risk": { "$ref": "#/$defs/riskLevel" },
+        "idempotent": { "type": "boolean", "default": false },
+        "priority": { "type": "string", "enum": ["normal", "safety"] },
+        "allowedIn": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "allowWhileBusy": { "type": "boolean" },
+        "args": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "type": "string" },
+              "unit": { "type": "string" },
+              "range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+              "enum": { "type": "array", "items": { "type": "string" } },
+              "required": { "type": "boolean" },
+              "default": {},
+              "description": { "type": "string" }
+            }
+          }
+        },
+        "returns": { "type": "string", "enum": ["result", "job", "stream", "blob"] },
+        "compensate": {
+          "oneOf": [
+            { "type": "string", "const": "none" },
+            {
+              "type": "object",
+              "required": ["action"],
+              "properties": {
+                "action": { "type": "string" },
+                "args": { "type": "object" }
+              }
+            }
+          ]
+        },
+        "preconditions": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "rateLimit": { "type": "string" },
+        "deprecated": {
+          "type": "object",
+          "properties": {
+            "since": { "type": "string" },
+            "removeIn": { "type": "string" },
+            "use": { "type": "string" }
+          }
+        },
+        "description": { "type": "string" }
+      }
+    },
+    "kindSpec": {
+      "type": "object",
+      "required": ["kind", "title", "uri", "reconcile", "fields"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "title": { "type": "string", "minLength": 1 },
+        "uri": { "type": "string", "pattern": "^pm://" },
+        "root": { "type": "boolean", "default": false },
+        "schemaVersion": { "type": "integer", "minimum": 1 },
+        "reconcile": { "type": "string", "enum": ["direct", "async", "observe"] },
+        "openLoop": { "type": "boolean" },
+        "transactional": { "type": "boolean" },
+        "queueWhileOffline": { "type": "boolean" },
+        "safeOnControllerLoss": { "type": "boolean" },
+        "traits": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^([a-z][a-z0-9-]*\\.)?[A-Z][A-Za-z0-9]*$" },
+          "uniqueItems": true
+        },
+        "lifecycle": {
+          "type": "object",
+          "properties": {
+            "states": { "type": "array", "items": { "type": "string" } },
+            "extra": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "sync": {
+          "type": "object",
+          "properties": {
+            "strategy": { "type": "string", "enum": ["push", "poll", "on-demand", "full-sync"] },
+            "interval": { "$ref": "#/$defs/duration" }
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/fieldSpec" }
+        },
+        "actions": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/actionSpec" }
+        },
+        "safeState": { "type": "object" },
+        "watchdog": {
+          "type": "object",
+          "required": ["period", "onTimeout"],
+          "properties": {
+            "period": { "$ref": "#/$defs/duration" },
+            "onTimeout": { "type": "string", "enum": ["safe", "offline", "alert"] }
+          }
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["role"],
+            "properties": {
+              "role": { "type": "string" },
+              "to": { "type": "string" }
+            }
+          }
+        },
+        "discovery": {
+          "type": "object",
+          "properties": {
+            "via": { "type": "array", "items": { "type": "string" } },
+            "fingerprint": { "type": "string" },
+            "autoClaim": { "type": "boolean" },
+            "retireAfter": { "$ref": "#/$defs/duration" }
+          }
+        },
+        "sim": {
+          "type": "object",
+          "required": ["provider"],
+          "properties": {
+            "provider": { "type": "string" },
+            "faults": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "compat": {
+          "type": "object",
+          "properties": {
+            "firmware": { "type": "string" },
+            "apiVersion": { "type": "string" }
+          }
+        }
+      }
+    },
+    "interlockSpec": {
+      "type": "object",
+      "required": ["id", "scope", "deny", "when"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "scope": { "type": "object" },
+        "deny": {
+          "type": "object",
+          "properties": {
+            "actions": { "type": "array", "items": { "type": "string" } },
+            "specFields": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "when": { "type": "object" },
+        "unless": { "type": "object" },
+        "onViolation": { "type": "string", "enum": ["reject", "safe"], "default": "reject" },
+        "staleAs": { "type": "string", "enum": ["violated", "pass"], "default": "violated" }
+      }
+    },
+    "monitorSpec": {
+      "type": "object",
+      "required": ["id", "severity", "when"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "severity": { "type": "string", "enum": ["info", "warn", "error", "critical"] },
+        "when": { "type": "object" },
+        "message": { "type": "string" }
+      }
+    },
+    "intentSpec": {
+      "type": "object",
+      "required": ["id", "patterns", "plan"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "patterns": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "params": { "type": "object" },
+        "plan": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "oneOf": [
+              {
+                "required": ["verb"],
+                "properties": {
+                  "verb": {
+                    "type": "string",
+                    "enum": ["get", "list", "query", "describe", "relations", "create", "update", "delete", "invoke", "watch", "lease.acquire", "lease.renew", "lease.release"]
+                  }
+                }
+              },
+              {
+                "required": ["intent"],
+                "properties": {
+                  "intent": { "type": "string" }
+                }
+              }
+            ]
+          }
+        },
+        "verify": { "type": "array", "items": { "type": "object" } },
+        "explain": { "type": "string" }
+      }
+    }
+  }
+}

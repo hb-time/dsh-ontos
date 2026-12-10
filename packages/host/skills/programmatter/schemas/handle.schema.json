@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://programmatter.dev/schemas/v2.0/handle.schema.json",
+  "title": "ProgramMatter Handle v2.0",
+  "description": "Canonical snapshot schema for a ProgramMatter object (MatterHandle).",
+  "type": "object",
+  "required": ["uri", "kind", "id", "label", "traits", "spec", "status", "meta"],
+  "additionalProperties": false,
+  "properties": {
+    "uri": {
+      "$ref": "#/$defs/pmUri"
+    },
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*/[a-z][a-z0-9_]*$",
+      "description": "Qualified kind name '<pack>/<kind>', e.g. 'eda/component' or 'lab1.bench/psu'."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable identifier within the kind namespace."
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable display name."
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true,
+      "default": []
+    },
+    "traits": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^([a-z][a-z0-9-]*\\.)?[A-Z][A-Za-z0-9]*$"
+      },
+      "uniqueItems": true
+    },
+    "spec": {
+      "type": "object",
+      "description": "Desired state (writable fields).",
+      "additionalProperties": true
+    },
+    "status": {
+      "type": "object",
+      "description": "Observed state (read-only fields reported by Provider or device).",
+      "additionalProperties": true
+    },
+    "meta": {
+      "$ref": "#/$defs/matterMeta"
+    }
+  },
+  "$defs": {
+    "pmUri": {
+      "type": "string",
+      "pattern": "^pm://[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*/[a-z][a-z0-9_]*/[^#?\\s]+(#[A-Za-z0-9._~/%-]+)?(\\?view=(spec|status|full|brief))?$",
+      "description": "Canonical ProgramMatter URI: pm://<pack>/<kind>/<id>[#<subpath>][?view=...]"
+    },
+    "hlc": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+@[A-Za-z0-9._-]+$",
+      "description": "Hybrid Logical Clock timestamp: <epoch_ms>.<logical_counter>@<node>"
+    },
+    "quality": {
+      "type": "string",
+      "enum": ["good", "uncertain", "stale", "bad", "unknown"]
+    },
+    "lifecycle": {
+      "type": "string",
+      "pattern": "^(discovered|provisioning|initializing|ready|busy|maintenance|offline|fault|safe|retired)(\\.[a-z][a-z0-9_]*)?$"
+    },
+    "condition": {
+      "type": "object",
+      "required": ["type", "state", "since"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "state": { "type": "string", "enum": ["true", "false", "unknown"] },
+        "reason": { "type": "string" },
+        "message": { "type": "string" },
+        "since": { "$ref": "#/$defs/hlc" }
+      }
+    },
+    "leaseRef": {
+      "type": "object",
+      "required": ["id", "holder", "expiresAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "holder": { "type": "string", "minLength": 1 },
+        "expiresAt": { "$ref": "#/$defs/hlc" }
+      }
+    },
+    "matterMeta": {
+      "type": "object",
+      "required": ["version", "generation", "observedGeneration", "lifecycle", "quality", "createdAt", "updatedAt", "source", "binding"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "generation": { "type": "integer", "minimum": 0 },
+        "observedGeneration": { "type": "integer", "minimum": 0 },
+        "lifecycle": { "$ref": "#/$defs/lifecycle" },
+        "quality": { "$ref": "#/$defs/quality" },
+        "observedAt": { "$ref": "#/$defs/hlc" },
+        "createdAt": { "$ref": "#/$defs/hlc" },
+        "updatedAt": { "$ref": "#/$defs/hlc" },
+        "source": { "type": "string", "minLength": 1 },
+        "binding": { "type": "string", "enum": ["real", "sim", "shadow", "replay"] },
+        "owner": { "type": "string" },
+        "lease": { "$ref": "#/$defs/leaseRef" },
+        "taint": { "type": "string", "enum": ["trusted", "external", "user"] },
+        "ephemeral": { "type": "boolean" },
+        "conditions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/condition" }
+        }
+      }
+    }
+  }
+}

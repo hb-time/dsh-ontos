@@ -1,0 +1,17 @@
+{
+  "name": "programmatter-workspace",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "ProgramMatter: a DSH plugin that projects controllable objects onto a Matter bus, packaged as a monorepo.",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "test:conformance": "node tests/pm.conformance.mjs"
+  }
+}

@@ -1,0 +1,135 @@
+/** Matter provider for the PM hub itself (`pm://dsh/hub/self`). */
+
+import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+
+/** Run one hub-level control action, normalising thrown errors into envelopes. */
+function hubAction(run) {
+  try {
+    const outcome = run()
+    if (outcome !== undefined && outcome !== null && typeof outcome === 'object' && outcome.ok === false) return outcome
+    return ok({ ok: true, ...outcome !== null && typeof outcome === 'object' ? outcome : {} })
+  } catch (error) {
+    return fail('INVALID_ARGUMENT', String(error?.message ?? error))
+  }
+}
+
+const ACTIONS = {
+  set_binding: { risk: 'R1', returns: 'result', compensate: 'none' },
+  capture: { risk: 'R1', returns: 'result', compensate: 'none' },
+  replay: { risk: 'R2', returns: 'result', compensate: 'none' },
+  shadow_apply: { risk: 'R1', returns: 'result', compensate: 'none' },
+  telemetry: { risk: 'R0', returns: 'result', compensate: 'none' },
+  mcp_tools: { risk: 'R0', returns: 'result', compensate: 'none' },
+}
+
+export function hubProvider(ctx, hub) {
+  const self = () => ({
+    uri: 'pm://dsh/hub/self',
+    kind: 'dsh/hub',
+    id: 'self',
+    label: 'ProgramMatter Hub (DSH)',
+    tags: ['dsh', 'hub', 'root'],
+    traits: ['Describable', 'Container'],
+    spec: {},
+    status: {
+      pack: 'dsh',
+      specification: 'pm:2.0',
+      host: 'DeepSeek Harness',
+      revision: hub.revision,
+      stats: hub.store.stats(),
+      kinds: hub.kinds(),
+      leases: hub.leases.list(),
+      syncErrors: { ...hub.syncErrors },
+      metrics: hub.metrics,
+      binding: hub.bindingMode,
+      telemetry: (() => { try { return hub.telemetry?.snapshot?.() ?? null } catch { return null } })(),
+      channel: hub.channel === undefined ? undefined : { mounted: hub.channel.mounted, channel: hub.channel.channel },
+      controls: hub.controls === undefined ? undefined : {
+        count: hub.controls.list().length,
+        clientConnected: hub.controls.clientConnected(),
+        lastClientAt: hub.controls.lastClientAt,
+      },
+    },
+    meta: meta('programmatter', { version: 1, root: true }),
+    relations: [],
+  })
+
+  return {
+    kind: 'hub',
+    title: 'ProgramMatter hub',
+    description: 'The root object of the DSH Matter space. Lists every mounted kind and controls binding modes, capture/replay, telemetry and the MCP tool projection.',
+    traits: ['Describable', 'Container'],
+    actionSpecs: {
+      set_binding: { bindingExempt: true, risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      capture: { bindingExempt: true, risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      replay: { bindingExempt: true, risk: 'R2', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      shadow_apply: { risk: 'R1', idempotent: false, allowedIn: ['ready'], returns: 'result' },
+      telemetry: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      mcp_tools: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+    },
+    list() { return [self()] },
+    get() { return self() },
+    async describe(hub, id, m) {
+      return {
+        version: '2.0.0',
+        reconcile: 'direct',
+        fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          set_binding: { bindingExempt: true, risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { mode: { type: 'string', enum: ['real', 'replay', 'shadow'] } }, returns: 'result', compensate: 'none' },
+          capture: { bindingExempt: true, risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { path: { type: 'string' } }, returns: 'result', compensate: 'none' },
+          replay: { bindingExempt: true, risk: 'R2', idempotent: true, allowedIn: ['ready'], args: { path: { type: 'string' }, uri: { type: 'string' } }, returns: 'result', compensate: 'none' },
+          shadow_apply: { risk: 'R1', idempotent: false, allowedIn: ['ready'], args: { uri: { type: 'string', required: true }, patch: { type: 'object', required: true } }, returns: 'result', compensate: 'none' },
+          telemetry: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], args: { flush: { type: 'bool' } }, returns: 'result', compensate: 'none' },
+          mcp_tools: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['ready'] },
+        examples: [
+          { verb: 'invoke', uri: m.uri, action: 'capture', args: {} },
+          { verb: 'invoke', uri: m.uri, action: 'set_binding', args: { mode: 'shadow' } },
+        ],
+      }
+    },
+    kindDescribe() {
+      return { reconcile: 'direct', actions: { ...ACTIONS } }
+    },
+    actions: {
+      async set_binding(hub, m, args) {
+        if (hub.bindings === undefined) return fail('NOT_SUPPORTED', 'binding controller is not mounted')
+        return hubAction(() => {
+          hub.bindings.setMode(args?.mode)
+          return { mode: hub.bindings.mode }
+        })
+      },
+      async capture(hub, m, args) {
+        if (hub.bindings === undefined) return fail('NOT_SUPPORTED', 'binding controller is not mounted')
+        const snapshot = hub.bindings.capture()
+        if (typeof args?.path === 'string') hub.bindings.save(args.path)
+        return ok({ at: snapshot.at, objects: snapshot.objects.length, path: args?.path ?? null })
+      },
+      async replay(hub, m, args) {
+        if (hub.bindings === undefined) return fail('NOT_SUPPORTED', 'binding controller is not mounted')
+        if (typeof args?.path === 'string') hub.bindings.load(args.path)
+        hub.bindings.setMode('replay')
+        const applied = hub.bindings.applyTo(hub.store)
+        return ok({ mode: 'replay', ...applied })
+      },
+      async shadow_apply(hub, m, args) {
+        if (hub.bindings === undefined) return fail('NOT_SUPPORTED', 'binding controller is not mounted')
+        if (typeof args?.uri !== 'string' || args.patch === null || typeof args.patch !== 'object') {
+          return fail('INVALID_ARGUMENT', 'shadow_apply requires uri and patch')
+        }
+        const patched = hub.bindings.shadowApply(args.uri, args.patch)
+        return ok({ shadow: true, patched })
+      },
+      async telemetry(hub, m, args) {
+        if (hub.telemetry === undefined) return fail('NOT_SUPPORTED', 'telemetry is not mounted')
+        if (args?.flush === true) await hub.telemetry.flush()
+        return ok(hub.telemetry.snapshot())
+      },
+      async mcp_tools(hub) {
+        if (hub.mcp === undefined) return fail('NOT_SUPPORTED', 'MCP projection is not mounted')
+        return ok({ tools: hub.mcp.listTools() })
+      },
+    },
+  }
+}

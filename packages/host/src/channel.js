@@ -1,0 +1,271 @@
+/**
+ * Authenticated Host channel for the Web client panel.
+ *
+ * DSH's client-connection service owns browser authentication: `admit(request)`
+ * applies the Host/Origin fence, verifies the signed session cookie and returns
+ * either a rejection status or the admitted Peer. We register one prefix route
+ * on the Web server and call `admit` ourselves, then route mutations through the
+ * same `PmHub` verbs the `pm` tool uses, so the policy layer (risk matrix,
+ * budgets, interlocks, approvals) stays in the path.
+ *
+ * No Harness package is imported: `webServer` and `connection` are Cordis
+ * services resolved from the plugin context.
+ */
+
+const CHANNEL = '/pm-rpc'
+const ALLOWED_VERBS = new Set(['get', 'list', 'describe', 'create', 'update', 'delete', 'invoke'])
+
+function envelopeFailure(code, message, details) {
+  return {
+    ok: false,
+    error: {
+      code,
+      message,
+      ...details === undefined ? {} : { details },
+    },
+  }
+}
+
+function asRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
+}
+
+function clampLimit(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return 50
+  return Math.max(1, Math.min(Math.trunc(number), 500))
+}
+
+/**
+ * Mount the control channel on the Host.
+ * @returns {{mounted: boolean, channel: string, handle: Function, dispatch: Function, dispose: Function}}
+ */
+export function mountControlChannel(ctx, hub, options = {}) {
+  // `ctx.get` bypasses the Cordis inject requirement, so a plugin can discover
+  // optional services without hard-failing on a composition that lacks them.
+  const server = ctx.get?.('webServer')
+  const connection = ctx.get?.('connection')
+  const channel = (options.channel ?? CHANNEL).replace(/\/$/, '')
+  const disabled = { mounted: false, channel, handle: undefined, dispatch: undefined, dispose() {} }
+  if (server === undefined || server === null || typeof server.register !== 'function') return disabled
+  if (connection === undefined || connection === null || typeof connection.admit !== 'function') return disabled
+
+  const emitPending = (id) => { try { hub.emitUiPending?.(id) } catch { /* notifications are best effort */ } }
+
+  const dispatch = async (endpoint, payload, signal, peer) => {
+    // Authenticated is not the same as owner: DSH creates owner Peers for the
+    // browser and non-owner Peers for API cookies. Mutations are owner-only.
+    if (peer?.principal?.kind !== 'owner') return envelopeFailure('pm/forbidden', 'owner access required')
+    if (signal?.aborted === true) return envelopeFailure('pm/cancelled', 'request cancelled')
+    const input = asRecord(payload)
+    const exec = {
+      actor: input.actor === 'local-operator' ? 'local-operator' : 'human',
+      source: 'ui',
+      ...signal === undefined ? {} : { signal },
+      ...input.session === undefined ? {} : { session: String(input.session) },
+    }
+
+    try {
+      switch (endpoint) {
+        case 'web/status':
+          return { ok: true, value: await hub.http?.status?.() ?? { ok: true, revision: hub.revision } }
+        case 'controls': {
+          if (hub.controls === undefined) return envelopeFailure('pm/not-supported', 'no control registry')
+          hub.controls.touchClient()
+          const since = Number(input.since ?? 0)
+          return {
+            ok: true,
+            value: {
+              controls: hub.controls.list().map(record => ({
+                id: record.id,
+                widget: record.widget,
+                traits: record.traits,
+                spec: record.spec,
+                status: record.status,
+                generation: record.generation,
+                observedGeneration: record.observedGeneration,
+                risk: record.risk,
+              })),
+              pending: hub.controls.pendingForClient(since),
+              actions: hub.controls.actionsForClient(),
+            },
+          }
+        }
+        case 'control/update': {
+          if (hub.controls === undefined) return envelopeFailure('pm/not-supported', 'no control registry')
+          if (typeof input.id !== 'string') return envelopeFailure('pm/invalid-argument', 'id is required')
+          const outcome = hub.controls.update(input.id, asRecord(input.spec), exec)
+          if (outcome.ok === true) {
+            emitPending(input.id)
+            await hub.sync?.({}, { force: true })
+          }
+          return { ok: true, value: outcome }
+        }
+        case 'control/action': {
+          if (hub.controls === undefined) return envelopeFailure('pm/not-supported', 'no control registry')
+          if (typeof input.id !== 'string') return envelopeFailure('pm/invalid-argument', 'id is required')
+          if (typeof input.action !== 'string') return envelopeFailure('pm/invalid-argument', 'action is required')
+          const outcome = hub.controls.queueAction(input.id, input.action, asRecord(input.args), exec)
+          if (outcome.ok === true) {
+            emitPending(input.id)
+            await hub.sync?.({}, { force: true })
+          }
+          return { ok: true, value: outcome }
+        }
+        case 'control/report': {
+          if (hub.controls === undefined) return envelopeFailure('pm/not-supported', 'no control registry')
+          if (typeof input.id !== 'string') return envelopeFailure('pm/invalid-argument', 'id is required')
+          if (typeof input.actionKey === 'string' && input.actionKey.length > 0) {
+            hub.controls.settleAction(input.actionKey)
+          }
+          const outcome = hub.controls.report(input.id, asRecord(input.status), input.appliedRevision)
+          if (outcome.ok === true) await hub.sync?.({}, { force: true })
+          return { ok: true, value: outcome }
+        }
+        case 'pm/verb': {
+          const verb = input.verb
+          if (typeof verb !== 'string' || !ALLOWED_VERBS.has(verb)) {
+            return envelopeFailure('pm/invalid-argument', `verb must be one of ${[...ALLOWED_VERBS].join(', ')}`)
+          }
+          const args = asRecord(input.args)
+          let outcome
+          switch (verb) {
+            case 'get':
+              outcome = await hub.get(input.uri, { view: args.view ?? input.view ?? 'full' })
+              break
+            case 'list':
+              outcome = await hub.list({
+                kind: args.kind ?? input.kind,
+                trait: args.trait ?? input.trait,
+                view: args.view ?? input.view ?? 'brief',
+                limit: clampLimit(args.limit ?? input.limit),
+              })
+              break
+            case 'describe':
+              outcome = await hub.describe(args.uri ?? input.uri)
+              break
+            case 'create':
+              outcome = await hub.create(args.kind ?? input.kind, asRecord(args.spec ?? input.spec), exec)
+              break
+            case 'update':
+              outcome = await hub.update(args.uri ?? input.uri, asRecord(args.spec ?? input.spec), exec)
+              break
+            case 'delete':
+              outcome = await hub.delete(args.uri ?? input.uri, exec)
+              break
+            case 'invoke':
+              outcome = await hub.invoke(args.uri ?? input.uri, args.action ?? input.action, asRecord(args.args ?? input.args), exec)
+              break
+            default:
+              outcome = envelopeFailure('pm/invalid-argument', `unsupported verb ${verb}`)
+          }
+          // A PM envelope is a value: the transport itself succeeded.
+          return { ok: true, value: outcome }
+        }
+        default:
+          return envelopeFailure('pm/unknown-endpoint', `unknown endpoint ${endpoint}`)
+      }
+    } catch (error) {
+      return envelopeFailure('pm/internal', String(error?.message ?? error))
+    }
+  }
+
+  const handler = async (req, res) => {
+    if (req.method !== 'POST') {
+      res.writeHead(405, { allow: 'POST', 'cache-control': 'no-store' })
+      res.end()
+      return
+    }
+    let admission
+    try {
+      admission = connection.admit(req)
+    } catch (error) {
+      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(envelopeFailure('pm/internal', String(error?.message ?? error))))
+      return
+    }
+    if (admission === undefined || admission === null || admission.rejection !== undefined) {
+      const status = admission?.rejection ?? 401
+      res.writeHead(status, { 'cache-control': 'no-store' })
+      res.end(status === 401 ? 'unauthorized' : 'forbidden')
+      return
+    }
+    let text = ''
+    try {
+      text = await readBody(req)
+    } catch {
+      res.writeHead(413, { 'cache-control': 'no-store' })
+      res.end()
+      return
+    }
+    let body = {}
+    if (text.length > 0) {
+      try { body = JSON.parse(text) } catch {
+        res.writeHead(400, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify(envelopeFailure('pm/invalid-argument', 'body must be JSON')))
+        return
+      }
+    }
+    let endpoint = ''
+    try {
+      const url = new URL(req.url ?? '/', 'http://x')
+      endpoint = decodeURIComponent(url.pathname.slice(channel.length).replace(/^\//, ''))
+    } catch { endpoint = '' }
+    if (endpoint === '' && typeof body.endpoint === 'string') endpoint = body.endpoint
+    const payload = body.payload === undefined ? body : body.payload
+    const result = await dispatch(endpoint, payload, undefined, admission.peer)
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(result))
+  }
+
+  let dispose
+  try {
+    dispose = server.register({ kind: 'prefix', path: channel, handler })
+  } catch (error) {
+    // A stale registration from an aborted activation can own the path.
+    try {
+      for (const table of [server.exact, server.prefixes]) {
+        if (table !== null && typeof table === 'object' && typeof table.delete === 'function') table.delete(channel)
+      }
+      dispose = server.register({ kind: 'prefix', path: channel, handler })
+    } catch {
+      return disabled
+    }
+  }
+
+  return {
+    mounted: true,
+    channel,
+    handler,
+    dispatch,
+    dispose() { try { dispose?.() } catch { /* teardown only */ } },
+  }
+}
+
+export { CHANNEL }
+
+/** Read a request body with a hard cap, for real and mock requests alike. */
+function readBody(req, limit = 256 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    const push = chunk => {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+      size += buffer.length
+      if (size > limit) { cleanup(); reject(new Error('body too large')); return }
+      chunks.push(buffer)
+    }
+    const cleanup = () => {
+      try { req.off?.('data', push) } catch { /* ignore */ }
+      try { req.off?.('end', finish) } catch { /* ignore */ }
+    }
+    const finish = () => { cleanup(); resolve(Buffer.concat(chunks).toString('utf8')) }
+    try {
+      req.on('data', push)
+      req.on('end', finish)
+      req.on('error', error => { cleanup(); reject(error) })
+    } catch (error) {
+      reject(error)
+    }
+  })
+}

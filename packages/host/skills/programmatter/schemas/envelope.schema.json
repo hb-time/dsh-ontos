@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://programmatter.dev/schemas/v2.0/envelope.schema.json",
+  "title": "ProgramMatter CallContext & Result Envelope v2.0",
+  "description": "Standard call context and response envelope for all ProgramMatter verbs.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/callContext" },
+    { "$ref": "#/$defs/resultEnvelope" }
+  ],
+  "$defs": {
+    "riskLevel": {
+      "type": "string",
+      "enum": ["R0", "R1", "R2", "R3", "R4"]
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h|d)$"
+    },
+    "actor": {
+      "type": "object",
+      "required": ["type", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["human", "ai", "automation", "device", "system"] },
+        "id": { "type": "string", "minLength": 1 },
+        "delegatedBy": { "type": "string", "description": "Human principal who delegated an AI or automation token." }
+      }
+    },
+    "callContext": {
+      "type": "object",
+      "required": ["requestId", "traceId", "actor", "session"],
+      "additionalProperties": false,
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1 },
+        "traceId": { "type": "string", "minLength": 1 },
+        "parentSpanId": { "type": "string" },
+        "actor": { "$ref": "#/$defs/actor" },
+        "session": { "type": "string", "minLength": 1 },
+        "idempotencyKey": { "type": "string", "minLength": 1 },
+        "ifVersion": { "type": "integer", "minimum": 1 },
+        "deadline": { "type": "string", "minLength": 1 },
+        "dryRun": { "type": "boolean", "default": false },
+        "lease": { "type": "string", "minLength": 1 },
+        "approval": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string" },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxOps": { "type": "integer", "minimum": 1 },
+            "maxRisk": { "$ref": "#/$defs/riskLevel" }
+          }
+        }
+      }
+    },
+    "resultCode": {
+      "type": "string",
+      "enum": [
+        "OK",
+        "ACCEPTED",
+        "NOT_FOUND_OK",
+        "INVALID_ARGUMENT",
+        "OUT_OF_RANGE",
+        "NOT_FOUND",
+        "NOT_SUPPORTED",
+        "CONFLICT",
+        "PRECONDITION_FAILED",
+        "LEASE_HELD",
+        "PREEMPTED",
+        "INTERLOCKED",
+        "SAFETY_TRIPPED",
+        "APPROVAL_REQUIRED",
+        "PERMISSION_DENIED",
+        "UNAUTHENTICATED",
+        "BUDGET_EXCEEDED",
+        "RATE_LIMITED",
+        "UNAVAILABLE",
+        "DEADLINE_EXCEEDED",
+        "CANCELLED",
+        "DEVICE_FAULT",
+        "PARTIAL",
+        "RESYNC_REQUIRED",
+        "INTERNAL"
+      ]
+    },
+    "traceSummary": {
+      "type": "object",
+      "required": ["traceId", "spanId", "durationMs"],
+      "additionalProperties": false,
+      "properties": {
+        "traceId": { "type": "string", "minLength": 1 },
+        "spanId": { "type": "string", "minLength": 1 },
+        "durationMs": { "type": "number", "minimum": 0 }
+      }
+    },
+    "resultEnvelope": {
+      "type": "object",
+      "required": ["ok", "code"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "boolean" },
+        "code": { "$ref": "#/$defs/resultCode" },
+        "message": { "type": "string" },
+        "data": {},
+        "uri": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "job": { "type": "string", "pattern": "^pm://hub/job/[^#?\\s]+$" },
+        "retryable": { "type": "boolean" },
+        "retryAfter": { "$ref": "#/$defs/duration" },
+        "hint": { "type": "string" },
+        "details": {},
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "trace": { "$ref": "#/$defs/traceSummary" }
+      }
+    }
+  }
+}

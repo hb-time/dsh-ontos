@@ -1,0 +1,192 @@
+pm: "2.0"
+pack: bench
+version: 1.3.0
+title: 实验台硬件仪器（电源与传感器）
+description: 硬件级 ProgramMatter 示例：包含 spec/status 异步调和、物理量单位、互锁、看门狗、安全状态与仿真绑定。
+owner: hw-team@example.com
+safetyOwner: safety-lead@example.com
+license: MIT
+maturity: L5
+requires:
+  hub: ">=2.0 <3"
+  traits:
+    Container: 1
+    Switchable: 1
+    Levelable: 1
+    Measurable: 1
+    Stoppable: 1
+    Lifecycle: 1
+permissions:
+  - transport: serial
+    reason: 连接 USB-TMC / RS485 实验台仪器
+  - transport: tcp
+    hosts: ["192.168.10.0/24"]
+    reason: 连接 LXI 局域网仪器
+config:
+  scanInterval: { type: duration, default: "5s", description: 总线扫描周期 }
+  defaultCurrentLimit: { type: quantity, unit: A, default: 0.5, description: 上电默认限流值 }
+kinds:
+  - kind: instrument
+    title: 实验台仪器主机
+    uri: "pm://bench/instrument/{serial}"
+    root: true
+    reconcile: observe
+    traits: [Container, Lifecycle]
+    sync: { strategy: poll, interval: "5s" }
+    fields:
+      status.model: { type: string, access: r, description: 仪器型号 }
+      status.firmware: { type: string, access: r, description: 固件版本 }
+      status.temperature: { type: quantity, unit: Cel, precision: 0.5, maxAge: "10s", access: r, description: 机箱内部温度 }
+    discovery:
+      via: [usbtmc, lxi]
+      fingerprint: "{vendor}:{serial}"
+      autoClaim: false
+      retireAfter: "24h"
+    compat:
+      firmware: ">=1.2.0 <3.0.0"
+    relations:
+      - { role: contains, to: bench/psu }
+
+  - kind: psu
+    title: 可编程电源输出通道
+    uri: "pm://bench/psu/{serial}.{channel}"
+    reconcile: async
+    safeOnControllerLoss: true
+    traits: [Switchable, Levelable, Measurable, Stoppable, Lifecycle]
+    lifecycle:
+      extra: ["busy.ramping"]
+    sync: { strategy: poll, interval: "200ms" }
+    fields:
+      spec.on:
+        type: bool
+        access: rw
+        risk: R3
+        safeValue: false
+        description: 输出使能开关
+      spec.voltage:
+        type: quantity
+        unit: V
+        range: [0, 60]
+        step: 0.01
+        tolerance: 0.02
+        slewRate: 5
+        safeValue: 0
+        access: rw
+        risk: R3
+        riskBy:
+          - { when: { lte: 36 }, risk: R3 }
+          - { when: { gt: 36 }, risk: R4 }
+        description: 目标输出电压
+      spec.current_limit:
+        type: quantity
+        unit: A
+        range: [0, 3]
+        step: 0.001
+        tolerance: 0.005
+        safeValue: 0.1
+        access: rw
+        risk: R3
+        description: 恒流限流阈值
+      status.on:
+        type: bool
+        access: r
+        maxAge: "1s"
+        description: 实际输出状态
+      status.voltage:
+        type: quantity
+        unit: V
+        precision: 0.005
+        maxAge: "1s"
+        volatile: true
+        access: r
+        description: 实测输出电压
+      status.current:
+        type: quantity
+        unit: A
+        precision: 0.001
+        maxAge: "1s"
+        volatile: true
+        access: r
+        description: 实测输出电流
+      status.mode:
+        type: enum
+        enum: ["OFF", "CV", "CC", "OVP", "OCP"]
+        maxAge: "1s"
+        access: r
+        description: 电源工作模式
+    actions:
+      toggle:
+        risk: R3
+        idempotent: false
+        allowedIn: [ready]
+        returns: result
+        compensate: { action: toggle }
+      ramp_to:
+        risk: R3
+        idempotent: true
+        allowedIn: [ready]
+        args:
+          voltage: { type: quantity, unit: V, range: [0, 60], required: true }
+          rate: { type: quantity, unit: "V/s", range: [0.1, 10], default: 1 }
+        returns: job
+        compensate: { action: ramp_to, args: { voltage: 0, rate: 5 } }
+      stop:
+        risk: R0
+        idempotent: true
+        priority: safety
+        allowedIn: ["*"]
+        returns: result
+        compensate: none
+      estop:
+        risk: R0
+        idempotent: true
+        priority: safety
+        allowedIn: ["*"]
+        returns: result
+        compensate: none
+    safeState:
+      spec.on: false
+      spec.voltage: 0
+    watchdog:
+      period: "2s"
+      onTimeout: safe
+    sim:
+      provider: sim/psu
+      faults: [ocp_trip, comms_drop, voltage_drift]
+    relations:
+      - { role: belongs_to, to: bench/instrument }
+      - { role: connected_to, to: "*" }
+
+interlocks:
+  - id: bench.over_temp_shutdown
+    description: 机箱温度超过 65°C 时禁止开启输出
+    scope: { kind: bench/psu }
+    deny: { actions: [ramp_to, toggle], specFields: [spec.on, spec.voltage] }
+    when: { rel: belongs_to, field: status.temperature, gt: { value: 65, unit: Cel } }
+    onViolation: safe
+    staleAs: violated
+
+monitors:
+  - id: bench.psu_cc_mode
+    severity: warn
+    when: { kind: bench/psu, field: status.mode, eq: CC }
+    message: "{label} 进入恒流限流模式（CC），请检查负载是否短路"
+  - id: bench.psu_protection_trip
+    severity: critical
+    when: { kind: bench/psu, field: status.mode, in: [OVP, OCP] }
+    message: "{label} 触发硬件过压/过流保护"
+
+intents:
+  - id: bench.power_up
+    patterns: ["上电 {target} 到 {voltage}", "power {target} {voltage}"]
+    params:
+      target: { type: uri, trait: Levelable }
+      voltage: { type: quantity, unit: V }
+    plan:
+      - { verb: lease.acquire, scope: "$target", ttl: "60s" }
+      - { verb: update, uri: "$target", spec: { current_limit: "$config.defaultCurrentLimit" } }
+      - { verb: update, uri: "$target", spec: { on: true } }
+      - { verb: invoke, uri: "$target", action: ramp_to, args: { voltage: "$voltage", rate: "1V/s" } }
+    verify:
+      - { uri: "$target", field: status.voltage, approx: "$voltage", within: "2%", timeout: "10s" }
+    explain: "获取租约、设定安全限流后，将 {target} 以 1 V/s 斜坡升压至 {voltage}"

@@ -1,0 +1,109 @@
+pm: "2.0"
+pack: gh
+version: 1.0.0
+title: GitHub 仓库与 Issue 协作
+description: REST API ProgramMatter 化示例：包含外部数据 taint 标记、on-demand 同步、R2 外部副作用与补偿声明。
+owner: platform-team@example.com
+license: MIT
+maturity: L3
+requires:
+  hub: ">=2.0 <3"
+  traits:
+    Container: 1
+permissions:
+  - transport: https
+    hosts: ["api.github.com"]
+    reason: 调用 GitHub REST API
+config:
+  token: { type: secret, description: "secret://vault/github_pat" }
+  pollInterval: { type: duration, default: "60s" }
+kinds:
+  - kind: repo
+    title: GitHub 仓库
+    uri: "pm://gh/repo/{owner}.{name}"
+    root: true
+    reconcile: observe
+    traits: [Container]
+    sync: { strategy: on-demand }
+    fields:
+      status.defaultBranch: { type: string, access: r, description: 默认分支 }
+      status.openIssues: { type: int, access: r, description: 未关闭 Issue 数 }
+      status.ciStatus: { type: enum, enum: [passing, failed, pending, unknown], maxAge: "5m", access: r, description: 主分支 CI 状态 }
+    actions:
+      sync:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+      create_issue:
+        risk: R2
+        idempotent: false
+        allowedIn: [ready]
+        args:
+          title: { type: string, required: true }
+          body: { type: string }
+        returns: result
+        compensate: none
+    relations:
+      - { role: contains, to: gh/issue }
+
+  - kind: issue
+    title: GitHub Issue
+    uri: "pm://gh/issue/{owner}.{name}.{number}"
+    reconcile: direct
+    sync: { strategy: on-demand }
+    fields:
+      spec.title: { type: string, access: rw, risk: R2, taint: external, description: Issue 标题 }
+      spec.state: { type: enum, enum: [open, closed], access: rw, risk: R2, description: 开关状态 }
+      spec.labels: { type: array, access: rw, risk: R1, description: 标签列表 }
+      status.body: { type: string, access: r, taint: external, description: Issue 正文（外部不可信数据） }
+      status.author: { type: string, access: r, description: 创建者 }
+    actions:
+      comment:
+        risk: R2
+        idempotent: false
+        allowedIn: [ready]
+        args:
+          body: { type: string, required: true }
+        returns: result
+        compensate: { action: delete_comment, args: { commentId: "$result.id" } }
+      delete_comment:
+        risk: R2
+        idempotent: true
+        allowedIn: [ready]
+        args:
+          commentId: { type: string, required: true }
+        returns: result
+        compensate: none
+      close:
+        risk: R2
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: { action: reopen }
+      reopen:
+        risk: R2
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: { action: close }
+    relations:
+      - { role: belongs_to, to: gh/repo }
+
+monitors:
+  - id: gh.ci_red
+    severity: warn
+    when: { kind: gh/repo, field: status.ciStatus, eq: failed }
+    message: "仓库 {label} 主分支 CI 失败"
+
+intents:
+  - id: gh.triage_bug
+    patterns: ["把 {issue} 标为 bug 并评论 {note}"]
+    params:
+      issue: { type: uri, kind: gh/issue }
+      note: { type: string }
+    plan:
+      - { verb: update, uri: "$issue", spec: { labels: ["bug"] } }
+      - { verb: invoke, uri: "$issue", action: comment, args: { body: "$note" } }
+    explain: "给 {issue} 添加 bug 标签并发表评论"

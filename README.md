@@ -1,0 +1,47 @@
+# ProgramMatter
+
+把任意系统的可操控对象投影成一条统一的 **Matter 总线**：恒定地址（`pm://<pack>/<kind>/<id>`）、恒定动词（13 个）、可观测状态（spec/status/meta）、受策略约束的写入（R0–R4、租约、互锁、审批）。本仓库是该能力在 **DeepSeek Harness (DSH)** 上的实现与工程化封装。
+
+```text
+packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
+packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 22 类对象 Provider + 投影 + Web 客户端
+tests/           12 个离线套件（conformance 76 项、控件 66、pack 65、registry 69、MCP 27 …）
+scripts/         一键测试入口
+```
+
+## 能力概览
+
+- **对象模型**：22 个 `kind`（hub/tool/skill/job/session/agent/fs/plugin/schedule/goal/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/ui）
+- **动词面**：`list query get describe relations create update delete invoke watch subscribe lease batch plan exec`（对外恒定 13 个 + 编排扩展）
+- **安全层**：actor×risk 矩阵、预算、互锁、审批桥、dryRun、TTL 租约、`real|replay|shadow` 绑定、幂等键、deadline
+- **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
+- **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
+- **分发层**：`pm.pack.yaml` 目录扫描 + V1–V8 校验 + 本地注册表（sha256 摘要、Ed25519 签名）
+- **技能**：`packages/host/skills/programmatter` 包含 SKILL.md、13 章规范、schemas、types、examples、templates
+
+## 快速开始
+
+```bash
+# 依赖与工作区链接（无外部运行时依赖）
+pnpm install --offline        # 或 npm install
+
+# 全部离线测试（12 套）
+node scripts/run-tests.mjs
+
+# 单个套件
+node tests/pm.conformance.mjs
+```
+
+安装到 DSH：把 `packages/host` 以 `link:` 方式加入 profile 的依赖（包名 `@local/programmatter`），Loader 会读取 `dsh.bundle.patch` 与 `dsh.client` 并激活。运行时需要一个 Web profile 才有 `/pm-rpc` 与面板；headless 宿主只有工具与 MCP 面。
+
+## 关键文档
+
+- [架构说明](./packages/host/ARCHITECTURE.md)：分层、数据流、安全模型、测试矩阵、扩展点、已知限制
+- [插件使用说明](./packages/host/README.md)：对象种类、动词、投影与验证方式
+- [规范原文](./packages/host/skills/programmatter/SKILL.md)：ProgramMatter v2.0
+
+## 状态
+
+- 12/12 离线套件全绿（conformance 76/76）。
+- 线上验证：DSH Web profile 下 22 类对象、17 个控件、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
+- 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

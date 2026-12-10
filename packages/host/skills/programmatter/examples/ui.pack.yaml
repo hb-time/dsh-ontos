@@ -1,0 +1,147 @@
+pm: "2.0"
+pack: ui
+version: 2.0.0
+title: 前端工作区空间
+description: 将工作区布局、侧栏面板、2D/3D 视口与动态悬浮 HUD 映射为可观测、可操作的 Matter。
+owner: frontend-team@example.com
+license: MIT
+maturity: L3
+requires:
+  hub: ">=2.0 <3"
+  traits:
+    Container: 1
+    Visible: 1
+    Focusable: 1
+    Positionable: 1
+permissions:
+  - transport: in-process
+    reason: 读写浏览器应用状态与 DOM 布局
+kinds:
+  - kind: space
+    title: 工作区根空间
+    uri: "pm://ui/space/{id}"
+    root: true
+    reconcile: direct
+    traits: [Container]
+    sync: { strategy: push }
+    fields:
+      spec.activeTab: { type: enum, enum: [board, schematic, view3d], access: rw, risk: R0, description: 当前激活的视图页签 }
+      spec.layoutMode: { type: enum, enum: [standard, zen, compact], access: rw, risk: R0, description: 布局模式 }
+      spec.theme: { type: enum, enum: [dark-industrial, light-clean, high-contrast], access: rw, risk: R0, description: 界面主题 }
+    actions:
+      toggle_zen:
+        risk: R0
+        idempotent: false
+        allowedIn: [ready]
+        returns: result
+        compensate: { action: toggle_zen }
+      reset_layout:
+        risk: R1
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+      notify:
+        risk: R0
+        idempotent: false
+        allowedIn: [ready]
+        args:
+          message: { type: string, required: true }
+          level: { type: string, enum: [info, warn, error], default: info }
+        returns: result
+        compensate: none
+    relations:
+      - { role: contains, to: ui/panel }
+      - { role: contains, to: ui/viewport }
+      - { role: contains, to: ui/widget }
+
+  - kind: panel
+    title: 界面面板
+    uri: "pm://ui/panel/{panelId}"
+    reconcile: direct
+    traits: [Visible, Focusable]
+    fields:
+      spec.visible: { type: bool, access: rw, risk: R0, description: 是否可见 }
+      spec.width: { type: quantity, unit: px, range: [120, 560], clamp: true, access: rw, risk: R0, description: 面板宽度 }
+      spec.opacity: { type: float, range: [0.15, 1], clamp: true, access: rw, risk: R0, description: 不透明度 }
+    actions:
+      focus:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+    relations:
+      - { role: belongs_to, to: ui/space }
+
+  - kind: viewport
+    title: 2D/3D 视口
+    uri: "pm://ui/viewport/{name}"
+    reconcile: direct
+    traits: [Focusable]
+    fields:
+      spec.zoom: { type: float, range: [0.1, 20], access: rw, risk: R0, description: 缩放倍率 }
+      spec.panX: { type: quantity, unit: px, access: rw, risk: R0, description: 水平平移 }
+      spec.panY: { type: quantity, unit: px, access: rw, risk: R0, description: 垂直平移 }
+      spec.spinning: { type: bool, access: rw, risk: R0, description: 3D 视口是否自动旋转 }
+    actions:
+      fit:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+      preset:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        args:
+          view: { type: string, enum: [top, bottom, iso, front], required: true }
+        returns: result
+        compensate: none
+    relations:
+      - { role: belongs_to, to: ui/space }
+      - { role: renders, to: eda/board }
+
+  - kind: widget
+    title: 空间悬浮卡
+    uri: "pm://ui/widget/{id}"
+    reconcile: direct
+    traits: [Positionable, Visible, Focusable]
+    fields:
+      spec.title: { type: string, access: rw, risk: R0, description: 悬浮卡标题 }
+      spec.x: { type: quantity, unit: px, access: rw, risk: R0, description: 屏幕 X 坐标 }
+      spec.y: { type: quantity, unit: px, access: rw, risk: R0, description: 屏幕 Y 坐标 }
+      spec.visible: { type: bool, access: rw, risk: R0, description: 是否显示 }
+      spec.bindUri: { type: uri, access: rw, risk: R0, description: 实时绑定的目标对象 URI }
+    actions:
+      focus:
+        risk: R0
+        idempotent: true
+        allowedIn: [ready]
+        returns: result
+        compensate: none
+    relations:
+      - { role: belongs_to, to: ui/space }
+      - { role: bound_to, to: "*" }
+
+intents:
+  - id: ui.open_view
+    patterns: ["open {tab}", "切换到 {tab} 视图"]
+    params:
+      tab: { type: string, enum: [board, schematic, view3d] }
+    plan:
+      - { verb: update, uri: "pm://ui/space/workspace", spec: { activeTab: "$tab" } }
+      - { verb: invoke, uri: "pm://ui/viewport/$tab", action: fit }
+    explain: "切换工作区页签到 {tab} 并自适应缩放视口"
+
+resources:
+  - uri: "pm://ui/space/workspace"
+    title: 前端工作区根空间
+
+legacy:
+  aliases:
+    "pm://space/workspace": "pm://ui/space/workspace"
+    "pm://panel/{id}": "pm://ui/panel/{id}"
+    "pm://viewport/{id}": "pm://ui/viewport/{id}"
+    "pm://widget/{id}": "pm://ui/widget/{id}"

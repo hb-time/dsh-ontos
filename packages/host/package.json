@@ -1,0 +1,40 @@
+{
+  "name": "@local/programmatter",
+  "version": "0.2.0",
+  "private": true,
+  "description": "ProgramMatter host bundle: DSH skill + live Matter bus + Web client panel.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "mcp-tools.json",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "skills",
+    "icon.svg",
+    "README.md",
+    "ARCHITECTURE.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "dependencies": {
+    "@local/pm-core": "workspace:*"
+  }
+}
