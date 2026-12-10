@@ -310,7 +310,7 @@ export function createBus(ctx, options = {}) {
     file: options.executionsFile === undefined ? defaultExecutionsFile() : options.executionsFile,
     limit: options.executionLimit,
   })
-  executions.hydrate().catch(() => { /* an unreadable ledger still records forward */ })
+  try { executions.hydrate() } catch { /* an unreadable ledger still records forward */ }
   hub.executions = executions
 
   // Telemetry first so every later call and event is counted.

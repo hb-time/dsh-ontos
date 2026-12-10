@@ -25,7 +25,7 @@ function check(id, condition, detail = '') {
 const dir = mkdtempSync(join(tmpdir(), 'pm-executions-'))
 const file = join(dir, 'executions.jsonl')
 const ledger = createExecutionLog({ file, limit: 50, rotateBytes: 4096 })
-await ledger.hydrate()
+ledger.hydrate()
 
 // ── recorder ────────────────────────────────────────────────────────────────
 const first = ledger.record({ source: 'tool', verb: 'list', actor: 'ai', ok: true, code: 'OK', durationMs: 7 })
@@ -53,7 +53,7 @@ const persisted = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON
 check('E10', persisted.length === 3 && persisted[2].id === third.id && persisted[2].code === 'APPROVAL_REQUIRED', `${persisted.length} lines`)
 
 const reloaded = createExecutionLog({ file, limit: 50 })
-const hydrated = await reloaded.hydrate()
+const hydrated = reloaded.hydrate()
 check('E11', hydrated === 3 && reloaded.stats().lastSeq === 3 && reloaded.query({ limit: 1 })[0].id === third.id,
   `hydrated=${hydrated}`)
 
@@ -64,6 +64,17 @@ check('E12', bounded.stats().count === 16 && bounded.stats().lastSeq === 20, `co
 const clearTarget = createExecutionLog({ file: null })
 clearTarget.record({ source: 'tool', verb: 'list' })
 check('E13', clearTarget.clear().cleared === 1 && clearTarget.stats().count === 0, 'clear empties the ring')
+
+// a clear after hydration must not resurrect entries (regression for the async race)
+const clearRace = createExecutionLog({ file: join(dir, 'race.jsonl'), limit: 20 })
+clearRace.record({ source: 'tool', verb: 'list' })
+await clearRace.settled()
+const raceReload = createExecutionLog({ file: join(dir, 'race.jsonl'), limit: 20 })
+const raceCount = raceReload.hydrate()
+raceReload.clear()
+await raceReload.settled()
+check('E14b', raceCount === 1 && raceReload.stats().count === 0 && readFileSync(join(dir, 'race.jsonl'), 'utf8') === '',
+  'clear after hydrate leaves no resurrected entries')
 
 // rotation keeps the previous file as .1
 const rotated = createExecutionLog({ file: join(dir, 'rotate.jsonl'), limit: 20, rotateBytes: 200 })

@@ -11,7 +11,8 @@
  * redacted when read through the read-only HTTP projection.
  */
 
-import { appendFile, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { appendFile, rename, stat, writeFile } from 'node:fs/promises'
 import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
@@ -158,11 +159,15 @@ export function createExecutionLog(options = {}) {
     return { cleared: previous }
   }
 
-  /** Load the tail of an existing file so the panel survives a restart. */
-  const hydrate = async () => {
+  /**
+   * Load the tail of an existing file so the panel survives a restart. This is
+   * synchronous on purpose: activation hydrates before later writes/clears, so
+   * there is no race where a late hydrate resurrects truncated entries.
+   */
+  const hydrate = () => {
     if (file === undefined) return 0
     let text
-    try { text = await readFile(file, 'utf8') } catch { return 0 }
+    try { text = readFileSync(file, 'utf8') } catch { return 0 }
     const lines = text.split('\n').filter(Boolean).slice(-limit)
     for (const line of lines) {
       try {
