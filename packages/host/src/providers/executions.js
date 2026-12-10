@@ -33,7 +33,9 @@ function matterOf(entry) {
 }
 
 export function executionsProvider(ctx, executions) {
-  const ledger = executions ?? undefined
+  // Prefer the ledger of the hub being queried: a stale provider registration
+  // from an earlier activation must still answer with the current ledger.
+  const ledgerOf = (hub) => hub?.executions ?? executions
   return {
     kind: 'execution',
     title: 'PM execution',
@@ -43,11 +45,13 @@ export function executionsProvider(ctx, executions) {
       clear: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result' },
       summarize: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
     },
-    list() {
+    list(hub) {
+      const ledger = ledgerOf(hub)
       if (ledger === undefined) return []
       return ledger.query({ limit: BRIEF_LIMIT }).map(matterOf)
     },
     get(hub, id) {
+      const ledger = ledgerOf(hub)
       if (ledger === undefined) return undefined
       const entry = ledger.get(String(id))
       return entry === undefined ? undefined : matterOf(entry)
@@ -74,10 +78,10 @@ export function executionsProvider(ctx, executions) {
         },
       }
     },
-    kindDescribe() {
+    kindDescribe(hub) {
       return {
         reconcile: 'observe',
-        stats: ledger?.stats?.(),
+        stats: ledgerOf(hub)?.stats?.(),
         actions: {
           clear: { risk: 'R2', idempotent: false, returns: 'result', compensate: 'none' },
           summarize: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
@@ -86,11 +90,13 @@ export function executionsProvider(ctx, executions) {
     },
     actions: {
       async clear(hub) {
+        const ledger = ledgerOf(hub)
         if (ledger === undefined) return fail('NOT_SUPPORTED', 'no execution ledger')
         const outcome = ledger.clear()
         return ok({ ...outcome, stats: ledger.stats() })
       },
       async summarize(hub) {
+        const ledger = ledgerOf(hub)
         if (ledger === undefined) return fail('NOT_SUPPORTED', 'no execution ledger')
         return ok(ledger.stats())
       },
