@@ -1,0 +1,267 @@
+// Offline tests for the Console DSL projection (spec §8.2): parser, executor,
+// planner, rendering, bearer-token HTTP entry point and the pmctl CLI surface.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  CORE_COMMANDS,
+  buildPlan,
+  consoleHelp,
+  createConsole,
+  executeScript,
+  executeStatement,
+  loadConsoleToken,
+  parseScript,
+  renderResult,
+  tokenize,
+} from '../packages/host/src/console.js'
+
+const results = []
+function check(id, condition, detail = '') {
+  results.push({ id, ok: Boolean(condition), detail })
+  console.log(`${condition ? 'PASS' : 'FAIL'}  ${id}${detail ? `  — ${detail}` : ''}`)
+}
+
+// ── stub hub ────────────────────────────────────────────────────────────────
+const calls = []
+const stubHub = {
+  async status() { calls.push(['status']); return { ok: true, data: { pack: 'dsh', specification: 'pm:2.0', revision: 7, stats: { objects: 3, byKind: { 'dsh/ui': 3 } } } } },
+  async get(uri, opts) { calls.push(['get', uri, opts]); return { ok: true, data: { uri } } },
+  async list(opts) {
+    calls.push(['list', opts])
+    return { ok: true, data: { items: [
+      { uri: 'pm://dsh/ui/theme', kind: 'dsh/ui', meta: { lifecycle: 'ready', quality: 'good' } },
+      { uri: 'pm://dsh/ui/draft', kind: 'dsh/ui', meta: { lifecycle: 'ready', quality: 'good' } },
+    ] } }
+  },
+  async describe(target) {
+    calls.push(['describe', target])
+    return { ok: true, data: { uri: target, kind: 'dsh/ui', actions: { send: { risk: 'R2' }, cancel: { risk: 'R1' } } } }
+  },
+  async relations(uri, opts) { calls.push(['relations', uri, opts]); return { ok: true, data: { items: [] } } },
+  async create(kind, spec, exec) { calls.push(['create', kind, spec, exec]); return { ok: true, data: { uri: 'pm://dsh/ui/new1', version: 1 } } },
+  async update(uri, patch, exec) { calls.push(['update', uri, patch, exec]); return { ok: true, uri, changed: true, data: { version: 4 } } },
+  async delete(uri, exec) { calls.push(['delete', uri, exec]); return { ok: true, data: { deleted: true } } },
+  async invoke(uri, action, args, exec) { calls.push(['invoke', uri, action, args, exec]); return { ok: true, uri, changed: true, data: { version: 9 } } },
+  async watch(uri, on, exec) { calls.push(['watch', uri, on, exec]); return { ok: true, data: { watching: on } } },
+  async lease(op, args, exec) { calls.push(['lease', op, args, exec]); return { ok: true, data: { leases: [] } } },
+  async batch(ops, exec, mode) { calls.push(['batch', ops, mode, exec]); return { ok: true, data: { results: [] } } },
+  intents: {
+    async plan(text, exec) {
+      calls.push(['intentPlan', text, exec])
+      return { ok: true, data: { planId: 'pl-1', steps: [{ n: 1, verb: 'invoke', uri: 'pm://dsh/ui/turn', risk: 'R2' }], requiresApproval: true } }
+    },
+    async exec(planId, exec) { calls.push(['intentExec', planId, exec]); return { ok: true, data: { trace: [] } } },
+  },
+}
+const reset = () => { calls.length = 0 }
+
+// ── tokenizer / parser ──────────────────────────────────────────────────────
+const tokens = tokenize('ls trait:Switchable tag=light; call active toggle')
+check('C01', tokens.filter(t => t.type === 'newline').length === 1 && tokens.length === 7,
+  `tokens=${tokens.map(t => t.value).join('|')}`)
+
+const listStmt = parseScript('ls trait:Switchable tag=light')[0]
+check('C02', listStmt.cmd === 'ls' && listStmt.trait === 'Switchable' && listStmt.filters.tag === 'light',
+  JSON.stringify(listStmt))
+
+const pairScript = parseScript('get pm://eda/trace/7a1c view=full; rel pm://eda/trace/7a1c depth=2')
+check('C03', pairScript.length === 2 && pairScript[0].view === 'full' && pairScript[1].depth === 2, JSON.stringify(pairScript))
+
+const callStmt = parseScript('call active toggle')[0]
+check('C04', callStmt.cmd === 'call' && callStmt.target === 'active' && callStmt.action === 'toggle', JSON.stringify(callStmt))
+
+const setStmt = parseScript('set pm://eda/trace/7a1c width=10mil layer=bottom')[0]
+check('C05', setStmt.patch.width === '10mil' && setStmt.patch.layer === 'bottom', JSON.stringify(setStmt.patch))
+
+const newStmt = parseScript('new dsh/ui name=R1 value=10k')[0]
+check('C06', newStmt.cmd === 'new' && newStmt.spec.name === 'R1' && newStmt.spec.value === '10k', JSON.stringify(newStmt))
+
+const dryStmt = parseScript('dry { call pm://lab1.motion/axis/x move_to position=280mm }')[0]
+check('C07', dryStmt.cmd === 'dry' && dryStmt.statements[0].args.position === '280mm', JSON.stringify(dryStmt.statements[0]))
+
+const batchStmt = parseScript('batch(saga) { new dsh/ui name=R1; del pm://dsh/ui/x }')[0]
+check('C08', batchStmt.cmd === 'batch' && batchStmt.mode === 'saga' && batchStmt.statements.length === 2, JSON.stringify(batchStmt.mode))
+
+const planStmt = parseScript('plan { set pm://dsh/ui/typography scale=14 }')[0]
+check('C09', planStmt.cmd === 'plan' && planStmt.statements[0].cmd === 'set', JSON.stringify(planStmt.statements[0]))
+
+const leaseStmt = parseScript('lease acquire pm://lab/x ttl=5m mode=exclusive purpose="bring-up"')[0]
+check('C10', leaseStmt.cmd === 'lease' && leaseStmt.op === 'acquire' && leaseStmt.ttl === '5m'
+  && leaseStmt.mode === 'exclusive' && leaseStmt.purpose === 'bring-up', JSON.stringify(leaseStmt))
+
+const intentStmt = parseScript('bench power up now')[0]
+check('C11', intentStmt.cmd === 'intent' && intentStmt.text === 'bench power up now', JSON.stringify(intentStmt))
+
+check('C12', (() => { try { parseScript('plan { set x=1') ; return false } catch (error) { return /unterminated/i.test(error.message) } })(),
+  'unterminated block rejected')
+check('C13', CORE_COMMANDS.has('status') && CORE_COMMANDS.has('call') && consoleHelp().length >= 15,
+  `${consoleHelp().length} help lines`)
+check('C14', (() => { try { parseScript('{ }'); return false } catch { return true } })(), 'block without command rejected')
+
+// ── rendering ───────────────────────────────────────────────────────────────
+reset()
+const renderedList = renderResult(listStmt, await executeStatement(stubHub, listStmt, {}))
+check('C15', renderedList.includes('2 object(s)') && renderedList.includes('pm://dsh/ui/theme  dsh/ui  ready  good'),
+  renderedList.split('\n')[0])
+const renderedCall = renderResult(callStmt, { ok: true, uri: 'pm://dsh/ui/turn', changed: true, data: { version: 3 } })
+check('C16', renderedCall.startsWith('OK  call toggle') && renderedCall.includes('version=3'), renderedCall)
+const renderedError = renderResult(callStmt, { ok: false, code: 'APPROVAL_REQUIRED', message: 'needs approval' })
+check('C17', renderedError === 'ERR  APPROVAL_REQUIRED  needs approval', renderedError)
+
+// ── executor mapping ────────────────────────────────────────────────────────
+reset()
+await executeStatement(stubHub, parseScript('get pm://dsh/ui/theme view=full')[0], {})
+check('C18', calls[0][0] === 'get' && calls[0][2].view === 'full', JSON.stringify(calls[0]))
+
+reset()
+await executeStatement(stubHub, listStmt, {})
+check('C19', calls[0][0] === 'list' && calls[0][1].trait === 'Switchable', JSON.stringify(calls[0][1]))
+
+reset()
+await executeStatement(stubHub, setStmt, { actor: 'human', dryRun: true })
+check('C20', calls[0][0] === 'update' && calls[0][3].dryRun === true && calls[0][3].actor === 'human', JSON.stringify(calls[0][3]))
+
+reset()
+await executeStatement(stubHub, parseScript('call pm://dsh/ui/turn cancel reason=user')[0], { sessionId: 'session-x' })
+check('C21', calls[0][0] === 'invoke' && calls[0][2] === 'cancel' && calls[0][3].reason === 'user' && calls[0][4].session === 'session-x',
+  JSON.stringify(calls[0][4]))
+
+reset()
+await executeStatement(stubHub, newStmt, {})
+check('C22', calls[0][0] === 'create' && calls[0][1] === 'dsh/ui' && calls[0][2].name === 'R1', JSON.stringify(calls[0][1]))
+
+reset()
+await executeStatement(stubHub, parseScript('del pm://dsh/ui/x')[0], {})
+check('C23', calls[0][0] === 'delete', JSON.stringify(calls[0][0]))
+
+reset()
+await executeStatement(stubHub, parseScript('watch pm://dsh/ui/theme')[0], {})
+await executeStatement(stubHub, parseScript('unwatch pm://dsh/ui/theme')[0], {})
+check('C24', calls.length === 2 && calls[0][2] === true && calls[1][2] === false, JSON.stringify(calls.map(c => c[2])))
+
+reset()
+await executeStatement(stubHub, leaseStmt, {})
+check('C25', calls[0][0] === 'lease' && calls[0][1] === 'acquire' && calls[0][2].ttl === '5m' && calls[0][2].scope === 'pm://lab/x',
+  JSON.stringify(calls[0][2]))
+
+reset()
+await executeStatement(stubHub, batchStmt, {})
+check('C26', calls[0][0] === 'batch' && calls[0][2] === 'saga' && calls[0][1].some(op => op.verb === 'create')
+  && calls[0][1].some(op => op.verb === 'delete'), JSON.stringify(calls[0][1]))
+
+// dry block: nested writes carry dryRun, no provider writes actually escape
+reset()
+const dryOutcome = await executeStatement(stubHub, dryStmt, {})
+check('C27', dryOutcome.ok === true && dryOutcome.data.dryRun === true && calls[0][0] === 'invoke'
+  && calls[0][4].dryRun === true, JSON.stringify(dryOutcome.data))
+
+// intent fallback: plan + exec when not dry
+reset()
+const intentOutcome = await executeScript(stubHub, 'bench power up now', {})
+check('C28', calls.some(call => call[0] === 'intentPlan') && calls.some(call => call[0] === 'intentExec')
+  && intentOutcome.results[0].ok === true, JSON.stringify(calls.map(c => c[0])))
+
+reset()
+await executeScript(stubHub, 'bench power up now', { dryRun: true })
+check('C29', calls.some(call => call[0] === 'intentPlan') && !calls.some(call => call[0] === 'intentExec'),
+  JSON.stringify(calls.map(c => c[0])))
+
+// focus resolution for the "active" ref
+reset()
+await executeScript(stubHub, 'focus pm://dsh/ui/turn; call active cancel', {})
+check('C30', calls.some(call => call[0] === 'invoke' && call[1] === 'pm://dsh/ui/turn' && call[2] === 'cancel'),
+  JSON.stringify(calls.filter(c => c[0] === 'invoke')))
+
+// ── planner ─────────────────────────────────────────────────────────────────
+reset()
+const plan = await buildPlan(stubHub, parseScript('set pm://dsh/ui/theme preference=dark; call pm://dsh/ui/turn cancel'), { actor: 'ai' })
+check('C31', plan.ok === true && plan.data.steps.length === 2 && plan.data.maxRisk === 'R2'
+  && plan.data.touches.length === 2 && plan.data.requiresApproval === true,
+  JSON.stringify({ steps: plan.data.steps.length, maxRisk: plan.data.maxRisk, requiresApproval: plan.data.requiresApproval }))
+
+reset()
+const plan2 = await buildPlan(stubHub, parseScript('call pm://dsh/ui/turn send text=hi'), { actor: 'ai' })
+check('C32', plan2.data.steps[0].risk === 'R2' && plan2.data.steps[0].precheck === 'APPROVAL_REQUIRED'
+  && plan2.data.requiresApproval === true && plan2.data.touches.includes('pm://dsh/ui/turn'),
+  JSON.stringify(plan2.data.steps[0]))
+
+// ── HTTP projection (bearer token) ──────────────────────────────────────────
+const routes = new Map()
+const mockServer = {
+  register(route) { routes.set(route.path, route); return () => routes.delete(route.path) },
+  exact: new Map(),
+  prefixes: new Map(),
+}
+const projection = createConsole({}, stubHub, { token: 'test-token', server: mockServer })
+check('C33', projection.mounted === true && projection.routes[0] === '/pm-console' && projection.token === 'test-token',
+  JSON.stringify(projection.routes))
+
+const handler = async (request) => {
+  const response = await projection.handle(request)
+  return { status: response.status, body: await response.json() }
+}
+const makeRequest = (init = {}) => new Request('http://127.0.0.1:3080/pm-console', init)
+
+const unauthenticated = await handler(makeRequest())
+check('C34', unauthenticated.status === 401 && unauthenticated.body.code === 'UNAUTHORIZED', JSON.stringify(unauthenticated.body))
+const wrongToken = await handler(makeRequest({ headers: { authorization: 'Bearer nope-token' } }))
+check('C35', wrongToken.status === 403 && wrongToken.body.code === 'FORBIDDEN', JSON.stringify(wrongToken.body))
+const helpResponse = await handler(makeRequest({ headers: { authorization: 'Bearer test-token' } }))
+check('C36', helpResponse.status === 200 && Array.isArray(helpResponse.body.commands) && helpResponse.body.specification === 'pm:2.0',
+  `${helpResponse.body.commands?.length} commands`)
+
+reset()
+const post = await handler(makeRequest({
+  method: 'POST',
+  headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+  body: JSON.stringify({ script: 'status; ls', actor: 'human' }),
+}))
+check('C37', post.status === 200 && post.body.ok === true && post.body.text.includes('pack=dsh')
+  && post.body.text.includes('2 object(s)'), post.body.text?.split('\n')[0])
+
+const badBody = await handler(makeRequest({
+  method: 'POST',
+  headers: { authorization: 'Bearer test-token' },
+  body: 'not-json',
+}))
+check('C38', badBody.status === 400 && badBody.body.code === 'INVALID_ARGUMENT', JSON.stringify(badBody.body))
+
+const emptyScript = await handler(makeRequest({
+  method: 'POST',
+  headers: { authorization: 'Bearer test-token' },
+  body: JSON.stringify({}),
+}))
+check('C39', emptyScript.status === 400, JSON.stringify(emptyScript.body))
+
+projection.dispose()
+check('C40', routes.size === 0, `routes=${routes.size}`)
+
+// ── token file handling ─────────────────────────────────────────────────────
+const tokenDir = mkdtempSync(join(tmpdir(), 'pm-console-'))
+const tokenFile = join(tokenDir, 'console.token')
+const createdToken = loadConsoleToken({ tokenFile })
+check('C41', createdToken.length === 64 && readFileSync(tokenFile, 'utf8').trim() === createdToken,
+  `token length ${createdToken.length}`)
+check('C42', (statSync(tokenFile).mode & 0o777) === 0o600, `mode=${(statSync(tokenFile).mode & 0o777).toString(8)}`)
+const reusedToken = loadConsoleToken({ tokenFile })
+check('C43', reusedToken === createdToken, 'token is reused across activations')
+check('C44', loadConsoleToken({ token: 'explicit' }) === 'explicit', 'explicit token wins')
+
+// ── CLI surface ─────────────────────────────────────────────────────────────
+const cli = join(import.meta.dirname, '../packages/console/bin/pmctl.js')
+const helpRun = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--help'], { encoding: 'utf8' })
+check('C45', helpRun.status === 0 && helpRun.stdout.includes('ProgramMatter Console DSL') && helpRun.stdout.includes('--interactive'),
+  `exit=${helpRun.status}`)
+const versionRun = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--version'], { encoding: 'utf8' })
+check('C46', versionRun.status === 0 && versionRun.stdout.trim().startsWith('pmctl '), versionRun.stdout.trim())
+const missingToken = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--token-file', join(tokenDir, 'missing'), 'status'], { encoding: 'utf8' })
+check('C47', missingToken.status === 1 && /no console token/i.test(missingToken.stdout), missingToken.stdout.trim().slice(0, 80))
+
+// ── summary ─────────────────────────────────────────────────────────────────
+const passed = results.filter(result => result.ok).length
+assert.equal(passed, results.length, `${results.length - passed} console checks failed`)
+console.log(`\n${passed}/${results.length} console checks passed`)

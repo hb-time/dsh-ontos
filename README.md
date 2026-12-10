@@ -5,6 +5,7 @@
 ```text
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 22 类对象 Provider + 投影 + Web 客户端
+packages/console @local/pm-console     Console DSL 命令行（pmctl）
 tests/           12 个离线套件（conformance 76 项、控件 66、pack 65、registry 69、MCP 27 …）
 scripts/         一键测试入口
 ```
@@ -14,7 +15,7 @@ scripts/         一键测试入口
 - **对象模型**：22 个 `kind`（hub/tool/skill/job/session/agent/fs/plugin/schedule/goal/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/ui）
 - **动词面**：`list query get describe relations create update delete invoke watch subscribe lease batch plan exec`（对外恒定 13 个 + 编排扩展）
 - **安全层**：actor×risk 矩阵、预算、互锁、审批桥、dryRun、TTL 租约、`real|replay|shadow` 绑定、幂等键、deadline
-- **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
+- **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、Console DSL（`pmctl` + 令牌鉴权的 `/pm-console`）、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
 - **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
 - **分发层**：`pm.pack.yaml` 目录扫描 + V1–V8 校验 + 本地注册表（sha256 摘要、Ed25519 签名）
 - **技能**：`packages/host/skills/programmatter` 包含 SKILL.md、13 章规范、schemas、types、examples、templates
@@ -30,6 +31,9 @@ node scripts/run-tests.mjs
 
 # 单个套件
 node tests/pm.conformance.mjs
+
+# Console（先用 Host 激活后的令牌文件）
+node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 ```
 
 安装到 DSH：把 `packages/host` 以 `link:` 方式加入 profile 的依赖（包名 `@local/programmatter`），Loader 会读取 `dsh.bundle.patch` 与 `dsh.client` 并激活。运行时需要一个 Web profile 才有 `/pm-rpc` 与面板；headless 宿主只有工具与 MCP 面。

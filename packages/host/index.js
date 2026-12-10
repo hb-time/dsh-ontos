@@ -36,6 +36,7 @@ import { ControlRegistry } from '@local/pm-core/control.js'
 import { uiProvider } from './src/providers/ui.js'
 import { createHttpProjection } from './src/http.js'
 import { mountControlChannel } from './src/channel.js'
+import { createConsole } from './src/console.js'
 import { createRegistry } from './src/registry.js'
 import { registryProvider } from './src/providers/registry.js'
 
@@ -319,6 +320,14 @@ export function createBus(ctx, options = {}) {
   const controls = new ControlRegistry()
   for (const descriptor of defaultControls()) controls.register(descriptor)
   hub.controls = controls
+
+  // Console DSL: text projection over the constant verbs plus a bearer-token
+  // HTTP endpoint (spec §8.2). Headless hosts still get `hub.console.execute`.
+  const consoleProjection = createConsole(ctx, hub, options.console === undefined ? {} : options.console)
+  hub.console = consoleProjection
+  ctx.effect(() => () => {
+    try { consoleProjection.dispose() } catch { /* teardown only */ }
+  }, 'programmatter.pm.console')
 
   // Local distribution registry: pack digests plus Ed25519 signatures.
   const registry = createRegistry({

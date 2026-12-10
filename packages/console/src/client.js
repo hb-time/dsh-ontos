@@ -1,0 +1,64 @@
+/** Thin client for the ProgramMatter console endpoint (used by pmctl). */
+
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+/** Default console URL served by the host Web origin. */
+export const DEFAULT_URL = 'http://127.0.0.1:3080/pm-console'
+
+/** Default token file written by the host on first activation. */
+export function defaultTokenFile() {
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  return join(home, 'programmatter', 'console.token')
+}
+
+/** Resolve the bearer token from an explicit value, a file, or the DSH home. */
+export function resolveToken(options = {}) {
+  if (typeof options.token === 'string' && options.token.length > 0) return options.token
+  const file = options.tokenFile ?? defaultTokenFile()
+  try {
+    const token = readFileSync(file, 'utf8').trim()
+    if (token.length > 0) return token
+  } catch { /* fall through to the error below */ }
+  throw new Error(`no console token: pass --token or create ${file} (the host writes it on activation)`)
+}
+
+/** Send one script and return the parsed console envelope. */
+export async function runScript(script, options = {}) {
+  const url = options.url ?? DEFAULT_URL
+  const token = resolveToken(options)
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      script,
+      ...(options.actor === undefined ? {} : { actor: options.actor }),
+      ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+      ...(options.dryRun === true ? { dryRun: true } : {}),
+    }),
+    signal: options.signal,
+  })
+  let payload
+  try {
+    payload = await response.json()
+  } catch {
+    throw new Error(`console endpoint returned ${response.status} without JSON`)
+  }
+  return { status: response.status, ...payload }
+}
+
+/** Fetch the command list (GET /pm-console). */
+export async function fetchCommands(options = {}) {
+  const url = options.url ?? DEFAULT_URL
+  const token = resolveToken(options)
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${token}` },
+    signal: options.signal,
+  })
+  return response.json()
+}
