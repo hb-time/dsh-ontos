@@ -24,11 +24,28 @@ const eventBrief = (event) => ({
   at: event.time,
 })
 
+/**
+ * Objects that are actively unhealthy. Disabled/not-installed optional plugins
+ * report quality=bad by design and must not mark the whole bus unready.
+ */
+export function activeBadObjects(hub) {
+  try {
+    const all = hub?.store?.all?.()
+    if (Array.isArray(all)) {
+      return all.filter(matter => matter?.meta?.quality === 'bad'
+        && matter?.meta?.lifecycle === 'ready'
+        && matter?.status?.enabled !== false
+        && matter?.status?.installed !== false).length
+    }
+  } catch { /* fall through to the aggregate */ }
+  return hub?.store?.stats?.()?.byQuality?.bad ?? 0
+}
+
 /** Derive current alerts from hub state. Alerts are facts, never persisted. */
 export function deriveAlerts(hub) {
   const alerts = []
-  const stats = hub?.store?.stats?.() ?? {}
   const now = Date.now()
+  const bad = activeBadObjects(hub)
 
   const syncErrors = hub?.syncErrors ?? {}
   for (const [kind, error] of Object.entries(syncErrors)) {
@@ -41,7 +58,6 @@ export function deriveAlerts(hub) {
     })
   }
 
-  const bad = stats.byQuality?.bad ?? 0
   if (bad > 0) {
     alerts.push({
       id: 'quality:bad',
@@ -101,9 +117,10 @@ export function monitorSnapshot(hub) {
   const syncErrors = Object.keys(hub?.syncErrors ?? {})
   const mode = typeof hub?.bindingMode === 'string' ? hub.bindingMode : 'real'
 
+  const badActive = activeBadObjects(hub)
   const reasons = []
   if (syncErrors.length > 0) reasons.push(`${syncErrors.length} provider sync error(s)`)
-  if ((stats.byQuality?.bad ?? 0) > 0) reasons.push(`${stats.byQuality.bad} bad-quality object(s)`)
+  if (badActive > 0) reasons.push(`${badActive} bad-quality object(s)`)
   if ((hub?.providers?.size ?? 0) === 0) reasons.push('no providers registered')
   const ready = reasons.length === 0
 

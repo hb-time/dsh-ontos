@@ -83,6 +83,22 @@ check('M05', broken.alerts.some(alert => alert.code === 'PM_SYNC_ERROR')
   broken.alerts.map(alert => alert.code).join(','))
 check('M06', deriveAlerts(fakeHub()).length === 0, 'a clean hub raises no alerts')
 
+const inactiveBad = fakeHub({
+  store: {
+    seq: 3,
+    all: () => [
+      { uri: 'pm://dsh/plugin/x', meta: { quality: 'bad', lifecycle: 'ready' }, status: { enabled: false } },
+      { uri: 'pm://dsh/ui/theme', meta: { quality: 'good', lifecycle: 'ready' }, status: {} },
+    ],
+    stats: () => ({ objects: 2, byKind: {}, byQuality: { bad: 1, good: 1 }, byLifecycle: { ready: 2 }, events: 3, oldestSeq: 0 }),
+    eventsSince: () => ({ events: [] }),
+  },
+})
+const inactiveSnapshot = monitorSnapshot(inactiveBad)
+check('M06b', inactiveSnapshot.health.ready === true
+  && !inactiveSnapshot.alerts.some(alert => alert.code === 'PM_QUALITY_BAD'),
+  JSON.stringify(inactiveSnapshot.health.reasons))
+
 // ── provider ────────────────────────────────────────────────────────────────
 const provider = monitorProvider({ get: () => undefined })
 const hub = fakeHub()
