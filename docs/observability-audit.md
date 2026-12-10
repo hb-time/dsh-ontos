@@ -115,6 +115,12 @@ pmctl 'history limit=10'
 
 ## 6. 验证证据
 
-- 新增测试 `tests/pm.monitor.test.mjs`：**24 项**（快照派生、告警、Provider、HTTP 探针/指标、关联 id、runtime/tool/channel/console 记录）。
-- 套件总数 **15/15 全绿**：conformance 76、executions 36、monitor 24、controls 70、console 49、http 20、client 25、pack 65、registry 69、MCP 27、binding 18、takeover 26、telemetry 8、2 个 smoke。
-- 线上重载后：`/pm/status` 含 `monitor{ready,alerts}`、`kinds` 中出现 `dsh/monitor`；`/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor` 可访问；执行记录带关联 id。
+- 新增测试 `tests/pm.monitor.test.mjs`：**25 项**（快照派生、告警、Provider、HTTP 探针/指标、关联 id、runtime/tool/channel/console 记录、非活跃 bad 对象不影响就绪）。
+- 套件总数 **15/15 全绿**：conformance 76、executions 36、monitor 25、controls 70、console 49、http 20、client 25、pack 65、registry 69、MCP 27、binding 18、takeover 26、telemetry 8、2 个 smoke。
+- 线上重载后（HTTP 实测）：`/pm/healthz` 200、`/pm/readyz` 200（`ready:true`、`reasons:[]`）、`/pm/monitor` 200（health/metrics/alerts/events）、`/pm/metrics` 200；`pm get pm://dsh/monitor/self view=status` 返回同一快照；`/pm/objects` 中出现 `dsh/monitor` 与 78 条 `dsh/execution`。
+- 实测抓到的真实告警：`PM_EXECUTION_FAILED`（最近 40 条中 6 条失败：NOT_SUPPORTED×3、NOT_FOUND×3），以及 1 个 disabled 可选插件 bundle 的 `quality=bad`（按设计不阻断就绪，仅出现在指标里）。
+- 执行记录关联 id 实测：`/pm/executions` 条目带 `callId`（如 `callId:"test-1"`）；`traceId/requestId` 仅在调用方提供时出现。
+
+### 观察到的限制（与本审计相关）
+
+- **插件重复激活会留下旧总线实例**：`pm` 工具可能仍绑定旧实例，导致 `pm_calls_total` 等遥测计数与执行记录/HTTP 视图不完全一致（本轮数次重载后观察到工具调用 76 条而 `/pm/metrics` 的 `pm_calls_total` 为空）。彻底修复需要 Host 重启或插件激活的强制 teardown；在那之前，跨重载对比指标时建议以 `/pm/executions` 与 `dsh/monitor` 快照为准。
