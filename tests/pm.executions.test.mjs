@@ -256,9 +256,9 @@ check('E33', panelBody.ok === true && panelBody.value.items.length === 1
   && panelBody.value.stats.lastSeq === 1,
   JSON.stringify({ stats: panelBody.value.stats, items: panelBody.value.items.map(entry => entry.verb) }))
 await new Promise(resolve => setTimeout(resolve, 10))
-check('E34', panelLedger.stats().lastSeq === 2
-  && panelLedger.query({ limit: 5 }).some(entry => entry.verb === 'executions' && entry.source === 'ui'),
-  'the executions endpoint itself is recorded')
+check('E34', panelLedger.stats().lastSeq === 1
+  && !panelLedger.query({ limit: 5 }).some(entry => entry.verb === 'executions'),
+  'high-frequency panel polling is excluded from the ledger')
 
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length

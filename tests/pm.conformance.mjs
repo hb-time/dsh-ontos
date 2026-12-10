@@ -179,7 +179,8 @@ function demoProvider() {
   }
 }
 
-const hub = createBus(ctx, { registryFile: null })
+// Offline buses must not touch the user's durable ledger.
+const hub = createBus(ctx, { registryFile: null, executionsFile: null })
 hub.registerProvider(demoProvider())
 const pm = createPmTool(ctx, hub)
 const baseExec = { agent: agentList[0], signal: new AbortController().signal, callId: 'call-1', toolSet: undefined }

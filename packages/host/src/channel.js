@@ -16,6 +16,9 @@ import { consoleHelp } from './console.js'
 
 const CHANNEL = '/pm-rpc'
 const ALLOWED_VERBS = new Set(['get', 'list', 'describe', 'create', 'update', 'delete', 'invoke'])
+// High-frequency panel polling is not an execution; recording it would flood the
+// ledger. Mutations (update/action/report-free verbs) and scripts are recorded.
+const LEDGER_SKIP = new Set(['controls', 'executions', 'web/status', 'control/report'])
 
 function envelopeFailure(code, message, details) {
   return {
@@ -278,20 +281,23 @@ export function mountControlChannel(ctx, hub, options = {}) {
   /** Time and record one channel call, then hand back the operator envelope. */
   const dispatch = async (endpoint, payload, signal, peer) => {
     const startedAt = Date.now()
+    const record = LEDGER_SKIP.has(String(endpoint)) === false
     let outcome
     try {
       outcome = await dispatchInner(endpoint, payload, signal, peer)
     } catch (error) {
-      try {
-        hub.executions?.record?.({
-          source: 'ui', verb: String(endpoint), actor: asRecord(payload).actor ?? 'human',
-          ok: false, code: 'INTERNAL', durationMs: Date.now() - startedAt,
-        })
-      } catch { /* ledger must never break the channel */ }
+      if (record) {
+        try {
+          hub.executions?.record?.({
+            source: 'ui', verb: String(endpoint), actor: asRecord(payload).actor ?? 'human',
+            ok: false, code: 'INTERNAL', durationMs: Date.now() - startedAt,
+          })
+        } catch { /* ledger must never break the channel */ }
+      }
       throw error
     }
     const input = asRecord(payload)
-    try {
+    if (record) try {
       hub.executions?.record?.({
         source: 'ui',
         verb: String(endpoint),
