@@ -189,6 +189,11 @@ check('C32', plan2.data.steps[0].risk === 'R2' && plan2.data.steps[0].precheck =
   && plan2.data.requiresApproval === true && plan2.data.touches.includes('pm://dsh/ui/turn'),
   JSON.stringify(plan2.data.steps[0]))
 
+check('C49', (() => {
+  const text = renderResult({ cmd: 'plan' }, { ok: true, data: { planId: 'pl-1', steps: [{ n: 1, verb: 'set' }], maxRisk: 'R2' } })
+  return text.includes('"planId"') && text.includes('"steps"')
+})(), 'plan renders as structured JSON')
+
 // ── HTTP projection (loopback server + bearer token) ───────────────────────
 const webRoutes = new Map()
 const mockWebServer = {

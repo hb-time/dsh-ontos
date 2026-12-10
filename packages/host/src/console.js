@@ -327,8 +327,8 @@ export function renderResult(statement, envelope) {
       `objects=${state?.stats?.objects ?? 0} kinds=${kinds} binding=${binding} leases=${Array.isArray(state?.leases) ? state.leases.length : 0}`,
     ].join('\n')
   }
-  if (['get', 'describe', 'rel'].includes(statement.cmd)) {
-    return clip(JSON.stringify(data, null, 2))
+  if (['get', 'describe', 'rel', 'plan', 'dry', 'batch', 'lease', 'help', 'focus', 'watch', 'unwatch'].includes(statement.cmd)) {
+    return clip(JSON.stringify(data ?? envelope, null, 2))
   }
   const target = envelope.uri ?? data?.uri ?? statement.target ?? statement.kind ?? ''
   const verb = statement.cmd === 'call' ? `call ${statement.action}` : statement.cmd
