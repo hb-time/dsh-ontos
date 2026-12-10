@@ -8,6 +8,8 @@
  * channel instead (see `channel.js`).
  */
 
+import { monitorSnapshot } from './monitor.js'
+
 const SSE_HEARTBEAT_MS = 15_000
 const MAX_SSE_CLIENTS = 32
 const DEFAULT_BASE = '/pm'
@@ -75,6 +77,11 @@ export function createHttpProjection(ctx, hub, options = {}) {
     try { registry = hub.registry?.status?.() ?? null } catch { registry = null }
     let executions = null
     try { executions = hub.executions?.stats?.() ?? null } catch { executions = null }
+    let monitor = null
+    try {
+      const snapshot = monitorSnapshot(hub)
+      monitor = { ready: snapshot.health.ready, reasons: snapshot.health.reasons, alerts: snapshot.alerts.length }
+    } catch { monitor = null }
 
     return {
       ok: true,
@@ -82,6 +89,7 @@ export function createHttpProjection(ctx, hub, options = {}) {
       client,
       registry,
       executions,
+      monitor,
       revision: hub.revision,
       binding: hub.bindingMode,
       objects: stats.objects,
@@ -97,6 +105,66 @@ export function createHttpProjection(ctx, hub, options = {}) {
       },
       spec: 'pm:2.0',
     }
+  }
+
+  const MONITOR_ROUTE = {
+    kind: 'exact',
+    path: `${base}/monitor`,
+    resource: async () => {
+      try {
+        const snapshot = monitorSnapshot(hub)
+        return json({
+          ok: true,
+          health: snapshot.health,
+          metrics: { objects: snapshot.metrics.objects, executions: snapshot.metrics.executions, revision: snapshot.metrics.revision, binding: snapshot.metrics.binding, providers: snapshot.metrics.providers },
+          alerts: snapshot.alerts,
+          events: snapshot.events,
+        })
+      } catch (error) {
+        return json({ ok: false, code: 'INTERNAL', message: String(error?.message ?? error) }, 500)
+      }
+    },
+  }
+
+  const METRICS_ROUTE = {
+    kind: 'exact',
+    path: `${base}/metrics`,
+    resource: async () => {
+      let lines = []
+      try { lines = hub.telemetry?.snapshot?.()?.lines ?? [] } catch { lines = [] }
+      const stats = (() => { try { return hub.store.stats() } catch { return { byKind: {}, byQuality: {}, byLifecycle: {} } } })()
+      const extra = []
+      for (const [kind, count] of Object.entries(stats.byKind ?? {}).sort()) {
+        extra.push(`pm_objects{kind="${kind}"} ${count}`)
+      }
+      for (const [quality, count] of Object.entries(stats.byQuality ?? {}).sort()) {
+        extra.push(`pm_objects_quality{quality="${quality}"} ${count}`)
+      }
+      extra.push(`pm_objects_total ${stats.objects ?? 0}`)
+      return new Response(`${[...lines, ...extra].join('\n')}\n`, {
+        status: 200,
+        headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    },
+  }
+
+  const HEALTHZ_ROUTE = {
+    kind: 'exact',
+    path: `${base}/healthz`,
+    resource: async () => json({ ok: true, live: true, at: new Date().toISOString() }),
+  }
+
+  const READYZ_ROUTE = {
+    kind: 'exact',
+    path: `${base}/readyz`,
+    resource: async () => {
+      try {
+        const snapshot = monitorSnapshot(hub)
+        return json({ ok: snapshot.health.ready, ...snapshot.health }, snapshot.health.ready ? 200 : 503)
+      } catch (error) {
+        return json({ ok: false, ready: false, reasons: [String(error?.message ?? error)] }, 503)
+      }
+    },
   }
 
   const STATUS_ROUTE = {
@@ -198,6 +266,9 @@ export function createHttpProjection(ctx, hub, options = {}) {
           ok: entry.ok,
           code: entry.code,
           durationMs: entry.durationMs,
+          traceId: entry.traceId,
+          requestId: entry.requestId,
+          callId: entry.callId,
         }))
         return json({ ok: true, items, total: items.length, stats: hub.executions.stats() })
       } catch (error) {
@@ -246,7 +317,7 @@ export function createHttpProjection(ctx, hub, options = {}) {
     }
   }
 
-  for (const route of [STATUS_ROUTE, EVENTS_ROUTE, OBJECTS_ROUTE, EXECUTIONS_ROUTE]) {
+  for (const route of [STATUS_ROUTE, EVENTS_ROUTE, OBJECTS_ROUTE, EXECUTIONS_ROUTE, MONITOR_ROUTE, METRICS_ROUTE, HEALTHZ_ROUTE, READYZ_ROUTE]) {
     try {
       const dispose = registerRoute(route)
       if (typeof dispose === 'function') disposers.push(dispose)
@@ -259,7 +330,7 @@ export function createHttpProjection(ctx, hub, options = {}) {
   return {
     mounted: disposers.length > 0,
     base,
-    routes: [STATUS_ROUTE.path, EVENTS_ROUTE.path, OBJECTS_ROUTE.path, EXECUTIONS_ROUTE.path],
+    routes: [STATUS_ROUTE.path, EVENTS_ROUTE.path, OBJECTS_ROUTE.path, EXECUTIONS_ROUTE.path, MONITOR_ROUTE.path, METRICS_ROUTE.path, HEALTHZ_ROUTE.path, READYZ_ROUTE.path],
     status: statusPayload,
     clientCount: () => clients.size,
     dispose() {

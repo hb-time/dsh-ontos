@@ -545,6 +545,8 @@ export async function executeScript(hub, text, options = {}) {
         ...statement.action === undefined ? {} : { action: String(statement.action) },
         ...options.actor === undefined ? {} : { actor: String(options.actor) },
         ...options.sessionId === undefined ? {} : { session: String(options.sessionId) },
+        ...options.traceId === undefined ? {} : { traceId: String(options.traceId) },
+        ...options.requestId === undefined ? {} : { requestId: String(options.requestId) },
         ok: envelope?.ok !== false,
         ...envelope?.code === undefined ? {} : { code: envelope.code },
         durationMs: Date.now() - startedAt,

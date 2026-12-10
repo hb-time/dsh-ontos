@@ -147,6 +147,9 @@ export function mountControlChannel(ctx, hub, options = {}) {
             ok: entry.ok,
             code: entry.code,
             durationMs: entry.durationMs,
+            traceId: entry.traceId,
+            requestId: entry.requestId,
+            callId: entry.callId,
           }))
           return { ok: true, value: { items, stats: hub.executions.stats() } }
         }
@@ -306,6 +309,8 @@ export function mountControlChannel(ctx, hub, options = {}) {
         ...typeof input.script === 'string' ? { detail: input.script } : {},
         actor: input.actor ?? 'human',
         ...typeof input.session === 'string' ? { session: input.session } : {},
+        ...typeof input.traceId === 'string' ? { traceId: input.traceId } : {},
+        ...typeof input.requestId === 'string' ? { requestId: input.requestId } : {},
         ok: outcome?.ok !== false,
         code: outcome?.ok === false ? outcome?.error?.code : 'OK',
         durationMs: Date.now() - startedAt,

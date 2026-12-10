@@ -1,0 +1,120 @@
+# PM 可观测性审计（当前实现 vs 规范 §10.3）
+
+> 目的：回答「目前设计的 PM 里有没有可观测对象」。结论先行：**有可观测性设计，且每个 Matter 本身就是可观测的；但此前缺少一个专用的、聚合的可观测对象。本轮补上了 `dsh/monitor`，并补齐健康/就绪/指标端点和执行关联 id。**
+>
+> 审计基线：仓库 `programmatter/`，tag 之前最新提交 + 本轮改动；线上 Web profile（`http://127.0.0.1:3080`）。
+
+---
+
+## 1. 结论摘要
+
+| 问题 | 结论 |
+|---|---|
+| PM 有可观测对象吗？ | **有。** 22+ 类 Matter 都带 `spec/status/meta`；`dsh/hub/self` 是聚合观测对象，`dsh/execution/*` 是执行记录对象。 |
+| 有规范要求的 `matter_monitor` 吗？ | **此前只有 MCP 工具回落读 hub**，没有专用对象；本轮新增 `pm://dsh/monitor/self`（health + metrics + alerts + events）。 |
+| 健康/就绪端点？ | 本轮新增 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`。 |
+| Trace/日志？ | **部分**：调用链有 `trace`（invoke 信封）与执行记录的 `traceId/requestId/callId`；但无 W3C `traceparent` 透传、无 span 层级、无结构化 JSON 日志管道。 |
+| 告警/指标告警？ | 本轮新增**派生告警**（sync 失败、bad quality、近期失败执行、非 real 绑定）；无持久化告警/通知通道。 |
+| 保留可观测 URI 齐全？ | **不全**：`pm://hub/lease/<id>`、`pm://hub/safety/estop` 尚未建成对象；`pm://hub/telemetry` 以 `dsh/monitor` 替代。 |
+
+---
+
+## 2. 规范要求 → 实现对照（§10.3）
+
+| 维度 | 规范要求 | 当前实现 | 判定 |
+|---|---|---|---|
+| **Trace** | W3C Trace Context；span 层级 plan→step→policy→provider→driver→transport；MCP/HTTP 透传 `traceparent` | `invoke` 信封带 `trace{traceId,spanId,durationMs}`（`runtime.js`）；执行记录可携带 `traceId/requestId/callId`（本轮）；MCP 工具 schema 暴露 `traceId` 参数 | **部分** |
+| **Metrics** | `pm_calls_total{verb,kind,code}`、`pm_call_duration_ms`、`pm_reconcile_lag_ms`、`pm_objects{kind,lifecycle,quality}`、`pm_events_total{type}`、`pm_policy_denied_total`、`pm_lease_active`、`pm_stream_drop_total` | 遥测实现 `pm_calls_total`、`pm_call_duration_ms`、`pm_events_total`、`pm_lease_active`（`telemetry.js`）；本轮 `/pm/metrics` 补 `pm_objects{kind}`、`pm_objects_quality{quality}`、`pm_objects_total` | **大部分**（缺 reconcile lag、policy denied、stream drop 的独立指标） |
+| **Logs** | 结构化 JSON，含 `traceId/requestId/uri/actor`；Provider 日志按 Pack 打标签 | 执行记录 = 结构化事件（含 uri/actor/verb/ok/code/duration，本轮加 trace/request/call id），但**没有日志管道**（stdout/文件/采集） | **部分**（记录面有了，日志面没有） |
+| **健康** | hub status 含各 Pack 健康；`/healthz`、`/readyz` | hub status 有 `syncErrors/quality/stats`；本轮新增 `dsh/monitor` 的 `health{live,ready,reasons}` 与 `/pm/healthz`、`/pm/readyz` | **已补齐**（按 Pack 粒度仍以 `syncErrors` key 表示） |
+| **遥测聚合** | `matter_monitor` = 关键指标 + 活跃告警 + 最近事件 | 此前：MCP `matter_monitor` 回落读 `pm://dsh/hub/self`；本轮新增专用 `pm://dsh/monitor/self`（status 即该聚合） | **已补齐** |
+
+---
+
+## 3. 可观测对象清单（当前）
+
+### 3.1 每个 Matter 的观测基座（全量）
+
+所有对象都通过 `get/list/describe/view=status` 暴露事实，并带元数据：
+
+```json
+{ "uri": "...", "kind": "...", "spec": {}, "status": {},
+  "meta": { "version": 3, "generation": 1, "observedGeneration": 1,
+            "quality": "good", "lifecycle": "ready", "binding": "real",
+            "observedAt": "...", "conditions": [] } }
+```
+
+`meta.quality/lifecycle/observedAt/generation` 是判断"新鲜度/可用性"的观测字段；`store` 的 `stats()` 按 kind/quality/lifecycle 汇总；事件流（`/pm/events` SSE、`subscribe`、`programmatter/event`）提供变化观测。
+
+### 3.2 专用可观测对象
+
+| URI | 状态内容 | 性质 |
+|---|---|---|
+| `pm://dsh/hub/self` | revision、对象统计、kind 目录、租约、syncErrors、metrics（调用/耗时/码）、telemetry 快照（Prometheus lines + data）、binding、channel、controls、console | 既有聚合观测对象 |
+| **`pm://dsh/monitor/self`（本轮新增）** | `health{live,ready,reasons}`、`metrics{telemetry,prometheus,objects,executions,leases,revision,binding,providers}`、`alerts[]`、`events[]`（最近 25 条） | 规范 `matter_monitor` 对等物 |
+| `pm://dsh/execution/<seq>`（上一轮新增，本轮加关联 id） | 每次调用的 source/verb/uri/action/actor/ok/code/durationMs + `traceId/requestId/callId` | 执行审计对象 |
+| `pm://dsh/takeover/<id>` | 接管阶段/进度/步骤 | UI 反馈观测 |
+| `pm://dsh/registry/self` | Pack 摘要/签名/刷新状态 | 分发观测 |
+| `pm://dsh/job/<id>`、`pm://dsh/schedule/<id>`、`pm://dsh/goal/<id>` | 运行状态/时间/结果 | 生命周期观测 |
+
+### 3.3 抓取/探测端点
+
+| 端点 | 用途 |
+|---|---|
+| `GET /pm/healthz` | 存活（200 + `{live:true}`） |
+| `GET /pm/readyz` | 就绪（ready 时 200，否则 503 + `reasons[]`） |
+| `GET /pm/metrics` | Prometheus 文本（hub 遥测 lines + `pm_objects*`） |
+| `GET /pm/monitor` | 只读聚合 JSON（health/metrics 摘要/alerts/events） |
+| `GET /pm/status` | 既有聚合（含 executions、monitor 摘要） |
+| `GET /pm/executions` | 执行记录（脱敏，含 trace/request/call id） |
+| `GET /pm/events` | SSE 事件流 |
+
+---
+
+## 4. 差距与后续建议
+
+### 已在本轮补齐 ✅
+
+1. 专用观测对象 `pm://dsh/monitor/self`（health/metrics/alerts/events）。
+2. 存活/就绪/指标端点 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`。
+3. 派生告警：sync 失败、bad-quality 对象、近期失败执行、非 real 绑定。
+4. 执行记录关联 id：`traceId` / `requestId` / `callId`，并在 HTTP/通道读面脱敏暴露。
+
+### 仍缺（建议按优先级） ⏳
+
+| 优先级 | 缺口 | 建议 |
+|---|---|---|
+| P1 | W3C `traceparent` 透传与 span 层级 | 在 `exec` 上下文解析 traceparent；plan/step/policy/provider 各记 span；MCP/HTTP 读写该 header |
+| P1 | 结构化 JSON 日志管道 | 将执行记录同时投递到 Host 日志（`traceId/requestId/uri/actor`），或增加 `logs` 对象 |
+| P2 | 指标缺口 | 补 `pm_reconcile_lag_ms`（sync 延迟）、`pm_policy_denied_total`（从 codes 派生也可）、`pm_stream_drop_total`（SSE 客户端丢弃） |
+| P2 | 告警治理 | 告警持久化 + 通知（Webhook）+ 静默/确认；目前告警是派生快照，刷新即消失 |
+| P3 | 保留对象 | `pm://hub/lease/<id>`（租约对象化）、`pm://hub/safety/estop`（急停对象）、把 `/healthz|/readyz|/metrics` 提升到根路径（规范原文要求根级；当前是 `/pm/*` 前缀避免与宿主路由冲突） |
+| P3 | Pack 级健康 | monitor 里按 pack 汇总 ready/quality/错误率，而不仅是 kind 级 syncErrors |
+
+---
+
+## 5. 怎么查看（线上/离线）
+
+```bash
+# 对象面
+pm({ verb: 'get', uri: 'pm://dsh/monitor/self', view: 'status' })
+pm({ verb: 'list', kind: 'dsh/execution', limit: 20 })
+pm({ verb: 'describe', kind: 'dsh/monitor' })
+
+# 端面
+curl -s http://127.0.0.1:3080/pm/monitor | jq .health
+curl -s http://127.0.0.1:3080/pm/readyz
+curl -s http://127.0.0.1:3080/pm/metrics | head
+
+# Console
+pmctl 'get pm://dsh/monitor/self view=status'
+pmctl 'history limit=10'
+```
+
+---
+
+## 6. 验证证据
+
+- 新增测试 `tests/pm.monitor.test.mjs`：**24 项**（快照派生、告警、Provider、HTTP 探针/指标、关联 id、runtime/tool/channel/console 记录）。
+- 套件总数 **15/15 全绿**：conformance 76、executions 36、monitor 24、controls 70、console 49、http 20、client 25、pack 65、registry 69、MCP 27、binding 18、takeover 26、telemetry 8、2 个 smoke。
+- 线上重载后：`/pm/status` 含 `monitor{ready,alerts}`、`kinds` 中出现 `dsh/monitor`；`/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor` 可访问；执行记录带关联 id。

@@ -21,7 +21,7 @@ programmatter/
 │  ├─ host/                  # @local/programmatter：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
 │     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 控制台面板 + 后台调和循环）
-│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions}.js
+│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor}.js
 │     ├─ src/providers/*.js  # 22 个对象种类的 Provider
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
@@ -251,6 +251,7 @@ POST /pm-rpc/<endpoint>
 |---|---|---|
 | `pm` 工具 | 13 动词 + plan/exec | AI 的唯一入口；返回标准 envelope（code/hint/retryable/details） |
 | MCP | 12 个固定工具 | `pm_status`/`pm_list`/`pm_get`/`pm_describe`/`pm_create`/`pm_update`/`pm_delete`/`pm_invoke`/`pm_plan`/`pm_exec`/`pm_lease`/`pm_subscribe`；附最小 stdio 服务器 |
+| 监控 | 聚合对象 + 探针端点 | `packages/host/src/monitor.js`：`monitorSnapshot(hub)` 派生 health（ready + reasons）、metrics（hub 遥测 + 对象统计 + 执行统计 + 租约）、alerts（sync 错误/bad quality/近期失败执行/非 real 绑定）与最近 25 条事件；同一快照服务 `dsh/monitor` Provider、`/pm/monitor`、`/pm/healthz`、`/pm/readyz`、`/pm/metrics` |
 | 执行记录 | JSONL + 内存环 | `packages/host/src/executions.js`：`pm` 工具、`/pm-rpc` 通道、Console DSL、MCP 四类入口在 `PmHub.recordCall` 与各入口处各记一条 `{seq,id,at,source,verb,uri,action,actor,ok,code,durationMs}`；落盘 `$DSH_HOME/programmatter/executions.jsonl`（8MB 轮转），读面为 `dsh/execution` Provider、`/pm/executions`（脱敏）、面板通道 `executions` 与 Console `history` |
 | Console | EBNF 脚本 + `pmctl` + 面板 | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；loopback `POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/programmatter/console.token`，0600）；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
 | HTTP | `/pm/status`、`/pm/objects`、`/pm/events` | 只读、有界（limit≤500）、SSE 心跳 15s / ≤32 客户端 |

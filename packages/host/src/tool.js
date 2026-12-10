@@ -107,6 +107,8 @@ function execOf(args, exec) {
   if (args.budget !== undefined) base.budget = args.budget
   if (args.cwd !== undefined) base.cwd = args.cwd
   if (typeof args.idempotencyKey === 'string' && args.idempotencyKey.length > 0) base.idempotencyKey = args.idempotencyKey
+  if (typeof args.traceId === 'string' && args.traceId.length > 0) base.traceId = args.traceId
+  if (typeof args.requestId === 'string' && args.requestId.length > 0) base.requestId = args.requestId
   const deadlineAt = parseDeadline(args.deadline)
   if (deadlineAt !== undefined) {
     base.deadlineAt = deadlineAt
@@ -238,6 +240,9 @@ export function createPmTool(ctx, hub) {
           action: typeof args.action === 'string' ? args.action : undefined,
           actor: options.actor,
           session: options.session,
+          callId: exec.callId,
+          traceId: typeof args.traceId === 'string' ? args.traceId : options.traceId,
+          requestId: typeof args.requestId === 'string' ? args.requestId : options.requestId,
         })
       }
     },

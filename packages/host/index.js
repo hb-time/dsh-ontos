@@ -41,6 +41,7 @@ import { createExecutionLog, defaultExecutionsFile } from './src/executions.js'
 import { createRegistry } from './src/registry.js'
 import { registryProvider } from './src/providers/registry.js'
 import { executionsProvider } from './src/providers/executions.js'
+import { monitorProvider } from './src/providers/monitor.js'
 
 const PROVIDER_NAME = 'programmatter'
 const SKILL_NAME = 'programmatter'
@@ -390,6 +391,7 @@ export function createBus(ctx, options = {}) {
       takeoverMarked(takeoverProvider(ctx, takeover)),
       registryProvider(ctx, { registry }),
       executionsProvider(ctx, executions),
+      monitorProvider(ctx),
       uiProvider(ctx, controls),
     ].filter(provider => provider !== undefined)
     const disposers = providers.map(provider => hub.registerProvider(provider))

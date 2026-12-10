@@ -534,6 +534,8 @@ export function createMcpProjection(hub) {
           ...typeof args.uri === 'string' ? { uri: args.uri } : {},
           ...typeof args.kind === 'string' && args.uri === undefined ? { detail: `kind=${args.kind}` } : {},
           ...exec.actor === undefined ? {} : { actor: String(exec.actor) },
+          ...exec.traceId === undefined ? {} : { traceId: String(exec.traceId) },
+          ...exec.requestId === undefined ? {} : { requestId: String(exec.requestId) },
           ok: envelope.ok !== false,
           ...envelope.code === undefined ? {} : { code: envelope.code },
           durationMs: Date.now() - startedAt,
