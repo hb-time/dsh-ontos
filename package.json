@@ -13,8 +13,5 @@
   "scripts": {
     "test": "node scripts/run-tests.mjs",
     "test:conformance": "node tests/pm.conformance.mjs"
-  },
-  "files": [
-    "docs"
-  ]
+  }
 }
