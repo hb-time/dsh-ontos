@@ -394,7 +394,9 @@ export function createBus(ctx, options = {}) {
 
 /** Register the bundled skill and the live PM projection of DSH capabilities. */
 export function apply(ctx) {
-  const hub = createBus(ctx)
+  // The real host composition opts into the loopback console endpoint; test and
+  // preview hosts that call `createBus` directly stay port-free.
+  const hub = createBus(ctx, { console: { serve: true } })
   // Register through effects so a failed or repeated activation cannot leave a
   // stale provider/tool bound to a dead bus.
   ctx.effect(() => ctx.skills.registerProvider(() => createProvider()), 'programmatter.skill-provider')

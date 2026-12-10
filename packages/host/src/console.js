@@ -790,6 +790,7 @@ export function createConsole(ctx, hub, options = {}) {
     mounted: projection !== undefined,
     base,
     token,
+    tokenFile: options.tokenFile ?? defaultConsoleTokenFile(),
     routes: mountedRoutes,
     ready: projection === undefined ? Promise.resolve(undefined) : projection.ready,
     getEndpoint: () => projection === undefined ? undefined : projection.ready,

@@ -44,6 +44,12 @@ export function hubProvider(ctx, hub) {
       binding: hub.bindingMode,
       telemetry: (() => { try { return hub.telemetry?.snapshot?.() ?? null } catch { return null } })(),
       channel: hub.channel === undefined ? undefined : { mounted: hub.channel.mounted, channel: hub.channel.channel },
+      console: hub.console === undefined ? undefined : {
+        mounted: hub.console.mounted,
+        base: hub.console.base,
+        routes: hub.console.routes,
+        tokenFile: hub.console.tokenFile,
+      },
       controls: hub.controls === undefined ? undefined : {
         count: hub.controls.list().length,
         clientConnected: hub.controls.clientConnected(),
