@@ -12,6 +12,8 @@
  * services resolved from the plugin context.
  */
 
+import { consoleHelp } from './console.js'
+
 const CHANNEL = '/pm-rpc'
 const ALLOWED_VERBS = new Set(['get', 'list', 'describe', 'create', 'update', 'delete', 'invoke'])
 
@@ -120,6 +122,23 @@ export function mountControlChannel(ctx, hub, options = {}) {
           }
           const outcome = hub.controls.report(input.id, asRecord(input.status), input.appliedRevision)
           if (outcome.ok === true) await hub.sync?.({}, { force: true })
+          return { ok: true, value: outcome }
+        }
+        case 'console/commands': {
+          return { ok: true, value: { commands: consoleHelp(), actor: exec.actor } }
+        }
+        case 'console/execute': {
+          if (hub.console === undefined || typeof hub.console.execute !== 'function') {
+            return envelopeFailure('pm/not-supported', 'console projection is not mounted')
+          }
+          if (typeof input.script !== 'string' || input.script.trim().length === 0) {
+            return envelopeFailure('pm/invalid-argument', 'script is required')
+          }
+          const outcome = await hub.console.execute(input.script, {
+            actor: exec.actor,
+            ...exec.session === undefined ? {} : { sessionId: exec.session },
+            ...input.dryRun === true ? { dryRun: true } : {},
+          })
           return { ok: true, value: outcome }
         }
         case 'pm/verb': {

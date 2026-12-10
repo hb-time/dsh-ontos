@@ -144,6 +144,9 @@ function fakeHub(controls) {
     async delete(uri, exec) { invoked.push(['delete', uri, exec]); return { ok: true, data: { uri, deleted: true } } },
     async invoke(uri, action, args, exec) { invoked.push(['invoke', uri, action, exec]); return { ok: true, data: { uri, action } } },
     emitUiPending(id) { invoked.push(['pending', id]) },
+    console: {
+      execute: async (script, exec) => { invoked.push(['console', script, exec]); return { ok: true, text: `executed: ${script}` } },
+    },
   }
 }
 
@@ -198,6 +201,22 @@ function fakeCtx(server, connection) {
   check('CH04', JSON.parse(applied.body).ok && controls.get('theme').spec.preference === 'dark'
     && controls.get('theme').revision === 1, `revision=${controls.get('theme').revision}`)
   check('CH05', hub._invoked.some(entry => entry[0] === 'pending' && entry[1] === 'theme'), 'pending notification emitted')
+
+  const consoleRun = await postTo(handler, '/pm-rpc/console/execute', { script: 'status', session: 'session-x' })
+  const consoleBody = JSON.parse(consoleRun.body)
+  const consoleCall = hub._invoked.find(entry => entry[0] === 'console')
+  check('CH05b', consoleBody.ok === true && consoleBody.value?.text === 'executed: status'
+    && consoleCall?.[2]?.actor === 'human' && consoleCall?.[2]?.sessionId === 'session-x',
+    JSON.stringify({ actor: consoleCall?.[2]?.actor, session: consoleCall?.[2]?.sessionId }))
+
+  const consoleEmpty = await postTo(handler, '/pm-rpc/console/execute', { script: '   ' })
+  check('CH05c', JSON.parse(consoleEmpty.body).ok === false
+    && JSON.parse(consoleEmpty.body).error.code === 'pm/invalid-argument', 'empty console script refused')
+
+  const consoleCommands = await postTo(handler, '/pm-rpc/console/commands', {})
+  const commandsBody = JSON.parse(consoleCommands.body)
+  check('CH05d', commandsBody.ok === true && Array.isArray(commandsBody.value.commands)
+    && commandsBody.value.commands.includes('status'), `${commandsBody.value?.commands?.length} commands`)
 
   const reported = await postTo(handler, '/pm-rpc/control/report', { id: 'theme', status: { preference: 'dark' }, appliedRevision: 1 })
   check('CH06', controls.get('theme').appliedRevision === 1, `applied=${controls.get('theme').appliedRevision}`)
@@ -268,6 +287,11 @@ function fakeCtx(server, connection) {
   const channel = mountControlChannel(fakeCtx(ownerServer, nonOwner), hub)
   const refused = await postTo(ownerServer.routes.get('/pm-rpc').handler, '/pm-rpc/pm/verb', { verb: 'delete', uri: 'pm://dsh/tool/x' })
   check('CH16', JSON.parse(refused.body).error.code === 'pm/forbidden', 'non-owner Peer is refused')
+  const nonOwnerHub = fakeHub(controls)
+  mountControlChannel(fakeCtx(ownerServer, nonOwner), nonOwnerHub)
+  const consoleRefused = await postTo(ownerServer.routes.get('/pm-rpc').handler, '/pm-rpc/console/execute', { script: 'status' })
+  check('CH16b', JSON.parse(consoleRefused.body).error?.code === 'pm/forbidden'
+    && !nonOwnerHub._invoked.some(entry => entry[0] === 'console'), 'console execution is owner-only')
   channel.dispose()
 }
 

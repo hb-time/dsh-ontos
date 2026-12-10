@@ -57,6 +57,11 @@ window.__ModuleLoader__.load({
       'control.action.unpin': 'Unpin',
       'control.apply': 'Apply',
       'control.done': 'done',
+      'console.title': 'Console',
+      'console.placeholder': 'status; ls kind:dsh/ui; get pm://dsh/ui/theme view=spec',
+      'console.run': 'Run',
+      'console.clear': 'Clear',
+      'console.hint': 'ProgramMatter Console — type a script and press Run (or ⏎). Try: status',
     }
     const zh = {
       'dock.label': 'PM',
@@ -94,6 +99,11 @@ window.__ModuleLoader__.load({
       'control.action.unpin': '取消置顶',
       'control.apply': '应用',
       'control.done': '完成',
+      'console.title': '控制台',
+      'console.placeholder': 'status; ls kind:dsh/ui; get pm://dsh/ui/theme view=spec',
+      'console.run': '执行',
+      'console.clear': '清空',
+      'console.hint': 'ProgramMatter 控制台：输入脚本后按「执行」或回车。试试：status',
     }
 
     function asRecord(value) {
@@ -467,6 +477,12 @@ window.__ModuleLoader__.load({
         const [busy, setBusy] = ReactRef.useState('')
         const [error, setError] = ReactRef.useState('')
         const [building, setBuilding] = ReactRef.useState('')
+        const [consoleOpen, setConsoleOpen] = ReactRef.useState(false)
+        const [consoleScript, setConsoleScript] = ReactRef.useState('')
+        const [consoleLog, setConsoleLog] = ReactRef.useState([])
+        const [consoleBusy, setConsoleBusy] = ReactRef.useState(false)
+        const [consoleHistory, setConsoleHistory] = ReactRef.useState([])
+        const [consoleHistoryAt, setConsoleHistoryAt] = ReactRef.useState(-1)
 
         const input = asRecord(useInputHook(current => current))
         const session = asRecord(useSessionHook(current => current))
@@ -513,6 +529,107 @@ window.__ModuleLoader__.load({
           return () => { cancelled = true }
         }, [pendingSignature, sessionId])
 
+        const runConsole = async (text) => {
+          const script = String(text ?? consoleScript).trim()
+          if (script === '' || consoleBusy) return
+          setConsoleBusy(true)
+          setConsoleScript('')
+          setConsoleHistory(current => [...current, script].slice(-50))
+          setConsoleHistoryAt(-1)
+          setConsoleLog(current => [...current, `pm> ${script}`].slice(-200))
+          try {
+            const outcome = await callHost(ctx, 'console/execute', {
+              script,
+              ...sessionId === undefined ? {} : { session: sessionId },
+            })
+            if (!outcome.ok) {
+              setConsoleLog(current => [...current, `ERR ${outcome.error}`].slice(-200))
+              return
+            }
+            const value = asRecord(outcome.value)
+            const lines = typeof value.text === 'string' && value.text.length > 0
+              ? value.text.split('\n')
+              : ['(no output)']
+            setConsoleLog(current => [...current, ...lines].slice(-200))
+          } catch (failure) {
+            setConsoleLog(current => [...current, `ERR ${String(failure && failure.message ? failure.message : failure)}`].slice(-200))
+          } finally {
+            setConsoleBusy(false)
+          }
+        }
+
+        const consoleButtonStyle = {
+          ...selectStyle(), cursor: 'pointer', padding: '0 6px',
+        }
+
+        function renderConsole() {
+          return h('div', {
+            key: 'console',
+            'data-pm-console': 'panel',
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 4,
+              borderTop: '1px dashed var(--dsw-alias-border-l1)',
+              padding: '4px 4px 2px', fontSize: 11, lineHeight: '18px',
+            },
+          }, [
+            h('div', { key: 'row', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('span', { key: 'prompt', style: { opacity: 0.7, fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' } }, 'pm>'),
+              h('input', {
+                key: 'script',
+                type: 'text',
+                'data-pm-console-input': '1',
+                value: consoleScript,
+                placeholder: translate('console.placeholder'),
+                spellCheck: false,
+                autoComplete: 'off',
+                onChange: event => { setConsoleScript(event.target.value); setConsoleHistoryAt(-1) },
+                onKeyDown: event => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    runConsole(event.currentTarget.value)
+                    return
+                  }
+                  if (event.key === 'ArrowUp' && consoleHistory.length > 0) {
+                    event.preventDefault()
+                    const next = consoleHistoryAt < 0 ? consoleHistory.length - 1 : Math.max(0, consoleHistoryAt - 1)
+                    setConsoleHistoryAt(next)
+                    setConsoleScript(consoleHistory[next])
+                  }
+                  if (event.key === 'ArrowDown' && consoleHistoryAt >= 0) {
+                    event.preventDefault()
+                    const next = consoleHistoryAt + 1
+                    if (next >= consoleHistory.length) { setConsoleHistoryAt(-1); setConsoleScript('') }
+                    else { setConsoleHistoryAt(next); setConsoleScript(consoleHistory[next]) }
+                  }
+                },
+                style: {
+                  ...selectStyle(), flex: 1, minWidth: 160, padding: '2px 6px',
+                  fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
+                },
+              }),
+              h('button', {
+                key: 'run', type: 'button', onClick: () => runConsole(consoleScript),
+                disabled: consoleBusy || consoleScript.trim() === '', style: consoleButtonStyle,
+              }, consoleBusy ? '…' : translate('console.run')),
+              h('button', {
+                key: 'clear', type: 'button', onClick: () => setConsoleLog([]), style: consoleButtonStyle,
+              }, translate('console.clear')),
+            ]),
+            h('pre', {
+              key: 'log',
+              'data-pm-console-log': '1',
+              style: {
+                margin: 0, maxHeight: 190, overflow: 'auto',
+                fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
+                fontSize: 11, lineHeight: '17px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                color: 'var(--dsw-alias-label-secondary)',
+                background: 'var(--dsw-alias-bg-secondary, transparent)',
+                borderRadius: 'var(--dsw-radius-md)', padding: '4px 6px',
+              },
+            }, consoleLog.length === 0 ? translate('console.hint') : consoleLog.join('\n')),
+          ])
+        }
+
         const objects = asNumber(statusData.objects)
         const kinds = asArray(statusData.kinds).length
         const binding = asText(statusData.binding) ?? 'real'
@@ -557,9 +674,28 @@ window.__ModuleLoader__.load({
           error === '' ? null : h('span', { key: 'error', style: { color: 'var(--dsw-alias-label-warning, #d97706)' } }, `· ${error}`),
           controls.failed ? h('span', { key: 'coff', style: { opacity: 0.6 } }, `· ${translate('control.offline')}`) : null,
           toggle,
+          h('button', {
+            key: 'console-toggle',
+            type: 'button',
+            'data-pm-console-toggle': '1',
+            title: translate('console.title'),
+            onClick: () => {
+              const next = !consoleOpen
+              setConsoleOpen(next)
+              if (next) setOpen(true)
+            },
+            style: {
+              font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
+              color: 'var(--dsw-alias-label-secondary)',
+              background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
+            },
+          }, translate('console.title')),
         ])
 
-        if (!open) return bar
+        if (!open && !consoleOpen) return bar
+        const consolePanel = consoleOpen ? renderConsole() : null
+        if (!open) return h('div', { key: 'dock', style: { display: 'flex', flexDirection: 'column' } }, [bar, consolePanel].filter(Boolean))
 
         const grid = h('div', {
           key: 'grid',
@@ -570,7 +706,7 @@ window.__ModuleLoader__.load({
           },
         }, controlRows.map(renderControl))
 
-        return h('div', { key: 'dock', style: { display: 'flex', flexDirection: 'column' } }, [bar, grid])
+        return h('div', { key: 'dock', style: { display: 'flex', flexDirection: 'column' } }, [bar, grid, consolePanel].filter(Boolean))
 
         function renderControl(control) {
           const id = asText(control.id) ?? 'control'

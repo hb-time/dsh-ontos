@@ -120,6 +120,11 @@ const react = {
   check('K13', threw === false, 'rendering never throws when /pm/status is unreachable')
   check('K14', rendered === null, 'renders nothing before the first status arrives')
   check('K14b', /ACTION_ONLY_WIDGETS/.test(source), 'action-only widgets are handled without a desired spec')
+  check('K14c', /data-pm-console-toggle/.test(source) && /data-pm-console-input/.test(source)
+    && /data-pm-console-log/.test(source) && /'console\/execute'|"console\/execute"/.test(source.replace(/\\/g, '')),
+    'console panel wired to the authenticated channel')
+  check('K14d', /console\/(commands|execute)/.test(source) && /PM-CONSOLE|console\.hint/.test(source),
+    'console command surface present')
   globalThis.fetch = previousFetch
 }
 

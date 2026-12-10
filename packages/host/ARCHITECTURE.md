@@ -20,7 +20,7 @@ programmatter/
 │  │  └─ src/{core,store,runtime,policy,lease,intent,binding,control}.js
 │  ├─ host/                  # @local/programmatter：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
-│     ├─ client.js           # Web 客户端模块（面板 + 后台调和循环）
+│     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 控制台面板 + 后台调和循环）
 │     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console}.js
 │     ├─ src/providers/*.js  # 22 个对象种类的 Provider
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
@@ -251,7 +251,7 @@ POST /pm-rpc/<endpoint>
 |---|---|---|
 | `pm` 工具 | 13 动词 + plan/exec | AI 的唯一入口；返回标准 envelope（code/hint/retryable/details） |
 | MCP | 12 个固定工具 | `pm_status`/`pm_list`/`pm_get`/`pm_describe`/`pm_create`/`pm_update`/`pm_delete`/`pm_invoke`/`pm_plan`/`pm_exec`/`pm_lease`/`pm_subscribe`；附最小 stdio 服务器 |
-| Console | EBNF 脚本 + `pmctl` | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；`POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/programmatter/console.token`，0600），所有语句落到 Hub 动词并经过策略层 |
+| Console | EBNF 脚本 + `pmctl` + 面板 | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；loopback `POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/programmatter/console.token`，0600）；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
 | HTTP | `/pm/status`、`/pm/objects`、`/pm/events` | 只读、有界（limit≤500）、SSE 心跳 15s / ≤32 客户端 |
 | RPC | `/pm-rpc/*` | 鉴权写回（面板专用） |
 | Pack | `pm.pack.yaml` V1–V8 | 目录扫描 + 校验 + 注册表（sha256/Ed25519） |
@@ -268,7 +268,8 @@ factory(require)
   ├─ applyAction(ctx, request, sessionId)  → cancel/send/open/kill/workspace.*
   ├─ createDock(ctx) → React 组件
   │     ├─ 状态条：对象数 / kind 数 / binding / 接管阶段 / 事件计数
-  │     └─ 展开面板：17 控件的下拉、勾选、数字、按钮
+  │     ├─ 展开面板：17 控件的下拉、勾选、数字、按钮
+  │     └─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
   └─ apply(ctx)
         ├─ installLocale（en+zh，经 ctx.locale）
         ├─ slots.inject('conversation.composer.dock') → register
