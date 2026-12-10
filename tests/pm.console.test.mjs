@@ -189,77 +189,77 @@ check('C32', plan2.data.steps[0].risk === 'R2' && plan2.data.steps[0].precheck =
   && plan2.data.requiresApproval === true && plan2.data.touches.includes('pm://dsh/ui/turn'),
   JSON.stringify(plan2.data.steps[0]))
 
-// ── HTTP projection (bearer token) ──────────────────────────────────────────
-const routes = new Map()
-const mockServer = {
-  register(route) { routes.set(route.path, route); return () => routes.delete(route.path) },
+// ── HTTP projection (loopback server + bearer token) ───────────────────────
+const webRoutes = new Map()
+const mockWebServer = {
+  register(route) { webRoutes.set(route.path, route); return () => webRoutes.delete(route.path) },
   exact: new Map(),
   prefixes: new Map(),
 }
-const projection = createConsole({}, stubHub, { token: 'test-token', server: mockServer })
-check('C33', projection.mounted === true && projection.routes[0] === '/pm-console' && projection.token === 'test-token',
-  JSON.stringify(projection.routes))
+const projection = createConsole({}, stubHub, {
+  token: 'test-token',
+  port: 0,
+  recordFile: join(import.meta.dirname, '../.tmp-console-record.json'),
+  webServer: mockWebServer,
+  discovery: true,
+})
+const endpoint = await projection.ready
+check('C33', projection.mounted === true && typeof endpoint?.url === 'string'
+  && endpoint.url.startsWith('http://127.0.0.1:'), endpoint?.url)
+check('C34', webRoutes.has('/pm-console'), `discovery route=${[...webRoutes.keys()].join(',')}`)
+const discovery = await (await webRoutes.get('/pm-console').resource(new Request('http://127.0.0.1:3080/pm-console'))).json()
+check('C35', discovery.ok === true && discovery.endpoint === endpoint.url && Array.isArray(discovery.commands),
+  discovery?.note)
 
-const handler = async (request) => {
-  const response = await projection.handle(request)
+const post = async (body, token = 'test-token') => {
+  const response = await fetch(endpoint.url, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
   return { status: response.status, body: await response.json() }
 }
-const makeRequest = (init = {}) => new Request('http://127.0.0.1:3080/pm-console', init)
-
-const unauthenticated = await handler(makeRequest())
-check('C34', unauthenticated.status === 401 && unauthenticated.body.code === 'UNAUTHORIZED', JSON.stringify(unauthenticated.body))
-const wrongToken = await handler(makeRequest({ headers: { authorization: 'Bearer nope-token' } }))
-check('C35', wrongToken.status === 403 && wrongToken.body.code === 'FORBIDDEN', JSON.stringify(wrongToken.body))
-const helpResponse = await handler(makeRequest({ headers: { authorization: 'Bearer test-token' } }))
-check('C36', helpResponse.status === 200 && Array.isArray(helpResponse.body.commands) && helpResponse.body.specification === 'pm:2.0',
-  `${helpResponse.body.commands?.length} commands`)
 
 reset()
-const post = await handler(makeRequest({
-  method: 'POST',
-  headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
-  body: JSON.stringify({ script: 'status; ls', actor: 'human' }),
-}))
-check('C37', post.status === 200 && post.body.ok === true && post.body.text.includes('pack=dsh')
-  && post.body.text.includes('2 object(s)'), post.body.text?.split('\n')[0])
+const okWrite = await post({ script: 'status; ls', actor: 'human' })
+check('C36', okWrite.status === 200 && okWrite.body.ok === true && okWrite.body.text.includes('pack=dsh')
+  && okWrite.body.text.includes('2 object(s)'), okWrite.body.text?.split('\n')[0])
 
-const badBody = await handler(makeRequest({
-  method: 'POST',
-  headers: { authorization: 'Bearer test-token' },
-  body: 'not-json',
-}))
-check('C38', badBody.status === 400 && badBody.body.code === 'INVALID_ARGUMENT', JSON.stringify(badBody.body))
-
-const emptyScript = await handler(makeRequest({
-  method: 'POST',
-  headers: { authorization: 'Bearer test-token' },
-  body: JSON.stringify({}),
-}))
-check('C39', emptyScript.status === 400, JSON.stringify(emptyScript.body))
+const missing = await post({ script: 'status' }, '')
+check('C37', missing.status === 401 && missing.body.code === 'UNAUTHORIZED', JSON.stringify(missing.body))
+const forged = await post({ script: 'status' }, 'wrong-token')
+check('C38', forged.status === 403 && forged.body.code === 'FORBIDDEN', JSON.stringify(forged.body))
+const malformed = await post({ nope: true })
+check('C39', malformed.status === 400 && malformed.body.code === 'INVALID_ARGUMENT', JSON.stringify(malformed.body))
+const getEndpoint = await fetch(endpoint.url, { headers: { authorization: 'Bearer test-token' } })
+const getBody = await getEndpoint.json()
+check('C40', getEndpoint.status === 200 && getBody.ok === true && Array.isArray(getBody.commands), `${getBody.commands?.length} commands`)
 
 projection.dispose()
-check('C40', routes.size === 0, `routes=${routes.size}`)
+await new Promise(resolve => setTimeout(resolve, 30))
+const closed = await fetch(endpoint.url, { headers: { authorization: 'Bearer test-token' } }).then(() => false, () => true)
+check('C41', closed, 'server closed on dispose')
 
 // ── token file handling ─────────────────────────────────────────────────────
 const tokenDir = mkdtempSync(join(tmpdir(), 'pm-console-'))
 const tokenFile = join(tokenDir, 'console.token')
 const createdToken = loadConsoleToken({ tokenFile })
-check('C41', createdToken.length === 64 && readFileSync(tokenFile, 'utf8').trim() === createdToken,
+check('C42', createdToken.length === 64 && readFileSync(tokenFile, 'utf8').trim() === createdToken,
   `token length ${createdToken.length}`)
-check('C42', (statSync(tokenFile).mode & 0o777) === 0o600, `mode=${(statSync(tokenFile).mode & 0o777).toString(8)}`)
+check('C43', (statSync(tokenFile).mode & 0o777) === 0o600, `mode=${(statSync(tokenFile).mode & 0o777).toString(8)}`)
 const reusedToken = loadConsoleToken({ tokenFile })
-check('C43', reusedToken === createdToken, 'token is reused across activations')
-check('C44', loadConsoleToken({ token: 'explicit' }) === 'explicit', 'explicit token wins')
+check('C44', reusedToken === createdToken, 'token is reused across activations')
+check('C45', loadConsoleToken({ token: 'explicit' }) === 'explicit', 'explicit token wins')
 
 // ── CLI surface ─────────────────────────────────────────────────────────────
 const cli = join(import.meta.dirname, '../packages/console/bin/pmctl.js')
 const helpRun = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--help'], { encoding: 'utf8' })
-check('C45', helpRun.status === 0 && helpRun.stdout.includes('ProgramMatter Console DSL') && helpRun.stdout.includes('--interactive'),
+check('C46', helpRun.status === 0 && helpRun.stdout.includes('ProgramMatter Console DSL') && helpRun.stdout.includes('--interactive'),
   `exit=${helpRun.status}`)
 const versionRun = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--version'], { encoding: 'utf8' })
-check('C46', versionRun.status === 0 && versionRun.stdout.trim().startsWith('pmctl '), versionRun.stdout.trim())
+check('C47', versionRun.status === 0 && versionRun.stdout.trim().startsWith('pmctl '), versionRun.stdout.trim())
 const missingToken = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--token-file', join(tokenDir, 'missing'), 'status'], { encoding: 'utf8' })
-check('C47', missingToken.status === 1 && /no console token/i.test(missingToken.stdout), missingToken.stdout.trim().slice(0, 80))
+check('C48', missingToken.status === 1 && /no console token/i.test(missingToken.stdout), missingToken.stdout.trim().slice(0, 80))
 
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length

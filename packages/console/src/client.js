@@ -4,8 +4,24 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-/** Default console URL served by the host Web origin. */
-export const DEFAULT_URL = 'http://127.0.0.1:3080/pm-console'
+/** Default console URL when the host record is missing. */
+export const DEFAULT_URL = 'http://127.0.0.1:3081/pm-console'
+
+/** Host record written by the console projection on activation. */
+export function defaultRecordFile() {
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  return join(home, 'programmatter', 'console.json')
+}
+
+/** Resolve the console endpoint: explicit url, host record, then the default. */
+export function resolveUrl(options = {}) {
+  if (typeof options.url === 'string' && options.url.length > 0) return options.url
+  try {
+    const record = JSON.parse(readFileSync(options.recordFile ?? defaultRecordFile(), 'utf8'))
+    if (typeof record?.url === 'string' && record.url.length > 0) return record.url
+  } catch { /* fall through to the default */ }
+  return DEFAULT_URL
+}
 
 /** Default token file written by the host on first activation. */
 export function defaultTokenFile() {
@@ -26,7 +42,7 @@ export function resolveToken(options = {}) {
 
 /** Send one script and return the parsed console envelope. */
 export async function runScript(script, options = {}) {
-  const url = options.url ?? DEFAULT_URL
+  const url = resolveUrl(options)
   const token = resolveToken(options)
   const response = await fetch(url, {
     method: 'POST',
@@ -53,7 +69,7 @@ export async function runScript(script, options = {}) {
 
 /** Fetch the command list (GET /pm-console). */
 export async function fetchCommands(options = {}) {
-  const url = options.url ?? DEFAULT_URL
+  const url = resolveUrl(options)
   const token = resolveToken(options)
   const response = await fetch(url, {
     method: 'GET',
