@@ -1,0 +1,99 @@
+/** Matter provider for the PM execution ledger: one object per recorded call. */
+
+import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+
+const BRIEF_LIMIT = 100
+
+function matterOf(entry) {
+  return {
+    uri: makeUri('execution', entry.id),
+    kind: 'dsh/execution',
+    id: entry.id,
+    label: `${entry.source}:${entry.verb}`,
+    tags: ['dsh', 'execution', entry.source],
+    traits: ['Describable'],
+    spec: {},
+    status: {
+      seq: entry.seq,
+      at: entry.at,
+      source: entry.source,
+      verb: entry.verb,
+      uri: entry.uri,
+      action: entry.action,
+      actor: entry.actor,
+      session: entry.session,
+      ok: entry.ok,
+      code: entry.code ?? (entry.ok ? 'OK' : 'ERROR'),
+      durationMs: entry.durationMs,
+      detail: entry.detail,
+    },
+    meta: meta('execution-ledger', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  }
+}
+
+export function executionsProvider(ctx, executions) {
+  const ledger = executions ?? undefined
+  return {
+    kind: 'execution',
+    title: 'PM execution',
+    description: 'One recorded ProgramMatter call: `pm` tool, authenticated UI channel, Console DSL or MCP. Read-only entries kept in memory and appended to the JSONL ledger under the DSH home.',
+    traits: ['Describable'],
+    actionSpecs: {
+      clear: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result' },
+      summarize: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+    },
+    list() {
+      if (ledger === undefined) return []
+      return ledger.query({ limit: BRIEF_LIMIT }).map(matterOf)
+    },
+    get(hub, id) {
+      if (ledger === undefined) return undefined
+      const entry = ledger.get(String(id))
+      return entry === undefined ? undefined : matterOf(entry)
+    },
+    async describe(hub, id, matter) {
+      return {
+        reconcile: 'observe',
+        title: 'PM execution entry',
+        fields: {
+          seq: { type: 'integer', access: 'r' },
+          at: { type: 'string', access: 'r' },
+          source: { type: 'string', access: 'r' },
+          verb: { type: 'string', access: 'r' },
+          uri: { type: 'string', access: 'r' },
+          action: { type: 'string', access: 'r' },
+          actor: { type: 'string', access: 'r' },
+          ok: { type: 'boolean', access: 'r' },
+          code: { type: 'string', access: 'r' },
+          durationMs: { type: 'integer', access: 'r' },
+        },
+        actions: {
+          clear: { risk: 'R2', idempotent: false, returns: 'result', compensate: 'none', args: {} },
+          summarize: { risk: 'R0', idempotent: true, returns: 'result', args: {} },
+        },
+      }
+    },
+    kindDescribe() {
+      return {
+        reconcile: 'observe',
+        stats: ledger?.stats?.(),
+        actions: {
+          clear: { risk: 'R2', idempotent: false, returns: 'result', compensate: 'none' },
+          summarize: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
+        },
+      }
+    },
+    actions: {
+      async clear(hub) {
+        if (ledger === undefined) return fail('NOT_SUPPORTED', 'no execution ledger')
+        const outcome = ledger.clear()
+        return ok({ ...outcome, stats: ledger.stats() })
+      },
+      async summarize(hub) {
+        if (ledger === undefined) return fail('NOT_SUPPORTED', 'no execution ledger')
+        return ok(ledger.stats())
+      },
+    },
+  }
+}

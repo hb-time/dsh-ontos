@@ -510,6 +510,7 @@ export function createMcpProjection(hub) {
       return JSON.parse(JSON.stringify(MCP_TOOLS))
     },
     async callTool(name, args = {}, exec = {}) {
+      const startedAt = Date.now()
       const handler = HANDLERS[name]
       let envelope
       if (typeof handler !== 'function') {
@@ -526,6 +527,18 @@ export function createMcpProjection(hub) {
         }
       }
       if (!isPlainObject(envelope)) envelope = fail('INTERNAL', 'tool handler returned no envelope')
+      try {
+        hub.executions?.record?.({
+          source: 'mcp',
+          verb: String(name),
+          ...typeof args.uri === 'string' ? { uri: args.uri } : {},
+          ...typeof args.kind === 'string' && args.uri === undefined ? { detail: `kind=${args.kind}` } : {},
+          ...exec.actor === undefined ? {} : { actor: String(exec.actor) },
+          ok: envelope.ok !== false,
+          ...envelope.code === undefined ? {} : { code: envelope.code },
+          durationMs: Date.now() - startedAt,
+        })
+      } catch { /* the ledger must never break a tool call */ }
       return toCallResult(envelope)
     },
   }

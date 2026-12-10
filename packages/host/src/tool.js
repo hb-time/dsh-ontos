@@ -232,7 +232,13 @@ export function createPmTool(ctx, hub) {
         return stripUndefined(envelope)
       } finally {
         options.clearDeadline?.()
-        hub.recordCall(String(args.verb), envelope ?? { code: 'INTERNAL' }, Date.now() - startedAt)
+        hub.recordCall(String(args.verb), envelope ?? { code: 'INTERNAL' }, Date.now() - startedAt, {
+          source: 'tool',
+          uri: typeof args.uri === 'string' ? args.uri : undefined,
+          action: typeof args.action === 'string' ? args.action : undefined,
+          actor: options.actor,
+          session: options.session,
+        })
       }
     },
     presentCall(args) {

@@ -108,7 +108,7 @@ export function unquoteScalar(raw) {
 
 const CORE_COMMANDS = new Set([
   'get', 'ls', 'describe', 'rel', 'new', 'set', 'del', 'call', 'watch', 'unwatch',
-  'lease', 'focus', 'plan', 'dry', 'batch', 'status', 'help',
+  'lease', 'focus', 'plan', 'dry', 'batch', 'status', 'help', 'history', 'log',
 ])
 
 class ParseError extends Error {
@@ -276,6 +276,8 @@ export function parseScript(text) {
       }
       case 'focus': return { cmd: 'focus', target: readTarget('target') }
       case 'status': return { cmd: 'status' }
+      case 'history':
+      case 'log': return { cmd: 'history', filters: readPairs() }
       case 'help': return { cmd: 'help' }
       case 'plan': return { cmd: 'plan', statements: readBlock() }
       case 'dry': return { cmd: 'dry', statements: readBlock() }
@@ -316,6 +318,19 @@ export function renderResult(statement, envelope) {
     ].filter(Boolean).join('  '))
     const head = `${items.length} object(s)`
     return [head, ...lines].join('\n') + (items.length > MAX_LIST_ITEMS ? `\n… ${items.length - MAX_LIST_ITEMS} more` : '')
+  }
+  if (statement.cmd === 'history') {
+    const items = Array.isArray(data?.items) ? data.items : []
+    const lines = items.map(item => [
+      item.id ?? '',
+      (item.at ?? '').slice(11, 19),
+      `${item.source ?? ''}/${item.verb ?? ''}`,
+      item.ok === false ? `ERR ${item.code ?? ''}`.trim() : 'OK',
+      item.durationMs === undefined ? '' : `${item.durationMs}ms`,
+      item.uri ?? item.action ?? '',
+    ].filter(Boolean).join('  '))
+    const stats = data?.stats ? ` · ${data.stats.count} kept / ${data.stats.lastSeq ?? 0} total` : ''
+    return [`${items.length} execution(s)${stats}`, ...lines].join('\n')
   }
   if (statement.cmd === 'status') {
     // `hub.status()` returns the runtime state directly (no data wrapper).
@@ -437,6 +452,19 @@ export async function executeStatement(hub, statement, options = {}) {
   try {
     switch (statement.cmd) {
       case 'status': return await hub.status()
+      case 'history': {
+        if (hub.executions === undefined) return { ok: false, code: 'NOT_SUPPORTED', message: 'no execution ledger' }
+        const filters = statement.filters ?? {}
+        const limit = Number.isFinite(filters.limit) ? filters.limit : 30
+        const items = hub.executions.query({
+          limit,
+          ...filters.source === undefined ? {} : { source: filters.source },
+          ...filters.verb === undefined ? {} : { verb: filters.verb },
+          ...filters.ok === undefined ? {} : { ok: filters.ok },
+          ...filters.uri === undefined ? {} : { uri: filters.uri },
+        })
+        return { ok: true, data: { items, stats: hub.executions.stats() } }
+      }
       case 'help': return { ok: true, data: { commands: consoleHelp() } }
       case 'get': return await hub.get(statement.target, statement.view === undefined ? {} : { view: statement.view })
       case 'ls': return await hub.list({ kind: statement.kind, trait: statement.trait, limit: MAX_LIST_ITEMS })
@@ -507,7 +535,21 @@ export async function executeScript(hub, text, options = {}) {
   let focus = options.focus
   for (const statement of statements) {
     const effective = focus === undefined || statement.target !== 'active' ? statement : { ...statement, target: focus }
+    const startedAt = Date.now()
     const envelope = await executeStatement(hub, effective, options)
+    try {
+      hub.executions?.record?.({
+        source: options.source ?? 'console',
+        verb: statement.cmd === 'intent' ? 'intent' : statement.cmd,
+        ...effective.target === undefined ? {} : { uri: String(effective.target) },
+        ...statement.action === undefined ? {} : { action: String(statement.action) },
+        ...options.actor === undefined ? {} : { actor: String(options.actor) },
+        ...options.sessionId === undefined ? {} : { session: String(options.sessionId) },
+        ok: envelope?.ok !== false,
+        ...envelope?.code === undefined ? {} : { code: envelope.code },
+        durationMs: Date.now() - startedAt,
+      })
+    } catch { /* ledger must never break a console script */ }
     if (statement.cmd === 'focus' && envelope.ok) focus = statement.target
     results.push({ statement: statement.cmd, argument: statement.target ?? statement.kind, ok: envelope?.ok !== false, code: envelope?.code, envelope })
     blocks.push(`${statement.cmd === 'status' ? '' : ''}${renderResult(effective, envelope)}`.trim())
@@ -526,6 +568,7 @@ export function consoleHelp() {
     'watch <target>', 'unwatch <target>',
     'lease acquire|release|renew|list <target> [ttl=5m] [mode=exclusive] [purpose=text]',
     'focus <target>', 'plan { ... }', 'dry { ... }', 'batch(saga|stop-on-error|best-effort) { ... }',
+    'history [limit=N] [source=tool|ui|console|mcp] [verb=...] [ok=true|false]',
     'status', 'help', '<intent text>',
   ]
 }

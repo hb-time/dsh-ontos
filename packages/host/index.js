@@ -37,8 +37,10 @@ import { uiProvider } from './src/providers/ui.js'
 import { createHttpProjection } from './src/http.js'
 import { mountControlChannel } from './src/channel.js'
 import { createConsole } from './src/console.js'
+import { createExecutionLog, defaultExecutionsFile } from './src/executions.js'
 import { createRegistry } from './src/registry.js'
 import { registryProvider } from './src/providers/registry.js'
+import { executionsProvider } from './src/providers/executions.js'
 
 const PROVIDER_NAME = 'programmatter'
 const SKILL_NAME = 'programmatter'
@@ -302,6 +304,15 @@ export const inject = ['skills', 'tools']
 export function createBus(ctx, options = {}) {
   const hub = new PmHub(ctx)
 
+  // Execution ledger first: every later verb/tool/channel/console call records
+  // here (the file is appended asynchronously and never blocks a call).
+  const executions = createExecutionLog({
+    file: options.executionsFile === undefined ? defaultExecutionsFile() : options.executionsFile,
+    limit: options.executionLimit,
+  })
+  executions.hydrate().catch(() => { /* an unreadable ledger still records forward */ })
+  hub.executions = executions
+
   // Telemetry first so every later call and event is counted.
   const telemetry = createTelemetry(ctx, hub)
   hub.setTelemetry(telemetry)
@@ -378,6 +389,7 @@ export function createBus(ctx, options = {}) {
       packsProvider(ctx, { packDirs: options.packDirs ?? [fileURLToPath(new URL('./skills/programmatter/examples/', import.meta.url))] }),
       takeoverMarked(takeoverProvider(ctx, takeover)),
       registryProvider(ctx, { registry }),
+      executionsProvider(ctx, executions),
       uiProvider(ctx, controls),
     ].filter(provider => provider !== undefined)
     const disposers = providers.map(provider => hub.registerProvider(provider))

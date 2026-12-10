@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
     const STATUS_ROUTE = '/pm/status'
     const EVENTS_ROUTE = '/pm/events'
     const CHANNEL = '/pm-rpc'
+    const PANEL_ID = 'programmatter'
 
     const en = {
       'dock.label': 'PM',
@@ -62,6 +63,17 @@ window.__ModuleLoader__.load({
       'console.run': 'Run',
       'console.clear': 'Clear',
       'console.hint': 'ProgramMatter Console — type a script and press Run (or ⏎). Try: status',
+      'panel.title': 'ProgramMatter',
+      'panel.open': 'Global panel',
+      'panel.back': 'Back to chat',
+      'panel.refresh': 'Refresh',
+      'panel.executions': 'Executions',
+      'panel.objects': 'Objects',
+      'panel.kinds': 'Kinds',
+      'panel.kept': 'Kept',
+      'panel.empty': 'No executions recorded yet.',
+      'panel.noLedger': 'Execution ledger unavailable.',
+      'panel.console': 'Console',
     }
     const zh = {
       'dock.label': 'PM',
@@ -104,6 +116,17 @@ window.__ModuleLoader__.load({
       'console.run': '执行',
       'console.clear': '清空',
       'console.hint': 'ProgramMatter 控制台：输入脚本后按「执行」或回车。试试：status',
+      'panel.title': 'ProgramMatter 全局面板',
+      'panel.open': '全局面板',
+      'panel.back': '返回对话',
+      'panel.refresh': '刷新',
+      'panel.executions': '执行记录',
+      'panel.objects': '对象',
+      'panel.kinds': '种类',
+      'panel.kept': '保留',
+      'panel.empty': '还没有执行记录。',
+      'panel.noLedger': '执行记录不可用。',
+      'panel.console': '控制台',
     }
 
     function asRecord(value) {
@@ -691,6 +714,23 @@ window.__ModuleLoader__.load({
               borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
             },
           }, translate('console.title')),
+          h('button', {
+            key: 'global-panel',
+            type: 'button',
+            'data-pm-panel-open': '1',
+            title: translate('panel.open'),
+            onClick: () => {
+              const layout = serviceOf(ctx, 'layout')
+              if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(PANEL_ID)
+              else setError('layout service unavailable')
+            },
+            style: {
+              font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
+              color: 'var(--dsw-alias-label-secondary)',
+              background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
+            },
+          }, translate('panel.open')),
         ])
 
         if (!open && !consoleOpen) return bar
@@ -791,6 +831,181 @@ window.__ModuleLoader__.load({
       }
 
       return StatusDock
+    }
+
+
+    /**
+     * Global central panel: a ProgramMatter dashboard that lives outside the
+     * conversation (registered on the `main` slot) and shows the durable
+     * execution ledger plus a console aimed at the same authenticated channel.
+     */
+    function createGlobalPanel(ctx) {
+      const ReactRef = React
+
+      function useExecutions() {
+        const [value, setValue] = ReactRef.useState(null)
+        const [failed, setFailed] = ReactRef.useState(false)
+        ReactRef.useEffect(() => {
+          let alive = true
+          const load = async () => {
+            const outcome = await callHost(ctx, 'executions', { limit: 40 })
+            if (!alive) return
+            if (outcome.ok) { setValue(outcome.value); setFailed(false) }
+            else setFailed(true)
+          }
+          load()
+          const timer = setInterval(load, 3000)
+          return () => { alive = false; clearInterval(timer) }
+        }, [])
+        return { value, failed, reload: () => {} }
+      }
+
+      function GlobalPanel() {
+        const ledger = useExecutions()
+        const [script, setScript] = ReactRef.useState('')
+        const [log, setLog] = ReactRef.useState([])
+        const [busy, setBusy] = ReactRef.useState(false)
+        const [selected, setSelected] = ReactRef.useState(null)
+        const [received, setReceived] = ReactRef.useState(0)
+        const layout = serviceOf(ctx, 'layout')
+        const entries = asArray(asRecord(ledger.value).items)
+        const stats = asRecord(asRecord(ledger.value).stats)
+        const hubStatus = asRecord(serviceOf(ctx, 'programmatterStatus')?.status?.())
+        void received
+
+        const run = async () => {
+          const text = script.trim()
+          if (text === '' || busy) return
+          setBusy(true)
+          setScript('')
+          setLog(current => [...current, `pm> ${text}`].slice(-120))
+          try {
+            const outcome = await callHost(ctx, 'console/execute', { script: text })
+            if (!outcome.ok) { setLog(current => [...current, `ERR ${outcome.error}`].slice(-120)); return }
+            const value = asRecord(outcome.value)
+            const lines = typeof value.text === 'string' && value.text.length > 0 ? value.text.split('\n') : ['(no output)']
+            setLog(current => [...current, ...lines].slice(-120))
+          } catch (error) {
+            setLog(current => [...current, `ERR ${String(error && error.message ? error.message : error)}`].slice(-120))
+          } finally { setBusy(false) }
+        }
+
+        const buttonStyle = {
+          ...selectStyle(), cursor: 'pointer', padding: '1px 8px', fontSize: 12,
+        }
+        const cardStyle = {
+          display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 10px',
+          background: 'var(--dsw-alias-bg-secondary, transparent)',
+          border: '1px solid var(--dsw-alias-border-l1)',
+          borderRadius: 'var(--dsw-radius-md)', minWidth: 110,
+        }
+        const numberStyle = { fontSize: 17, fontWeight: 600, lineHeight: '22px' }
+        const captionStyle = { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' }
+
+        const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } }, [
+          h('h2', { key: 't', style: { margin: 0, fontSize: 16, fontWeight: 600 } }, translate('panel.title')),
+          h('span', { key: 'hint', style: { ...captionStyle, flex: 1 } }, translate('panel.executions') + ` · ${entries.length}`),
+          h('button', {
+            key: 'back', type: 'button', style: buttonStyle,
+            onClick: () => { if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null) },
+          }, translate('panel.back')),
+        ])
+
+        const cards = h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, [
+          card('objects', stats.count === undefined ? asNumber(hubStatus.objects) : undefined),
+          card('kinds', undefined),
+          card('executions', stats.lastSeq ?? 0),
+          card('kept', stats.count ?? 0),
+        ])
+
+        function card(label, value) {
+          return h('div', { key: label, style: cardStyle }, [
+            h('span', { key: 'n', style: numberStyle }, String(value ?? '—')),
+            h('span', { key: 'c', style: captionStyle }, translate(`panel.${label}`)),
+          ])
+        }
+
+        const rows = entries.map(entry => h('div', {
+          key: entry.id,
+          role: 'button',
+          tabIndex: 0,
+          onClick: () => setSelected(entry),
+          style: {
+            display: 'grid',
+            gridTemplateColumns: '74px 62px 1fr 46px 56px',
+            gap: 8, alignItems: 'center', padding: '2px 4px', cursor: 'pointer',
+            fontFamily: 'var(--dsw-alias-font-family-mono, monospace)', fontSize: 11,
+            borderBottom: '1px solid var(--dsw-alias-border-l1)',
+            color: entry.ok === false ? 'var(--dsw-alias-label-warning)' : 'inherit',
+          },
+        }, [
+          h('span', { key: 'id' }, entry.id ?? ''),
+          h('span', { key: 'at' }, typeof entry.at === 'string' ? entry.at.slice(11, 19) : ''),
+          h('span', { key: 'v' }, `${entry.source ?? ''}/${entry.verb ?? ''} ${entry.uri ?? entry.action ?? ''}`.trim()),
+          h('span', { key: 'ok' }, entry.ok === false ? 'ERR' : 'OK'),
+          h('span', { key: 'd' }, entry.durationMs === undefined ? '' : `${entry.durationMs}ms`),
+        ]))
+
+        const feed = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
+          h('div', { key: 'head', style: { ...captionStyle, display: 'grid', gridTemplateColumns: '74px 62px 1fr 46px 56px', gap: 8 } }, ['id', 'time', 'source/verb', 'ok', 'ms'].map((label, index) => h('span', { key: index }, label))),
+          entries.length === 0
+            ? h('p', { key: 'empty', style: captionStyle }, translate('panel.empty'))
+            : h('div', { key: 'rows', role: 'list' }, rows),
+        ])
+
+        const consoleSection = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+          h('div', { key: 'title', style: captionStyle }, translate('panel.console')),
+          h('div', { key: 'row', style: { display: 'flex', gap: 6 } }, [
+            h('input', {
+              key: 'in', type: 'text', value: script, placeholder: translate('console.placeholder'),
+              spellCheck: false,
+              onChange: event => setScript(event.target.value),
+              onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); run() } },
+              style: { ...selectStyle(), flex: 1, padding: '2px 6px', fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' },
+            }),
+            h('button', { key: 'run', type: 'button', style: buttonStyle, disabled: busy || script.trim() === '', onClick: run }, translate('console.run')),
+            h('button', { key: 'clear', type: 'button', style: buttonStyle, onClick: () => setLog([]) }, translate('console.clear')),
+          ]),
+          h('pre', {
+            key: 'log',
+            style: {
+              margin: 0, maxHeight: 160, overflow: 'auto',
+              fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
+              fontSize: 11, lineHeight: '17px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+              color: 'var(--dsw-alias-label-secondary)',
+              background: 'var(--dsw-alias-bg-secondary, transparent)',
+              borderRadius: 'var(--dsw-radius-md)', padding: '4px 6px',
+            },
+          }, log.length === 0 ? translate('console.hint') : log.join('\n')),
+        ])
+
+        const detail = selected === null ? null : h('pre', {
+          key: 'detail',
+          style: {
+            margin: 0, maxHeight: 140, overflow: 'auto', fontSize: 11, lineHeight: '16px',
+            fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
+            background: 'var(--dsw-alias-bg-secondary, transparent)', borderRadius: 'var(--dsw-radius-md)', padding: '4px 6px',
+          },
+        }, JSON.stringify(selected, null, 2))
+
+        return h('section', {
+          'data-pm-panel': 'global',
+          style: {
+            display: 'flex', flexDirection: 'column', gap: 10,
+            padding: '14px 18px', height: '100%', overflow: 'auto',
+            fontSize: 13, color: 'var(--dsw-alias-label-primary)',
+          },
+        }, [
+          header,
+          ledger.failed ? h('p', { key: 'off', style: { color: 'var(--dsw-alias-label-warning)', margin: 0 } }, translate('panel.noLedger')) : null,
+          cards,
+          feed,
+          consoleSection,
+          detail,
+        ].filter(Boolean))
+      }
+
+      return GlobalPanel
     }
 
     function fieldEntries(control) {
@@ -902,6 +1117,26 @@ window.__ModuleLoader__.load({
             createDock(ctx),
           ),
         )
+        // Global central panel (outside the conversation) + its sidebar entry.
+        const panelComponent = createGlobalPanel(ctx)
+        if (typeof ctx.slots.inject === 'function') {
+          try {
+            ctx.slots.inject('main', function* registerMain() {
+              yield ctx.slots.register(
+                { name: 'main', key: PANEL_ID, locale: LOCALE_NS },
+                panelComponent,
+              )
+            })
+          } catch { /* main slot is optional in non-shell client compositions */ }
+          try {
+            ctx.slots.inject('sidebar.panellist', () =>
+              ctx.slots.register(
+                { name: 'sidebar.panellist', id: PANEL_ID, order: 1, label: () => translate('panel.title'), locale: LOCALE_NS },
+                () => h('span', { style: { fontSize: 11, fontWeight: 700, letterSpacing: '0.02em' } }, 'PM'),
+              ),
+            )
+          } catch { /* the sidebar list is optional too */ }
+        }
       },
       // Test hooks: the loader ignores extra fields.
       __test: {

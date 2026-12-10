@@ -139,8 +139,22 @@ export class PmHub {
   }
 
   /** Record one tool-level call for the hub status metrics. */
-  recordCall(verb, envelope, durationMs) {
+  recordCall(verb, envelope, durationMs, detail = {}) {
     try { this.telemetry?.record?.(verb, envelope, durationMs) } catch { /* never break a call */ }
+    try {
+      this.executions?.record?.({
+        source: detail.source ?? 'hub',
+        verb,
+        ...detail.uri === undefined ? {} : { uri: detail.uri },
+        ...detail.action === undefined ? {} : { action: detail.action },
+        ...detail.actor === undefined ? {} : { actor: detail.actor },
+        ...detail.session === undefined ? {} : { session: detail.session },
+        ...detail.risk === undefined ? {} : { risk: detail.risk },
+        ok: envelope?.ok !== false,
+        ...envelope?.code === undefined ? {} : { code: envelope.code },
+        durationMs,
+      })
+    } catch { /* the execution ledger must never break a call */ }
     const calls = this.metrics.calls
     const codes = this.metrics.codes
     calls[verb] = (calls[verb] ?? 0) + 1

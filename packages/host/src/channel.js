@@ -54,7 +54,7 @@ export function mountControlChannel(ctx, hub, options = {}) {
 
   const emitPending = (id) => { try { hub.emitUiPending?.(id) } catch { /* notifications are best effort */ } }
 
-  const dispatch = async (endpoint, payload, signal, peer) => {
+  const dispatchInner = async (endpoint, payload, signal, peer) => {
     // Authenticated is not the same as owner: DSH creates owner Peers for the
     // browser and non-owner Peers for API cookies. Mutations are owner-only.
     if (peer?.principal?.kind !== 'owner') return envelopeFailure('pm/forbidden', 'owner access required')
@@ -123,6 +123,29 @@ export function mountControlChannel(ctx, hub, options = {}) {
           const outcome = hub.controls.report(input.id, asRecord(input.status), input.appliedRevision)
           if (outcome.ok === true) await hub.sync?.({}, { force: true })
           return { ok: true, value: outcome }
+        }
+        case 'executions': {
+          if (hub.executions === undefined) return envelopeFailure('pm/not-supported', 'no execution ledger')
+          const limit = Number.isFinite(Number(input.limit)) ? Math.max(1, Math.min(Number(input.limit), 500)) : 50
+          const items = hub.executions.query({
+            limit,
+            ...typeof input.source === 'string' ? { source: input.source } : {},
+            ...typeof input.verb === 'string' ? { verb: input.verb } : {},
+            ...input.ok === undefined ? {} : { ok: input.ok === true },
+            ...(Number.isFinite(Number(input.since)) ? { since: Number(input.since) } : {}),
+          }).map(entry => ({
+            id: entry.id,
+            seq: entry.seq,
+            at: entry.at,
+            source: entry.source,
+            verb: entry.verb,
+            uri: entry.uri,
+            action: entry.action,
+            ok: entry.ok,
+            code: entry.code,
+            durationMs: entry.durationMs,
+          }))
+          return { ok: true, value: { items, stats: hub.executions.stats() } }
         }
         case 'console/commands': {
           return { ok: true, value: { commands: consoleHelp(), actor: exec.actor } }
@@ -250,6 +273,39 @@ export function mountControlChannel(ctx, hub, options = {}) {
     } catch {
       return disabled
     }
+  }
+
+  /** Time and record one channel call, then hand back the operator envelope. */
+  const dispatch = async (endpoint, payload, signal, peer) => {
+    const startedAt = Date.now()
+    let outcome
+    try {
+      outcome = await dispatchInner(endpoint, payload, signal, peer)
+    } catch (error) {
+      try {
+        hub.executions?.record?.({
+          source: 'ui', verb: String(endpoint), actor: asRecord(payload).actor ?? 'human',
+          ok: false, code: 'INTERNAL', durationMs: Date.now() - startedAt,
+        })
+      } catch { /* ledger must never break the channel */ }
+      throw error
+    }
+    const input = asRecord(payload)
+    try {
+      hub.executions?.record?.({
+        source: 'ui',
+        verb: String(endpoint),
+        ...input.uri === undefined ? {} : { uri: String(input.uri) },
+        ...input.action === undefined ? {} : { action: String(input.action) },
+        ...typeof input.script === 'string' ? { detail: input.script } : {},
+        actor: input.actor ?? 'human',
+        ...typeof input.session === 'string' ? { session: input.session } : {},
+        ok: outcome?.ok !== false,
+        code: outcome?.ok === false ? outcome?.error?.code : 'OK',
+        durationMs: Date.now() - startedAt,
+      })
+    } catch { /* ledger must never break the channel */ }
+    return outcome
   }
 
   return {

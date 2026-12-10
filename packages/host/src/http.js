@@ -73,12 +73,15 @@ export function createHttpProjection(ctx, hub, options = {}) {
     } catch { client = { composed: false } }
     let registry = null
     try { registry = hub.registry?.status?.() ?? null } catch { registry = null }
+    let executions = null
+    try { executions = hub.executions?.stats?.() ?? null } catch { executions = null }
 
     return {
       ok: true,
       page: { ...page },
       client,
       registry,
+      executions,
       revision: hub.revision,
       binding: hub.bindingMode,
       objects: stats.objects,
@@ -163,6 +166,46 @@ export function createHttpProjection(ctx, hub, options = {}) {
     },
   }
 
+  const EXECUTIONS_ROUTE = {
+    kind: 'exact',
+    path: `${base}/executions`,
+    resource: async (request) => {
+      let url
+      try { url = new URL(request.url) } catch { return json({ ok: false, code: 'INVALID_ARGUMENT' }, 400) }
+      const limitRaw = url.searchParams.get('limit')
+      const limit = limitRaw === null ? 50 : Math.max(1, Math.min(Number(limitRaw) || 50, 500))
+      const source = url.searchParams.get('source') ?? undefined
+      const verb = url.searchParams.get('verb') ?? undefined
+      const okParam = url.searchParams.get('ok')
+      const since = url.searchParams.get('since')
+      try {
+        if (hub.executions === undefined) return json({ ok: false, code: 'NOT_SUPPORTED', message: 'no execution ledger' }, 200)
+        const items = hub.executions.query({
+          limit,
+          ...source === undefined ? {} : { source },
+          ...verb === undefined ? {} : { verb },
+          ...okParam === null ? {} : { ok: okParam === 'true' || okParam === '1' },
+          ...since === null || since === '' ? {} : { since: Number(since) },
+        }).map(entry => ({
+          // Redacted view: no session ids, no free text from scripts/prompts.
+          id: entry.id,
+          seq: entry.seq,
+          at: entry.at,
+          source: entry.source,
+          verb: entry.verb,
+          uri: entry.uri,
+          action: entry.action,
+          ok: entry.ok,
+          code: entry.code,
+          durationMs: entry.durationMs,
+        }))
+        return json({ ok: true, items, total: items.length, stats: hub.executions.stats() })
+      } catch (error) {
+        return json({ ok: false, code: 'INTERNAL', message: String(error?.message ?? error) }, 500)
+      }
+    },
+  }
+
   const OBJECTS_ROUTE = {
     kind: 'exact',
     path: `${base}/objects`,
@@ -203,7 +246,7 @@ export function createHttpProjection(ctx, hub, options = {}) {
     }
   }
 
-  for (const route of [STATUS_ROUTE, EVENTS_ROUTE, OBJECTS_ROUTE]) {
+  for (const route of [STATUS_ROUTE, EVENTS_ROUTE, OBJECTS_ROUTE, EXECUTIONS_ROUTE]) {
     try {
       const dispose = registerRoute(route)
       if (typeof dispose === 'function') disposers.push(dispose)
@@ -216,7 +259,7 @@ export function createHttpProjection(ctx, hub, options = {}) {
   return {
     mounted: disposers.length > 0,
     base,
-    routes: [STATUS_ROUTE.path, EVENTS_ROUTE.path, OBJECTS_ROUTE.path],
+    routes: [STATUS_ROUTE.path, EVENTS_ROUTE.path, OBJECTS_ROUTE.path, EXECUTIONS_ROUTE.path],
     status: statusPayload,
     clientCount: () => clients.size,
     dispose() {

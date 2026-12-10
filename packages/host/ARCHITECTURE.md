@@ -21,7 +21,7 @@ programmatter/
 │  ├─ host/                  # @local/programmatter：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
 │     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 控制台面板 + 后台调和循环）
-│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console}.js
+│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions}.js
 │     ├─ src/providers/*.js  # 22 个对象种类的 Provider
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
@@ -251,6 +251,7 @@ POST /pm-rpc/<endpoint>
 |---|---|---|
 | `pm` 工具 | 13 动词 + plan/exec | AI 的唯一入口；返回标准 envelope（code/hint/retryable/details） |
 | MCP | 12 个固定工具 | `pm_status`/`pm_list`/`pm_get`/`pm_describe`/`pm_create`/`pm_update`/`pm_delete`/`pm_invoke`/`pm_plan`/`pm_exec`/`pm_lease`/`pm_subscribe`；附最小 stdio 服务器 |
+| 执行记录 | JSONL + 内存环 | `packages/host/src/executions.js`：`pm` 工具、`/pm-rpc` 通道、Console DSL、MCP 四类入口在 `PmHub.recordCall` 与各入口处各记一条 `{seq,id,at,source,verb,uri,action,actor,ok,code,durationMs}`；落盘 `$DSH_HOME/programmatter/executions.jsonl`（8MB 轮转），读面为 `dsh/execution` Provider、`/pm/executions`（脱敏）、面板通道 `executions` 与 Console `history` |
 | Console | EBNF 脚本 + `pmctl` + 面板 | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；loopback `POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/programmatter/console.token`，0600）；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
 | HTTP | `/pm/status`、`/pm/objects`、`/pm/events` | 只读、有界（limit≤500）、SSE 心跳 15s / ≤32 客户端 |
 | RPC | `/pm-rpc/*` | 鉴权写回（面板专用） |
@@ -269,7 +270,8 @@ factory(require)
   ├─ createDock(ctx) → React 组件
   │     ├─ 状态条：对象数 / kind 数 / binding / 接管阶段 / 事件计数
   │     ├─ 展开面板：17 控件的下拉、勾选、数字、按钮
-  │     └─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
+  │     ├─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
+  │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：统计卡、执行记录流、点行看详情、全局 Console
   └─ apply(ctx)
         ├─ installLocale（en+zh，经 ctx.locale）
         ├─ slots.inject('conversation.composer.dock') → register
