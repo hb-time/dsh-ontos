@@ -2543,9 +2543,10 @@ window.__ModuleLoader__.load({
             role: 'group',
             'aria-label': translate('tools.filters'),
             style: {
+              // Ghost row: no surface, no border — the controls sit directly on
+              // the panel background, matching the two icon buttons above.
               display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-              padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)',
-              borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-1, transparent)',
+              padding: '2px 0', border: 'none', background: 'transparent',
             },
           }, [
             h('span', { key: 'lane-label', style: captionStyle }, translate('tools.filterLanes')),

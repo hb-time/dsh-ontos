@@ -204,7 +204,7 @@ approval/request,user-questions/request
 | 控件 | 行为 |
 |---|---|
 | 左：三横杠（`data-pm-actions-toggle`） | 打开**不透明**主操作弹层（`data-pm-actions-menu`）：`New Session`、`Refresh`。弹层宽 ≥224px、行高 ≥34px、内边距 6px，使用 DSH 真实主题 token `--dsw-alias-bg-layer-2 / bg-base`（末级 `#ffffff` 兜底，不再透出泳道），文字显式 `--dsw-alias-label-primary`，行悬停有主题色背景（`.pmv2-menu-item:hover`）。点击外部或选中任一项后关闭；120ms 入场动效 |
-| 右：筛选图标（`data-pm-filter-toggle`） | 收起态是**自上而下由长到短、同一竖直轴中心对称的三条横线**（宽 12 / 8.5 / 5，`x = 8 - w/2`，`data-pm-filter-icon=closed`）；点击在下方渲染筛选栏并变为**向上箭头**（`=open`），再点关闭恢复三横线 |
+| 右：筛选图标（`data-pm-filter-toggle`） | 收起态是**自上而下由长到短、同一竖直轴中心对称的三条横线**（宽 12 / 8.5 / 5，`x = 8 - w/2`，`data-pm-filter-icon=closed`）；点击在下方渲染**无底色筛选行**（无背景、无边框，控件直接落在面板底色上，与上方两个 ghost 图标一致）并变为**向上箭头**（`=open`），再点关闭恢复三横线 |
 
 两个图标之间保持**留空**（`data-pm-toolbar-middle` 仅是 flex 占位）：标题、会话计数、泳道色点等都不再出现在这一行。生效筛选数徽标（`data-pm-toolbar-filtered`）与归档会话提示（`data-pm-archived-hidden`）放进了筛选栏尾部。
 
@@ -240,7 +240,7 @@ approval/request,user-questions/request
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `2eb8f82f59b4`，148914 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`、`data-pm-waterfall`、`data-pm-card-open`、`data-pm-card-activity`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`、`data-pm-toolbar-middle`，即泳道界面、动效、mention 菜单、归档过滤与对话时间线都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `6a518792167d`，148958 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`、`data-pm-waterfall`、`data-pm-card-open`、`data-pm-card-activity`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`、`data-pm-toolbar-middle`，即泳道界面、动效、mention 菜单、归档过滤与对话时间线都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 

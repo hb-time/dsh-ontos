@@ -708,8 +708,9 @@ const react = {
       && filterToggle().props['aria-expanded'] === true
       && findAll(bar, node => node.props?.['data-pm-filter-lane'] !== undefined).length === 3
       && findAll(bar, node => node.props?.['data-pm-filter-query'] !== undefined).length === 1
-      && openIcon.length === 0 && findAll(filterToggle(), node => node.type === 'path').length === 1,
-      'the filter bar renders and the icon flips to an up arrow')
+      && openIcon.length === 0 && findAll(filterToggle(), node => node.type === 'path').length === 1
+      && bar.props.style?.background === 'transparent' && bar.props.style?.border === 'none',
+      'the filter bar renders backgroundless and the icon flips to an up arrow')
     // A lane chip hides the whole column and its cards.
     findAll(bar, node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
     await flush()
