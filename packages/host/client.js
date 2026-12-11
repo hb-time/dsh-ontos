@@ -1279,10 +1279,17 @@ window.__ModuleLoader__.load({
           }),
         ])
       }
-      // Closed: three horizontal lines, longest on top, shortest at the bottom.
+      // Closed: three horizontal lines, longest on top, shortest at the bottom,
+      // all centre-aligned on the same vertical axis (centre-symmetric).
       return h('svg', { key: 'filter', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
         [12, 8.5, 5].map((width, index) => h('rect', {
-          key: `line-${index}`, x: 2, y: 4 + index * 4, width, height: 1.8, rx: 0.9, fill: 'currentColor',
+          key: `line-${index}`,
+          x: 8 - width / 2,
+          y: 4.4 + index * 3,
+          width,
+          height: 1.8,
+          rx: 0.9,
+          fill: 'currentColor',
         })))
     }
 
@@ -2469,13 +2476,9 @@ window.__ModuleLoader__.load({
         }
         const shownAgents = visibleAgents.filter(matchesFilters)
         const groups = groupLanes(shownAgents)
-        const laneTotals = groupLanes(visibleAgents)
         const visibleLanes = LANES.filter(lane => filters.lanes.includes(lane))
         const loaded = lanes.value !== null
-        const total = visibleAgents.length
-        const shown = shownAgents.length
         const decisions = groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0)
-        const counts = loaded ? (shown === total ? String(total) : `${shown} / ${total}`) : '—'
         const activeFilterCount = (filters.lanes.length === LANES.length ? 0 : 1)
           + (filters.subagents === false ? 1 : 0)
           + (filters.activeOnly === true ? 1 : 0)
@@ -2493,6 +2496,7 @@ window.__ModuleLoader__.load({
               ...buttonStyle, textAlign: 'left', border: '1px solid transparent', width: '100%',
               minHeight: 34, padding: '8px 12px', fontSize: 13,
               background: 'transparent', justifyContent: 'flex-start',
+              color: 'var(--dsw-alias-label-primary)',
             }, disabled),
             onClick: () => { setMenuOpen(false); if (disabled === false) onClick() },
           }, label)
@@ -2504,13 +2508,16 @@ window.__ModuleLoader__.load({
             role: 'menu',
             'aria-label': translate('tools.actions'),
             style: {
-              position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 30,
+              position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 60,
               display: 'flex', flexDirection: 'column', gap: 2, padding: 6, minWidth: 224,
-              // Opaque surface: a composited popover must not let the lanes show
-              // through, so every layer has a solid fallback.
-              background: 'var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-primary, #ffffff))',
+              // Opaque surface. DSH themes expose layer-1..4 / base, not the
+              // older bg-primary/secondary aliases: use the real tokens and end
+              // the chain on a solid colour so the lanes never show through.
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, #ffffff))',
+              color: 'var(--dsw-alias-label-primary)',
               border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
               boxShadow: '0 14px 36px rgba(0, 0, 0, 0.28)',
+              isolation: 'isolate',
             },
           }, [
             item('new-session', newDisabled ? translate('tools.creating') : translate('tools.newSession'), startSession, newDisabled),
@@ -2538,7 +2545,7 @@ window.__ModuleLoader__.load({
             style: {
               display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
               padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)',
-              borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-secondary, transparent)',
+              borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-1, transparent)',
             },
           }, [
             h('span', { key: 'lane-label', style: captionStyle }, translate('tools.filterLanes')),
@@ -2589,6 +2596,22 @@ window.__ModuleLoader__.load({
               style: buttonStyle,
               onClick: () => setFilters({ lanes: [...LANES], subagents: true, query: '', activeOnly: false }),
             }, translate('tools.filterReset')),
+            activeFilterCount > 0
+              ? h('span', {
+                key: 'filtered', 'data-pm-toolbar-filtered': String(activeFilterCount),
+                style: {
+                  ...captionStyle, flex: 'none', padding: '0 6px', borderRadius: 999,
+                  color: 'var(--dsw-alias-brand-primary)',
+                  border: '1px solid var(--dsw-alias-brand-primary)',
+                },
+              }, translate('tools.filterActiveCount', { count: activeFilterCount }))
+              : null,
+            archivedCount > 0
+              ? h('span', {
+                key: 'archived', 'data-pm-archived-hidden': String(archivedCount),
+                style: { ...captionStyle, opacity: 0.75, flex: 'none' },
+              }, translate('tools.hiddenArchived', { count: archivedCount }))
+              : null,
           ])
         }
         return h('div', {
@@ -2620,58 +2643,9 @@ window.__ModuleLoader__.load({
               }, [barsIcon()]),
               renderActionsMenu(),
             ]),
-            h('div', {
-              key: 'middle',
-              'data-pm-toolbar-middle': '1',
-              style: { display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, overflow: 'hidden' },
-            }, [
-              h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600, flex: 'none' } }, translate('tools.title')),
-              h('span', {
-                key: 'count', 'data-pm-toolbar-count': loaded ? String(shown) + '/' + String(total) : '—',
-                className: 'pmv2-count', style: { ...captionStyle, flex: 'none' },
-              }, counts),
-              h('span', {
-                key: 'lanes', 'data-pm-toolbar-lanes': '1', 'aria-label': translate('tools.toolbarSummary'),
-                style: { display: 'inline-flex', alignItems: 'center', gap: 8, flex: 'none' },
-              }, LANES.map(lane => h('span', {
-                key: lane,
-                'data-pm-toolbar-lane': lane,
-                title: `${lane} ${laneTotals[lane].length}`,
-                style: {
-                  display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none',
-                  opacity: filters.lanes.includes(lane) ? 1 : 0.35,
-                },
-              }, [
-                h('span', { key: 'dot', style: { width: 6, height: 6, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
-                h('span', { key: 'n', style: captionStyle }, String(laneTotals[lane].length)),
-              ]))),
-              decisions > 0
-                ? h('span', {
-                  key: 'decisions', 'data-pm-toolbar-decisions': String(decisions),
-                  style: {
-                    ...captionStyle, flex: 'none', padding: '0 6px', borderRadius: 999,
-                    color: 'var(--dsw-alias-state-warn-primary)',
-                    border: '1px solid var(--dsw-alias-state-warn-primary)',
-                  },
-                }, translate('tools.decisions', { count: decisions }))
-                : null,
-              activeFilterCount > 0
-                ? h('span', {
-                  key: 'filtered', 'data-pm-toolbar-filtered': String(activeFilterCount),
-                  style: {
-                    ...captionStyle, flex: 'none', padding: '0 6px', borderRadius: 999,
-                    color: 'var(--dsw-alias-brand-primary)',
-                    border: '1px solid var(--dsw-alias-brand-primary)',
-                  },
-                }, translate('tools.filterActiveCount', { count: activeFilterCount }))
-                : null,
-              archivedCount > 0
-                ? h('span', {
-                  key: 'archived', 'data-pm-archived-hidden': String(archivedCount),
-                  style: { ...captionStyle, opacity: 0.75, flex: 'none' },
-                }, translate('tools.hiddenArchived', { count: archivedCount }))
-                : null,
-            ]),
+            // Between the two icon buttons the bar stays empty: lane/session
+            // counts and the title live nowhere on this row by request.
+            h('div', { key: 'middle', 'data-pm-toolbar-middle': '1', style: { flex: 1, minWidth: 0 } }),
             h('button', {
               key: 'filter-toggle',
               type: 'button',

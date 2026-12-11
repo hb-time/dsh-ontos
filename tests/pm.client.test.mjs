@@ -474,10 +474,14 @@ const react = {
 
   // ── archived sessions and @mentions ──────────────────────────────────────
   const archivedCard = findAll(renderTools(), node => node.props?.['data-pm-session'] === 's-arch')
+  findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
+  await flush()
   const hiddenNote = findAll(renderTools(), node => node.props?.['data-pm-archived-hidden'] !== undefined)
   check('K36', archivedCard.length === 0 && hiddenNote.length === 1
     && hiddenNote[0].props['data-pm-archived-hidden'] === '1',
     `archived cards=${archivedCard.length} hiddenNote=${hiddenNote.length}`)
+  findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
+  await flush()
 
   // '@' opens the host's own file/session discovery menu.
   const idleInputNode = () => findAll(renderTools(), node => node.props?.['data-pm-lane-input'] === 's-idle')[0]
@@ -654,16 +658,17 @@ const react = {
     // One row, two buttons: the old Refresh / New session buttons moved inside
     // the left popover and only the two toggles remain on the bar.
     const middle = findAll(renderTools(), node => node.props?.['data-pm-toolbar-middle'] !== undefined)[0]
-    const middleLanes = findAll(middle ?? {}, node => node.props?.['data-pm-toolbar-lane'] !== undefined)
-      .map(node => node.props['data-pm-toolbar-lane'])
+    const barText = textOf(findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0])
     check('K43', actionsToggle() !== undefined && filterToggle() !== undefined
       && button(renderTools(), 'Refresh') === undefined && button(renderTools(), 'New session') === undefined
-      && middle !== undefined && middleLanes.join(',') === 'IDLE,RUN,APPROVE'
+      && middle !== undefined && (middle.children ?? []).filter(Boolean).length === 0
+      && findAll(middle ?? {}, node => node.props?.['data-pm-toolbar-lane'] !== undefined).length === 0
+      && /Multi-agent run lanes/.test(barText) === false
       && actionsToggle().props.className?.includes('pmv2-icon-button') === true
       && filterToggle().props.className?.includes('pmv2-icon-button') === true
       && actionsToggle().props.style?.background === 'transparent'
       && filterToggle().props.style?.border === '1px solid transparent',
-      `lanes=${middleLanes.join(',')} ghost=${actionsToggle().props.style?.background}`)
+      `middleChildren=${(middle?.children ?? []).filter(Boolean).length} ghost=${actionsToggle().props.style?.background}`)
     actionsToggle().props.onClick()
     await flush()
     const menu = findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined)[0]
@@ -673,7 +678,7 @@ const react = {
     check('K43b', menu !== undefined && menuItems.join(',') === 'new-session,refresh'
       && actionsToggle().props['aria-expanded'] === true
       && Number(menu.props.style?.minWidth) >= 220
-      && /#ffffff|bg-elevated|bg-primary/.test(String(menu.props.style?.background ?? ''))
+      && /bg-layer-2|bg-base|#ffffff/.test(String(menu.props.style?.background ?? ''))
       && menuRows.every(node => Number(node.props.style?.minHeight) >= 34 && node.props.className?.includes('pmv2-menu-item')),
       `items=${menuItems.join(',')} width=${menu?.props.style?.minWidth} bg=${menu?.props.style?.background}`)
     const openedBefore = opened.length
@@ -718,20 +723,21 @@ const react = {
     findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
     await flush()
     const shape = findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0]
-    const lines = findAll(shape, node => node.type === 'rect').map(node => Number(node.props.width)).filter(width => Number.isFinite(width))
+    const lineNodes = findAll(shape, node => node.type === 'rect')
+    const lines = lineNodes.map(node => Number(node.props.width)).filter(width => Number.isFinite(width))
+    const centred = lineNodes.every(node => Math.abs(Number(node.props.x) + Number(node.props.width) / 2 - 8) < 0.01)
     check('K44d2', shape.props['data-pm-filter-icon'] === 'closed' && lines.length === 3
-      && lines[0] > lines[1] && lines[1] > lines[2],
-      `lines=${lines.join(',')}`)
+      && lines[0] > lines[1] && lines[1] > lines[2] && centred,
+      `lines=${lines.join(',')} centred=${centred}`)
     shape.props.onClick()
     await flush()
     // Hidden lane counts as an active filter in the middle summary.
     findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
     await flush()
     const filteredChip = findAll(renderTools(), node => node.props?.['data-pm-toolbar-filtered'] !== undefined)[0]
-    const runChipOpacity = findAll(renderTools(), node => node.props?.['data-pm-toolbar-lane'] === 'RUN')[0]
     check('K44d3', filteredChip?.props['data-pm-toolbar-filtered'] === '1'
-      && Number(runChipOpacity.props.style?.opacity) < 1,
-      `chip=${filteredChip?.props['data-pm-toolbar-filtered']} runOpacity=${runChipOpacity.props.style?.opacity}`)
+      && findAll(renderTools(), node => node.props?.['data-pm-toolbar-lane'] !== undefined).length === 0,
+      `chip=${filteredChip?.props['data-pm-toolbar-filtered']}`)
     findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
     await flush()
     // The query filters cards by title.
