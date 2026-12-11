@@ -319,7 +319,15 @@ const react = {
       },
     },
   ]
-  states.tools[0] = { value: { items, total: items.length }, failed: false }
+  const timelineNow = Date.now()
+  const timelineEvents = [
+    { name: 'agent/status', at: timelineNow - 200, facts: { sessionId: 's-run', status: 'running' } },
+    { name: 'tools/execute', at: timelineNow - 80, phase: 'start', startedAt: timelineNow - 80, facts: { sessionId: 's-run', toolName: 'bash', callId: 'call-1' } },
+    { name: 'tools/execute', at: timelineNow - 38, phase: 'end', startedAt: timelineNow - 80, durationMs: 42, ok: true, facts: { sessionId: 's-run', toolName: 'bash', callId: 'call-1' } },
+    { name: 'agent/status', at: timelineNow - 195, facts: { sessionId: 's-other', status: 'idle' } },
+    { name: 'tools/execute', at: timelineNow - 20, phase: 'start', startedAt: timelineNow - 20, facts: { sessionId: 's-run', toolName: 'read', callId: 'call-2' } },
+  ]
+  states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
   const tools = renderTools()
   const lanes = findAll(tools, node => node.props?.['data-pm-lane'] !== undefined).map(node => node.props['data-pm-lane'])
   const cards = findAll(tools, node => node.props?.['data-pm-lane-card'] !== undefined)
@@ -336,13 +344,6 @@ const react = {
   const calls = []
   // The conversation timeline polls `list kind=dsh/event`; serve a small ring
   // (including one event for a DIFFERENT session, which must be filtered out).
-  const timelineEvents = [
-    { name: 'agent/status', at: 1000, facts: { sessionId: 's-run', status: 'running' } },
-    { name: 'tools/execute', at: 1120, phase: 'start', startedAt: 1120, facts: { sessionId: 's-run', toolName: 'bash', callId: 'call-1' } },
-    { name: 'tools/execute', at: 1162, phase: 'end', startedAt: 1120, durationMs: 42, ok: true, facts: { sessionId: 's-run', toolName: 'bash', callId: 'call-1' } },
-    { name: 'agent/status', at: 1005, facts: { sessionId: 's-other', status: 'idle' } },
-    { name: 'tools/execute', at: 1200, phase: 'start', startedAt: 1200, facts: { sessionId: 's-run', toolName: 'read', callId: 'call-2' } },
-  ]
   const recordingFetch = async (url, init) => {
     const body = JSON.parse(init.body)
     calls.push({ url, body })
@@ -542,60 +543,76 @@ const react = {
     ctx.get = originalGet
   }
 
-  // ── conversation timeline (waterfall from a lane card) ───────────────────
+  // ── conversation timeline: on-card activity + inline waterfall ────────────
   {
     const bodyClick = () => ({ target: {} })
     const controlClick = () => ({ target: { closest: () => ({ tagName: 'BUTTON' }) } })
-    // A click on an inner control keeps its own meaning.
+
+    // The RUN card already exposes what it is doing, without opening anything.
+    const runCard = cardOf(renderTools(), 's-run')
+    const runActivity = findAll(runCard, node => node.props?.['data-pm-card-activity'] !== undefined)[0]
+    const runTicks = findAll(runCard, node => node.props?.['data-pm-card-tick'] !== undefined)
+      .map(node => node.props['data-pm-card-tick'])
+    check('K40', runActivity !== undefined && runActivity.props['data-pm-card-activity'] === 'running'
+      && /tool call/.test(textOf(runActivity)) && runTicks.join(',') === 'ok,ok,running',
+      `${runActivity?.props['data-pm-card-activity']} ticks=${runTicks.join(',')} text=${textOf(runActivity ?? {}).trim()}`)
+    // An idle card stays quiet, and a click on a control keeps its own meaning.
+    check('K40a', findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-card-activity'] !== undefined).length === 0,
+      'idle cards show no activity strip')
     cardOf(renderTools(), 's-run').props.onClick(controlClick())
     await flush()
-    check('K40', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
-      'clicking a card control does not open the timeline')
-    // Clicking the card opens the live waterfall for that session only.
+    check('K40b', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
+      'clicking a card control does not open the waterfall')
+
+    // Clicking the card body expands the waterfall INSIDE that card only.
     cardOf(renderTools(), 's-run').props.onClick(bodyClick())
     await flush()
     const withTimeline = renderTools()
-    const waterfall = findAll(withTimeline, node => node.props?.['data-pm-waterfall'] !== undefined)[0]
-    const rows = findAll(withTimeline, node => node.props?.['data-pm-waterfall-event'] !== undefined)
+    const runCardOpen = cardOf(withTimeline, 's-run')
+    const waterfall = findAll(runCardOpen, node => node.props?.['data-pm-waterfall'] !== undefined)[0]
+    const rows = findAll(runCardOpen, node => node.props?.['data-pm-waterfall-event'] !== undefined)
       .map(node => ({ name: node.props['data-pm-waterfall-event'], phase: node.props['data-pm-waterfall-phase'], duration: node.props['data-pm-waterfall-duration'] }))
-    const count = findAll(withTimeline, node => node.props?.['data-pm-waterfall-count'] !== undefined)[0]
-    check('K40b', waterfall !== undefined && waterfall.props['data-pm-waterfall'] === 's-run'
+    const count = findAll(runCardOpen, node => node.props?.['data-pm-waterfall-count'] !== undefined)[0]
+    check('K40c', waterfall !== undefined && waterfall.props['data-pm-waterfall'] === 's-run'
       && count?.props['data-pm-waterfall-count'] === '3'
       && rows.length === 3
       && rows[0].name === 'agent/status' && rows[0].phase === 'settled'
       && rows[1].name === 'tools/execute' && rows[1].phase === 'settled' && rows[1].duration === '42'
-      && rows[2].name === 'tools/execute' && rows[2].phase === 'running' && rows[2].duration === ''
-      && /Running session · run timeline/.test(textOf(waterfall)),
+      && rows[2].name === 'tools/execute' && rows[2].phase === 'running' && rows[2].duration === '',
       JSON.stringify({ count: count?.props['data-pm-waterfall-count'], rows }))
+    // The waterfall lives in the card itself, not in a separate panel.
+    check('K40d', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 1
+      && findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
+      'exactly one inline waterfall, owned by the clicked card')
     // The opened card is marked and its timeline button reads as pressed.
-    const openedCard = cardOf(withTimeline, 's-run')
-    check('K40c', openedCard.props['data-pm-card-open'] === 'true'
-      && String(openedCard.props.style?.outline ?? '').includes('brand-primary')
+    check('K40e', runCardOpen.props['data-pm-card-open'] === 'true'
+      && String(runCardOpen.props.style?.outline ?? '').includes('brand-primary')
       && findAll(withTimeline, node => node.props?.['data-pm-timeline-open'] === 's-run')[0].props['aria-pressed'] === true,
       'the open card is highlighted and its timeline button is pressed')
-    // The timeline polls the ring through the read verb, never a ledger-writing invoke.
-    const listCall = calls.filter(call => call.body.verb === 'list' && call.body.args?.kind === 'dsh/event').at(-1)
-    check('K40d', listCall !== undefined && listCall.url === '/pm-rpc/pm/verb' && listCall.body.args.view === 'status',
-      JSON.stringify(listCall?.body))
-    // The same button closes it; a second card opens its own empty timeline.
-    findAll(withTimeline, node => node.props?.['data-pm-timeline-open'] === 's-run')[0].props.onClick()
+    // The lane poll itself carries the ring, both through the read verb only.
+    check('K40f', /kind: 'dsh\/agent'/.test(source) && /kind: 'dsh\/event', view: 'status'/.test(source)
+      && /verb: 'list'/.test(source),
+      'the lane poll reads agents and the bridged event ring with read verbs')
+    // The inside close button collapses the card again.
+    findAll(runCardOpen, node => node.props?.['data-pm-waterfall-close'] !== undefined)[0].props.onClick()
     await flush()
     check('K41', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
-      'the timeline button toggles the waterfall closed')
+      'the inline close button removes the waterfall')
+    // A second card opens its own (empty) timeline; the timeline button toggles too.
     cardOf(renderTools(), 's-idle').props.onClick(bodyClick())
     await flush()
-    const idleTimeline = findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined)[0]
+    const idleTimeline = findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-waterfall'] !== undefined)[0]
     check('K41b', idleTimeline?.props['data-pm-waterfall'] === 's-idle' && /No event yet/.test(textOf(idleTimeline)),
       `timeline=${idleTimeline?.props['data-pm-waterfall']}`)
-    findAll(renderTools(), node => node.props?.['data-pm-waterfall-close'] !== undefined)[0].props.onClick()
+    findAll(renderTools(), node => node.props?.['data-pm-timeline-open'] === 's-idle')[0].props.onClick()
     await flush()
     check('K41c', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
-      'the close button removes the waterfall')
+      'the timeline button toggles the inline waterfall closed')
   }
 
   // ── waterfall row pairing (pure helpers) ──────────────────────────────────
   {
-    const { timelineRows, eventLabel, formatOffset, timelineDetail } = module.__test
+    const { timelineRows, eventLabel, formatOffset, timelineDetail, eventsOfSession } = module.__test
     const rows = timelineRows([
       { name: 'tools/execute', seq: 1, at: 100, phase: 'start', startedAt: 100, facts: { sessionId: 's', toolName: 'bash', callId: 'c1' } },
       { name: 'tools/execute', seq: 2, at: 140, phase: 'end', startedAt: 100, durationMs: 40, ok: true, facts: { sessionId: 's', toolName: 'bash', callId: 'c1' } },
@@ -612,6 +629,14 @@ const react = {
       && formatOffset(0) === '+0ms' && formatOffset(1450) === '+1.4s'
       && timelineDetail({ facts: { sessionId: 's', toolName: 'bash', callId: 'c1' }, error: 'denied' }) === 'bash · c1 · denied',
       `${eventLabel('tools/execute')} | ${formatOffset(1450)}`)
+    const mine = eventsOfSession([
+      { name: 'tools/execute', seq: 2, at: 20, facts: { sessionId: 's-1' } },
+      { name: 'agent/status', seq: 9, at: 10, facts: { sessionId: 's-1' } },
+      { name: 'agent/status', seq: 1, at: 5, facts: { sessionId: 's-other' } },
+      { name: 'subagent/start', seq: 3, at: 30, facts: { parentSessionId: 's-1' } },
+    ], 's-1')
+    check('K42c', mine.map(event => event.seq).join(',') === '9,2,3',
+      `order=${mine.map(event => event.seq).join(',')}`)
   }
 
   // ── motion layer ─────────────────────────────────────────────────────────

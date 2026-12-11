@@ -133,7 +133,7 @@ Provider 快照回答「现在是什么状态」，事件桥回答「刚才发�
 - **桥接面（`src/events.js`）**：订阅 29 个精选 Host 事件（agent/session/tools/approval/schedule/goal/workspace/plugin/settings/mcp/subagent/llm/web/compaction/authorization），每条事件投影成一个 `pm://dsh/event/<e-NNNNNN>` 对象（`status{name,seq,at,facts}`），写入有界环形缓冲（默认 200）。事件到达即 `hub.store.upsert`，因此会**立刻**出现在 SSE `/pm/events` 与遥测里，不必等下一次 250ms 快照同步；离开环的对象由 `exact: true` 对账删除。
 - **waterfall 语义**：`tools/execute`、`approval/request`、`user-questions/request`、`compaction/summary-error` 是 waterfall 事件。桥的监听器**必须** `return next()`，否则会把工具结果吞成 `undefined`（会打断整个工具管线）。因此桥对这类事件记录两次：调用前 `phase=start`，`next()` 结算后 `phase=end` 并带 `durationMs`/`ok`/`error`——这不是装饰，而是时间轴瀑布的数据源。
 - **脱敏边界**：只投影身份事实（sessionId/agentId/callId/toolName/kind/status/phase/ns/… 白名单），绝不带 prompt 正文、工具参数、消息内容或凭据；单字段截断 160 字符，单对象最多 10 个事实。
-- **消费面**：`dsh/session/<id>` 的 R0 `events` 动作按会话过滤返回时间线（`{sessionId,count,ring,events[]}`），Console 用 `events <target> [limit=N]` 打印同一份数据；Web 面板点泳道卡片后调 `pm/verb list kind=dsh/event view=status`（读动词、不写执行账本），在客户端按会话过滤并配对 start/end 画成瀑布。
+- **消费面**：`dsh/session/<id>` 的 R0 `events` 动作按会话过滤返回时间线（`{sessionId,count,ring,events[]}`），Console 用 `events <target> [limit=N]` 打印同一份数据；Web 面板的 2s 泳道轮询同时读 `list kind=dsh/event view=status`（读动词、不写执行账本），每张 RUN/APPROVE 卡片据此显示活动带（当前步骤/秒数/最近事件/最近 8 条高低刻线），点卡片在同一张卡片内展开紧凑瀑布。
 - **可观测性**：`dsh/monitor` 的 `metrics.dshEvents` 给出 `{bridged,total,dropped,capacity,size,byName}`；`dropped > 0` 时派生 `PM_HOST_EVENTS_DROPPED` 提示（环形被高频事件冲掉）。
 
 ---
@@ -357,7 +357,7 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 86/86 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、@mention 菜单（含归档候选过滤）、**点卡片打开对话时间轴瀑布（running/耗时条/切换/关闭）** |
+| `pm.client.test.mjs` | 90/90 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、@mention 菜单（含归档候选过滤）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布（running/耗时条/切换/关闭）** |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |

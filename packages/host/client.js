@@ -146,6 +146,8 @@ window.__ModuleLoader__.load({
       'tools.timelineEmpty': 'No event yet — start a turn and this fills live.',
       'tools.timelineError': 'Event stream unavailable: {error}',
       'tools.timelineAria': 'Conversation event waterfall',
+      'tools.cardActivityRunning': '{name} · {seconds}s',
+      'tools.cardActivityLast': 'last · {name}',
       'event.agentCreated': 'agent created',
       'event.agentDisposed': 'agent disposed',
       'event.agentStatus': 'agent status',
@@ -305,6 +307,8 @@ window.__ModuleLoader__.load({
       'tools.timelineEmpty': '还没有事件——发起一轮对话后这里会实时长出来。',
       'tools.timelineError': '事件流不可用：{error}',
       'tools.timelineAria': '对话事件瀑布',
+      'tools.cardActivityRunning': '运行中 {name} · {seconds}s',
+      'tools.cardActivityLast': '最近 · {name}',
       'event.agentCreated': '代理创建',
       'event.agentDisposed': '代理销毁',
       'event.agentStatus': '代理状态',
@@ -1347,6 +1351,17 @@ window.__ModuleLoader__.load({
       return rows
     }
 
+    /** Bridged events whose facts name this conversation (or its agent). */
+    function eventsOfSession(events, sessionId) {
+      return asArray(events)
+        .filter(status => {
+          const facts = asRecord(asRecord(status).facts)
+          return facts.sessionId === sessionId || facts.agentId === sessionId || facts.parentSessionId === sessionId
+        })
+        .sort((left, right) => Number(asRecord(left).at ?? 0) - Number(asRecord(right).at ?? 0)
+          || Number(asRecord(left).seq ?? 0) - Number(asRecord(right).seq ?? 0))
+    }
+
     /** Group agent snapshots into the three lanes, each sorted by display name. */
     function groupLanes(items) {
       const groups = { IDLE: [], RUN: [], APPROVE: [] }
@@ -1449,12 +1464,24 @@ window.__ModuleLoader__.load({
         const outcome = await callHost(ctx, 'executions', { limit: 60 })
         return outcome.ok ? { ok: true, value: outcome.value } : outcome
       }
+      /**
+       * One poll serves the lanes AND the card activity strips: agents plus the
+       * bridged Host-event ring. Both are read verbs, so the poll never writes
+       * the execution ledger.
+       */
       const loadLanes = async () => {
-        const outcome = await callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/agent', view: 'full', limit: 200 } })
-        if (!outcome.ok) return outcome
-        const envelope = asRecord(outcome.value)
+        const [agentsOutcome, eventsOutcome] = await Promise.all([
+          callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/agent', view: 'full', limit: 200 } }),
+          callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/event', view: 'status', limit: 200 } }),
+        ])
+        if (!agentsOutcome.ok) return agentsOutcome
+        const envelope = asRecord(agentsOutcome.value)
         if (envelope.ok === false) return { ok: false, error: `${envelope.code}: ${envelope.message ?? ''}` }
-        return { ok: true, value: asRecord(envelope.data) }
+        const eventsEnvelope = eventsOutcome.ok ? asRecord(eventsOutcome.value) : {}
+        const events = asRecord(eventsEnvelope).ok === false
+          ? []
+          : asArray(asRecord(asRecord(eventsEnvelope).data).items).map(matter => asRecord(asRecord(matter).status))
+        return { ok: true, value: { ...asRecord(envelope.data), events } }
       }
 
       /**
@@ -1699,8 +1726,8 @@ window.__ModuleLoader__.load({
         const mentionSeq = ReactRef.useRef(0)
         // The conversation timeline (waterfall) opened from one lane card:
         // `target` names the session, `events` is its filtered Host-event ring.
+        // Which lane card has its inline waterfall expanded (click toggles it).
         const [timeline, setTimeline] = ReactRef.useState(null)
-        const [timelineState, setTimelineState] = ReactRef.useState({ events: [], loading: false, error: '' })
         const laneInputs = ReactRef.useRef(new Map())
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
@@ -1860,54 +1887,16 @@ window.__ModuleLoader__.load({
             : { ...current, items, hidden: asArray(sessions).length - offered.length, loading: false, index: 0 }))
         }
 
-        /**
-         * Read the bridged Host-event ring and keep only this conversation's
-         * events. A plain `list` keeps the poll out of the execution ledger.
-         */
-        const loadTimeline = async (sessionId) => {
-          const outcome = await callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/event', view: 'status', limit: 200 } })
-          if (timelineSeq.current !== sessionId) return
-          if (!outcome.ok) {
-            setTimelineState({ events: [], loading: false, error: outcome.error })
-            return
-          }
-          const envelope = asRecord(outcome.value)
-          if (envelope.ok === false) {
-            setTimelineState({ events: [], loading: false, error: `${envelope.code}: ${envelope.message ?? ''}` })
-            return
-          }
-          const events = asArray(asRecord(envelope.data).items)
-            .map(matter => asRecord(matter.status))
-            .filter(status => {
-              const facts = asRecord(status.facts)
-              return facts.sessionId === sessionId || facts.agentId === sessionId || facts.parentSessionId === sessionId
-            })
-            .sort((left, right) => Number(left.at ?? 0) - Number(right.at ?? 0) || Number(left.seq ?? 0) - Number(right.seq ?? 0))
-          setTimelineState({ events, loading: false, error: '' })
-        }
-        const timelineSeq = ReactRef.useRef('')
         const openTimeline = (agent) => {
           const id = asText(agent.id) ?? ''
           if (id === '') return
           // Clicking the open card closes it again.
           if (timeline !== null && timeline.sessionId === id) {
-            timelineSeq.current = ''
             setTimeline(null)
             return
           }
-          timelineSeq.current = id
           setTimeline({ sessionId: id, title: asText(asRecord(asRecord(agent).status).title) ?? id })
-          setTimelineState({ events: [], loading: true, error: '' })
-          loadTimeline(id)
         }
-        // While a timeline is open it follows the running conversation.
-        ReactRef.useEffect(() => {
-          if (timeline === null) return undefined
-          const sessionId = timeline.sessionId
-          const timer = setInterval(() => { loadTimeline(sessionId) }, LANE_POLL_MS)
-          timer?.unref?.()
-          return () => clearInterval(timer)
-        }, [timeline === null ? '' : timeline.sessionId])
 
         const onDraftChange = (sessionId, event) => {
           const value = event.target.value
@@ -2071,6 +2060,125 @@ window.__ModuleLoader__.load({
           else nodes.delete(id)
         }
 
+        /**
+         * The card's live activity strip: what this conversation is doing right
+         * now, from the bridged event ring the lane poll already carries. A
+         * running waterfall shows its current step and elapsed time; otherwise
+         * the latest settled event is named. The ticks are the last events,
+         * taller for slower calls — a one-line waterfall on the card itself.
+         */
+        function renderActivity(rows) {
+          const running = rows.find(row => row.running === true)
+          const last = rows.length === 0 ? undefined : rows[rows.length - 1]
+          if (running === undefined && last === undefined) return null
+          const ticks = rows.slice(-8)
+          const elapsed = running === undefined ? 0 : Math.max(0, Date.now() - Number(running.startedAt ?? Date.now()))
+          return h('div', {
+            key: 'activity',
+            'data-pm-card-activity': running === undefined ? 'recent' : 'running',
+            title: JSON.stringify(rows.slice(-8).map(row => row.name)),
+            style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+          }, [
+            h('span', {
+              key: 'dot',
+              className: running === undefined ? undefined : 'pmv2-waterfall-live',
+              style: {
+                width: 5, height: 5, borderRadius: 999, flex: 'none',
+                background: running === undefined ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-brand-primary)',
+              },
+            }),
+            h('span', {
+              key: 'text',
+              style: { ...captionStyle, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+            }, running === undefined
+              ? translate('tools.cardActivityLast', { name: eventLabel(last.name) })
+              : translate('tools.cardActivityRunning', { name: eventLabel(running.name), seconds: (elapsed / 1000).toFixed(1) })),
+            h('span', {
+              key: 'ticks',
+              style: { display: 'inline-flex', gap: 1, flex: 'none', alignItems: 'flex-end', height: 9 },
+            }, ticks.map((row, index) => h('span', {
+              key: `t-${index}`,
+              'data-pm-card-tick': row.running === true ? 'running' : row.ok === false ? 'failed' : 'ok',
+              style: {
+                width: 2,
+                height: row.durationMs === undefined ? 5 : Math.min(9, 3 + Math.round(Math.log2(1 + Number(row.durationMs)) * 1.2)),
+                borderRadius: 1,
+                background: row.running === true
+                  ? 'var(--dsw-alias-brand-primary)'
+                  : row.ok === false ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)',
+                opacity: row.running === true ? 0.95 : 0.55,
+              },
+            })))
+          ])
+        }
+
+        /** The expanded inline waterfall: compact rows inside the card itself. */
+        function renderWaterfall(rows) {
+          const firstAt = rows.length === 0 ? 0 : Number(rows[0].at) || 0
+          const maxDuration = rows.reduce((max, row) => Math.max(max, Number(row.durationMs ?? 0)), 1)
+          const running = rows.filter(row => row.running === true).length
+          const head = h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
+            h('span', { key: 'count', 'data-pm-waterfall-count': String(rows.length), style: { ...captionStyle, fontSize: 10, flex: 1 } },
+              translate('tools.timelineCount', { count: rows.length })),
+            running > 0
+              ? h('span', { key: 'running', className: 'pmv2-waterfall-live', style: { ...captionStyle, fontSize: 10, color: 'var(--dsw-alias-brand-primary)', flex: 'none' } },
+                translate('tools.timelineRunning', { count: running }))
+              : null,
+            h('button', {
+              key: 'close', type: 'button', 'data-pm-waterfall-close': '1',
+              style: { ...buttonStyle, padding: '0 4px', fontSize: 11, flex: 'none' },
+              onClick: event => {
+                event?.stopPropagation?.()
+                setTimeline(null)
+              },
+            }, translate('tools.timelineClose')),
+          ].filter(Boolean))
+          const body = rows.length === 0
+            ? h('p', { key: 'empty', role: 'status', style: { ...captionStyle, fontSize: 10 } }, translate('tools.timelineEmpty'))
+            : h('div', { key: 'rows', style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 210, overflow: 'auto' } }, rows.map((row, index) => h('div', {
+              key: `${row.key}-${index}`,
+              'data-pm-waterfall-event': String(row.name ?? ''),
+              'data-pm-waterfall-phase': row.running === true ? 'running' : row.ok === false ? 'failed' : 'settled',
+              'data-pm-waterfall-duration': row.durationMs === undefined ? '' : String(Math.round(Number(row.durationMs))),
+              title: JSON.stringify(asRecord(row.facts)),
+              style: { display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 },
+            }, [
+              h('span', { key: 'offset', style: { ...captionStyle, fontSize: 10, width: 44, flex: 'none', textAlign: 'right' } },
+                formatOffset(Number(row.at) - firstAt)),
+              h('span', {
+                key: 'name',
+                className: row.running === true ? 'pmv2-waterfall-live' : undefined,
+                style: { fontSize: 10, flex: 'none', width: 66, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+              }, eventLabel(row.name)),
+              h('span', { key: 'bar', style: { flex: 1, minWidth: 18, height: 5, borderRadius: 999, background: 'var(--dsw-alias-bg-tertiary, var(--dsw-alias-bg-secondary))', position: 'relative', overflow: 'hidden' } }, [
+                h('span', {
+                  key: 'fill',
+                  style: {
+                    position: 'absolute', top: 0, bottom: 0, left: 0,
+                    width: `${row.running === true ? 100 : Math.max(2, Math.round((Number(row.durationMs ?? 0) / maxDuration) * 100))}%`,
+                    background: row.running === true
+                      ? 'var(--dsw-alias-brand-primary)'
+                      : row.ok === false ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-brand-primary)',
+                    opacity: row.running === true ? 0.45 : 0.85,
+                    borderRadius: 999,
+                  },
+                }),
+              ]),
+              h('span', { key: 'duration', style: { ...captionStyle, fontSize: 10, flex: 'none', minWidth: 38, textAlign: 'right' } },
+                row.durationMs === undefined ? '' : `${Math.round(Number(row.durationMs))}ms`),
+            ].filter(Boolean))))
+          return h('section', {
+            key: 'waterfall',
+            'data-pm-waterfall': timeline?.sessionId ?? '',
+            'aria-label': translate('tools.timelineAria'),
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 6px',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-secondary, transparent)',
+            },
+          }, [head, body])
+        }
+
         function renderCard(agent, index = 0) {
           const id = asText(agent.id) ?? ''
           const status = asRecord(agent.status)
@@ -2093,6 +2201,12 @@ window.__ModuleLoader__.load({
           ].filter(Boolean).join(' · ')
           const sendDisabled = busy !== '' || draft.trim() === ''
           const picker = mention !== null && mention.sessionId === id ? mention : null
+          // The lane poll carries the bridged event ring, so every card can show
+          // its own live activity without an extra request.
+          const rows = timelineRows(eventsOfSession(asArray(asRecord(lanes.value).events), id))
+          const timelineOpen = timeline !== null && timeline.sessionId === id
+          // IDLE cards stay quiet; RUN/APPROVE cards surface what is happening now.
+          const activity = lane === 'IDLE' ? null : renderActivity(rows)
 
           function renderMentionMenu(state) {
             const rows = state.loading && state.items.length === 0
@@ -2193,7 +2307,6 @@ window.__ModuleLoader__.load({
             : subagent && lane !== 'APPROVE'
               ? h('div', { key: 'sub', style: captionStyle }, translate('tools.subagentHint'))
               : null
-          const timelineOpen = timeline !== null && timeline.sessionId === id
           return h('article', {
             key: id,
             'data-pm-lane-card': lane,
@@ -2225,7 +2338,9 @@ window.__ModuleLoader__.load({
               subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
             ].filter(Boolean)),
             meta === '' ? null : h('div', { key: 'meta', style: captionStyle }, meta),
+            activity,
             ...pending.map(approval => renderApproval(id, asRecord(approval))),
+            timelineOpen ? renderWaterfall(rows) : null,
             composer,
             h('div', { key: 'actions', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, [
               lane === 'IDLE' ? null : h('button', {
@@ -2250,85 +2365,6 @@ window.__ModuleLoader__.load({
             workingNote,
             note,
           ].filter(Boolean))
-        }
-
-        /**
-         * The waterfall for one conversation: every bridged Host event, ordered
-         * by time, with in-flight tool calls drawn as a running bar and finished
-         * ones as a measured duration. Opened by clicking a lane card.
-         */
-        function renderTimeline() {
-          if (timeline === null) return null
-          const rows = timelineRows(timelineState.events)
-          const firstAt = rows.length === 0 ? 0 : Number(rows[0].at) || 0
-          const maxDuration = rows.reduce((max, row) => Math.max(max, Number(row.durationMs ?? 0)), 1)
-          const running = rows.filter(row => row.running === true).length
-          const head = h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
-            h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600 } }, translate('tools.timelineTitle', { title: timeline.title })),
-            h('span', { key: 'count', 'data-pm-waterfall-count': String(rows.length), style: captionStyle }, translate('tools.timelineCount', { count: rows.length })),
-            running > 0
-              ? h('span', { key: 'running', className: 'pmv2-waterfall-live', style: { ...captionStyle, color: 'var(--dsw-alias-brand-primary)' } }, translate('tools.timelineRunning', { count: running }))
-              : null,
-            h('span', { key: 'spacer', style: { flex: 1 } }),
-            h('button', {
-              key: 'refresh', type: 'button', 'data-pm-waterfall-refresh': '1', style: buttonStyle,
-              onClick: () => { setTimelineState(current => ({ ...current, loading: true })); loadTimeline(timeline.sessionId) },
-            }, translate('tools.timelineRefresh')),
-            h('button', {
-              key: 'close', type: 'button', 'data-pm-waterfall-close': '1', style: buttonStyle,
-              onClick: () => { timelineSeq.current = ''; setTimeline(null) },
-            }, translate('tools.timelineClose')),
-          ])
-          const body = timelineState.loading && rows.length === 0
-            ? h('p', { key: 'loading', role: 'status', style: captionStyle }, translate('tools.timelineLoading'))
-            : timelineState.error !== ''
-              ? h('p', { key: 'error', role: 'alert', style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } },
-                translate('tools.timelineError', { error: timelineState.error }))
-              : rows.length === 0
-                ? h('p', { key: 'empty', role: 'status', style: captionStyle }, translate('tools.timelineEmpty'))
-                : h('div', { key: 'rows', style: { display: 'flex', flexDirection: 'column', gap: 3 } }, rows.map((row, index) => h('div', {
-                  key: `${row.key}-${index}`,
-                  'data-pm-waterfall-event': String(row.name ?? ''),
-                  'data-pm-waterfall-phase': row.running === true ? 'running' : row.ok === false ? 'failed' : 'settled',
-                  'data-pm-waterfall-duration': row.durationMs === undefined ? '' : String(Math.round(Number(row.durationMs))),
-                  title: JSON.stringify(asRecord(row.facts)),
-                  style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
-                }, [
-                  h('span', { key: 'offset', style: { ...captionStyle, width: 54, flex: 'none', textAlign: 'right' } }, formatOffset(Number(row.at) - firstAt)),
-                  h('span', {
-                    key: 'name',
-                    className: row.running === true ? 'pmv2-waterfall-live' : undefined,
-                    style: { fontSize: 11, flex: 'none', width: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-                  }, eventLabel(row.name)),
-                  h('span', { key: 'bar', style: { flex: 1, minWidth: 40, height: 6, borderRadius: 999, background: 'var(--dsw-alias-bg-tertiary, var(--dsw-alias-bg-secondary))', position: 'relative', overflow: 'hidden' } }, [
-                    h('span', {
-                      key: 'fill',
-                      style: {
-                        position: 'absolute', top: 0, bottom: 0, left: 0,
-                        width: `${row.running === true ? 100 : Math.max(2, Math.round((Number(row.durationMs ?? 0) / maxDuration) * 100))}%`,
-                        background: row.running === true
-                          ? 'var(--dsw-alias-brand-primary)'
-                          : row.ok === false ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-brand-primary)',
-                        opacity: row.running === true ? 0.45 : 0.85,
-                        borderRadius: 999,
-                      },
-                    }),
-                  ]),
-                  h('span', { key: 'detail', style: { ...captionStyle, flex: 'none', maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                    row.running === true ? translate('tools.timelineRunningLabel') : timelineDetail(row)),
-                  h('span', { key: 'duration', style: { ...captionStyle, flex: 'none', minWidth: 46, textAlign: 'right' } },
-                    row.durationMs === undefined ? '' : `${Math.round(Number(row.durationMs))}ms`),
-                ].filter(Boolean))))
-          return h('section', {
-            key: 'waterfall',
-            'data-pm-waterfall': timeline.sessionId,
-            'aria-label': translate('tools.timelineAria'),
-            style: {
-              display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px',
-              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-              background: 'var(--dsw-alias-bg-secondary, transparent)',
-            },
-          }, [head, body])
         }
 
         const allAgents = asArray(asRecord(lanes.value).items)
@@ -2358,9 +2394,6 @@ window.__ModuleLoader__.load({
             }, newDisabled ? translate('tools.creating') : translate('tools.newSession')),
           ]),
           noteFor('new-session'),
-          // The timeline opens right under the toolbar so a clicked card's
-          // waterfall is visible without scrolling past the lanes.
-          renderTimeline(),
           lanes.failed && loaded
             ? h('p', { key: 'stale', role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', margin: 0 } },
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
@@ -2580,7 +2613,7 @@ window.__ModuleLoader__.load({
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, flipCards, motionAllowed,
-        archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail,
+        archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail, eventsOfSession,
       },
     }
   },
