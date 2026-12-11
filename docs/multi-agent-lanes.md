@@ -216,7 +216,7 @@ approval/request,user-questions/request
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `e907a85f7a3d`，134116 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`、`data-pm-waterfall`、`data-pm-card-open`，即泳道界面、动效、mention 菜单、归档过滤与对话时间线都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `ba9139588cba`，134260 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`、`data-pm-waterfall`、`data-pm-card-open`，即泳道界面、动效、mention 菜单、归档过滤与对话时间线都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 

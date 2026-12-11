@@ -2358,6 +2358,9 @@ window.__ModuleLoader__.load({
             }, newDisabled ? translate('tools.creating') : translate('tools.newSession')),
           ]),
           noteFor('new-session'),
+          // The timeline opens right under the toolbar so a clicked card's
+          // waterfall is visible without scrolling past the lanes.
+          renderTimeline(),
           lanes.failed && loaded
             ? h('p', { key: 'stale', role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', margin: 0 } },
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
@@ -2386,7 +2389,6 @@ window.__ModuleLoader__.load({
               ? [h('div', { key: 'empty', style: captionStyle }, translate('tools.empty'))]
               : groups[lane].map((agent, index) => renderCard(agent, index))),
           ]))),
-          renderTimeline(),
         ].filter(Boolean))
       }
 
