@@ -160,6 +160,11 @@ window.__ModuleLoader__.load({
       'tools.filterActiveCount': '{count} filter(s)',
       'tools.toolbarSummary': 'Lane summary',
       'tools.dockAria': 'Conversation dock',
+      'tools.dockMore': 'More dock actions',
+      'tools.dockTimeline': 'Toggle timeline',
+      'tools.dockOpen': 'Open session',
+      'tools.dockCancel': 'Stop the running turn',
+      'tools.dockAgent': 'Agent',
       'tools.mode': 'Mode',
       'tools.mode.queue': 'Queue',
       'tools.mode.steer': 'Steer',
@@ -343,6 +348,11 @@ window.__ModuleLoader__.load({
       'tools.filterActiveCount': '{count} 项筛选',
       'tools.toolbarSummary': '泳道概览',
       'tools.dockAria': '对话浮层',
+      'tools.dockMore': '更多浮层操作',
+      'tools.dockTimeline': '展开/收起时间轴',
+      'tools.dockOpen': '打开会话',
+      'tools.dockCancel': '停止当前回合',
+      'tools.dockAgent': '智能体',
       'tools.mode': '模式',
       'tools.mode.queue': '排队',
       'tools.mode.steer': '转向',
@@ -1240,6 +1250,7 @@ window.__ModuleLoader__.load({
 }
 `
     const LANES = ['IDLE', 'RUN', 'APPROVE']
+    const DOCK_MODES = ['queue', 'steer', 'inject']
     const LANE_POLL_MS = 2000
     const MONITOR_ROUTE = '/pm/monitor'
     const LANE_COLORS = {
@@ -1292,6 +1303,39 @@ window.__ModuleLoader__.load({
       if (path === undefined) return undefined
       if (asRecord(candidate).kind === 'directory') return /\s/u.test(path) ? `@"${path}/` : `@${path}/`
       return /\s/u.test(path) ? `@"${path}"` : `@${path}`
+    }
+
+    /** Up arrow: cycles the dock's interaction mode. */
+    function dockModeIcon() {
+      return h('svg', { key: 'mode', width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [
+        h('path', {
+          key: 'up', d: 'M8 13 L8 3.6 M3.9 7.5 L8 3.4 L12.1 7.5',
+          fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+      ])
+    }
+
+    /** "…" icon for the dock's secondary actions popover. */
+    function dockMoreIcon() {
+      return h('svg', { key: 'more', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+        [4, 8, 12].map((x, index) => h('circle', { key: index, cx: x, cy: 8, r: 1.2, fill: 'currentColor' })))
+    }
+
+    /** Icon for one dock action (timeline / open / cancel). */
+    function dockActionGlyph(action) {
+      if (action === 'timeline') {
+        return h('svg', { key: 'g', width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+          [[4, 12], [8, 9], [12, 6]].map(([y, w], index) => h('rect', { key: index, x: 2, y, width: w, height: 1.7, rx: 0.85, fill: 'currentColor' })))
+      }
+      if (action === 'open') {
+        return h('svg', { key: 'g', width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [
+          h('path', { key: 'box', d: 'M6.4 3.4 L3.6 3.4 L3.6 12.4 L12.6 12.4 L12.6 9.6', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
+          h('path', { key: 'arrow', d: 'M8.6 7.4 L12.8 3.2 M10.2 3.2 L12.8 3.2 L12.8 5.8', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        ])
+      }
+      return h('svg', { key: 'g', width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [
+        h('rect', { key: 'stop', x: 4.2, y: 4.2, width: 7.6, height: 7.6, rx: 1.4, fill: 'currentColor' }),
+      ])
     }
 
     /** Three-bar icon for the primary-actions menu button. */
@@ -1853,6 +1897,7 @@ window.__ModuleLoader__.load({
         const [dock, setDock] = ReactRef.useState(null)
         const [dockMode, setDockMode] = ReactRef.useState('queue')
         const [catalog, setCatalog] = ReactRef.useState({ models: [], requested: false })
+        const [dockMenuOpen, setDockMenuOpen] = ReactRef.useState(false)
         const dockInputRef = ReactRef.useRef(null)
         let dockTimer
         // One toolbar row: a primary-actions popover on the left and a filter
@@ -2621,9 +2666,12 @@ window.__ModuleLoader__.load({
           ])
         }
         /**
-         * The shared floating dock. It only exists while a card is focused:
-         * input, mode, model, send, timeline, open and cancel all live here, so
-         * cards stay status surfaces. Leaving the focus slides it down.
+         * The shared floating dock, pinned to the bottom of the Tools panel
+         * while a card is focused. Inset card in three rows:
+         *   1. agent identity (left) + model selector (right), title above them
+         *   2. a multiline composer
+         *   3. a secondary-actions icon (left) + a send group (up-arrow mode
+         *      switch, then send) on the right.
          */
         function renderDock() {
           if (dock === null) return null
@@ -2646,11 +2694,41 @@ window.__ModuleLoader__.load({
               key: `${model.provider}::${model.model}`,
               value: `${model.provider}::${model.model}`,
             }, `${model.name ?? model.model} · ${model.providerName ?? model.provider}`))
+          const modeLabel = translate(`tools.mode.${dockMode}`)
           const timelineOpen = timeline !== null && timeline.sessionId === dock.sessionId
-          const sendLabel = dockMode === 'inject'
-            ? translate('tools.mode.inject')
-            : dockMode === 'steer' ? translate('tools.steer') : translate('tools.send')
           const note = noteFor(dock.sessionId)
+          const cycleMode = () => setDockMode(current => DOCK_MODES[(DOCK_MODES.indexOf(current) + 1) % DOCK_MODES.length])
+          const runDockAction = action => {
+            setDockMenuOpen(false)
+            if (action === 'timeline') { toggleTimeline(agent ?? { id: dock.sessionId }); return }
+            if (action === 'open') { open(dock.sessionId); return }
+            if (action === 'cancel') {
+              if (confirming === dock.sessionId) cancel(agent)
+              else setConfirming(dock.sessionId)
+            }
+          }
+          const actionButton = (action, label) => h('button', {
+            key: action,
+            type: 'button',
+            role: 'menuitem',
+            'data-pm-dock-action': action,
+            'aria-label': label,
+            title: label,
+            'aria-pressed': action === 'timeline' ? timelineOpen : undefined,
+            style: {
+              ...iconButtonStyle,
+              width: 30, height: 30, flex: 'none',
+              color: action === 'cancel' ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-primary)',
+              ...(action === 'timeline' && timelineOpen
+                ? { background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-brand-primary)' }
+                : {}),
+            },
+            onClick: () => runDockAction(action),
+          }, [dockActionGlyph(action)])
+          const insetBox = {
+            border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+            background: 'var(--dsw-alias-bg-layer-1, transparent)',
+          }
           return h('section', {
             key: 'dock',
             'data-pm-dock': dock.sessionId,
@@ -2658,9 +2736,10 @@ window.__ModuleLoader__.load({
             className: 'pmv2-dock',
             'aria-label': translate('tools.dockAria'),
             style: {
-              position: 'sticky', bottom: 0, zIndex: 40, marginTop: 8,
-              display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px',
-              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              // Pinned to the bottom of the Tools panel with one row of gap.
+              position: 'sticky', bottom: 12, zIndex: 40, marginTop: 12,
+              display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'calc(var(--dsw-radius-md) + 2px)',
               background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
               color: 'var(--dsw-alias-label-primary)',
               boxShadow: '0 -10px 30px rgba(0, 0, 0, 0.18)',
@@ -2670,104 +2749,159 @@ window.__ModuleLoader__.load({
                 : { transform: 'none', opacity: 1 }),
             },
           }, [
-            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
-              h('span', { key: 'dot', style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
-              h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 120, textAlign: 'left' } }, title),
-              asText(status.agentPreset) === undefined
-                ? null
-                : h('span', {
-                  key: 'preset', 'data-pm-dock-preset': String(status.agentPreset),
-                  style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 6px' },
-                }, String(status.agentPreset)),
+            // Row 0: the title sits OUTSIDE the two boxes, above them, regular weight.
+            h('div', { key: 'title', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('span', {
+                key: 't', 'data-pm-dock-title': '1',
+                style: { fontSize: 13, fontWeight: 400, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' },
+              }, title),
+              h('span', {
+                key: 'mode-chip', 'data-pm-dock-mode-chip': dockMode,
+                style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 6px' },
+              }, `${translate('tools.mode')}: ${modeLabel}`),
               h('button', {
                 key: 'close', type: 'button', 'data-pm-dock-close': '1',
                 'aria-label': translate('tools.timelineClose'),
-                style: { ...buttonStyle, flex: 'none', padding: '0 6px' },
+                style: { ...buttonStyle, flex: 'none', padding: '0 6px', border: '1px solid transparent', background: 'transparent' },
                 onClick: () => blurDock(),
               }, '×'),
-            ].filter(Boolean)),
+            ]),
+            // Row 1: agent on the left, model selector on the right.
+            h('div', { key: 'row1', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
+              h('div', {
+                key: 'agent', 'data-pm-dock-agent': dock.sessionId,
+                style: { ...insetBox, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px', flex: 'none', maxWidth: '55%' },
+              }, [
+                h('span', { key: 'dot', style: { width: 7, height: 7, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
+                h('span', { key: 'lane', style: { ...captionStyle, flex: 'none' } }, lane),
+                asText(status.agentPreset) === undefined
+                  ? null
+                  : h('span', {
+                    key: 'preset', 'data-pm-dock-preset': String(status.agentPreset),
+                    style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 5px' },
+                  }, String(status.agentPreset)),
+              ].filter(Boolean)),
+              h('span', { key: 'spacer', style: { flex: 1 } }),
+              h('select', {
+                key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
+                value: currentModel, onChange: event => changeModel(agent, event.target.value),
+                style: { ...selectStyle(), flex: 'none', height: 26, minWidth: 150, maxWidth: '45%', ...insetBox },
+              }, modelOptions),
+            ]),
+            // Row 2: multiline composer.
             canChat
-              ? h('div', { key: 'chat', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
-                h('div', { key: 'row', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
-                  h('select', {
-                    key: 'mode', 'data-pm-dock-mode': dockMode, 'aria-label': translate('tools.mode'),
-                    value: dockMode, onChange: event => setDockMode(event.target.value),
-                    style: { ...selectStyle(), flex: 'none', height: 24 },
-                  }, ['queue', 'steer', 'inject'].map(mode => h('option', { key: mode, value: mode }, translate(`tools.mode.${mode}`)))),
-                  h('select', {
-                    key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
-                    value: currentModel, onChange: event => changeModel(agent, event.target.value),
-                    style: { ...selectStyle(), flex: 'none', height: 24, maxWidth: 220 },
-                  }, modelOptions),
-                  h('input', {
-                    key: 'in', type: 'text', value: draft, placeholder: translate('tools.placeholder'),
-                    'aria-label': translate('tools.placeholder'), 'aria-expanded': picker !== null,
-                    'data-pm-dock-input': dock.sessionId,
-                    ref: node => { dockInputRef.current = node },
-                    onChange: event => onDraftChange(dock.sessionId, event),
-                    onKeyDown: event => {
-                      // The mention menu owns these keys while it is open.
-                      if (picker !== null) {
-                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                          event.preventDefault()
-                          const step = event.key === 'ArrowDown' ? 1 : -1
-                          setMention(current => {
-                            if (current === null || current.items.length === 0) return current
-                            const index = (current.index + step + current.items.length) % current.items.length
-                            return { ...current, index }
-                          })
-                          return
-                        }
-                        if (event.key === 'Enter' && picker.items.length > 0) {
-                          event.preventDefault()
-                          pickMention(picker.items[picker.index] ?? picker.items[0])
-                          return
-                        }
-                        if (event.key === 'Escape') {
-                          event.preventDefault()
-                          setMention(null)
-                          return
-                        }
+              ? h('div', { key: 'composer', style: { ...insetBox, display: 'flex', padding: '6px 8px' } }, [
+                h('textarea', {
+                  key: 'in', 'data-pm-dock-input': dock.sessionId,
+                  value: draft, rows: 2,
+                  placeholder: translate('tools.placeholder'),
+                  'aria-label': translate('tools.placeholder'),
+                  'aria-expanded': picker !== null,
+                  onChange: event => onDraftChange(dock.sessionId, event),
+                  onKeyDown: event => {
+                    // The mention menu owns these keys while it is open.
+                    if (picker !== null) {
+                      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault()
+                        const step = event.key === 'ArrowDown' ? 1 : -1
+                        setMention(current => {
+                          if (current === null || current.items.length === 0) return current
+                          const index = (current.index + step + current.items.length) % current.items.length
+                          return { ...current, index }
+                        })
+                        return
                       }
-                      // Enter commits an IME candidate; it must not send the draft.
-                      if (event.nativeEvent?.isComposing === true || event.keyCode === 229) return
-                      if (event.key === 'Enter') { event.preventDefault(); sendDock(agent) }
+                      if (event.key === 'Enter' && picker.items.length > 0) {
+                        event.preventDefault()
+                        pickMention(picker.items[picker.index] ?? picker.items[0])
+                        return
+                      }
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setMention(null)
+                        return
+                      }
+                    }
+                    // Enter sends; Shift+Enter inserts a newline. IME Enter never sends.
+                    if (event.nativeEvent?.isComposing === true || event.keyCode === 229) return
+                    if (event.key === 'Enter' && event.shiftKey !== true) {
+                      event.preventDefault()
+                      sendDock(agent)
+                    }
+                  },
+                  style: {
+                    flex: 1, width: '100%', minHeight: 44, maxHeight: 160, resize: 'vertical',
+                    font: 'inherit', fontSize: 12, lineHeight: 1.45, color: 'inherit',
+                    background: 'transparent', border: 'none', outline: 'none', padding: 0,
+                  },
+                }),
+              ])
+              : h('p', { key: 'hint', style: { ...captionStyle, margin: 0 } },
+                subagent ? translate('tools.subagentHint') : translate('tools.approveHint')),
+            picker === null ? null : renderMentionMenu(picker),
+            // Row 3: secondary-actions icon on the left, send group on the right.
+            h('div', { key: 'row3', style: { display: 'flex', alignItems: 'center', gap: 8 } }, [
+              h('button', {
+                key: 'more', type: 'button', 'data-pm-dock-more': '1',
+                'aria-label': translate('tools.dockMore'),
+                'aria-haspopup': 'menu',
+                'aria-expanded': dockMenuOpen,
+                title: translate('tools.dockMore'),
+                style: { ...iconButtonStyle, width: 30, height: 30, flex: 'none' },
+                onClick: () => setDockMenuOpen(current => !current),
+              }, [dockMoreIcon()]),
+              h('span', { key: 'spacer', style: { flex: 1 } }),
+              canChat
+                ? h('div', {
+                  key: 'send-group',
+                  style: {
+                    display: 'inline-flex', alignItems: 'stretch', flex: 'none',
+                    border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', overflow: 'hidden',
+                  },
+                }, [
+                  h('button', {
+                    key: 'mode', type: 'button', 'data-pm-dock-mode': dockMode,
+                    'aria-label': `${translate('tools.mode')}: ${modeLabel}`,
+                    title: `${translate('tools.mode')}: ${modeLabel}`,
+                    style: {
+                      ...iconButtonStyle, width: 32, height: 28, flex: 'none', borderRadius: 0,
+                      color: 'var(--dsw-alias-label-secondary)',
                     },
-                    style: inputStyle,
-                  }),
+                    onClick: cycleMode,
+                  }, [dockModeIcon()]),
                   h('button', {
                     key: 'send', type: 'button', 'data-pm-dock-send': '1',
-                    style: withDisabled(lane === 'RUN' || dockMode !== 'queue' ? buttonStyle : primaryButtonStyle, sendDisabled),
                     disabled: sendDisabled,
+                    style: withDisabled({
+                      ...primaryButtonStyle, borderRadius: 0, height: 28, padding: '0 12px',
+                      border: 'none', borderLeft: '1px solid var(--dsw-alias-border-l1)',
+                    }, sendDisabled),
                     onClick: () => sendDock(agent),
-                  }, sendLabel),
-                ]),
-                picker === null ? null : renderMentionMenu(picker),
-              ])
-              : h('p', { key: 'hint', style: captionStyle },
-                subagent ? translate('tools.subagentHint') : translate('tools.approveHint')),
-            h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
-              h('button', {
-                key: 'timeline', type: 'button', 'data-pm-dock-timeline': '1', 'aria-pressed': timelineOpen,
-                style: timelineOpen ? primaryButtonStyle : buttonStyle,
-                onClick: () => toggleTimeline(agent ?? { id: dock.sessionId }),
-              }, translate('tools.timeline')),
-              h('button', {
-                key: 'open', type: 'button', 'data-pm-dock-open': '1', style: buttonStyle,
-                onClick: () => open(dock.sessionId),
-              }, translate('tools.open')),
-              lane === 'IDLE' || subagent
-                ? null
-                : h('button', {
-                  key: 'cancel', type: 'button', 'data-pm-dock-cancel': '1',
-                  style: withDisabled(confirming === dock.sessionId ? primaryButtonStyle : dangerButtonStyle, busy !== ''),
-                  disabled: busy !== '',
-                  onClick: () => {
-                    if (confirming === dock.sessionId) cancel(agent)
-                    else setConfirming(dock.sessionId)
-                  },
-                }, confirming === dock.sessionId ? translate('tools.cancelConfirm') : translate('tools.cancel')),
+                  }, translate('tools.send')),
+                ])
+                : null,
             ].filter(Boolean)),
+            dockMenuOpen
+              ? h('div', {
+                key: 'dock-menu',
+                'data-pm-dock-menu': '1',
+                role: 'menu',
+                'aria-label': translate('tools.dockMore'),
+                style: {
+                  position: 'absolute', bottom: 'calc(100% + 8px)', left: 12, zIndex: 50,
+                  display: 'flex', alignItems: 'center', gap: 4, padding: 4,
+                  background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+                  border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                  boxShadow: '0 10px 28px rgba(0, 0, 0, 0.28)',
+                },
+              }, [
+                actionButton('timeline', translate('tools.dockTimeline')),
+                actionButton('open', translate('tools.dockOpen')),
+                lane === 'IDLE' || subagent || agent === undefined
+                  ? null
+                  : actionButton('cancel', confirming === dock.sessionId ? translate('tools.cancelConfirm') : translate('tools.dockCancel')),
+              ].filter(Boolean))
+              : null,
             busy === dock.sessionId ? h('div', { key: 'working', role: 'status', style: captionStyle }, translate('tools.working')) : null,
             note,
           ].filter(Boolean))
@@ -2785,6 +2919,7 @@ window.__ModuleLoader__.load({
               ? target.closest(selector)
               : null)
             if (menuOpen === true && closest('[data-pm-actions-menu], [data-pm-actions-toggle]') === null) setMenuOpen(false)
+            if (dockMenuOpen === true && closest('[data-pm-dock-menu], [data-pm-dock-more]') === null) setDockMenuOpen(false)
             if (focused !== null && dock !== null && dock.closing !== true
               && closest('[data-pm-dock], [data-pm-lane-card], [data-pm-actions-menu], [data-pm-actions-toggle], [data-pm-filter-toggle], [data-pm-filters]') === null) {
               blurDock()
