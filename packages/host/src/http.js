@@ -116,7 +116,7 @@ export function createHttpProjection(ctx, hub, options = {}) {
         return json({
           ok: true,
           health: snapshot.health,
-          metrics: { objects: snapshot.metrics.objects, executions: snapshot.metrics.executions, revision: snapshot.metrics.revision, binding: snapshot.metrics.binding, providers: snapshot.metrics.providers },
+          metrics: { objects: snapshot.metrics.objects, executions: snapshot.metrics.executions, approvals: snapshot.metrics.approvals, revision: snapshot.metrics.revision, binding: snapshot.metrics.binding, providers: snapshot.metrics.providers },
           alerts: snapshot.alerts,
           events: snapshot.events,
         })

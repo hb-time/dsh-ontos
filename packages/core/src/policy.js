@@ -20,6 +20,8 @@ const MATRIX = Object.freeze({
 
 const DEFAULT_BUDGET = Object.freeze({ maxOps: 500, maxRisk: 'R3' })
 const RISK_ORDER = ['R0', 'R1', 'R2', 'R3', 'R4']
+/** Actors that stand for a person at the keyboard; only they may grant authority. */
+const HUMAN_ACTORS = new Set(['human', 'local-operator'])
 
 export function riskAtMost(risk, ceiling) {
   return RISK_ORDER.indexOf(risk) <= RISK_ORDER.indexOf(ceiling)
@@ -78,6 +80,22 @@ export class PolicyLayer {
     const level = risk ?? actionSpec?.risk ?? defaultRiskFor(verb)
     const resolved = level === 'inherit' ? (actionSpec?.inheritedRisk ?? 'R1') : level
     const decision = MATRIX[actor]?.[resolved] ?? 'deny'
+
+    // Granting authority (approving a tool call, answering on the user's behalf)
+    // is user-only: no risk level, dry run or approval ticket opens it to AI,
+    // automation or system actors. `humanVerified` records that the call came
+    // from a human surface (an authenticated owner browser or the local
+    // operator's console), so a caller-supplied `actor` string cannot claim it.
+    if (actionSpec?.humanOnly === true && (!HUMAN_ACTORS.has(actor) || exec.humanVerified !== true)) {
+      return {
+        ok: false,
+        envelope: fail('PERMISSION_DENIED', `${actor} may not perform the user-only action "${action ?? verb}"`, {
+          retryable: false,
+          hint: 'Only a person can grant this. Open the ProgramMatter panel (Tools tab) or the conversation card and decide there.',
+          details: { actor, action, uri, humanOnly: true },
+        }),
+      }
+    }
 
     if (write && decision !== 'deny') {
       const state = this.budgetFor(exec)

@@ -1,0 +1,166 @@
+# 多智能体运行泳道（Tools 面板）
+
+> 目标：在 ProgramMatter 全局面板里新增一个 **工具（Tools）** Tab，用泳道（swimlane）管理多智能体运行：三条固定泳道 `IDLE / RUN / APPROVE`，并在泳道卡片上直接操作对应会话。本文描述状态机、Host 契约、安全边界与面板交互。
+
+## 1. 三种状态
+
+泳道状态不存储，由「agent 自身运行状态 + 它正在等待的人机决定数」派生（`packages/host/src/providers/agents.js` 的 `laneStateOf`）：
+
+| 泳道 | 判定 | 含义 | 可做的操作 |
+|---|---|---|---|
+| `IDLE` | `agent.status === 'idle'` 且无待决请求 | 空闲，等输入 | 发送消息（新回合）、打开会话、新建会话 |
+| `RUN` | `agent.status === 'running'` 且无待决请求 | 回合运行中 | 转向（steer）、取消回合、打开会话 |
+| `APPROVE` | 存在至少一个 `state=pending` 的阻塞决定 | 卡在等人 | 批准 / 拒绝 / 回答 / 取消回合、打开会话 |
+
+关键点：DSH 在等待审批或回答时，agent 的 `status` 仍是 `running`（回合没结束），所以**不能**只看 `status` 区分 RUN 与 APPROVE；决定数来自 ProgramMatter 自己的待决表。
+
+```text
+                    send / prompt (queue)
+        ┌─────────────────────────────────────┐
+        ▼                                     │
+   ┌─────────┐   回合开始   ┌─────────┐  决定完成  │
+   │  IDLE   │────────────▶│   RUN   │───────────┘
+   └─────────┘             └─────────┘
+        ▲                        │
+        │ 回合结束               │ 出现待决 approval/question
+        └────────────────────────┤
+                                 ▼
+                            ┌─────────┐
+                            │ APPROVE │──────────────▶ 取消回合 → IDLE
+                            └─────────┘
+```
+
+泳道是**派生视图**，不是新状态机：没有额外写入、没有漂移风险；`APPROVE` 一旦决定就自动回到 `RUN`（或回合结束时回到 `IDLE`）。
+
+## 2. Host 契约
+
+### 2.1 `dsh/agent` 增加泳道字段
+
+`status` 新增（均为只读观测，`reconcile: direct`）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `lane` | `IDLE \| RUN \| APPROVE` | 泳道判定 |
+| `title` | string? | 会话标题（`sessionProjections.stateOf(session,'title')`），没有标题时前端回落到 id |
+| `origin` | `subagent`? | 子智能体（其输入由父智能体投递，面板不提供输入框） |
+| `parentSession` / `delegationDepth` | — | 委派关系 |
+| `agentPreset` / `cwd` | — | 会话配置 |
+| `model` | `provider/model` | 当前模型选择 |
+| `queue` | `{nextTurn,nextStep}` | 排队消息 / 转向（context）条数 |
+| `pending` | `Approval[]` | 待决决定（最多历史 50 条的读面里取 pending） |
+
+`describe(dsh/agent)` 的 `lane.states` 文档化三种状态及其允许操作，便于 AI 自己读懂泳道。
+
+### 2.2 `dsh/approval`：待决决定对象
+
+新增 kind（`packages/host/src/providers/approvals.js`，URI `pm://dsh/approval/<id>`），把 DSH 的两条阻塞瀑布投影成 Matter：
+
+| 来源 | 事件 | `status.kind` |
+|---|---|---|
+| 工具调用审批 | `approval/request`（`ctx.approval.request`） | `tool`（`toolName`/`reason`/`callId`） |
+| `ask_user_question` | `user-questions/request` | `question`（`questions[]`、`callId`、`timed`） |
+
+生命周期：`busy`（pending）→ `ready`（allowed/rejected/cancelled/answered/unavailable）。`exact: true`：请求一旦结算就从总线消失（历史只保留在内存 50 条，供 lane 归因）。
+
+动作（全部 **user-only**）：
+
+| 动作 | 参数 | 语义 |
+|---|---|---|
+| `approve` | — | 工具审批放行（`allowed-once`）；对带 `intent` 的提问取 asker 命名的 approve 选项 |
+| `reject` | — | 工具审批拒绝；提问取 reject 选项 |
+| `answer` | `{answers:[{id,selected,custom?}]}` | 完整回答批次；必须逐一覆盖提问、选项必须是 asker 提供的标签、单选不得多选 |
+
+`describe` 标 `risk: R2`、`humanOnly: true`、`allowedIn: ['busy']`。
+
+### 2.3 决定追踪器（`packages/host/src/approvals.js`）
+
+```
+approval/request,user-questions/request
+  → tracker：先 next() 把请求交给原答案者（会话卡片 / 自动复核）
+  → 同时登记 pending 表
+  → Promise.race([PM 决定, 原答案者结果])
+        ├─ PM 先到：把决定作为瀑布结果返回，记录 decidedBy=pm
+        └─ 原答案者先到：记录 decidedBy=answerer，之后 PM 的决定被拒（CONFLICT）
+```
+
+性质：
+
+- **纯透传**：不调用 `next()` 之外的东西；不改变没有 PM 参与时的行为。
+- **先到先得**：一个请求只会被决定一次，后到的决定返回 `CONFLICT`。
+- **撤销/失败即结算**：`signal.abort` → `cancelled`；答案者抛错 → `unavailable`；不会留下“永远 pending”的泳道。
+- **agentless 请求不登记**：没有会话的请求只透传（没有泳道可展示）。
+- **拆除即失效**：`dispose()` 摘掉两个监听器并清空待决表，旧激活无法再决定新请求。
+
+### 2.4 权限：人才能授权
+
+`humanOnly` 在策略层（`packages/core/src/policy.js`）双重校验：
+
+1. `actor ∈ {human, local-operator}`；
+2. `exec.humanVerified === true`。
+
+`humanVerified` 只由**人类所在的面**设置：`/pm-rpc` 的 owner Peer（`channel.js`）与 loopback 控制台（Bearer 令牌，`console.js`）。因此：
+
+- `pm` 工具（AI 通道）即使传 `actor:"human"` 也拿不到 `humanVerified` → `PERMISSION_DENIED`（有回归用例 L17）；
+- 浏览器面板 / 本地控制台可以决定；
+- AI 只能**列出**待决请求并把它们暴露给人类，不能代替人类批准。
+
+## 3. 面板交互（`packages/host/client.js`）
+
+全局面板从“一张仪表盘”改为四个 Tab：**概览 / 工具 / 执行记录 / 控制台**。状态条上新增「泳道」按钮，直接打开工具 Tab（`panelStore` 共享当前 Tab，跨按钮与面板）。
+
+### 3.1 工具 Tab
+
+```
+┌ 多智能体运行泳道   12 · IDLE 8 · RUN 1 · APPROVE 0        [刷新] [新建会话] ┐
+├──────────────┬──────────────┬──────────────┤
+│ IDLE   8     │ RUN    1     │ APPROVE  0   │   ← 三列泳道，列头带颜色与提示
+│ ┌──────────┐ │ ┌──────────┐ │ （空泳道提示）│
+│ │● 标题    │ │ │● 标题    │ │              │
+│ │model · 1排队│ │ 批准/拒绝/回答 │ │              │
+│ │[消息____][发送]│ │[消息____][转向]│ │              │
+│ │[取消][打开]│ │ │[取消][打开]│ │ │              │
+│ └──────────┘ │ └──────────┘ │              │
+└──────────────┴──────────────┴──────────────┘
+```
+
+- **卡片**：标题（缺失回落 id）、泳道色点、模型、排队/转向数、`subagent` 标记、待决决定块、输入框、动作按钮。
+- **IDLE**：输入框 + `发送`（`invoke pm://dsh/session/<id> prompt mode=queue`）。
+- **RUN**：输入框 + `转向`（`mode=steer`）+ `取消`（`invoke pm://dsh/agent/<id> cancel`）。
+- **APPROVE**：渲染每个待决决定——
+  - 工具审批：`工具：<toolName>` + 原因 + `批准` / `拒绝`；
+  - 提问：问题/标题/详情 + 选项按钮。**单题单选 + 有选项**时点选项即提交（`answer`，单条批次）；
+  - 其余（多选、多题、无选项）收集为草稿，`提交` 时按题逐一发送（未作答的题以 `selected: []` 显式跳过）。
+  - 决定成功后，如果会话卡片上仍有同一请求，面板会**撤回本地卡片**（`pendingInteraction.abort/delegate`），避免“已经批了但卡片还写着等待”的错位。
+- **反馈**：每条操作在卡片上显示 `已发送/已转向/已批准/已拒绝/已回答/已取消` 或 `CODE: message`（`PERMISSION_DENIED` / `CONFLICT` / `NOT_FOUND` 等原样透传）。
+- **子智能体**：不提供输入框（输入由父智能体投递），保留打开/决定操作。
+- 轮询 2s；只读轮询走 `pm/verb list`，**不写执行记录**（`channel.js` 的 `READ_VERBS` 过滤），写操作照常入库。
+
+### 3.2 概览 Tab
+
+健康（`/pm/monitor` 的 ready/reasons）、统计卡（对象/种类/执行/保留/待决/绑定）、告警列表、最近事件。待决数来自 `metrics.approvals.pending`。
+
+## 4. 数据流
+
+```
+浏览器面板
+  └─ POST /pm-rpc/pm/verb  {verb:'list', args:{kind:'dsh/agent'}}
+       → ctx.connection.admit（owner） → PmHub.list → dsh/agent.status.lane/pending
+  └─ POST /pm-rpc/pm/verb  {verb:'invoke', args:{uri:'pm://dsh/approval/apr-…', action:'approve'}}
+       → exec {actor:'human', humanVerified:true} → L3 策略（humanOnly 通过）
+       → approvals.tracker.decide → 结算 DSH 瀑布（会话卡片侧收到 abort/delegate）
+       → 工具调用/提问解除阻塞 → 泳道回到 RUN/IDLE
+```
+
+## 5. 验证
+
+离线：`tests/pm.lanes.test.mjs`（38 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（43 项，其中 K18–K26）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回。
+
+线上（DSH Web profile，2026-12-11）：`/pm/monitor` 的 `metrics.approvals` 可用；`dsh/agent` 实时返回 `lane`（8×IDLE、1×RUN）、标题、`queue`、`pending=[]`；`/pm/objects?kind=dsh/approval` 返回 0 条（无待决）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；面板客户端 bundle（rev `7253ab98cc60`）已含 `data-pm-lane-card` / `data-pm-tab-button`，即泳道界面已在页面加载。
+
+## 6. 已知限制
+
+- **决定必须发生在 owner 浏览器或本地控制台**：AI 不能被授予 `humanOnly`；这是设计，不是缺陷。
+- **待决历史只在内存**：进程重启后不保留已结算记录（会话日志里的 `approval/asked|decided` 仍在，可作为后续读面）。
+- **卡片撤回是尽力而为**：只处理当前会话 pendingInteraction 的同一 callId；不同 UI 组合下可能保留旧卡片，重新渲染即消失。
+- **跨会话聚合**：泳道列出总线上的全部 live agent；已归档会话不在其中。
+- **子智能体输入**：面板不给子智能体发消息（DSH 要求走 subagent 通道），只做观察与决定。

@@ -153,6 +153,208 @@ const react = {
   globalThis.fetch = previousFetch
 }
 
+// ── panel: tabs and multi-agent run lanes ──────────────────────────────────
+{
+  let captured
+  const fakeWindow = { __ModuleLoader__: { load(definition) { captured = definition } } }
+  new Function('window', source)(fakeWindow)
+
+  // A hooks-capable React stub: state lives in `states`, updates are applied
+  // synchronously, effects never run. Rendering is a plain function call.
+  const states = { panel: [], tools: [] }
+  const effects = []
+  let index = 0
+  let current = states.panel
+  const hooks = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    useState(initial) {
+      const slot = index
+      index += 1
+      if (!(slot in current)) current[slot] = typeof initial === 'function' ? initial() : initial
+      return [current[slot], next => { current[slot] = typeof next === 'function' ? next(current[slot]) : next }]
+    },
+    useEffect: fn => { effects.push(fn) },
+    useRef: value => ({ current: value }),
+    useMemo: fn => fn(),
+    reset() { index = 0; effects.length = 0 },
+  }
+  const module = captured.factory(() => hooks)
+  const components = new Map()
+  const selected = []
+  const opened = []
+  const card = { kind: 'approval', callId: 'call-1', aborted: 0, abort() { this.aborted += 1 } }
+  const status = new Map([['s-wait', { running: true, pendingInteraction: card }]])
+  const ctx = {
+    slots: {
+      inject(name, callback) {
+        const result = callback()
+        if (result !== null && typeof result === 'object' && typeof result.next === 'function') result.next()
+      },
+      register(options, component) { components.set(options?.name, component) },
+    },
+    get(name) {
+      if (name === 'layout') return { selectPanel: id => selected.push(id) }
+      if (name === 'uiWorkspace') return { openSession: id => opened.push(id), startSession: () => opened.push('new') }
+      if (name === 'uiSession') return { sessionStatus: { getSnapshot: () => status, subscribe: () => () => {} } }
+      if (name === 'locale') return { register() {}, getLocale: () => 'en' }
+      return undefined
+    },
+  }
+  module.apply(ctx)
+  const { laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES } = module.__test
+
+  const agent = (id, lane, extra = {}) => ({ id, status: { lane, title: id, ...extra } })
+  const grouped = groupLanes([
+    agent('z', 'IDLE'),
+    agent('a', 'IDLE'),
+    agent('r', 'RUN'),
+    agent('w', 'APPROVE', { pending: [{ id: 'p', state: 'pending' }, { id: 'q', state: 'allowed' }] }),
+    { id: 'odd', status: { lane: 'NOPE' } },
+  ])
+  check('K18', LANES.join(',') === 'IDLE,RUN,APPROVE' && PANEL_TABS.join(',') === 'overview,tools,executions,console'
+    && laneOf(agent('a', 'RUN')) === 'RUN' && laneOf({}) === 'IDLE' && laneOf({ status: { lane: 'NOPE' } }) === 'IDLE',
+    'three lanes, four tabs, unknown states fall back to IDLE')
+  check('K18b', grouped.IDLE.map(item => item.id).join(',') === 'a,odd,z' && grouped.RUN.length === 1 && grouped.APPROVE.length === 1
+    && pendingOf(grouped.APPROVE[0]).length === 1 && pendingOf(grouped.RUN[0]).length === 0
+    && answerItem({ id: 'q1' }, ['A'], '  ').custom === undefined && answerItem({ id: 'q1' }, [], 'x').custom === 'x',
+    'lanes group and sort by title; only pending decisions count')
+
+  const GlobalPanel = components.get('main')
+  const walk = (node, visit) => {
+    if (node === null || node === undefined || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const child of node) walk(child, visit); return }
+    visit(node)
+    if (node.children !== undefined) walk(node.children, visit)
+  }
+  const findAll = (tree, predicate) => {
+    const found = []
+    walk(tree, node => { if (node !== null && typeof node === 'object' && !Array.isArray(node) && predicate(node)) found.push(node) })
+    return found
+  }
+  const textOf = node => {
+    if (node === null || node === undefined) return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    return (node.children ?? []).map(textOf).join('')
+  }
+  const button = (tree, label) => findAll(tree, node => node.type === 'button' && textOf(node) === label)[0]
+  const cardOf = (tree, sessionId) => findAll(tree, node => node.props?.['data-pm-session'] === sessionId)[0]
+
+  // Each component owns its hook slots; the panel's mount effect (the shared
+  // tab subscription) runs once, the tools tab's polling effect never does.
+  let mounted = false
+  const renderPanel = () => {
+    current = states.panel
+    hooks.reset()
+    const tree = GlobalPanel({})
+    if (!mounted) { mounted = true; for (const effect of effects.splice(0)) effect() }
+    return tree
+  }
+  const toolsElement = tree => findAll(tree, node => typeof node.type === 'function' && node.type.name === 'ToolsTab')[0]
+  const renderTools = () => {
+    const element = toolsElement(renderPanel())
+    current = states.tools
+    hooks.reset()
+    return element.type({})
+  }
+
+  panelStore.set('overview')
+  const overview = renderPanel()
+  const tabs = findAll(overview, node => node.props?.role === 'tab').map(node => node.props['data-pm-tab-button'])
+  check('K19', overview.props['data-pm-panel'] === 'global' && overview.props['data-pm-tab'] === 'overview'
+    && tabs.join(',') === 'overview,tools,executions,console', tabs.join(','))
+  check('K19b', showPanel(ctx, 'tools') === true && selected.at(-1) === 'programmatter' && panelStore.get() === 'tools',
+    'the dock shortcut opens the panel on the tools tab')
+  const switched = renderPanel()
+  check('K19c', switched.props['data-pm-tab'] === 'tools' && toolsElement(switched) !== undefined,
+    'the panel follows the shared tab state')
+
+  const items = [
+    { id: 's-idle', status: { lane: 'IDLE', title: 'Idle session', queue: { nextTurn: 0, nextStep: 0 } } },
+    { id: 's-run', status: { lane: 'RUN', title: 'Running session', model: 'p/m', queue: { nextTurn: 1, nextStep: 2 } } },
+    { id: 's-sub', status: { lane: 'IDLE', title: 'Child', origin: 'subagent', queue: {} } },
+    {
+      id: 's-wait',
+      status: {
+        lane: 'APPROVE', title: 'Waiting session', queue: {},
+        pending: [
+          { id: 'apr-1', kind: 'tool', state: 'pending', toolName: 'bash', reason: 'needs escalation', callId: 'call-1' },
+          { id: 'apr-2', kind: 'question', state: 'pending', callId: 'call-2', questions: [{ id: 'q1', question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] },
+          { id: 'apr-3', kind: 'question', state: 'pending', callId: 'call-3', questions: [{ id: 'q1', question: 'Pick', options: [{ label: 'X' }, { label: 'Y' }], multiSelect: true }, { id: 'q2', question: 'Note', options: [] }] },
+        ],
+      },
+    },
+  ]
+  states.tools[0] = { value: { items, total: items.length }, failed: false }
+  const tools = renderTools()
+  const lanes = findAll(tools, node => node.props?.['data-pm-lane'] !== undefined).map(node => node.props['data-pm-lane'])
+  const cards = findAll(tools, node => node.props?.['data-pm-lane-card'] !== undefined)
+    .map(node => `${node.props['data-pm-session']}:${node.props['data-pm-lane-card']}`)
+  const inputs = findAll(tools, node => node.props?.['data-pm-lane-input'] !== undefined).map(node => node.props['data-pm-lane-input'])
+  check('K20', lanes.join(',') === 'IDLE,RUN,APPROVE'
+    && cards.join(',') === 's-sub:IDLE,s-idle:IDLE,s-run:RUN,s-wait:APPROVE'
+    && inputs.join(',') === 's-idle,s-run',
+    `${lanes.join(',')} | ${cards.join(',')} | inputs=${inputs.join(',')}`)
+  const approvals = findAll(tools, node => node.props?.['data-pm-approval'] !== undefined).map(node => node.props['data-pm-approval'])
+  check('K20b', approvals.join(',') === 'apr-1,apr-2,apr-3', approvals.join(','))
+
+  const previousFetch = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) })
+    return { ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK', data: {} } }) }
+  }
+  const bodyOf = () => calls.at(-1).body
+
+  await button(cardOf(tools, 's-wait'), 'Approve').props.onClick()
+  check('K21', bodyOf().verb === 'invoke' && bodyOf().args.uri === 'pm://dsh/approval/apr-1' && bodyOf().args.action === 'approve'
+    && calls.at(-1).url === '/pm-rpc/pm/verb' && card.aborted === 1,
+    `${JSON.stringify(bodyOf())} card.aborted=${card.aborted}`)
+  await button(cardOf(tools, 's-wait'), 'Reject').props.onClick()
+  check('K21b', bodyOf().args.uri === 'pm://dsh/approval/apr-1' && bodyOf().args.action === 'reject', 'reject targets the same request')
+  await button(cardOf(tools, 's-wait'), 'A').props.onClick()
+  check('K22', bodyOf().args.uri === 'pm://dsh/approval/apr-2' && bodyOf().args.action === 'answer'
+    && JSON.stringify(bodyOf().args.args.answers) === JSON.stringify([{ id: 'q1', selected: ['A'] }]),
+    JSON.stringify(bodyOf().args.args))
+
+  // A batch (multi-select, or several questions) is collected, then submitted whole.
+  const batch = findAll(tools, node => node.props?.['data-pm-approval'] === 'apr-3')[0]
+  const submit = button(batch, 'Submit')
+  check('K23', submit !== undefined && submit.props.disabled === true, 'an untouched batch cannot be submitted')
+  button(batch, 'X').props.onClick()
+  const afterPick = findAll(renderTools(), node => node.props?.['data-pm-approval'] === 'apr-3')[0]
+  const submitAfter = button(afterPick, 'Submit')
+  check('K23b', submitAfter.props.disabled === false, 'a picked option enables the batch submit')
+  await submitAfter.props.onClick()
+  check('K23c', bodyOf().args.uri === 'pm://dsh/approval/apr-3'
+    && JSON.stringify(bodyOf().args.args.answers) === JSON.stringify([{ id: 'q1', selected: ['X'] }, { id: 'q2', selected: [] }]),
+    JSON.stringify(bodyOf().args.args))
+
+  // IDLE sends a queued prompt; RUN steers; both go through the session object.
+  findAll(tools, node => node.props?.['data-pm-lane-input'] === 's-idle')[0].props.onChange({ target: { value: '  hello  ' } })
+  await button(cardOf(renderTools(), 's-idle'), 'Send').props.onClick()
+  check('K24', bodyOf().args.uri === 'pm://dsh/session/s-idle' && bodyOf().args.action === 'prompt'
+    && bodyOf().args.args.text === 'hello' && bodyOf().args.args.mode === 'queue', JSON.stringify(bodyOf().args))
+  findAll(tools, node => node.props?.['data-pm-lane-input'] === 's-run')[0].props.onChange({ target: { value: 'focus' } })
+  await button(cardOf(renderTools(), 's-run'), 'Steer').props.onClick()
+  check('K24b', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.args.mode === 'steer', JSON.stringify(bodyOf().args))
+  await button(cardOf(renderTools(), 's-run'), 'Cancel').props.onClick()
+  check('K25', bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'cancel', JSON.stringify(bodyOf().args))
+  button(cardOf(tools, 's-wait'), 'Open').props.onClick()
+  button(findAll(tools, node => node.props?.['data-pm-tools'] !== undefined)[0], 'New session').props.onClick()
+  check('K25b', opened.join(',') === 's-wait,new', opened.join(','))
+
+  // A refused call (policy, conflict, transport) is reported on the card.
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'PERMISSION_DENIED', message: 'user-only' } }) })
+  const abortedBefore = card.aborted
+  await button(cardOf(renderTools(), 's-wait'), 'Approve').props.onClick()
+  const refused = cardOf(renderTools(), 's-wait')
+  const refusedText = findAll(refused, node => node.props?.['data-pm-approval'] === 'apr-1').map(textOf).join(' ')
+  check('K26', /PERMISSION_DENIED: user-only/.test(refusedText) && card.aborted === abortedBefore,
+    `${refusedText.trim()} | card.aborted=${card.aborted}`)
+  globalThis.fetch = previousFetch
+}
+
 // ── package wiring ─────────────────────────────────────────────────────────
 {
   check('K15', packageJson.dsh?.client?.platform === 'web' && packageJson.dsh?.client?.immediately === true,

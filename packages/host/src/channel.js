@@ -19,6 +19,9 @@ const ALLOWED_VERBS = new Set(['get', 'list', 'describe', 'create', 'update', 'd
 // High-frequency panel polling is not an execution; recording it would flood the
 // ledger. Mutations (update/action/report-free verbs) and scripts are recorded.
 const LEDGER_SKIP = new Set(['controls', 'executions', 'web/status', 'control/report'])
+// A panel that polls the bus through `pm/verb` is reading, not executing: only
+// its write verbs reach the ledger.
+const READ_VERBS = new Set(['get', 'list', 'describe'])
 
 function envelopeFailure(code, message, details) {
   return {
@@ -65,6 +68,9 @@ export function mountControlChannel(ctx, hub, options = {}) {
     const input = asRecord(payload)
     const exec = {
       actor: input.actor === 'local-operator' ? 'local-operator' : 'human',
+      // The owner Peer is a person at the authenticated browser: this is the one
+      // surface allowed to grant authority (approve a tool call, answer as the user).
+      humanVerified: true,
       source: 'ui',
       ...signal === undefined ? {} : { signal },
       ...input.session === undefined ? {} : { session: String(input.session) },
@@ -165,6 +171,9 @@ export function mountControlChannel(ctx, hub, options = {}) {
           }
           const outcome = await hub.console.execute(input.script, {
             actor: exec.actor,
+            // The owner Peer is authenticated: scripts run by the operator may
+            // grant authority, exactly like the loopback console.
+            humanVerified: exec.humanVerified === true,
             ...exec.session === undefined ? {} : { sessionId: exec.session },
             ...input.dryRun === true ? { dryRun: true } : {},
           })
@@ -284,7 +293,9 @@ export function mountControlChannel(ctx, hub, options = {}) {
   /** Time and record one channel call, then hand back the operator envelope. */
   const dispatch = async (endpoint, payload, signal, peer) => {
     const startedAt = Date.now()
+    const input = asRecord(payload)
     const record = LEDGER_SKIP.has(String(endpoint)) === false
+      && !(String(endpoint) === 'pm/verb' && READ_VERBS.has(String(input.verb)))
     let outcome
     try {
       outcome = await dispatchInner(endpoint, payload, signal, peer)
@@ -299,13 +310,16 @@ export function mountControlChannel(ctx, hub, options = {}) {
       }
       throw error
     }
-    const input = asRecord(payload)
     if (record) try {
+      // A `pm/verb` write is recorded under its real verb and target.
+      const nested = String(endpoint) === 'pm/verb' ? asRecord(input.args) : {}
+      const uri = input.uri ?? nested.uri
+      const action = input.action ?? nested.action
       hub.executions?.record?.({
         source: 'ui',
-        verb: String(endpoint),
-        ...input.uri === undefined ? {} : { uri: String(input.uri) },
-        ...input.action === undefined ? {} : { action: String(input.action) },
+        verb: String(endpoint) === 'pm/verb' ? String(input.verb) : String(endpoint),
+        ...uri === undefined ? {} : { uri: String(uri) },
+        ...action === undefined ? {} : { action: String(action) },
         ...typeof input.script === 'string' ? { detail: input.script } : {},
         actor: input.actor ?? 'human',
         ...typeof input.session === 'string' ? { session: input.session } : {},

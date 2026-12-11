@@ -99,6 +99,13 @@ check('M06b', inactiveSnapshot.health.ready === true
   && !inactiveSnapshot.alerts.some(alert => alert.code === 'PM_QUALITY_BAD'),
   JSON.stringify(inactiveSnapshot.health.reasons))
 
+const waiting = fakeHub({ approvals: { stats: () => ({ pending: 2, byKind: { tool: 1, question: 1 }, history: 1 }) } })
+const waitingSnapshot = monitorSnapshot(waiting)
+check('M06c', waitingSnapshot.metrics.approvals.pending === 2
+  && waitingSnapshot.alerts.some(alert => alert.code === 'PM_APPROVAL_PENDING' && alert.severity === 'info')
+  && waitingSnapshot.health.ready === true,
+  'pending human decisions are surfaced as an informational alert, not a readiness failure')
+
 // ── provider ────────────────────────────────────────────────────────────────
 const provider = monitorProvider({ get: () => undefined })
 const hub = fakeHub()

@@ -42,6 +42,8 @@ import { createRegistry } from './src/registry.js'
 import { registryProvider } from './src/providers/registry.js'
 import { executionsProvider } from './src/providers/executions.js'
 import { monitorProvider } from './src/providers/monitor.js'
+import { approvalsProvider } from './src/providers/approvals.js'
+import { createApprovalTracker } from './src/approvals.js'
 
 const PROVIDER_NAME = 'programmatter'
 const SKILL_NAME = 'programmatter'
@@ -328,6 +330,14 @@ export function createBus(ctx, options = {}) {
   hub.takeover = takeover
   hub.mcp = createMcpProjection(hub)
 
+  // Pending human decisions (tool approvals, ask_user_question): the tracker
+  // joins both waterfalls as a pass-through listener and projects them as Matter.
+  const approvals = createApprovalTracker(ctx)
+  hub.approvals = approvals
+  ctx.effect(() => () => {
+    try { approvals.dispose() } catch { /* teardown only */ }
+  }, 'programmatter.pm.approvals')
+
   // Web UI controls: desired state (spec) here, applied by the client module.
   const controls = new ControlRegistry()
   for (const descriptor of defaultControls()) controls.register(descriptor)
@@ -374,7 +384,8 @@ export function createBus(ctx, options = {}) {
       skillsProvider(ctx),
       jobsProvider(ctx),
       sessionsProvider(ctx),
-      agentsProvider(ctx),
+      agentsProvider(ctx, { approvals }),
+      approvalsProvider(ctx, approvals),
       fsProvider(ctx),
       pluginsProvider(ctx),
       scheduleProvider(ctx),

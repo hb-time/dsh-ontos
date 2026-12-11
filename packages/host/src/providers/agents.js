@@ -4,21 +4,68 @@ import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
 
 let messageCounter = 0
 
-function toMatter(agent) {
+/** The three run states a lane can be in (multi-agent run management). */
+export const LANE_STATES = Object.freeze(['IDLE', 'RUN', 'APPROVE'])
+
+/**
+ * Derive the lane state from the agent's own status and the number of
+ * blocking human decisions it is waiting on. The state is never stored:
+ * an agent inside a turn that waits for an approval or an answer still
+ * reports `running`, so a pending decision is what separates RUN from APPROVE.
+ * @param {string|undefined} agentStatus `idle` or `running`
+ * @param {number} pendingCount blocking decisions waiting on this agent
+ */
+export function laneStateOf(agentStatus, pendingCount) {
+  if (Number(pendingCount) > 0) return 'APPROVE'
+  return agentStatus === 'running' ? 'RUN' : 'IDLE'
+}
+
+function modelOf(agent) {
+  try {
+    const selection = agent.model?.current?.()
+    if (selection === undefined || selection === null) return undefined
+    return `${selection.provider}/${selection.model}`
+  } catch { return undefined }
+}
+
+function titleOf(projections, session) {
+  try {
+    const title = projections?.stateOf?.(session, 'title')
+    return typeof title === 'string' && title.length > 0 ? title : undefined
+  } catch { return undefined }
+}
+
+function toMatter(agent, { tracker, projections } = {}) {
   const sessionId = String(agent.session?.id ?? agent.id)
+  const header = agent.session?.header ?? {}
+  const pending = tracker?.pendingFor(sessionId) ?? []
+  const lane = laneStateOf(agent.status, pending.length)
   return {
     uri: makeUri('agent', sessionId),
     kind: 'dsh/agent',
     id: sessionId,
     label: `agent ${sessionId}`,
-    tags: ['dsh', 'agent', String(agent.status ?? 'idle')],
+    tags: ['dsh', 'agent', String(agent.status ?? 'idle'), lane],
     traits: ['Describable', 'Lifecycle'],
     spec: { running: agent.status === 'running' },
     status: {
       session: sessionId,
       state: agent.status ?? 'idle',
-      model: agent.model?.selection === undefined ? undefined : String(agent.model.selection),
+      lane,
+      title: titleOf(projections, agent.session),
+      origin: header.origin,
+      parentSession: header.parentSession,
+      delegationDepth: header.delegationDepth,
+      agentPreset: header.agentPreset,
+      cwd: header.cwd,
+      model: modelOf(agent),
+      seq: Number(agent.session?.seq ?? 0),
+      queue: {
+        nextTurn: agent.inbox?.nextTurn?.length ?? 0,
+        nextStep: agent.inbox?.nextStep?.length ?? 0,
+      },
       inboxPending: agent.inbox?.nextStep?.length ?? 0,
+      pending,
     },
     meta: meta('dsh-agents', {
       version: 1,
@@ -31,24 +78,31 @@ function toMatter(agent) {
   }
 }
 
-export function agentsProvider(ctx) {
+/**
+ * @param {object} ctx plugin context
+ * @param {{ approvals?: object }} [options] the pending-decision tracker
+ */
+export function agentsProvider(ctx, options = {}) {
   const agents = ctx.get('agents')
   if (agents === undefined) return undefined
+  const tracker = options.approvals
+  const projections = ctx.get?.('sessionProjections')
+  const project = agent => toMatter(agent, { tracker, projections })
   return {
     kind: 'agent',
     title: 'DSH agent',
-    description: 'A live agent driving a session. inject queues context without waking it; cancel aborts the current turn.',
+    description: 'A live agent driving a session. inject queues context without waking it; cancel aborts the current turn. status.lane is IDLE, RUN or APPROVE.',
     traits: ['Describable', 'Lifecycle'],
     actionSpecs: {
       inject: { risk: 'R1', idempotent: false, allowedIn: ['ready', 'busy'], returns: 'result' },
       cancel: { risk: 'R1', idempotent: true, allowedIn: ['busy'], returns: 'result' },
     },
     list() {
-      return agents.list().map(toMatter)
+      return agents.list().map(project)
     },
     get(hub, id) {
       const agent = agents.get(id)
-      return agent === undefined ? undefined : toMatter(agent)
+      return agent === undefined ? undefined : project(agent)
     },
     async describe(hub, id, m) {
       return {
@@ -60,6 +114,13 @@ export function agentsProvider(ctx) {
           cancel: { risk: 'R1', idempotent: true, allowedIn: ['busy'], args: { reason: { type: 'string' } }, returns: 'result', compensate: 'none' },
         },
         lifecycle: { states: ['ready', 'busy'] },
+        lane: {
+          states: [
+            { state: 'IDLE', when: 'the agent is idle and waits for no decision', operations: ['invoke pm://dsh/session/<id> prompt (starts a run)'] },
+            { state: 'RUN', when: 'the agent is running and waits for no decision', operations: ['invoke pm://dsh/session/<id> prompt mode=steer', 'invoke pm://dsh/agent/<id> cancel'] },
+            { state: 'APPROVE', when: 'at least one blocking approval or question is pending', operations: ['invoke pm://dsh/approval/<id> approve | reject | answer', 'invoke pm://dsh/agent/<id> cancel'] },
+          ],
+        },
         examples: [
           { verb: 'invoke', uri: m.uri, action: 'inject', args: { message: 'Consider X.' } },
           { verb: 'invoke', uri: m.uri, action: 'cancel', args: { reason: 'user request' } },

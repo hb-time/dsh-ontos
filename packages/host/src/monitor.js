@@ -93,6 +93,17 @@ export function deriveAlerts(hub) {
     })
   }
 
+  const pending = (() => { try { return hub?.approvals?.stats?.()?.pending ?? 0 } catch { return 0 } })()
+  if (pending > 0) {
+    alerts.push({
+      id: 'approvals:pending',
+      severity: 'info',
+      code: 'PM_APPROVAL_PENDING',
+      message: `${pending} human decision(s) pending`,
+      at: now,
+    })
+  }
+
   return alerts
 }
 
@@ -105,6 +116,7 @@ export function monitorSnapshot(hub) {
   const telemetry = (() => { try { return hub?.telemetry?.snapshot?.() ?? null } catch { return null } })()
   const leases = (() => { try { return hub?.leases?.list?.() ?? [] } catch { return [] } })()
   const executions = (() => { try { return hub?.executions?.stats?.() ?? null } catch { return null } })()
+  const approvals = (() => { try { return hub?.approvals?.stats?.() ?? null } catch { return null } })()
   const events = (() => {
     try {
       const seq = hub?.store?.seq ?? 0
@@ -136,6 +148,7 @@ export function monitorSnapshot(hub) {
       prometheus: telemetry?.lines ?? [],
       objects: stats,
       executions,
+      approvals,
       leases: { active: leases.length, items: leases.map(lease => ({ id: lease.id, scope: lease.scope, expiresAt: lease.expiresAt })) },
       revision: hub?.revision ?? 0,
       binding: mode,

@@ -152,11 +152,14 @@ function postTo(path, body) {
 }
 await postTo('/pm-rpc/console/execute', { script: 'status', session: 'session-x' })
 await postTo('/pm-rpc/pm/verb', { verb: 'get', uri: 'pm://dsh/ui/theme' })
+await postTo('/pm-rpc/pm/verb', { verb: 'invoke', args: { uri: 'pm://dsh/ui/turn', action: 'cancel', args: {} } })
 const channelEntries = channelLedger.query({ limit: 5 })
 check('E18', channelEntries.length === 2 && channelEntries.every(entry => entry.source === 'ui'),
   channelEntries.map(entry => `${entry.verb}@${entry.source}`).join(','))
 check('E19', channelEntries.some(entry => entry.verb === 'console/execute' && entry.session === 'session-x'),
   'console channel call recorded with its session')
+check('E19b', channelEntries.some(entry => entry.verb === 'invoke' && entry.uri === 'pm://dsh/ui/turn' && entry.action === 'cancel'),
+  'a pm/verb write is recorded under its real verb; a pm/verb read is not')
 
 // ── MCP instrumentation ─────────────────────────────────────────────────────
 const mcpHub = { executions: createExecutionLog({ file: null }) }

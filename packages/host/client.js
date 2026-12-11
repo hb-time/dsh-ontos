@@ -65,15 +65,61 @@ window.__ModuleLoader__.load({
       'console.hint': 'ProgramMatter Console — type a script and press Run (or ⏎). Try: status',
       'panel.title': 'ProgramMatter',
       'panel.open': 'Global panel',
+      'panel.tools': 'Lanes',
       'panel.back': 'Back to chat',
       'panel.refresh': 'Refresh',
       'panel.executions': 'Executions',
       'panel.objects': 'Objects',
       'panel.kinds': 'Kinds',
       'panel.kept': 'Kept',
+      'panel.pending': 'Pending',
+      'panel.binding': 'Binding',
       'panel.empty': 'No executions recorded yet.',
       'panel.noLedger': 'Execution ledger unavailable.',
+      'panel.noMonitor': 'Monitor snapshot unavailable.',
       'panel.console': 'Console',
+      'panel.tab.overview': 'Overview',
+      'panel.tab.tools': 'Tools',
+      'panel.tab.executions': 'Executions',
+      'panel.tab.console': 'Console',
+      'panel.health': 'Health',
+      'panel.ready': 'ready',
+      'panel.notReady': 'not ready',
+      'panel.alerts': 'Alerts',
+      'panel.noAlerts': 'No active alerts.',
+      'panel.events': 'Recent events',
+      'panel.noEvents': 'No events yet.',
+      'tools.title': 'Multi-agent run lanes',
+      'tools.refresh': 'Refresh',
+      'tools.newSession': 'New session',
+      'tools.loading': 'Reading lanes…',
+      'tools.offline': 'The ProgramMatter bus is unreachable.',
+      'tools.empty': 'No agent in this lane.',
+      'tools.lane.hint.IDLE': 'idle · waiting for input',
+      'tools.lane.hint.RUN': 'running a turn',
+      'tools.lane.hint.APPROVE': 'waiting for your decision',
+      'tools.send': 'Send',
+      'tools.steer': 'Steer',
+      'tools.cancel': 'Cancel',
+      'tools.open': 'Open',
+      'tools.approve': 'Approve',
+      'tools.reject': 'Reject',
+      'tools.submit': 'Submit',
+      'tools.placeholder': 'Message this session…',
+      'tools.other': 'Other…',
+      'tools.subagent': 'subagent',
+      'tools.subagentHint': 'A subagent is fed by its parent agent.',
+      'tools.queued': '{count} queued',
+      'tools.steering': '{count} steering',
+      'tools.approval.tool': 'Tool: {tool}',
+      'tools.question': 'Question',
+      'tools.sent': 'sent',
+      'tools.steered': 'steered',
+      'tools.cancelled': 'cancelled',
+      'tools.approved': 'approved',
+      'tools.rejected': 'rejected',
+      'tools.answered': 'answered',
+      'tools.noWorkspace': 'session navigation is unavailable',
     }
     const zh = {
       'dock.label': 'PM',
@@ -118,15 +164,61 @@ window.__ModuleLoader__.load({
       'console.hint': 'ProgramMatter 控制台：输入脚本后按「执行」或回车。试试：status',
       'panel.title': 'ProgramMatter 全局面板',
       'panel.open': '全局面板',
+      'panel.tools': '泳道',
       'panel.back': '返回对话',
       'panel.refresh': '刷新',
       'panel.executions': '执行记录',
       'panel.objects': '对象',
       'panel.kinds': '种类',
       'panel.kept': '保留',
+      'panel.pending': '待决',
+      'panel.binding': '绑定',
       'panel.empty': '还没有执行记录。',
       'panel.noLedger': '执行记录不可用。',
+      'panel.noMonitor': '监控快照不可用。',
       'panel.console': '控制台',
+      'panel.tab.overview': '概览',
+      'panel.tab.tools': '工具',
+      'panel.tab.executions': '执行记录',
+      'panel.tab.console': '控制台',
+      'panel.health': '健康',
+      'panel.ready': '就绪',
+      'panel.notReady': '未就绪',
+      'panel.alerts': '告警',
+      'panel.noAlerts': '没有活跃告警。',
+      'panel.events': '最近事件',
+      'panel.noEvents': '还没有事件。',
+      'tools.title': '多智能体运行泳道',
+      'tools.refresh': '刷新',
+      'tools.newSession': '新建会话',
+      'tools.loading': '正在读取泳道…',
+      'tools.offline': 'ProgramMatter 总线不可达。',
+      'tools.empty': '此泳道没有智能体。',
+      'tools.lane.hint.IDLE': '空闲 · 等待输入',
+      'tools.lane.hint.RUN': '回合运行中',
+      'tools.lane.hint.APPROVE': '等待你的决定',
+      'tools.send': '发送',
+      'tools.steer': '转向',
+      'tools.cancel': '取消',
+      'tools.open': '打开',
+      'tools.approve': '批准',
+      'tools.reject': '拒绝',
+      'tools.submit': '提交',
+      'tools.placeholder': '给该会话发消息…',
+      'tools.other': '其他…',
+      'tools.subagent': '子智能体',
+      'tools.subagentHint': '子智能体由父智能体投递消息。',
+      'tools.queued': '{count} 条排队',
+      'tools.steering': '{count} 条转向',
+      'tools.approval.tool': '工具：{tool}',
+      'tools.question': '提问',
+      'tools.sent': '已发送',
+      'tools.steered': '已转向',
+      'tools.cancelled': '已取消',
+      'tools.approved': '已批准',
+      'tools.rejected': '已拒绝',
+      'tools.answered': '已回答',
+      'tools.noWorkspace': '会话导航不可用',
     }
 
     function asRecord(value) {
@@ -719,11 +811,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             'data-pm-panel-open': '1',
             title: translate('panel.open'),
-            onClick: () => {
-              const layout = serviceOf(ctx, 'layout')
-              if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(PANEL_ID)
-              else setError('layout service unavailable')
-            },
+            onClick: () => { if (!showPanel(ctx, 'overview')) setError('layout service unavailable') },
             style: {
               font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
               color: 'var(--dsw-alias-label-secondary)',
@@ -731,6 +819,19 @@ window.__ModuleLoader__.load({
               borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
             },
           }, translate('panel.open')),
+          h('button', {
+            key: 'lanes-panel',
+            type: 'button',
+            'data-pm-panel-open': 'tools',
+            title: translate('tools.title'),
+            onClick: () => { if (!showPanel(ctx, 'tools')) setError('layout service unavailable') },
+            style: {
+              font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
+              color: 'var(--dsw-alias-label-secondary)',
+              background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
+            },
+          }, translate('panel.tools')),
         ])
 
         if (!open && !consoleOpen) return bar
@@ -834,97 +935,248 @@ window.__ModuleLoader__.load({
     }
 
 
+    // ── global panel ────────────────────────────────────────────────────────
+    const PANEL_TABS = ['overview', 'tools', 'executions', 'console']
+    const LANES = ['IDLE', 'RUN', 'APPROVE']
+    const LANE_POLL_MS = 2000
+    const MONITOR_ROUTE = '/pm/monitor'
+    const LANE_COLORS = {
+      IDLE: 'var(--dsw-alias-state-idle-primary)',
+      RUN: 'var(--dsw-alias-state-business-primary)',
+      APPROVE: 'var(--dsw-alias-state-warn-primary)',
+    }
+
+    /** Which tab the panel opens on; shared by the dock shortcuts and the panel. */
+    const panelStore = {
+      tab: 'overview',
+      listeners: new Set(),
+      get() { return this.tab },
+      set(tab) {
+        if (!PANEL_TABS.includes(tab) || tab === this.tab) return
+        this.tab = tab
+        for (const listener of [...this.listeners]) {
+          try { listener() } catch { /* a subscriber never blocks navigation */ }
+        }
+      },
+      subscribe(listener) {
+        this.listeners.add(listener)
+        return () => this.listeners.delete(listener)
+      },
+    }
+
+    /** Open the global panel on one tab; false when the shell has no panel slot. */
+    function showPanel(ctx, tab) {
+      panelStore.set(tab)
+      const layout = serviceOf(ctx, 'layout')
+      if (layout && typeof layout.selectPanel === 'function') {
+        layout.selectPanel(PANEL_ID)
+        return true
+      }
+      return false
+    }
+
+    /** The lane an agent belongs to; anything unexpected is treated as idle. */
+    function laneOf(agent) {
+      const lane = asText(asRecord(asRecord(agent).status).lane)
+      return LANES.includes(lane) ? lane : 'IDLE'
+    }
+
+    /** Group agent snapshots into the three lanes, each sorted by display name. */
+    function groupLanes(items) {
+      const groups = { IDLE: [], RUN: [], APPROVE: [] }
+      for (const item of asArray(items)) groups[laneOf(item)].push(item)
+      const name = agent => (asText(asRecord(agent.status).title) ?? asText(agent.id) ?? '').toLowerCase()
+      for (const lane of LANES) groups[lane].sort((left, right) => name(left).localeCompare(name(right)))
+      return groups
+    }
+
+    /** The blocking decisions one agent is waiting on. */
+    function pendingOf(agent) {
+      return asArray(asRecord(asRecord(agent).status).pending).filter(entry => asRecord(entry).state === 'pending')
+    }
+
+    /** One answer item; `custom` only rides along when the operator typed text. */
+    function answerItem(question, selected, custom) {
+      const item = { id: String(asRecord(question).id ?? ''), selected: asArray(selected).map(String) }
+      if (typeof custom === 'string' && custom.trim() !== '') item.custom = custom
+      return item
+    }
+
     /**
      * Global central panel: a ProgramMatter dashboard that lives outside the
-     * conversation (registered on the `main` slot) and shows the durable
-     * execution ledger plus a console aimed at the same authenticated channel.
+     * conversation (registered on the `main` slot). Tabs: overview, the
+     * multi-agent run lanes (tools), the execution ledger and the console.
+     * Reads and writes go through the same authenticated channel as the dock.
      */
     function createGlobalPanel(ctx) {
       const ReactRef = React
 
-      function useExecutions() {
-        const [value, setValue] = ReactRef.useState(null)
-        const [failed, setFailed] = ReactRef.useState(false)
+      function useLoader(loader, intervalMs) {
+        const [state, setState] = ReactRef.useState({ value: null, failed: false })
+        const [nonce, setNonce] = ReactRef.useState(0)
         ReactRef.useEffect(() => {
           let alive = true
-          const load = async () => {
-            const outcome = await callHost(ctx, 'executions', { limit: 40 })
+          const run = async () => {
+            const outcome = await loader()
             if (!alive) return
-            if (outcome.ok) { setValue(outcome.value); setFailed(false) }
-            else setFailed(true)
+            if (outcome.ok) setState({ value: outcome.value, failed: false })
+            else setState(current => ({ value: current.value, failed: true }))
           }
-          load()
-          const timer = setInterval(load, 3000)
-          return () => { alive = false; clearInterval(timer) }
-        }, [])
-        return { value, failed, reload: () => {} }
+          run()
+          const timer = intervalMs > 0 ? setInterval(run, intervalMs) : undefined
+          return () => { alive = false; if (timer !== undefined) clearInterval(timer) }
+        }, [nonce, intervalMs])
+        return { value: state.value, failed: state.failed, reload: () => setNonce(current => current + 1) }
       }
 
-      function GlobalPanel() {
-        const ledger = useExecutions()
-        const [script, setScript] = ReactRef.useState('')
-        const [log, setLog] = ReactRef.useState([])
-        const [busy, setBusy] = ReactRef.useState(false)
+      const loadJson = async (route) => {
+        try {
+          const response = await fetch(route, { credentials: 'same-origin' })
+          if (!response.ok) return { ok: false, error: `${route} ${response.status}` }
+          return { ok: true, value: await response.json() }
+        } catch (error) {
+          return { ok: false, error: String(error) }
+        }
+      }
+      const loadMonitor = () => loadJson(MONITOR_ROUTE)
+      const loadExecutions = async () => {
+        const outcome = await callHost(ctx, 'executions', { limit: 60 })
+        return outcome.ok ? { ok: true, value: outcome.value } : outcome
+      }
+      const loadLanes = async () => {
+        const outcome = await callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/agent', view: 'full', limit: 200 } })
+        if (!outcome.ok) return outcome
+        const envelope = asRecord(outcome.value)
+        if (envelope.ok === false) return { ok: false, error: `${envelope.code}: ${envelope.message ?? ''}` }
+        return { ok: true, value: asRecord(envelope.data) }
+      }
+
+      /**
+       * After a decision made here, withdraw the conversation's own card for
+       * the same request so it cannot show a stale "waiting" state. The card
+       * belongs to the host's approval UI; this is best effort by session+call.
+       */
+      function dismissLocalCard(sessionId, approval) {
+        try {
+          const source = serviceOf(ctx, 'uiSession')?.sessionStatus
+          const snapshot = source?.getSnapshot?.()
+          const status = snapshot instanceof Map ? snapshot.get(sessionId) : asRecord(snapshot)[sessionId]
+          const interaction = asRecord(status).pendingInteraction
+          if (interaction === undefined || interaction === null) return
+          const callId = asText(approval.callId)
+          if (callId !== undefined && asText(interaction.callId) !== callId) return
+          if (interaction.kind === 'approval' && typeof interaction.abort === 'function') {
+            interaction.abort(new Error('answered in the ProgramMatter panel'))
+          } else if ((interaction.kind === 'question' || interaction.kind === 'plan-review') && typeof interaction.delegate === 'function') {
+            interaction.delegate()
+          }
+        } catch { /* the conversation card is not ours to guarantee */ }
+      }
+
+      const buttonStyle = {
+        ...selectStyle(), cursor: 'pointer', padding: '1px 8px', fontSize: 12,
+      }
+      const primaryButtonStyle = {
+        ...buttonStyle,
+        color: 'var(--dsw-alias-label-on-color, inherit)',
+        background: 'var(--dsw-alias-brand-primary)',
+        border: '1px solid var(--dsw-alias-brand-primary)',
+      }
+      const dangerButtonStyle = {
+        ...buttonStyle,
+        color: 'var(--dsw-alias-state-error-primary)',
+        border: '1px solid var(--dsw-alias-state-error-primary)',
+      }
+      const inputStyle = {
+        ...selectStyle(), flex: 1, minWidth: 120, padding: '2px 6px', fontSize: 12,
+      }
+      const captionStyle = { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' }
+      const cardStyle = {
+        display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 10px',
+        background: 'var(--dsw-alias-bg-secondary, transparent)',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        borderRadius: 'var(--dsw-alias-radius-md)', minWidth: 110,
+      }
+      const numberStyle = { fontSize: 17, fontWeight: 600, lineHeight: '22px' }
+      const laneCardStyle = {
+        display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px',
+        background: 'var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-secondary, transparent))',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        borderRadius: 'var(--dsw-alias-radius-md)',
+      }
+
+      function statCard(label, value) {
+        return h('div', { key: label, style: cardStyle }, [
+          h('span', { key: 'n', style: numberStyle }, String(value ?? '—')),
+          h('span', { key: 'c', style: captionStyle }, translate(`panel.${label}`)),
+        ])
+      }
+
+      // ── overview ─────────────────────────────────────────────────────────
+      function OverviewTab() {
+        const monitor = useLoader(loadMonitor, 5000)
+        const data = asRecord(monitor.value)
+        const health = asRecord(data.health)
+        const metrics = asRecord(data.metrics)
+        const objects = asRecord(metrics.objects)
+        const executions = asRecord(metrics.executions)
+        const approvals = asRecord(metrics.approvals)
+        const alerts = asArray(data.alerts)
+        const events = asArray(data.events).slice(-8).reverse()
+        const ready = health.ready === true
+        return h('div', { key: 'overview', style: { display: 'flex', flexDirection: 'column', gap: 10 } }, [
+          h('div', { key: 'cards', style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, [
+            statCard('objects', objects.objects),
+            statCard('kinds', objects.kinds),
+            statCard('executions', executions.count),
+            statCard('kept', executions.lastSeq),
+            statCard('pending', approvals.pending ?? 0),
+            statCard('binding', asText(asRecord(data.metrics).binding?.mode) ?? asText(metrics.binding)),
+          ]),
+          monitor.failed ? h('p', { key: 'off', style: { color: 'var(--dsw-alias-label-warning)', margin: 0 } }, translate('panel.noMonitor')) : null,
+          h('div', { key: 'health', style: { display: 'flex', alignItems: 'center', gap: 8 } }, [
+            h('span', {
+              key: 'dot',
+              style: { width: 8, height: 8, borderRadius: 999, background: ready ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' },
+            }),
+            h('span', { key: 'label' }, `${translate('panel.health')}: ${ready ? translate('panel.ready') : translate('panel.notReady')}`),
+            ...asArray(health.reasons).map((reason, index) => h('span', { key: `r${index}`, style: captionStyle }, `· ${String(reason)}`)),
+          ]),
+          h('div', { key: 'alerts', style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
+            h('div', { key: 'title', style: captionStyle }, `${translate('panel.alerts')} · ${alerts.length}`),
+            alerts.length === 0
+              ? h('div', { key: 'none', style: captionStyle }, translate('panel.noAlerts'))
+              : h('div', { key: 'rows', role: 'list' }, alerts.map((alert, index) => h('div', {
+                key: `${asText(alert.code) ?? 'alert'}-${index}`,
+                role: 'listitem',
+                style: { display: 'flex', gap: 8, fontSize: 12, color: alert.severity === 'info' ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-state-warn-primary)' },
+              }, [
+                h('span', { key: 'code', style: { fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' } }, asText(alert.code) ?? ''),
+                h('span', { key: 'msg' }, asText(alert.message) ?? ''),
+              ]))),
+          ]),
+          h('div', { key: 'events', style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
+            h('div', { key: 'title', style: captionStyle }, translate('panel.events')),
+            events.length === 0
+              ? h('div', { key: 'none', style: captionStyle }, translate('panel.noEvents'))
+              : h('div', { key: 'rows', role: 'list' }, events.map(event => h('div', {
+                key: String(event.seq),
+                role: 'listitem',
+                style: { display: 'grid', gridTemplateColumns: '48px 130px 1fr', gap: 8, fontSize: 11, fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' },
+              }, [
+                h('span', { key: 'seq' }, String(event.seq ?? '')),
+                h('span', { key: 'type' }, asText(event.type) ?? ''),
+                h('span', { key: 'uri' }, asText(event.uri) ?? ''),
+              ]))),
+          ]),
+        ].filter(Boolean))
+      }
+
+      // ── executions ───────────────────────────────────────────────────────
+      function ExecutionsTab() {
+        const ledger = useLoader(loadExecutions, 3000)
         const [selected, setSelected] = ReactRef.useState(null)
-        const [received, setReceived] = ReactRef.useState(0)
-        const layout = serviceOf(ctx, 'layout')
         const entries = asArray(asRecord(ledger.value).items)
-        const stats = asRecord(asRecord(ledger.value).stats)
-        const hubStatus = asRecord(serviceOf(ctx, 'programmatterStatus')?.status?.())
-        void received
-
-        const run = async () => {
-          const text = script.trim()
-          if (text === '' || busy) return
-          setBusy(true)
-          setScript('')
-          setLog(current => [...current, `pm> ${text}`].slice(-120))
-          try {
-            const outcome = await callHost(ctx, 'console/execute', { script: text })
-            if (!outcome.ok) { setLog(current => [...current, `ERR ${outcome.error}`].slice(-120)); return }
-            const value = asRecord(outcome.value)
-            const lines = typeof value.text === 'string' && value.text.length > 0 ? value.text.split('\n') : ['(no output)']
-            setLog(current => [...current, ...lines].slice(-120))
-          } catch (error) {
-            setLog(current => [...current, `ERR ${String(error && error.message ? error.message : error)}`].slice(-120))
-          } finally { setBusy(false) }
-        }
-
-        const buttonStyle = {
-          ...selectStyle(), cursor: 'pointer', padding: '1px 8px', fontSize: 12,
-        }
-        const cardStyle = {
-          display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 10px',
-          background: 'var(--dsw-alias-bg-secondary, transparent)',
-          border: '1px solid var(--dsw-alias-border-l1)',
-          borderRadius: 'var(--dsw-radius-md)', minWidth: 110,
-        }
-        const numberStyle = { fontSize: 17, fontWeight: 600, lineHeight: '22px' }
-        const captionStyle = { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' }
-
-        const header = h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } }, [
-          h('h2', { key: 't', style: { margin: 0, fontSize: 16, fontWeight: 600 } }, translate('panel.title')),
-          h('span', { key: 'hint', style: { ...captionStyle, flex: 1 } }, translate('panel.executions') + ` · ${entries.length}`),
-          h('button', {
-            key: 'back', type: 'button', style: buttonStyle,
-            onClick: () => { if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null) },
-          }, translate('panel.back')),
-        ])
-
-        const cards = h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, [
-          card('objects', stats.count === undefined ? asNumber(hubStatus.objects) : undefined),
-          card('kinds', undefined),
-          card('executions', stats.lastSeq ?? 0),
-          card('kept', stats.count ?? 0),
-        ])
-
-        function card(label, value) {
-          return h('div', { key: label, style: cardStyle }, [
-            h('span', { key: 'n', style: numberStyle }, String(value ?? '—')),
-            h('span', { key: 'c', style: captionStyle }, translate(`panel.${label}`)),
-          ])
-        }
-
         const rows = entries.map(entry => h('div', {
           key: entry.id,
           role: 'button',
@@ -945,23 +1197,54 @@ window.__ModuleLoader__.load({
           h('span', { key: 'ok' }, entry.ok === false ? 'ERR' : 'OK'),
           h('span', { key: 'd' }, entry.durationMs === undefined ? '' : `${entry.durationMs}ms`),
         ]))
+        return h('div', { key: 'executions', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, [
+          ledger.failed ? h('p', { key: 'off', style: { color: 'var(--dsw-alias-label-warning)', margin: 0 } }, translate('panel.noLedger')) : null,
+          h('div', { key: 'feed', style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
+            h('div', { key: 'head', style: { ...captionStyle, display: 'grid', gridTemplateColumns: '74px 62px 1fr 46px 56px', gap: 8 } }, ['id', 'time', 'source/verb', 'ok', 'ms'].map((label, index) => h('span', { key: index }, label))),
+            entries.length === 0
+              ? h('p', { key: 'empty', style: captionStyle }, translate('panel.empty'))
+              : h('div', { key: 'rows', role: 'list' }, rows),
+          ]),
+          selected === null ? null : h('pre', {
+            key: 'detail',
+            style: {
+              margin: 0, maxHeight: 180, overflow: 'auto', fontSize: 11, lineHeight: '16px',
+              fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
+              background: 'var(--dsw-alias-bg-secondary, transparent)', borderRadius: 'var(--dsw-alias-radius-md)', padding: '4px 6px',
+            },
+          }, JSON.stringify(selected, null, 2)),
+        ].filter(Boolean))
+      }
 
-        const feed = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
-          h('div', { key: 'head', style: { ...captionStyle, display: 'grid', gridTemplateColumns: '74px 62px 1fr 46px 56px', gap: 8 } }, ['id', 'time', 'source/verb', 'ok', 'ms'].map((label, index) => h('span', { key: index }, label))),
-          entries.length === 0
-            ? h('p', { key: 'empty', style: captionStyle }, translate('panel.empty'))
-            : h('div', { key: 'rows', role: 'list' }, rows),
-        ])
-
-        const consoleSection = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
-          h('div', { key: 'title', style: captionStyle }, translate('panel.console')),
+      // ── console ──────────────────────────────────────────────────────────
+      function ConsoleTab() {
+        const [script, setScript] = ReactRef.useState('')
+        const [log, setLog] = ReactRef.useState([])
+        const [busy, setBusy] = ReactRef.useState(false)
+        const run = async () => {
+          const text = script.trim()
+          if (text === '' || busy) return
+          setBusy(true)
+          setScript('')
+          setLog(current => [...current, `pm> ${text}`].slice(-160))
+          try {
+            const outcome = await callHost(ctx, 'console/execute', { script: text })
+            if (!outcome.ok) { setLog(current => [...current, `ERR ${outcome.error}`].slice(-160)); return }
+            const value = asRecord(outcome.value)
+            const lines = typeof value.text === 'string' && value.text.length > 0 ? value.text.split('\n') : ['(no output)']
+            setLog(current => [...current, ...lines].slice(-160))
+          } catch (error) {
+            setLog(current => [...current, `ERR ${String(error && error.message ? error.message : error)}`].slice(-160))
+          } finally { setBusy(false) }
+        }
+        return h('div', { key: 'console', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
           h('div', { key: 'row', style: { display: 'flex', gap: 6 } }, [
             h('input', {
               key: 'in', type: 'text', value: script, placeholder: translate('console.placeholder'),
               spellCheck: false,
               onChange: event => setScript(event.target.value),
               onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); run() } },
-              style: { ...selectStyle(), flex: 1, padding: '2px 6px', fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' },
+              style: { ...inputStyle, fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' },
             }),
             h('button', { key: 'run', type: 'button', style: buttonStyle, disabled: busy || script.trim() === '', onClick: run }, translate('console.run')),
             h('button', { key: 'clear', type: 'button', style: buttonStyle, onClick: () => setLog([]) }, translate('console.clear')),
@@ -969,40 +1252,306 @@ window.__ModuleLoader__.load({
           h('pre', {
             key: 'log',
             style: {
-              margin: 0, maxHeight: 160, overflow: 'auto',
+              margin: 0, minHeight: 160, maxHeight: 360, overflow: 'auto',
               fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
               fontSize: 11, lineHeight: '17px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
               color: 'var(--dsw-alias-label-secondary)',
               background: 'var(--dsw-alias-bg-secondary, transparent)',
-              borderRadius: 'var(--dsw-radius-md)', padding: '4px 6px',
+              borderRadius: 'var(--dsw-alias-radius-md)', padding: '4px 6px',
             },
           }, log.length === 0 ? translate('console.hint') : log.join('\n')),
         ])
+      }
 
-        const detail = selected === null ? null : h('pre', {
-          key: 'detail',
-          style: {
-            margin: 0, maxHeight: 140, overflow: 'auto', fontSize: 11, lineHeight: '16px',
-            fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
-            background: 'var(--dsw-alias-bg-secondary, transparent)', borderRadius: 'var(--dsw-radius-md)', padding: '4px 6px',
-          },
-        }, JSON.stringify(selected, null, 2))
+      // ── tools: multi-agent run lanes ─────────────────────────────────────
+      function ToolsTab() {
+        const lanes = useLoader(loadLanes, LANE_POLL_MS)
+        const [busy, setBusy] = ReactRef.useState('')
+        const [feedback, setFeedback] = ReactRef.useState(null)
+        const [drafts, setDrafts] = ReactRef.useState({})
+        const [picks, setPicks] = ReactRef.useState({})
+        const workspace = serviceOf(ctx, 'uiWorkspace')
 
+        const report = (key, text, error) => setFeedback({ key, text, error: error === true })
+        const invoke = async (key, uri, action, args, okText) => {
+          setBusy(key)
+          const outcome = await callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri, action, args } })
+          setBusy('')
+          if (!outcome.ok) { report(key, outcome.error, true); return false }
+          const envelope = asRecord(outcome.value)
+          if (envelope.ok === false) { report(key, `${envelope.code}: ${envelope.message ?? ''}`, true); return false }
+          report(key, okText)
+          lanes.reload()
+          return true
+        }
+        const send = async (agent, mode) => {
+          const id = asText(agent.id) ?? ''
+          const text = String(drafts[id] ?? '').trim()
+          if (text === '') return
+          const ok = await invoke(id, `pm://dsh/session/${encodeURIComponent(id)}`, 'prompt', { text, mode },
+            mode === 'steer' ? translate('tools.steered') : translate('tools.sent'))
+          if (ok) setDrafts(current => ({ ...current, [id]: '' }))
+        }
+        const cancel = agent => invoke(asText(agent.id) ?? '', `pm://dsh/agent/${encodeURIComponent(asText(agent.id) ?? '')}`, 'cancel',
+          { reason: 'stopped from the ProgramMatter lane' }, translate('tools.cancelled'))
+        const decide = async (sessionId, approval, action, args, okText) => {
+          const id = asText(approval.id) ?? ''
+          const ok = await invoke(id, `pm://dsh/approval/${encodeURIComponent(id)}`, action, args, okText)
+          if (ok) {
+            dismissLocalCard(sessionId, approval)
+            setPicks(current => {
+              const next = { ...current }
+              for (const key of Object.keys(next)) if (key.startsWith(`${id}:`)) delete next[key]
+              return next
+            })
+          }
+        }
+        const open = (sessionId) => {
+          if (workspace && typeof workspace.openSession === 'function') workspace.openSession(sessionId)
+          else report(sessionId, translate('tools.noWorkspace'), true)
+        }
+        const pickOf = (approvalId, questionId) => asRecord(picks[`${approvalId}:${questionId}`])
+        const setPick = (approvalId, questionId, patch) => setPicks(current => ({
+          ...current,
+          [`${approvalId}:${questionId}`]: { ...asRecord(current[`${approvalId}:${questionId}`]), ...patch },
+        }))
+        const toggle = (approvalId, question, label) => {
+          const current = asArray(pickOf(approvalId, question.id).selected)
+          const selected = question.multiSelect === true
+            ? (current.includes(label) ? current.filter(item => item !== label) : [...current, label])
+            : [label]
+          setPick(approvalId, question.id, { selected })
+        }
+
+        function renderQuestion(sessionId, approval, question) {
+          const approvalId = asText(approval.id) ?? ''
+          const options = asArray(question.options)
+          const pick = pickOf(approvalId, question.id)
+          const selected = asArray(pick.selected)
+          const immediate = options.length > 0 && question.multiSelect !== true
+            && asArray(approval.questions).length === 1
+          const intent = asRecord(question.intent)
+          const detail = asText(question.detail)
+          return h('div', { key: `${approvalId}:${question.id}`, 'data-pm-question': String(question.id), style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+            h('div', { key: 'q', style: { fontSize: 12 } }, [
+              asText(question.header) === undefined ? null : h('strong', { key: 'h' }, `${question.header} — `),
+              h('span', { key: 't' }, asText(question.question) ?? ''),
+            ]),
+            detail === undefined ? null : h('div', {
+              key: 'd', title: detail, style: { ...captionStyle, whiteSpace: 'pre-wrap', maxHeight: 96, overflow: 'auto' },
+            }, detail.length > 400 ? `${detail.slice(0, 400)}…` : detail),
+            h('div', { key: 'opts', style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, options.map(option => {
+              const label = asText(option.label) ?? ''
+              const chosen = selected.includes(label)
+              const primary = intent.approve === label
+              return h('button', {
+                key: label,
+                type: 'button',
+                title: asText(option.description),
+                'aria-pressed': chosen,
+                disabled: busy !== '',
+                onClick: () => {
+                  if (immediate) {
+                    return decide(sessionId, approval, 'answer', { answers: [answerItem(question, [label])] }, translate('tools.answered'))
+                  }
+                  toggle(approvalId, question, label)
+                  return undefined
+                },
+                style: chosen || (immediate && primary) ? primaryButtonStyle : buttonStyle,
+              }, label)
+            })),
+            immediate ? null : h('input', {
+              key: 'custom', type: 'text', value: typeof pick.custom === 'string' ? pick.custom : '',
+              placeholder: translate('tools.other'),
+              onChange: event => setPick(approvalId, question.id, { custom: event.target.value }),
+              style: inputStyle,
+            }),
+          ])
+        }
+
+        function renderApproval(sessionId, approval) {
+          const id = asText(approval.id) ?? ''
+          const questions = asArray(approval.questions)
+          const note = feedback !== null && feedback.key === id
+            ? h('div', { key: 'note', style: { ...captionStyle, color: feedback.error ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-success-primary)' } }, feedback.text)
+            : null
+          if (approval.kind === 'tool') {
+            return h('div', {
+              key: id, 'data-pm-approval': id,
+              style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px', border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-alias-radius-md)' },
+            }, [
+              h('div', { key: 'tool', style: { fontSize: 12, fontWeight: 600 } }, translate('tools.approval.tool', { tool: asText(approval.toolName) ?? 'tool' })),
+              asText(approval.reason) === undefined ? null : h('div', { key: 'reason', style: { ...captionStyle, whiteSpace: 'pre-wrap' } }, asText(approval.reason)),
+              h('div', { key: 'actions', style: { display: 'flex', gap: 6 } }, [
+                h('button', { key: 'approve', type: 'button', style: primaryButtonStyle, disabled: busy !== '', onClick: () => decide(sessionId, approval, 'approve', {}, translate('tools.approved')) }, translate('tools.approve')),
+                h('button', { key: 'reject', type: 'button', style: dangerButtonStyle, disabled: busy !== '', onClick: () => decide(sessionId, approval, 'reject', {}, translate('tools.rejected')) }, translate('tools.reject')),
+              ]),
+              note,
+            ].filter(Boolean))
+          }
+          // One single-select question with options answers on click; anything
+          // else is collected and submitted as one batch that names every
+          // question (an untouched question is sent as an explicit skip).
+          const immediate = questions.length === 1 && asArray(questions[0]?.options).length > 0
+            && questions[0]?.multiSelect !== true
+          const answered = questions.some(question => {
+            const pick = pickOf(id, question.id)
+            return asArray(pick.selected).length > 0 || String(pick.custom ?? '').trim() !== ''
+          })
+          return h('div', {
+            key: id, 'data-pm-approval': id,
+            style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 8px', border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-alias-radius-md)' },
+          }, [
+            h('div', { key: 'kind', style: captionStyle }, translate('tools.question')),
+            ...questions.map(question => renderQuestion(sessionId, approval, asRecord(question))),
+            immediate ? null : h('button', {
+              key: 'submit', type: 'button', style: primaryButtonStyle, disabled: busy !== '' || !answered,
+              onClick: () => decide(sessionId, approval, 'answer', {
+                answers: questions.map(question => {
+                  const pick = pickOf(id, question.id)
+                  return answerItem(question, asArray(pick.selected), pick.custom)
+                }),
+              }, translate('tools.answered')),
+            }, translate('tools.submit')),
+            note,
+          ].filter(Boolean))
+        }
+
+        function renderCard(agent) {
+          const id = asText(agent.id) ?? ''
+          const status = asRecord(agent.status)
+          const lane = laneOf(agent)
+          const title = asText(status.title) ?? id
+          const subagent = status.origin === 'subagent'
+          const queue = asRecord(status.queue)
+          const pending = pendingOf(agent)
+          const draft = typeof drafts[id] === 'string' ? drafts[id] : ''
+          const note = feedback !== null && feedback.key === id
+            ? h('div', { key: 'note', style: { ...captionStyle, color: feedback.error ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-success-primary)' } }, feedback.text)
+            : null
+          const meta = [
+            asText(status.model),
+            Number(queue.nextTurn) > 0 ? translate('tools.queued', { count: Number(queue.nextTurn) }) : undefined,
+            Number(queue.nextStep) > 0 ? translate('tools.steering', { count: Number(queue.nextStep) }) : undefined,
+          ].filter(Boolean).join(' · ')
+          const composer = lane !== 'APPROVE' && !subagent
+            ? h('div', { key: 'composer', style: { display: 'flex', gap: 4 } }, [
+              h('input', {
+                key: 'in', type: 'text', value: draft, placeholder: translate('tools.placeholder'),
+                'data-pm-lane-input': id,
+                onChange: event => setDrafts(current => ({ ...current, [id]: event.target.value })),
+                onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); send(agent, lane === 'RUN' ? 'steer' : 'queue') } },
+                style: inputStyle,
+              }),
+              h('button', {
+                key: 'send', type: 'button', style: lane === 'RUN' ? buttonStyle : primaryButtonStyle,
+                disabled: busy !== '' || draft.trim() === '',
+                onClick: () => send(agent, lane === 'RUN' ? 'steer' : 'queue'),
+              }, lane === 'RUN' ? translate('tools.steer') : translate('tools.send')),
+            ])
+            : subagent && lane !== 'APPROVE'
+              ? h('div', { key: 'sub', style: captionStyle }, translate('tools.subagentHint'))
+              : null
+          return h('article', {
+            key: id,
+            'data-pm-lane-card': lane,
+            'data-pm-session': id,
+            style: laneCardStyle,
+          }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('span', { key: 'dot', style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
+              h('span', { key: 'title', title: id, style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, title),
+              subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-alias-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
+            ].filter(Boolean)),
+            meta === '' ? null : h('div', { key: 'meta', style: captionStyle }, meta),
+            ...pending.map(approval => renderApproval(id, asRecord(approval))),
+            composer,
+            h('div', { key: 'actions', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, [
+              lane === 'IDLE' ? null : h('button', {
+                key: 'cancel', type: 'button', style: dangerButtonStyle, disabled: busy !== '',
+                onClick: () => cancel(agent),
+              }, translate('tools.cancel')),
+              h('button', { key: 'open', type: 'button', style: buttonStyle, onClick: () => open(id) }, translate('tools.open')),
+            ].filter(Boolean)),
+            note,
+          ].filter(Boolean))
+        }
+
+        const groups = groupLanes(asRecord(lanes.value).items)
+        const total = groups.IDLE.length + groups.RUN.length + groups.APPROVE.length
+        return h('div', { key: 'tools', 'data-pm-tools': 'lanes', style: { display: 'flex', flexDirection: 'column', gap: 10 } }, [
+          h('div', { key: 'bar', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
+            h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600 } }, translate('tools.title')),
+            h('span', { key: 'count', style: { ...captionStyle, flex: 1 } }, `${total} · IDLE ${groups.IDLE.length} · RUN ${groups.RUN.length} · APPROVE ${groups.APPROVE.length}`),
+            h('button', { key: 'refresh', type: 'button', style: buttonStyle, onClick: lanes.reload }, translate('tools.refresh')),
+            h('button', {
+              key: 'new', type: 'button', style: buttonStyle,
+              onClick: () => { if (workspace && typeof workspace.startSession === 'function') workspace.startSession() },
+            }, translate('tools.newSession')),
+          ]),
+          lanes.failed ? h('p', { key: 'off', style: { color: 'var(--dsw-alias-label-warning)', margin: 0 } }, translate('tools.offline')) : null,
+          lanes.value === null && !lanes.failed ? h('p', { key: 'loading', style: captionStyle }, translate('tools.loading')) : null,
+          h('div', {
+            key: 'lanes',
+            style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(220px, 1fr))', gap: 10, alignItems: 'start' },
+          }, LANES.map(lane => h('div', {
+            key: lane,
+            'data-pm-lane': lane,
+            style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
+          }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 2px', borderBottom: `2px solid ${LANE_COLORS[lane]}` } }, [
+              h('span', { key: 'name', style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em' } }, lane),
+              h('span', { key: 'n', style: captionStyle }, String(groups[lane].length)),
+              h('span', { key: 'hint', style: { ...captionStyle, flex: 1, textAlign: 'right' } }, translate(`tools.lane.hint.${lane}`)),
+            ]),
+            ...(groups[lane].length === 0
+              ? [h('div', { key: 'empty', style: captionStyle }, translate('tools.empty'))]
+              : groups[lane].map(renderCard)),
+          ]))),
+        ].filter(Boolean))
+      }
+
+      function GlobalPanel() {
+        const [tab, setTab] = ReactRef.useState(panelStore.get())
+        ReactRef.useEffect(() => panelStore.subscribe(() => setTab(panelStore.get())), [])
+        const layout = serviceOf(ctx, 'layout')
+        const body = tab === 'tools' ? h(ToolsTab, { key: 'tools' })
+          : tab === 'executions' ? h(ExecutionsTab, { key: 'executions' })
+          : tab === 'console' ? h(ConsoleTab, { key: 'console' })
+          : h(OverviewTab, { key: 'overview' })
         return h('section', {
           'data-pm-panel': 'global',
+          'data-pm-tab': tab,
           style: {
             display: 'flex', flexDirection: 'column', gap: 10,
             padding: '14px 18px', height: '100%', overflow: 'auto',
             fontSize: 13, color: 'var(--dsw-alias-label-primary)',
           },
         }, [
-          header,
-          ledger.failed ? h('p', { key: 'off', style: { color: 'var(--dsw-alias-label-warning)', margin: 0 } }, translate('panel.noLedger')) : null,
-          cards,
-          feed,
-          consoleSection,
-          detail,
-        ].filter(Boolean))
+          h('div', { key: 'header', style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } }, [
+            h('h2', { key: 't', style: { margin: 0, fontSize: 16, fontWeight: 600 } }, translate('panel.title')),
+            h('div', { key: 'tabs', role: 'tablist', style: { display: 'flex', gap: 4, flex: 1 } }, PANEL_TABS.map(name => h('button', {
+              key: name,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': tab === name,
+              'data-pm-tab-button': name,
+              onClick: () => panelStore.set(name),
+              style: {
+                ...buttonStyle,
+                fontWeight: tab === name ? 600 : 400,
+                color: tab === name ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
+                background: tab === name ? 'var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover))' : 'transparent',
+                border: tab === name ? '1px solid var(--dsw-alias-border-selected, var(--dsw-alias-border-l1))' : '1px solid transparent',
+              },
+            }, translate(`panel.tab.${name}`)))),
+            h('button', {
+              key: 'back', type: 'button', style: buttonStyle,
+              onClick: () => { if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null) },
+            }, translate('panel.back')),
+          ]),
+          h('div', { key: 'body', role: 'tabpanel', style: { display: 'flex', flexDirection: 'column', minHeight: 0 } }, body),
+        ])
       }
 
       return GlobalPanel
@@ -1142,6 +1691,7 @@ window.__ModuleLoader__.load({
       __test: {
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
+        laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES,
       },
     }
   },

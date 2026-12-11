@@ -448,7 +448,14 @@ export async function buildPlan(hub, statements, exec = {}) {
 
 /** Execute one parsed statement against the Hub. Always returns an envelope. */
 export async function executeStatement(hub, statement, options = {}) {
-  const exec = { actor: options.actor ?? 'human', ...(options.sessionId === undefined ? {} : { session: options.sessionId }), ...(options.dryRun === true ? { dryRun: true } : {}) }
+  const exec = {
+    actor: options.actor ?? 'human',
+    // The bearer-token loopback endpoint is the local operator's own console,
+    // so it may grant authority; a programmatic caller must opt in explicitly.
+    ...(options.humanVerified === true ? { humanVerified: true } : {}),
+    ...(options.sessionId === undefined ? {} : { session: options.sessionId }),
+    ...(options.dryRun === true ? { dryRun: true } : {}),
+  }
   try {
     switch (statement.cmd) {
       case 'status': return await hub.status()
@@ -725,6 +732,8 @@ export function startConsoleHttpServer(options = {}) {
         actor: typeof payload.actor === 'string' ? payload.actor : actor,
         sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
         dryRun: payload.dryRun === true,
+        // The token was verified above: this caller is the local operator.
+        humanVerified: true,
       })
       const status = outcome.ok ? 200 : 422
       const { headers } = jsonResponse({}, status)

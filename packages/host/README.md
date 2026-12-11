@@ -16,7 +16,8 @@
 | `pm://dsh/skill/<name>` | 技能；`load` 读取正文 | — |
 | `pm://dsh/job/<id>` | 后台任务；`output` / `kill` | 控制 |
 | `pm://dsh/session/<id>` | 会话；`tail` 读取有界事件切片 | — |
-| `pm://dsh/agent/<id>` | Agent；`inject`（不唤醒）/ `cancel` | 是 |
+| `pm://dsh/agent/<id>` | Agent；`inject`（不唤醒）/ `cancel`；`status.lane` = `IDLE`/`RUN`/`APPROVE`，带标题、模型、队列与待决决定 | 是 |
+| `pm://dsh/approval/<id>` | 待决的人机决定（工具审批或 `ask_user_question`）；`approve` / `reject` / `answer` 仅人类可调用 | 是（仅人类） |
 | `pm://dsh/fs/<path>` | 工作区文件；`read` / `write` / `edit`（后两者走 write/edit 工具） | 是 |
 | `pm://dsh/plugin/<name>` | 插件 bundle；`set_enabled`（走 plugin_manager 工具，审批生效） | 是 |
 | `pm://dsh/schedule/<id>` | 计划任务；`run` / `pause` / `resume` / `delete`，支持 create | 是 |
@@ -122,7 +123,7 @@ Web profile 下在**同源**注册三个只读路由（无 webServer 时自动�
 
 ### 客户端面板
 
-`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · 22 kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
+`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「泳道」两个入口：前者在 `main` slot 打开四 Tab 仪表盘（概览 / 工具 / 执行记录 / 控制台），后者直接切到工具 Tab——三条泳道 `IDLE / RUN / APPROVE`，卡片上可发消息、转向、取消，并对待决决定直接批准/拒绝/回答（详见 `docs/multi-agent-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
 
 ### Pack 注册表与签名
 

@@ -4,7 +4,7 @@
 
 > 本文描述 `programmatter-pack` 这个 DSH 插件在**当前**代码上的真实结构，不是规范愿景。规范原文在 `packages/host/skills/programmatter/`，运行时行为以本文与代码为准。
 >
-> 版本：package.json 0.2.0 · 22 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 12 个离线测试套件。
+> 版本：package.json 0.2.0 · 23 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 16 个离线测试套件。
 
 ---
 
@@ -20,13 +20,13 @@ programmatter/
 │  │  └─ src/{core,store,runtime,policy,lease,intent,binding,control}.js
 │  ├─ host/                  # @local/programmatter：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
-│     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 控制台面板 + 后台调和循环）
-│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor}.js
-│     ├─ src/providers/*.js  # 22 个对象种类的 Provider
+│     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 四 Tab 全局面板 + 泳道 + 控制台 + 后台调和循环）
+│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor,approvals}.js
+│     ├─ src/providers/*.js  # 23 个对象种类的 Provider
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 12 个离线套件（82 个文件级检查点以上）
+├─ tests/                    # 16 个离线套件（400 个检查点以上）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -60,7 +60,7 @@ programmatter/
 | 文件 | 行数 | 职责 |
 |---|---|---|
 | `packages/host/index.js` | ~397 | Cordis 入口：`apply()`、`createBus()`、`defaultControls()`、注册顺序与拆解 |
-| `packages/host/client.js` | ~779 | 浏览器端模块：状态条 + 17 控件 + 后台调和循环（无构建步骤，手写 `__ModuleLoader__` 工厂） |
+| `packages/host/client.js` | ~1660 | 浏览器端模块：状态条 + 17 控件 + 四 Tab 全局面板（概览/工具泳道/执行记录/控制台）（无构建步骤，手写 `__ModuleLoader__` 工厂） |
 | package.json | — | `dsh.bundle`（Host patch）、`dsh.client`（Web 平台、immediately、inject conversation） |
 | cordis.patch.yml | — | 把本包作为一行插入 profile 的 Loader |
 | locale/{en,zh}.json | — | 插件详情页文案（≤500 字符） |
@@ -89,8 +89,11 @@ programmatter/
 | `pack.js` | 764 | `pm.pack.yaml` 解析（YAML→JSON 回退）+ V1–V8 校验器 |
 | `registry.js` | 618 | Pack 注册表：sha256 摘要 + Ed25519 签名/校验 + refresh 状态 |
 | `invoke.js` | 83 | 通过 DSH 工具服务转发调用（Provider 复用内置工具） |
+| `executions.js` | 202 | 执行记录：JSONL 追加 + 内存环（1000 条 / 8MB 轮转）、查询/统计/清理 |
+| `monitor.js` | 164 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
+| `approvals.js` | 252 | 待决决定追踪器：以透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速 |
 
-### 2.3 Provider（`pm/providers/`，共 22 个对象种类）
+### 2.3 Provider（`pm/providers/`，共 23 个对象种类）
 
 | 文件 | 种类 | 行数 |
 |---|---|---|
@@ -99,7 +102,8 @@ programmatter/
 | `skills.js` | `dsh/skill`（load） | 96 |
 | `jobs.js` | `dsh/job`（output/kill） | 102 |
 | `sessions.js` | `dsh/session`（tail / **create** / **prompt**） | 165 |
-| `agents.js` | `dsh/agent`（inject/cancel） | 109 |
+| `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 210 |
+| `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 106 |
 | `fs.js` | `dsh/fs`（read/write/edit） | 148 |
 | `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/workspace`、`dsh/permission`、`dsh/web`、`dsh/subagent` | 556 |
 | `settings.js` | `dsh/setting`、`dsh/command` | 165 |
@@ -108,6 +112,7 @@ programmatter/
 | `takeover.js` 中 | `dsh/takeover`（状态机动作） | — |
 | `registry.js` | `dsh/registry`（verify/refresh/register） | 344 |
 | `ui.js` | `dsh/ui`（17 个控件，spec/status 收敛 + 动作） | 120 |
+| `executions.js` / `monitor.js` | `dsh/execution`（clear/summarize）、`dsh/monitor`（refresh） | 78 / 62 |
 
 ---
 
@@ -118,14 +123,16 @@ Cordis Loader
   └─ apply(ctx)                     (index.js)
        ├─ createBus(ctx)            (index.js)
        │    ├─ new PmHub(ctx)                        运行时内核
-       │    ├─ createTelemetry + createEventBridge   ① 遥测/事件桥（最先，覆盖后续所有调用）
+       │    ├─ createExecutionLog + hydrate            ① 执行记录（最早，覆盖后续所有调用）
+│    ├─ createTelemetry + createEventBridge      ① 遥测/事件桥
        │    ├─ new Bindings                           ② 绑定模式
        │    ├─ createTakeoverRegistry + createMcpProjection  ③ 接管与 MCP
        │    ├─ ControlRegistry + defaultControls()    ④ 17 个 UI 控件
        │    ├─ createRegistry(file)                   ⑤ Pack 注册表
        │    ├─ createHttpProjection                   ⑥ 只读 HTTP/SSE（无 webServer 自动跳过）
        │    ├─ mountControlChannel                    ⑦ 鉴权写回通道（无 connection 自动跳过）
-       │    └─ ctx.effect → registerProvider × 22     ⑧ Provider 注册（可随 fiber 拆解）
+       │    ├─ createApprovalTracker                    ③b 待决决定追踪器（透传 + 竞速）
+│    └─ ctx.effect → registerProvider × 23     ⑧ Provider 注册（可随 fiber 拆解）
        ├─ ctx.effect → skills.registerProvider(...)   skill 供应商
        └─ ctx.effect → tools.register(createPmTool)   pm 工具
 ```
@@ -141,6 +148,7 @@ Cordis Loader
 │ 调用方                                                                │
 │  ① AI：pm 工具（Host 工具表）      ② 浏览器面板（client.js）           │
 │  ③ MCP 客户端（12 工具）            ④ 自动化/脚本（HTTP 只读 + RPC）    │
+│  ⑤ 泳道决策：owner 浏览器 → pm://dsh/approval/<id> approve/reject/answer │
 └───────────────┬──────────────────────────────┬───────────────────────┘
                 │ 统一动词（13）                │ 控制面（17 控件 + 动作）
 ┌───────────────▼──────────────────────────────▼───────────────────────┐
@@ -212,15 +220,37 @@ pm update pm://dsh/ui/<id> { … }
 
 关键语义：`meta.generation` 由 store 统计 **spec 变化次数**；`status.revision/appliedRevision` 统计 **期望写入序号** 与浏览器已应用序号；两者独立，`applied=false` 时 quality 为 `uncertain`。
 
-### 5.4 鉴权写回通道（`/pm-rpc`）
+### 5.5 多智能体泳道（IDLE / RUN / APPROVE）
+
+```
+dsh/agent.status.lane = 待决决定数 > 0 ? 'APPROVE' : agent.status === 'running' ? 'RUN' : 'IDLE'
+```
+
+泳道是**派生视图**，不新增状态机，也不会漂移：DSH 在等待审批/回答时 agent 仍是 `running`，所以必须叠加待决决定数才能区分 RUN 与 APPROVE。
+
+```
+approval/request,user-questions/request（DSH 阻塞瀑布）
+  → approvals.js 追踪器：先 next() 交给原答案者（会话卡片/自动复核），再登记 pending
+  → Promise.race([PM 决定, 原答案者结果])
+       ├─ PM 决定：pm://dsh/approval/<id> approve|reject|answer → 结算瀑布（decidedBy=pm）
+       └─ 原答案者先答：记录 state，后续 PM 决定返回 CONFLICT
+  → 请求结算 → dsh/approval 对象消失（exact）→ agent.status.pending 清空 → 泳道回 RUN/IDLE
+```
+
+面板侧（`client.js` 工具 Tab）按 `lane` 分三列渲染卡片：IDLE 发消息（`prompt mode=queue`）、RUN 转向（`mode=steer`）+ 取消（`agent cancel`）、APPROVE 渲染每个待决决定（工具审批 → 批准/拒绝；提问 → 选项/批次回答）。决定成功后撤回同一请求的会话卡片（best effort）。只读轮询走 `pm/verb list`，不写执行记录。
+
+人机边界：`approve/reject/answer` 声明 `humanOnly`，策略层要求 `actor ∈ {human,local-operator}` **且** `exec.humanVerified === true`；后者只由 owner 浏览器通道与本地控制台设置，因此 `pm` 工具（AI）伪造 `actor:"human"` 仍返回 `PERMISSION_DENIED`。详见 `docs/multi-agent-lanes.md`。
+
+### 5.6 鉴权写回通道（`/pm-rpc`）
 
 ```
 POST /pm-rpc/<endpoint>
   → ctx.connection.admit(req)     Host/Origin 栅栏 + 签名 HttpOnly 会话 cookie
       ├─ 401 unauthorized / 403 forbidden
       └─ peer.principal.kind === 'owner' 才继续（非 owner → pm/forbidden）
-  → endpoint: controls | control/update | control/action | control/report | pm/verb | web/status
-  → pm/verb 复用 Hub 动词，exec = { actor:'human', source:'ui', session? }
+  → endpoint: controls | control/update | control/action | control/report | executions | console/commands | console/execute | pm/verb | web/status
+  → pm/verb 复用 Hub 动词，exec = { actor:'human', humanVerified:true, source:'ui', session? }
+  → pm/verb 的 get/list/describe（面板轮询）不写执行记录；写动词按真实 verb/uri/action 记账
 ```
 
 只读投影 `/pm/status|objects|events` 在 `/api` 栅栏之外，因此**只暴露聚合字段**（无会话 id、无自由文本），并带 `x-pm-access: read-only-unauthenticated-redacted`。
@@ -242,6 +272,7 @@ POST /pm-rpc/<endpoint>
 | 幂等 | `idempotencyKey` 缓存 | 同键重放返回原结果 |
 | 截止时间 | `deadline` + AbortSignal | 超时 `DEADLINE_EXCEEDED`，提示可能已产生副作用 |
 | 浏览器写 | `/pm-rpc` owner Peer | 越权/未登录直接 401/403，未到业务层 |
+| 人机决定 | `humanOnly` + `humanVerified` | 批准/拒绝/回答只能来自 owner 浏览器或本地控制台；AI 传入 `actor:"human"` 无效 |
 
 ---
 
@@ -251,7 +282,8 @@ POST /pm-rpc/<endpoint>
 |---|---|---|
 | `pm` 工具 | 13 动词 + plan/exec | AI 的唯一入口；返回标准 envelope（code/hint/retryable/details） |
 | MCP | 12 个固定工具 | `pm_status`/`pm_list`/`pm_get`/`pm_describe`/`pm_create`/`pm_update`/`pm_delete`/`pm_invoke`/`pm_plan`/`pm_exec`/`pm_lease`/`pm_subscribe`；附最小 stdio 服务器 |
-| 监控 | 聚合对象 + 探针端点 | `packages/host/src/monitor.js`：`monitorSnapshot(hub)` 派生 health（ready + reasons）、metrics（hub 遥测 + 对象统计 + 执行统计 + 租约）、alerts（sync 错误/bad quality/近期失败执行/非 real 绑定）与最近 25 条事件；同一快照服务 `dsh/monitor` Provider、`/pm/monitor`、`/pm/healthz`、`/pm/readyz`、`/pm/metrics` |
+| 监控 | 聚合对象 + 探针端点 | `packages/host/src/monitor.js`：`monitorSnapshot(hub)` 派生 health（ready + reasons）、metrics（hub 遥测 + 对象统计 + 执行统计 + 租约）、alerts（sync 错误/bad quality/近期失败执行/非 real 绑定/待决决定）与最近 25 条事件；同一快照服务 `dsh/monitor` Provider、`/pm/monitor`、`/pm/healthz`、`/pm/readyz`、`/pm/metrics` |
+| 待决决定 | `dsh/approval` + 面板 | `approvals.js` 透传加入 DSH 两条阻塞瀑布并投影为 `pm://dsh/approval/<id>`（approve/reject/answer，humanOnly）；`dsh/agent.status.pending` 与 `metrics.approvals` 同源 |
 | 执行记录 | JSONL + 内存环 | `packages/host/src/executions.js`：`pm` 工具、`/pm-rpc` 通道、Console DSL、MCP 四类入口在 `PmHub.recordCall` 与各入口处各记一条 `{seq,id,at,source,verb,uri,action,actor,ok,code,durationMs}`；落盘 `$DSH_HOME/programmatter/executions.jsonl`（8MB 轮转），读面为 `dsh/execution` Provider、`/pm/executions`（脱敏）、面板通道 `executions` 与 Console `history` |
 | Console | EBNF 脚本 + `pmctl` + 面板 | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；loopback `POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/programmatter/console.token`，0600）；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
 | HTTP | `/pm/status`、`/pm/objects`、`/pm/events` | 只读、有界（limit≤500）、SSE 心跳 15s / ≤32 客户端 |
@@ -272,7 +304,12 @@ factory(require)
   │     ├─ 状态条：对象数 / kind 数 / binding / 接管阶段 / 事件计数
   │     ├─ 展开面板：17 控件的下拉、勾选、数字、按钮
   │     ├─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
-  │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：统计卡、执行记录流、点行看详情、全局 Console
+  │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：四 Tab
+  │           ├─ 概览：健康/统计卡/告警/最近事件
+  │           ├─ 工具：IDLE/RUN/APPROVE 泳道 + 卡片操作（发消息/转向/取消/批准/拒绝/回答）
+  │           ├─ 执行记录：流 + 点行看详情
+  │           └─ 控制台：全局 Console
+  │           状态条另有「泳道」按钮，经 panelStore 直接打开工具 Tab
   └─ apply(ctx)
         ├─ installLocale（en+zh，经 ctx.locale）
         ├─ slots.inject('conversation.composer.dock') → register
@@ -287,7 +324,7 @@ factory(require)
 
 ---
 
-## 9. 测试矩阵（12 套，离线；在模拟 Cordis 上下文上运行）
+## 9. 测试矩阵（16 套，离线；在模拟 Cordis 上下文上运行）
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
@@ -298,6 +335,9 @@ factory(require)
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
+| `pm.lanes.test.mjs` | 38/38 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
+| `pm.monitor.test.mjs` | 26/26 | monitor 快照、alerts、探针/指标端点、关联 id、approvals 指标 |
+| `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
 | `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
