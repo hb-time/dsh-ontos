@@ -288,7 +288,10 @@ const react = {
       id: 's-wait2',
       status: {
         lane: 'APPROVE', title: 'Waiting session 2', queue: {},
-        pending: [{ id: 'apr-4', kind: 'tool', state: 'pending', toolName: 'plugin_manager', reason: 'install bundle' }],
+        pending: [
+          { id: 'apr-4', kind: 'tool', state: 'pending', toolName: 'plugin_manager', reason: 'install bundle' },
+          { id: 'apr-5', kind: 'tool', state: 'pending', toolName: 'bash', reason: 'needs escalation', callId: 'call-1' },
+        ],
       },
     },
     {
@@ -314,7 +317,7 @@ const react = {
     && inputs.join(',') === 's-idle,s-run',
     `${lanes.join(',')} | ${cards.join(',')} | inputs=${inputs.join(',')}`)
   const approvals = findAll(tools, node => node.props?.['data-pm-approval'] !== undefined).map(node => node.props['data-pm-approval'])
-  check('K20b', approvals.join(',') === 'apr-1,apr-2,apr-3,apr-4', approvals.join(','))
+  check('K20b', approvals.join(',') === 'apr-1,apr-2,apr-3,apr-4,apr-5', approvals.join(','))
 
   const previousFetch = globalThis.fetch
   const calls = []
@@ -334,6 +337,10 @@ const react = {
     `${JSON.stringify(bodyOf())} card.aborted=${card.aborted}`)
   await button(cardOf(tools, 's-wait'), 'Reject').props.onClick()
   check('K21b', bodyOf().args.uri === 'pm://dsh/approval/apr-1' && bodyOf().args.action === 'reject', 'reject targets the same request')
+  const afterDecide = findAll(renderTools(), node => node.props?.['data-pm-approval'] !== undefined)
+    .map(node => node.props['data-pm-approval'])
+  check('K21c', afterDecide.includes('apr-1') === false && afterDecide.includes('apr-2') === true,
+    `pending blocks after deciding apr-1: ${afterDecide.join(',')}`)
   await button(cardOf(tools, 's-wait'), 'A').props.onClick()
   check('K22', bodyOf().args.uri === 'pm://dsh/approval/apr-2' && bodyOf().args.action === 'answer'
     && JSON.stringify(bodyOf().args.args.answers) === JSON.stringify([{ id: 'q1', selected: ['A'] }]),
@@ -374,9 +381,9 @@ const react = {
   // A refused call (policy, conflict, transport) is reported on the card.
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'PERMISSION_DENIED', message: 'user-only' } }) })
   const abortedBefore = card.aborted
-  await button(cardOf(renderTools(), 's-wait'), 'Approve').props.onClick()
-  const refused = cardOf(renderTools(), 's-wait')
-  const refusedText = findAll(refused, node => node.props?.['data-pm-approval'] === 'apr-1').map(textOf).join(' ')
+  await button(cardOf(renderTools(), 's-wait2'), 'Approve').props.onClick()
+  const refused = cardOf(renderTools(), 's-wait2')
+  const refusedText = findAll(refused, node => node.props?.['data-pm-approval'] === 'apr-4').map(textOf).join(' ')
   check('K26', /PERMISSION_DENIED: user-only/.test(refusedText) && card.aborted === abortedBefore,
     `${refusedText.trim()} | card.aborted=${card.aborted}`)
   globalThis.fetch = recordingFetch
@@ -438,16 +445,63 @@ const react = {
   const bodyContainer = findAll(GlobalPanel({}), node => node.props?.className === 'pmv2-body')[0]
   check('K32c', bodyContainer !== undefined && /animation/.test(String(bodyContainer.props.style?.animation ?? '')) === false,
     'the animated body keeps its layout style inline (animation comes from CSS)')
-  const motionCards = findAll(renderTools(), node => node.props?.className === 'pmv2-card')
+  const motionCards = findAll(renderTools(), node => String(node.props?.className ?? '').split(' ').includes('pmv2-card'))
   const delays = motionCards.map(node => node.props?.style?.animationDelay)
   check('K33', motionCards.length === 5 && delays[0] === '0ms' && delays[1] === '24ms'
     && /^\d+ms$/.test(String(delays.at(-1))), `card stagger=${delays.join(',')}`)
   const runDot = findAll(renderTools(), node => node.props?.className === 'pmv2-dot-run')
   check('K33b', runDot.length === 1, 'only the RUN lane dot pulses')
   const pulsed = findAll(renderTools(), node => node.props?.className === 'pmv2-approval')
-  check('K33c', pulsed.length === 4, `attention pulse on ${pulsed.length} pending decisions`)
+  check('K33c', pulsed.length === 1, `attention pulse on ${pulsed.length} pending decisions`)
   const dockStyle = findAll(GlobalPanel({}), node => node.type === 'style').length
   check('K33d', dockStyle >= 1 && !/querySelector|document\./.test(css), 'the stylesheet lives inside the component subtree')
+  // FLIP: cards keep a measured box per session and fly between lanes with WAAPI.
+  check('K34', /\.animate\(/.test(source) && /getBoundingClientRect/.test(source) && /useFlip/.test(source)
+    && /translate\(\$\{dx\}px, \$\{dy\}px\)/.test(source), 'lane changes replay as a FLIP flight')
+  check('K34b', /function motionAllowed\(\)/.test(source) && /prefers-reduced-motion: reduce/.test(source)
+    && /pmv2-count/.test(source) && /pmv2-card-flash/.test(source),
+    'reduced-motion gate, animated counters and the success flash are present')
+  check('K34c', /live.has\(id\) === false/.test(source) && /setResolved/.test(source),
+    'optimistically hidden decisions are forgotten once the bus stops listing them')
+
+  // ── FLIP mechanics (pure function, fake nodes) ────────────────────────────
+  {
+    const { flipCards, motionAllowed } = module.__test
+    const animateCalls = []
+    const node = (left, top, withAnimate = true) => ({
+      getBoundingClientRect: () => ({ left, top }),
+      ...withAnimate ? { animate(keyframes, options) { animateCalls.push({ keyframes, options }) } } : {},
+    })
+    const nodes = { current: new Map([['s1', node(100, 200)]]) }
+    const rects = { current: new Map() }
+    flipCards(nodes, rects)
+    check('K35', animateCalls.length === 0 && rects.current.get('s1').left === 100,
+      'the first commit only records the box')
+    nodes.current.set('s1', node(100, 200))
+    flipCards(nodes, rects)
+    check('K35b', animateCalls.length === 0, 'an unchanged box does not animate')
+    nodes.current.set('s1', node(340, 40))
+    flipCards(nodes, rects)
+    const flight = animateCalls.at(-1)
+    check('K35c', animateCalls.length === 1
+      && flight.keyframes[0].transform === 'translate(-240px, 160px)'
+      && flight.keyframes[1].transform === 'none'
+      && flight.options.duration === 240,
+      JSON.stringify(flight?.keyframes?.[0]))
+    nodes.current.set('s1', node(500, 40, false))
+    flipCards(nodes, rects)
+    check('K35d', animateCalls.length === 1, 'a node without WAAPI is left alone')
+    const previousMatchMedia = globalThis.matchMedia
+    globalThis.matchMedia = () => ({ matches: true })
+    check('K35e', motionAllowed() === false, 'prefers-reduced-motion is respected')
+    nodes.current.set('s1', node(0, 0))
+    flipCards(nodes, rects)
+    check('K35f', animateCalls.length === 1, 'reduced motion suppresses the flight')
+    globalThis.matchMedia = previousMatchMedia
+    nodes.current.delete('s1')
+    flipCards(nodes, rects)
+    check('K35g', rects.current.has('s1') === false, 'an unmounted card drops its recorded box')
+  }
 
   globalThis.fetch = previousFetch
 

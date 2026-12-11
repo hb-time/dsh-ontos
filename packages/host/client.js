@@ -560,6 +560,43 @@ window.__ModuleLoader__.load({
       }
     }
 
+  /** Whether decorative motion is allowed right now (the OS setting wins). */
+  function motionAllowed() {
+    try {
+      return typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches !== true
+    } catch { return true }
+  }
+
+  /**
+   * FLIP: after every commit, compare each lane card's box with the one it
+   * had last time. A card that changed lanes is remounted under a different
+   * column, so this replays the move as a 240ms flight instead of a jump.
+   * Transform-only, so it never touches the grid layout.
+   */
+  function flipCards(cardNodes, cardRects) {
+    const nodes = cardNodes.current
+    const alive = new Set()
+    for (const [id, node] of nodes) {
+      alive.add(id)
+      if (node === null || node === undefined || typeof node.getBoundingClientRect !== 'function') continue
+      const box = node.getBoundingClientRect()
+      const previous = cardRects.current.get(id)
+      cardRects.current.set(id, { left: box.left, top: box.top })
+      if (previous === undefined || motionAllowed() === false) continue
+      const dx = previous.left - box.left
+      const dy = previous.top - box.top
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) continue
+      if (typeof node.animate !== 'function') continue
+      try {
+        node.animate([
+          { transform: `translate(${dx}px, ${dy}px)`, opacity: 0.75 },
+          { transform: 'none', opacity: 1 },
+        ], { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+      } catch { /* a browser without WAAPI keeps the jump */ }
+    }
+    for (const id of [...cardRects.current.keys()]) if (!alive.has(id)) cardRects.current.delete(id)
+  }
+
     function createDock(ctx) {
       const ReactRef = React
 
@@ -1003,11 +1040,15 @@ window.__ModuleLoader__.load({
   outline-offset: 1px;
 }
 .pmv2-body input:focus { border-color: var(--dsw-alias-state-business-primary); }
-.pmv2-card { animation: pmv2-card-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pmv2-card { animation: pmv2-card-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both; will-change: transform; }
+.pmv2-card.pmv2-card-flash { animation: pmv2-flash 620ms ease-out 1; }
+.pmv2-count { display: inline-block; animation: pmv2-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .pmv2-approval { animation: pmv2-attention 1.2s ease-out 1; }
 .pmv2-dot-run { animation: pmv2-pulse 2s ease-in-out infinite; }
 @keyframes pmv2-enter { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
-@keyframes pmv2-card-in { from { opacity: 0; transform: translateY(4px) scale(0.995); } to { opacity: 1; transform: none; } }
+@keyframes pmv2-card-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pmv2-pop { from { transform: scale(0.72); opacity: 0.4; } to { transform: none; opacity: 1; } }
+@keyframes pmv2-flash { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @keyframes pmv2-attention {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); }
   60% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 0%, transparent); }
@@ -1015,7 +1056,7 @@ window.__ModuleLoader__.load({
 }
 @keyframes pmv2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .pmv2-body, .pmv2-card, .pmv2-approval, .pmv2-dot-run { animation: none; }
+  .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run { animation: none; }
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
   .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
 }
@@ -1137,6 +1178,11 @@ window.__ModuleLoader__.load({
           if (typeof text === 'string' && code.slice(0, 2) === prefix) return text
         }
         return typeof map.en === 'string' ? map.en : undefined
+      }
+
+      function useFlip(cardNodes, cardRects) {
+        const useLayout = ReactRef.useLayoutEffect ?? ReactRef.useEffect
+        useLayout(() => { flipCards(cardNodes, cardRects) })
       }
 
       /** Disabled controls must LOOK disabled (inline styles bypass UA greying). */
@@ -1403,7 +1449,29 @@ window.__ModuleLoader__.load({
         const [drafts, setDrafts] = ReactRef.useState({})
         const [picks, setPicks] = ReactRef.useState({})
         const [confirming, setConfirming] = ReactRef.useState('')
+        const [resolved, setResolved] = ReactRef.useState({})
+        const cardNodes = ReactRef.useRef(new Map())
+        const cardRects = ReactRef.useRef(new Map())
         const workspace = serviceOf(ctx, 'uiWorkspace')
+        useFlip(cardNodes, cardRects)
+        // An optimistically hidden request is forgotten once the bus stops
+        // reporting it, so the map cannot grow for the life of the panel.
+        ReactRef.useEffect(() => {
+          const live = new Set()
+          for (const agent of asArray(asRecord(lanes.value).items)) {
+            for (const approval of asArray(asRecord(asRecord(agent).status).pending)) {
+              const id = asText(asRecord(approval).id)
+              if (id !== undefined) live.add(id)
+            }
+          }
+          setResolved(current => {
+            const stale = Object.keys(current).filter(id => live.has(id) === false)
+            if (stale.length === 0) return current
+            const next = { ...current }
+            for (const id of stale) delete next[id]
+            return next
+          })
+        }, [lanes.value])
 
         const report = (key, text, error) => {
           setFeedback({ key, text, error: error === true })
@@ -1460,6 +1528,7 @@ window.__ModuleLoader__.load({
           if (ok) {
             // The request leaves the lane on the next poll; keep the outcome
             // visible on the owning card too (tools.decidedHere).
+            setResolved(current => ({ ...current, [id]: true }))
             report(sessionId, `${okText} · ${translate('tools.decidedHere')}`, false)
             dismissLocalCard(sessionId, approval)
             setPicks(current => {
@@ -1618,6 +1687,12 @@ window.__ModuleLoader__.load({
           ].filter(Boolean))
         }
 
+        function registerCard(id, node) {
+          const nodes = cardNodes.current
+          if (node) nodes.set(id, node)
+          else nodes.delete(id)
+        }
+
         function renderCard(agent, index = 0) {
           const id = asText(agent.id) ?? ''
           const status = asRecord(agent.status)
@@ -1625,7 +1700,9 @@ window.__ModuleLoader__.load({
           const title = asText(status.title) ?? id
           const subagent = status.origin === 'subagent'
           const queue = asRecord(status.queue)
-          const pending = pendingOf(agent)
+          // A request decided here disappears at once; the next poll would
+          // otherwise keep it on screen for up to 2s after the decision.
+          const pending = pendingOf(agent).filter(approval => asRecord(resolved)[asText(approval.id) ?? ''] !== true)
           const draft = typeof drafts[id] === 'string' ? drafts[id] : ''
           const note = noteFor(id)
           const working = busy === id || pending.some(approval => busy === asText(approval.id))
@@ -1665,7 +1742,8 @@ window.__ModuleLoader__.load({
             key: id,
             'data-pm-lane-card': lane,
             'data-pm-session': id,
-            className: 'pmv2-card',
+            ref: node => registerCard(id, node),
+            className: `pmv2-card${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
             style: { ...laneCardStyle, animationDelay: `${Math.min(Number(index), 6) * 24}ms` },
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
@@ -1709,7 +1787,9 @@ window.__ModuleLoader__.load({
         return h('div', { key: 'tools', 'data-pm-tools': 'lanes', style: { display: 'flex', flexDirection: 'column', gap: 10 } }, [
           h('div', { key: 'bar', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
             h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600 } }, translate('tools.title')),
-            h('span', { key: 'count', style: { ...captionStyle, flex: 1 } }, counts),
+            h('span', { key: 'count', style: { ...captionStyle, flex: 1 } }, [
+              h('span', { key: `c-${counts}`, className: 'pmv2-count' }, counts),
+            ]),
             h('button', { key: 'refresh', type: 'button', style: buttonStyle, onClick: lanes.reload }, translate('tools.refresh')),
             h('button', {
               key: 'new', type: 'button', style: withDisabled(buttonStyle, newDisabled), disabled: newDisabled,
@@ -1736,7 +1816,7 @@ window.__ModuleLoader__.load({
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 2px', borderBottom: `2px solid ${LANE_COLORS[lane]}` } }, [
               h('span', { key: 'name', style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em' } }, lane),
-              h('span', { key: 'n', style: captionStyle }, lane === 'APPROVE' && decisions > 0
+              h('span', { key: `n-${groups[lane].length}-${lane === 'APPROVE' ? decisions : 0}`, className: 'pmv2-count', style: captionStyle }, lane === 'APPROVE' && decisions > 0
                 ? `${groups[lane].length} · ${translate('tools.decisions', { count: decisions })}`
                 : String(groups[lane].length)),
               h('span', { key: 'hint', style: { ...captionStyle, flex: 1, textAlign: 'right' } }, translate(`tools.lane.hint.${lane}`)),
@@ -1935,7 +2015,7 @@ window.__ModuleLoader__.load({
       __test: {
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
-        laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES,
+        laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, flipCards, motionAllowed,
       },
     }
   },

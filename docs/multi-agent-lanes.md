@@ -146,13 +146,17 @@ approval/request,user-questions/request
 | 元素 | 动效 | 目的 |
 |---|---|---|
 | Tab 内容区 `.pmv2-body` | 140ms 淡入 + 2px 上移 | 切换 Tab 有方向感，不闪断 |
-| 泳道卡片 `.pmv2-card` | 160ms 淡入/微缩放入场，同泳道内每张 +24ms 错峰（最多 6 张） | 首次加载与**换泳道**（IDLE→RUN→APPROVE 会重挂载）都能看出“这张卡换了位置” |
+| 泳道卡片入场 `.pmv2-card` | 160ms 淡入，同泳道内每张 +24ms 错峰（最多 6 张） | 新出现的智能体不突兀 |
+| **换泳道（FLIP）** | 收紧到 240ms 的 WAAPI 飞行动画：每帧记录卡片位置，换列后按前后坐标差 `translate(dx,dy) → none`，透明度 0.75→1 | IDLE/RUN/APPROVE 之间移动像“滑过去”，而不是跳过去；纯 transform，不影响布局 |
 | 待决决定块 `.pmv2-approval` | 1.2s 一次性警示光环（box-shadow 扩散） | 新审批出现时抓住注意，不循环、不打扰 |
 | RUN 泳道圆点 `.pmv2-dot-run` | 2s 呼吸（透明度 1↔0.45，循环） | 唯一持续动效，表示“正在跑” |
+| 计数变化 `.pmv2-count` | 200ms pop（scale 0.72→1，key 变化触发） | 泳道人数/待决数变化可感知 |
+| 操作成功卡片 | 620ms 绿色光环一次（`.pmv2-card-flash`） | 已发送/已转向这类“没有请求块消失”的动作也有反馈 |
+| 已决定的请求 | 乐观移除：决定成功即刻从泳道消失，不等 2s 轮询；总线不再列出该 id 时清掉记录 | 点了就消失，避免“批了还挂着” |
 | 按钮 / 输入框 | 背景/边框/颜色/透明度 100–120ms 过渡；hover 亮度 +6%；active 下移 1px；`focus-visible` 主题焦点环 | 操作有即时反馈，键盘可见 |
-| 禁用态 | 透明度过渡 + 实测 `opacity 0.55` | 禁用不再“看起来能点” |
+| 禁用态 | 透明度过渡 + `opacity 0.55` | 禁用不再“看起来能点” |
 
-`@media (prefers-reduced-motion: reduce)` 下关闭以上全部 animation/transition。没有做：卡片在泳道之间连续位移（FLIP）、弹簧、视差、滚动联动——这些要么需要额外库，要么在轮询刷新的列表里容易抖动。
+实现约束：动效只用 **Web Animations API + 一段作用域 CSS**，不引第三方库；FLIP 只改 `transform`/`opacity`，不读也不写布局；`motionAllowed()` 与 `@media (prefers-reduced-motion: reduce)` 双重把关（JS 侧 `flipCards()` 在 reduce 时直接跳过）。没有做：弹簧/惯性、视差、滚动联动、卡片跨列时的焦点迁移——前三个在 2s 轮询的列表里容易抖，最后一个需要跨父节点保留 DOM（当前三列各自独立堆叠，换列即重挂载，**焦点会丢**；只在你刚发完消息时发生，影响很小）。
 
 ### 3.3 概览 Tab
 
@@ -172,7 +176,7 @@ approval/request,user-questions/request
 
 ## 5. 验证
 
-离线：`tests/pm.lanes.test.mjs`（39 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（58 项，其中 K18–K33）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖）。
+离线：`tests/pm.lanes.test.mjs`（39 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（69 项，其中 K18–K35）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），以及 FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理）。
 
 线上（DSH Web profile，2026-12-11）：
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
