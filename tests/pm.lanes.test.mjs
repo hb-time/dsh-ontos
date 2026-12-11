@@ -272,6 +272,10 @@ check('L14b', intentAnswer([{ id: 'q', options: [{ label: 'A' }], intent: { kind
   const after = await hub.get(matter.uri)
   check('L19', after.ok === true && after.data.status.state === 'allowed' && after.data.meta.lifecycle === 'ready',
     JSON.stringify(after.data?.status))
+  const settledList = provider.list()
+  check('L19b', settledList.length === 1 && settledList[0].id === matter.id
+    && settledList[0].meta.lifecycle === 'ready' && settledList[0].status.decidedBy === 'pm',
+    'a settled request stays readable in the bounded history as a ready object')
   const again = await hub.invoke(matter.uri, 'reject', {}, { actor: 'human' })
   check('L20', again.ok === false && again.code === 'PRECONDITION_FAILED', `${again.code}: ${again.message}`)
   const unknown = await hub.invoke('pm://dsh/approval/apr-missing', 'approve', {}, { actor: 'human' })

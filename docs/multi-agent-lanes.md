@@ -60,7 +60,7 @@
 | 工具调用审批 | `approval/request`（`ctx.approval.request`） | `tool`（`toolName`/`reason`/`callId`） |
 | `ask_user_question` | `user-questions/request` | `question`（`questions[]`、`callId`、`timed`） |
 
-生命周期：`busy`（pending）→ `ready`（allowed/rejected/cancelled/answered/unavailable）。`exact: true`：请求一旦结算就从总线消失（历史只保留在内存 50 条，供 lane 归因）。
+生命周期：`busy`（pending）→ `ready`（allowed/rejected/cancelled/answered/unavailable）。`exact: true`：provider 的 `list()` 决定总线上的集合；已结算请求保留在内存历史里（最近 50 条，`lifecycle=ready`，供审计与“刚刚决定”的回显），**不参与泳道判定**（泳道只数 `state=pending`）。进程重启后历史清空。
 
 动作（全部 **user-only**）：
 
@@ -106,7 +106,7 @@ approval/request,user-questions/request
 
 ## 3. 面板交互（`packages/host/client.js`）
 
-全局面板从“一张仪表盘”改为四个 Tab：**概览 / 工具 / 执行记录 / 控制台**。状态条上新增「泳道」按钮，直接打开工具 Tab（`panelStore` 共享当前 Tab，跨按钮与面板）。
+全局面板从“一张仪表盘”改为四个 Tab：**概览 / 工具 / 执行记录 / 控制台**。状态条上新增「工具」按钮（有待决决定时显示计数，如 `工具 (2)`），直接打开工具 Tab（`panelStore` 共享当前 Tab，跨按钮与面板；Tab 标题在有待决时也带计数）。
 
 ### 3.1 工具 Tab
 
@@ -131,9 +131,13 @@ approval/request,user-questions/request
   - 提问：问题/标题/详情 + 选项按钮。**单题单选 + 有选项**时点选项即提交（`answer`，单条批次）；
   - 其余（多选、多题、无选项）收集为草稿，`提交` 时按题逐一发送（未作答的题以 `selected: []` 显式跳过）。
   - 决定成功后，如果会话卡片上仍有同一请求，面板会**撤回本地卡片**（`pendingInteraction.abort/delegate`），避免“已经批了但卡片还写着等待”的错位。
-- **反馈**：每条操作在卡片上显示 `已发送/已转向/已批准/已拒绝/已回答/已取消` 或 `CODE: message`（`PERMISSION_DENIED` / `CONFLICT` / `NOT_FOUND` 等原样透传）。
+- **反馈**：每条操作在卡片上显示 `已发送/已转向/已批准/已拒绝/已回答/已取消` 或 `CODE: message`（`PERMISSION_DENIED` / `CONFLICT` / `NOT_FOUND` 等原样透传）；提示带 `role="status"`/`aria-live` 并自动消退。决定类操作在请求块消失后仍会在会话卡片上留下「已在此决定」。
+- **防误操作**：输入框的 Enter 会先排除 IME 组词（`isComposing` / keyCode 229），不会把拼写中的拼音当消息发出；请求进行中重复点击只发一次；`取消` 需要二次确认（第一次变成「确认取消」）；单题单选的选项点击即提交，但其下方始终标注「点击选项即回答」，多选/多题则收集后用 `提交`（未选时禁用并提示「请先选择或输入答案」）；禁用按钮有 `opacity` 视觉降级。
+- **上下文足够决策**：提问的 `detail`（如 plan-review 的计划正文）完整可滚动阅读，选项描述显示在按钮下方；工具审批优先显示 `displayReason` 的本地化文案，回落到审计 `reason`。
+- **状态可信**：首次加载只显示「正在读取泳道…」，离线且无旧数据时只显示带原因的离线提示（不会同时显示空的泳道让人误判为「没有智能体」）；已有旧数据时离线提示为「数据可能过期」横幅。轮询带 in-flight 保护，避免慢响应回退视图。
 - **子智能体**：不提供输入框（输入由父智能体投递），保留打开/决定操作。
 - 轮询 2s；只读轮询走 `pm/verb list`，**不写执行记录**（`channel.js` 的 `READ_VERBS` 过滤），写操作照常入库。
+- 窄宽度下泳道用 `auto-fit` 自动从三列折为两列/一列。
 
 ### 3.2 概览 Tab
 
@@ -153,7 +157,7 @@ approval/request,user-questions/request
 
 ## 5. 验证
 
-离线：`tests/pm.lanes.test.mjs`（38 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（43 项，其中 K18–K26）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回。
+离线：`tests/pm.lanes.test.mjs`（39 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（51 项，其中 K18–K31）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、加载/离线状态与待决计数徽标。
 
 线上（DSH Web profile，2026-12-11）：`/pm/monitor` 的 `metrics.approvals` 可用；`dsh/agent` 实时返回 `lane`（8×IDLE、1×RUN）、标题、`queue`、`pending=[]`；`/pm/objects?kind=dsh/approval` 返回 0 条（无待决）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；面板客户端 bundle（rev `7253ab98cc60`）已含 `data-pm-lane-card` / `data-pm-tab-button`，即泳道界面已在页面加载。
 

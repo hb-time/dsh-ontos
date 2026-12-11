@@ -242,6 +242,17 @@ const react = {
 
   // Each component owns its hook slots; the panel's mount effect (the shared
   // tab subscription) runs once, the tools tab's polling effect never does.
+  // The panel mounts polling effects and feedback timers; the test drives
+  // renders by hand, so timers are stubbed and disposed instead of kept alive.
+  const realSetInterval = globalThis.setInterval
+  const realSetTimeout = globalThis.setTimeout
+  const realClearInterval = globalThis.clearInterval
+  const realClearTimeout = globalThis.clearTimeout
+  const createdIntervals = []
+  globalThis.setInterval = (fn, ms) => { createdIntervals.push(fn); return createdIntervals.length }
+  globalThis.clearInterval = () => {}
+  globalThis.setTimeout = () => 0
+  globalThis.clearTimeout = () => {}
   let mounted = false
   const renderPanel = () => {
     current = states.panel
@@ -274,6 +285,13 @@ const react = {
     { id: 's-run', status: { lane: 'RUN', title: 'Running session', model: 'p/m', queue: { nextTurn: 1, nextStep: 2 } } },
     { id: 's-sub', status: { lane: 'IDLE', title: 'Child', origin: 'subagent', queue: {} } },
     {
+      id: 's-wait2',
+      status: {
+        lane: 'APPROVE', title: 'Waiting session 2', queue: {},
+        pending: [{ id: 'apr-4', kind: 'tool', state: 'pending', toolName: 'plugin_manager', reason: 'install bundle' }],
+      },
+    },
+    {
       id: 's-wait',
       status: {
         lane: 'APPROVE', title: 'Waiting session', queue: {},
@@ -292,19 +310,23 @@ const react = {
     .map(node => `${node.props['data-pm-session']}:${node.props['data-pm-lane-card']}`)
   const inputs = findAll(tools, node => node.props?.['data-pm-lane-input'] !== undefined).map(node => node.props['data-pm-lane-input'])
   check('K20', lanes.join(',') === 'IDLE,RUN,APPROVE'
-    && cards.join(',') === 's-sub:IDLE,s-idle:IDLE,s-run:RUN,s-wait:APPROVE'
+    && cards.join(',') === 's-sub:IDLE,s-idle:IDLE,s-run:RUN,s-wait:APPROVE,s-wait2:APPROVE'
     && inputs.join(',') === 's-idle,s-run',
     `${lanes.join(',')} | ${cards.join(',')} | inputs=${inputs.join(',')}`)
   const approvals = findAll(tools, node => node.props?.['data-pm-approval'] !== undefined).map(node => node.props['data-pm-approval'])
-  check('K20b', approvals.join(',') === 'apr-1,apr-2,apr-3', approvals.join(','))
+  check('K20b', approvals.join(',') === 'apr-1,apr-2,apr-3,apr-4', approvals.join(','))
 
   const previousFetch = globalThis.fetch
   const calls = []
-  globalThis.fetch = async (url, init) => {
+  const recordingFetch = async (url, init) => {
     calls.push({ url, body: JSON.parse(init.body) })
     return { ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK', data: {} } }) }
   }
+  globalThis.fetch = recordingFetch
   const bodyOf = () => calls.at(-1).body
+  // Feedback timers are stubbed, so async send/invoke chains are flushed by
+  // draining the microtask queue instead of waiting on a timer.
+  const flush = async (ticks = 24) => { for (let i = 0; i < ticks; i += 1) await Promise.resolve() }
 
   await button(cardOf(tools, 's-wait'), 'Approve').props.onClick()
   check('K21', bodyOf().verb === 'invoke' && bodyOf().args.uri === 'pm://dsh/approval/apr-1' && bodyOf().args.action === 'approve'
@@ -338,7 +360,12 @@ const react = {
   findAll(tools, node => node.props?.['data-pm-lane-input'] === 's-run')[0].props.onChange({ target: { value: 'focus' } })
   await button(cardOf(renderTools(), 's-run'), 'Steer').props.onClick()
   check('K24b', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.args.mode === 'steer', JSON.stringify(bodyOf().args))
+  const callsBefore = calls.length
   await button(cardOf(renderTools(), 's-run'), 'Cancel').props.onClick()
+  check('K24c', calls.length === callsBefore
+    && button(cardOf(renderTools(), 's-run'), 'confirm cancel') !== undefined,
+    'cancel asks for confirmation first (no request is sent)')
+  await button(cardOf(renderTools(), 's-run'), 'confirm cancel').props.onClick()
   check('K25', bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'cancel', JSON.stringify(bodyOf().args))
   button(cardOf(tools, 's-wait'), 'Open').props.onClick()
   button(findAll(tools, node => node.props?.['data-pm-tools'] !== undefined)[0], 'New session').props.onClick()
@@ -352,7 +379,59 @@ const react = {
   const refusedText = findAll(refused, node => node.props?.['data-pm-approval'] === 'apr-1').map(textOf).join(' ')
   check('K26', /PERMISSION_DENIED: user-only/.test(refusedText) && card.aborted === abortedBefore,
     `${refusedText.trim()} | card.aborted=${card.aborted}`)
+  globalThis.fetch = recordingFetch
+  // ── review fixes ─────────────────────────────────────────────────────────
+  // IME composition: Enter commits a candidate, it must not send the draft.
+  const laneInput = () => findAll(renderTools(), node => node.props?.['data-pm-lane-input'] === 's-idle')[0]
+  laneInput().props.onChange({ target: { value: 'ni hao' } })
+  const beforeIme = calls.length
+  laneInput().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true }, preventDefault() {}, keyCode: 229 })
+  check('K27', calls.length === beforeIme, 'Enter during IME composition does not send')
+  laneInput().props.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {}, keyCode: 13 })
+  await flush()
+  check('K27b', calls.length === beforeIme + 1 && calls.at(-1).body.args.args.text === 'ni hao',
+    'Enter outside composition sends the draft')
+
+  // Double submit: a second send while one is in flight is refused.
+  laneInput().props.onChange({ target: { value: 'twice' } })
+  const beforeDouble = calls.length
+  const first = button(cardOf(renderTools(), 's-idle'), 'Send').props.onClick()
+  const second = button(cardOf(renderTools(), 's-idle'), 'Send').props.onClick()
+  await Promise.all([first, second])
+  await flush()
+  check('K28', calls.length === beforeDouble + 1, `double submit issued ${calls.length - beforeDouble} request(s)`)
+
+  // A decision on an approval WITHOUT a call id must not abort the visible card.
+  const abortsBefore = card.aborted
+  await button(cardOf(renderTools(), 's-wait2'), 'Approve').props.onClick()
+  check('K29', card.aborted === abortsBefore && bodyOf().args.uri === 'pm://dsh/approval/apr-4',
+    'a call-id-less approval never withdraws an unrelated conversation card')
+
+  // Loading/offline states must not read as authoritative empty lanes.
+  const savedTools = states.tools[0]
+  states.tools[0] = { value: null, failed: false, error: '' }
+  const loading = renderTools()
+  check('K30', findAll(loading, node => node.props?.['data-pm-lane'] !== undefined).length === 0
+    && /Reading lanes/.test(textOf(loading)), 'first mount shows the loading state, not empty lanes')
+  states.tools[0] = { value: null, failed: true, error: 'channel 401' }
+  const offline = renderTools()
+  check('K30b', findAll(offline, node => node.props?.['data-pm-lane'] !== undefined).length === 0
+    && /channel 401/.test(textOf(offline)), 'an offline first load reports the reason')
+  states.tools[0] = savedTools
+
+  // Tab badge: pending decisions are countable from the monitor snapshot.
+  states.panel[1] = { value: { metrics: { approvals: { pending: 2 } } }, failed: false, error: '' }
+  const badged = renderPanel()
+  const toolsTab = findAll(badged, node => node.props?.['data-pm-tab-button'] === 'tools')[0]
+  check('K31', /Tools \(2\)/.test(textOf(toolsTab)), `tools tab label = ${textOf(toolsTab).trim()}`)
+  states.panel[1] = { value: null, failed: false, error: '' }
+
   globalThis.fetch = previousFetch
+
+  globalThis.setInterval = realSetInterval
+  globalThis.setTimeout = realSetTimeout
+  globalThis.clearInterval = realClearInterval
+  globalThis.clearTimeout = realClearTimeout
 }
 
 // ── package wiring ─────────────────────────────────────────────────────────
