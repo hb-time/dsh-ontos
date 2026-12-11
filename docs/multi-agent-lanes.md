@@ -139,7 +139,22 @@ approval/request,user-questions/request
 - 轮询 2s；只读轮询走 `pm/verb list`，**不写执行记录**（`channel.js` 的 `READ_VERBS` 过滤），写操作照常入库。
 - 窄宽度下泳道用 `auto-fit` 自动从三列折为两列/一列。
 
-### 3.2 概览 Tab
+### 3.2 动效（motion）
+
+动效只做“让状态变化可感知”，不做装饰。全部写在一段作用域样式里（`MOTION_CSS`，作为 `<style>` 渲染在组件子树内，卸载即移除；无全局 DOM 写入），颜色只用主题 token，时长/缓动沿用宿主约定（100–160ms，`cubic-bezier(0.2, 0.8, 0.2, 1)`）：
+
+| 元素 | 动效 | 目的 |
+|---|---|---|
+| Tab 内容区 `.pmv2-body` | 140ms 淡入 + 2px 上移 | 切换 Tab 有方向感，不闪断 |
+| 泳道卡片 `.pmv2-card` | 160ms 淡入/微缩放入场，同泳道内每张 +24ms 错峰（最多 6 张） | 首次加载与**换泳道**（IDLE→RUN→APPROVE 会重挂载）都能看出“这张卡换了位置” |
+| 待决决定块 `.pmv2-approval` | 1.2s 一次性警示光环（box-shadow 扩散） | 新审批出现时抓住注意，不循环、不打扰 |
+| RUN 泳道圆点 `.pmv2-dot-run` | 2s 呼吸（透明度 1↔0.45，循环） | 唯一持续动效，表示“正在跑” |
+| 按钮 / 输入框 | 背景/边框/颜色/透明度 100–120ms 过渡；hover 亮度 +6%；active 下移 1px；`focus-visible` 主题焦点环 | 操作有即时反馈，键盘可见 |
+| 禁用态 | 透明度过渡 + 实测 `opacity 0.55` | 禁用不再“看起来能点” |
+
+`@media (prefers-reduced-motion: reduce)` 下关闭以上全部 animation/transition。没有做：卡片在泳道之间连续位移（FLIP）、弹簧、视差、滚动联动——这些要么需要额外库，要么在轮询刷新的列表里容易抖动。
+
+### 3.3 概览 Tab
 
 健康（`/pm/monitor` 的 ready/reasons）、统计卡（对象/种类/执行/保留/待决/绑定）、告警列表、最近事件。待决数来自 `metrics.approvals.pending`。
 
@@ -157,7 +172,7 @@ approval/request,user-questions/request
 
 ## 5. 验证
 
-离线：`tests/pm.lanes.test.mjs`（39 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（51 项，其中 K18–K31）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、加载/离线状态与待决计数徽标。
+离线：`tests/pm.lanes.test.mjs`（39 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（58 项，其中 K18–K33）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖）。
 
 线上（DSH Web profile，2026-12-11）：
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。

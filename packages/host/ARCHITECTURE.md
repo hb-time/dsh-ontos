@@ -309,6 +309,7 @@ factory(require)
   │           ├─ 工具：IDLE/RUN/APPROVE 泳道 + 卡片操作（发消息/转向/取消/批准/拒绝/回答）
   │           ├─ 执行记录：流 + 点行看详情
   │           └─ 控制台：全局 Console
+  │           动效：作用域 <style>（Tab 淡入、卡片错峰入场、待决光环、RUN 呼吸点，reduced-motion 关闭）
   │           状态条另有「泳道」按钮，经 panelStore 直接打开工具 Tab
   └─ apply(ctx)
         ├─ installLocale（en+zh，经 ctx.locale）
@@ -331,7 +332,7 @@ factory(require)
 | `pm.conformance.mjs` | **76/76** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17） |
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 66/66 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
-| `pm.client.test.mjs` | 51/51 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标 |
+| `pm.client.test.mjs` | 58/58 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |

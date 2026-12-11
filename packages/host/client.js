@@ -823,7 +823,9 @@ window.__ModuleLoader__.load({
           },
           title: buildTitle(statusData, takeover, events, status.failed, controls.failed),
           'data-pm-dock': 'status',
+          className: 'pmv2-dock',
         }, [
+          h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS),
           h('span', { key: 'dot', style: { width: 6, height: 6, borderRadius: 999, background: dot, flex: 'none' } }),
           h('span', { key: 'label', style: { color: 'var(--dsw-alias-label-primary-dimmed)' } }, headline),
           takeover === null ? null : h('span', { key: 'takeover' }, formatTakeover(takeover)),
@@ -982,6 +984,42 @@ window.__ModuleLoader__.load({
 
     // ── global panel ────────────────────────────────────────────────────────
     const PANEL_TABS = ['overview', 'tools', 'executions', 'console']
+    // Motion layer: one scoped stylesheet rendered inside our own subtree (unmount
+    // removes it). Durations/easing follow the host's conventions (100–160 ms,
+    // cubic-bezier(0.2, 0.8, 0.2, 1)) and honour prefers-reduced-motion.
+    const MOTION_CSS = `
+.pmv2-motion { display: none; }
+.pmv2-body { animation: pmv2-enter 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pmv2-body button, .pmv2-body input, .pmv2-tabs button,
+.pmv2-dock button, .pmv2-dock input {
+  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease,
+    opacity 120ms ease, box-shadow 120ms ease;
+}
+.pmv2-body button:hover:not(:disabled), .pmv2-dock button:hover:not(:disabled) { filter: brightness(1.06); }
+.pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: translateY(1px); }
+.pmv2-body button:focus-visible, .pmv2-body input:focus-visible,
+.pmv2-dock button:focus-visible, .pmv2-dock input:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+.pmv2-body input:focus { border-color: var(--dsw-alias-state-business-primary); }
+.pmv2-card { animation: pmv2-card-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pmv2-approval { animation: pmv2-attention 1.2s ease-out 1; }
+.pmv2-dot-run { animation: pmv2-pulse 2s ease-in-out infinite; }
+@keyframes pmv2-enter { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@keyframes pmv2-card-in { from { opacity: 0; transform: translateY(4px) scale(0.995); } to { opacity: 1; transform: none; } }
+@keyframes pmv2-attention {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); }
+  60% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 0%, transparent); }
+  100% { box-shadow: none; }
+}
+@keyframes pmv2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+  .pmv2-body, .pmv2-card, .pmv2-approval, .pmv2-dot-run { animation: none; }
+  .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
+  .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
+}
+`
     const LANES = ['IDLE', 'RUN', 'APPROVE']
     const LANE_POLL_MS = 2000
     const MONITOR_ROUTE = '/pm/monitor'
@@ -1536,7 +1574,7 @@ window.__ModuleLoader__.load({
             const reason = presented ?? asText(approval.reason)
             const disabled = busy !== ''
             return h('div', {
-              key: id, 'data-pm-approval': id, 'aria-busy': working,
+              key: id, 'data-pm-approval': id, 'aria-busy': working, className: 'pmv2-approval',
               style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px', border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-radius-md)' },
             }, [
               h('div', { key: 'tool', style: { fontSize: 12, fontWeight: 600 } }, translate('tools.approval.tool', { tool: asText(approval.toolName) ?? 'tool' })),
@@ -1560,7 +1598,7 @@ window.__ModuleLoader__.load({
           })
           const disabled = busy !== '' || !answered
           return h('div', {
-            key: id, 'data-pm-approval': id, 'aria-busy': working,
+            key: id, 'data-pm-approval': id, 'aria-busy': working, className: 'pmv2-approval',
             style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 8px', border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-radius-md)' },
           }, [
             h('div', { key: 'kind', style: captionStyle }, translate('tools.question')),
@@ -1580,7 +1618,7 @@ window.__ModuleLoader__.load({
           ].filter(Boolean))
         }
 
-        function renderCard(agent) {
+        function renderCard(agent, index = 0) {
           const id = asText(agent.id) ?? ''
           const status = asRecord(agent.status)
           const lane = laneOf(agent)
@@ -1627,10 +1665,15 @@ window.__ModuleLoader__.load({
             key: id,
             'data-pm-lane-card': lane,
             'data-pm-session': id,
-            style: laneCardStyle,
+            className: 'pmv2-card',
+            style: { ...laneCardStyle, animationDelay: `${Math.min(Number(index), 6) * 24}ms` },
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-              h('span', { key: 'dot', style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
+              h('span', {
+                key: 'dot',
+                className: lane === 'RUN' ? 'pmv2-dot-run' : undefined,
+                style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' },
+              }),
               h('span', { key: 'title', title, style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, title),
               subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
             ].filter(Boolean)),
@@ -1700,7 +1743,7 @@ window.__ModuleLoader__.load({
             ]),
             ...(groups[lane].length === 0
               ? [h('div', { key: 'empty', style: captionStyle }, translate('tools.empty'))]
-              : groups[lane].map(renderCard)),
+              : groups[lane].map((agent, index) => renderCard(agent, index))),
           ]))),
         ].filter(Boolean))
       }
@@ -1726,7 +1769,7 @@ window.__ModuleLoader__.load({
         }, [
           h('div', { key: 'header', style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } }, [
             h('h2', { key: 't', style: { margin: 0, fontSize: 16, fontWeight: 600 } }, translate('panel.title')),
-            h('div', { key: 'tabs', role: 'tablist', style: { display: 'flex', gap: 4, flex: 1 } }, PANEL_TABS.map(name => h('button', {
+            h('div', { key: 'tabs', role: 'tablist', className: 'pmv2-tabs', style: { display: 'flex', gap: 4, flex: 1 } }, PANEL_TABS.map(name => h('button', {
               key: name,
               type: 'button',
               role: 'tab',
@@ -1748,7 +1791,10 @@ window.__ModuleLoader__.load({
               onClick: () => { if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null) },
             }, translate('panel.back')),
           ]),
-          h('div', { key: 'body', role: 'tabpanel', style: { display: 'flex', flexDirection: 'column', minHeight: 0 } }, body),
+          h('div', {
+            key: 'body', role: 'tabpanel', className: 'pmv2-body',
+            style: { display: 'flex', flexDirection: 'column', minHeight: 0 },
+          }, [h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS), body]),
         ])
       }
 

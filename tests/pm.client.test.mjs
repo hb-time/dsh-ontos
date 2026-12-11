@@ -426,6 +426,29 @@ const react = {
   check('K31', /Tools \(2\)/.test(textOf(toolsTab)), `tools tab label = ${textOf(toolsTab).trim()}`)
   states.panel[1] = { value: null, failed: false, error: '' }
 
+  // ── motion layer ─────────────────────────────────────────────────────────
+  const styles = findAll(badged, node => node.type === 'style')
+  const css = styles.map(node => (node.children ?? []).join('')).join('\n')
+  check('K32', styles.length === 1 && /\.pmv2-body\b/.test(css) && /@keyframes pmv2-enter/.test(css)
+    && /prefers-reduced-motion: reduce/.test(css) && /\.pmv2-card\b/.test(css) && /\.pmv2-approval\b/.test(css)
+  && /\.pmv2-tabs button/.test(css),
+    `motion stylesheet chars=${css.length}`)
+  check('K32b', !/#[0-9a-f]{3,6}\b/i.test(css) && /var\(--dsw-alias-state-warn-primary\)/.test(css)
+    && /var\(--dsw-focus-ring-color/.test(css), 'motion CSS uses theme tokens only')
+  const bodyContainer = findAll(GlobalPanel({}), node => node.props?.className === 'pmv2-body')[0]
+  check('K32c', bodyContainer !== undefined && /animation/.test(String(bodyContainer.props.style?.animation ?? '')) === false,
+    'the animated body keeps its layout style inline (animation comes from CSS)')
+  const motionCards = findAll(renderTools(), node => node.props?.className === 'pmv2-card')
+  const delays = motionCards.map(node => node.props?.style?.animationDelay)
+  check('K33', motionCards.length === 5 && delays[0] === '0ms' && delays[1] === '24ms'
+    && /^\d+ms$/.test(String(delays.at(-1))), `card stagger=${delays.join(',')}`)
+  const runDot = findAll(renderTools(), node => node.props?.className === 'pmv2-dot-run')
+  check('K33b', runDot.length === 1, 'only the RUN lane dot pulses')
+  const pulsed = findAll(renderTools(), node => node.props?.className === 'pmv2-approval')
+  check('K33c', pulsed.length === 4, `attention pulse on ${pulsed.length} pending decisions`)
+  const dockStyle = findAll(GlobalPanel({}), node => node.type === 'style').length
+  check('K33d', dockStyle >= 1 && !/querySelector|document\./.test(css), 'the stylesheet lives inside the component subtree')
+
   globalThis.fetch = previousFetch
 
   globalThis.setInterval = realSetInterval
