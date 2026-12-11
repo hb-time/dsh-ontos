@@ -15,7 +15,7 @@
 | `pm://dsh/tool/<name>` | Agent 工具；`invoke` 走 DSH 工具策略管线 | 间接 |
 | `pm://dsh/skill/<name>` | 技能；`load` 读取正文 | — |
 | `pm://dsh/job/<id>` | 后台任务；`output` / `kill` | 控制 |
-| `pm://dsh/session/<id>` | 会话；`tail` 读取有界事件切片 | — |
+| `pm://dsh/session/<id>` | 会话；`tail` 读取有界事件切片；`create` / `prompt` 建会话并发消息 | 是 |
 | `pm://dsh/agent/<id>` | Agent；`inject`（不唤醒）/ `cancel`；`status.lane` = `IDLE`/`RUN`/`APPROVE`，带标题、模型、队列与待决决定 | 是 |
 | `pm://dsh/approval/<id>` | 待决的人机决定（工具审批或 `ask_user_question`）；`approve` / `reject` / `answer` 仅人类可调用 | 是（仅人类） |
 | `pm://dsh/fs/<path>` | 工作区文件；`read` / `write` / `edit`（后两者走 write/edit 工具） | 是 |
@@ -33,8 +33,11 @@
 | `pm://dsh/pack/<name>` | 已注册 Pack；`validate`（V1–V8 报告）/ `reload` | 是 |
 | `pm://dsh/takeover/<session>` | UI 接管状态机；`begin` / `progress` / `request_approval` / `approve` / `reject` / `end` / `interrupt` | 是 |
 | `pm://dsh/registry/<pack>` | 本地 Pack 注册表；`verify` / `refresh` / `register`（sha256 + Ed25519） | 是 |
+| `pm://dsh/execution/<id>` | 执行记录（Ledger）；每次 `pm` / UI / Console / MCP 调用落一条，含 `traceId`/`requestId`/`callId`；`summarize` / `clear` | 是 |
+| `pm://dsh/monitor/self` | 可观测对象；聚合 health（live/ready/reasons）、metrics（含 approvals）、派生 alerts 与最近事件；`refresh` | 否（观测） |
+| `pm://dsh/ui/<id>` | 宿主前端控件；`spec` 是期望状态、`status` 是浏览器回报（异步 reconcile）；动作型控件为一次性请求 | 是 |
 
-共 21 类。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
+共 25 类。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
 
 ### 动词
 
@@ -71,7 +74,34 @@
 
 ### MCP 投影（12 工具）
 
-`mcp-tools.json` 与 `pm/mcp.js` 提供规范 §8.1.1 的 12 个固定 MCP 工具（`matter_list/get/describe/relations/crud/batch/watch/monitor/lease` + `console_plan/exec` + `session_control`），可映射到 hub 动词；`serveMcpStdio` 实现最小 JSON-RPC 2.0 stdio 服务器（initialize / tools/list / tools/call / ping）。
+`mcp-tools.json` 与 `src/mcp.js` 提供规范 §8.1.1 的 12 个固定 MCP 工具（`matter_list/get/describe/relations/crud/batch/watch/monitor/lease` + `console_plan/exec` + `session_control`），可映射到 hub 动词；`serveMcpStdio` 实现最小 JSON-RPC 2.0 stdio 服务器（initialize / tools/list / tools/call / ping）。
+
+### Console DSL（`pmctl`）
+
+`packages/console` 把同一套 Hub 动词暴露成一套面向人的脚本语言，CLI 为 `pmctl`，浏览器内也能用（面板「控制台」Tab 或状态条按钮）。**同一份 DSL 同时服务两个入口**——`pmctl` 走本机回环 HTTP 端点，Web 控制台走 `/pm-rpc/console/execute`。
+
+命令集：
+
+```text
+get <target> [view=brief|spec|status|full]
+ls [kind] [kind:x] [trait:x] [k=v|k~v|k<v|k>v ...]
+describe <target>              rel <target> [depth=N]
+new <kind> k=v ...              set <target> k=v ...        del <target>
+call <target> <action> k=v ...
+watch <target>                  unwatch <target>            focus <target>
+lease acquire|release|renew|list <target> [ttl=5m] [mode=exclusive] [purpose=text]
+plan { ... }                    dry { ... }                 batch(saga|stop-on-error|best-effort) { ... }
+history [limit=N] [source=tool|ui|console|mcp] [verb=...] [ok=true|false]
+status                          help                        <intent text>
+```
+
+`plan` / `dry` / `batch` 是脚本内的块命令；`<intent text>` 走 Pack 声明的 `intents`，未命中返回 `NOT_SUPPORTED` 与候选建议（规范要求）。`history` 读执行记录（见下文「执行记录」）。
+
+执行入口与鉴权：
+
+- **CLI**：`node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'`。Host 激活后，回环端点地址与令牌写在 `$DSH_HOME/programmatter/console.json`（端点，默认 `http://127.0.0.1:3081/pm-console`）与 `console.token`（0600）。
+- **回环端点**：`POST http://127.0.0.1:3081/pm-console`，`Authorization: Bearer <token>`，body `{"script":"..."}`；无令牌返回 `401 {"code":"UNAUTHENTICATED"}`。回环端点是**本机操作者自己的控制台**，因此以 `local-operator` 语义执行，可授予本机权限；脚本内仍走同一套 `PmHub` 动词，风险矩阵、预算、互锁、审批全程在路径上。
+- **Web 控制台**：`POST /pm-rpc/console/execute`，DSH 会话 cookie + owner Peer 鉴权（见下文「鉴权写回通道」）。
 
 ### UI 接管状态机
 
@@ -81,15 +111,28 @@
 
 ### HTTP / SSE 端点
 
-Web profile 下在**同源**注册三个只读路由（无 webServer 时自动跳过）：
+Web profile 下在**同源**注册一组端点（无 webServer 时自动跳过）。**DSH 的 Web server 只回答 GET/HEAD 资源**，所以挂在它上面的全是只读端点；写通道另有两条（`/pm-rpc` 与 Console 回环），见下文。
 
-| 路由 | 内容 |
-|---|---|
-| `GET /pm/status` | 修订号、绑定模式、对象/事件计数、kind 列表、租约、进行中的接管、遥测摘要（`Cache-Control: no-store`） |
-| `GET /pm/objects?kind=&trait=&view=&limit=` | 有界对象列表（limit 上限 500） |
-| `GET /pm/events` | Server-Sent Events 事件流（心跳 15 s，最多 32 个客户端，GET/HEAD，其余方法 405） |
+| 路由 | 鉴权 | 内容 |
+|---|---|---|
+| `GET /pm/status` | 免登录·脱敏 | 修订号、绑定模式、对象/事件计数、kind 列表、租约、进行中的接管、遥测摘要、客户端组装状态（`Cache-Control: no-store`） |
+| `GET /pm/objects?kind=&trait=&view=&limit=` | 免登录·脱敏 | 有界对象列表（limit 上限 500） |
+| `GET /pm/events` | 免登录·脱敏 | Server-Sent Events 事件流（心跳 15 s，最多 32 个客户端，其余方法 405） |
+| `GET /pm/healthz` | 免登录 | 存活探针 `{ok, live, at}` |
+| `GET /pm/readyz` | 免登录 | 就绪探针 `{ok, live, ready, reasons[], checkedAt}` |
+| `GET /pm/metrics` | 免登录 | Prometheus 文本格式的 §10.3 指标 |
+| `GET /pm/monitor` | 免登录 | monitor 对象快照（health + metrics + alerts + 最近事件） |
+| `GET /pm-console` | 免登录 | Console DSL 的命令清单与回环执行端点地址（只读帮助，不执行） |
+| `POST /pm-rpc/<endpoint>` | 会话 cookie + owner Peer | 浏览器面板的鉴权写回通道（见下文「鉴权写回通道」） |
 
-负载是只读的，而且**经过脱敏**：这些路由不经过 GUI 的登录校验，因此只暴露聚合字段——接管只给 `phase/step/of`（不含会话 id 与自由文本），租约只给 `id/expiresAt`（不含持有者）。响应带 `x-pm-access: read-only-unauthenticated-redacted`。写操作仍然只能通过 `pm` 工具走策略层，浏览器页面无法直接改写总线。
+免登录路由的负载是只读且**经过脱敏**：它们不经过 GUI 的登录校验，因此只暴露聚合字段——接管只给 `phase/step/of`（不含会话 id 与自由文本），租约只给 `id/expiresAt`（不含持有者）。响应带 `x-pm-access: read-only-unauthenticated-redacted`。
+
+**写通道有两条，都不在免登录面上**：
+
+1. `POST /pm-rpc/*`——浏览器面板用，DSH 会话 cookie + owner Peer 鉴权；
+2. Console 执行端点——**独立回环服务器** `127.0.0.1:<port>`（默认 3081），bearer token 鉴权，令牌文件 `$DSH_HOME/programmatter/console.token`（0600），端点地址记在 `$DSH_HOME/programmatter/console.json`。之所以另起一个服务器：DSH 的 Web server 不接受 POST，无法承载脚本执行。
+
+Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `local-operator` 语义执行（因此可授予本机操作者权限），脚本仍走同一套 `PmHub` 动词，风险矩阵、预算、互锁、审批全程在路径上。
 
 ### UI 控件控制面（B 方向）
 
@@ -127,11 +170,35 @@ Web profile 下在**同源**注册三个只读路由（无 webServer 时自动�
 
 ### Pack 注册表与签名
 
-默认注册表文件在 `$DSH_HOME/programmatter/registry.json`（Host 未导出 `DSH_HOME` 时回退 `~/.dsh`）；`registryFile: null` 表示仅内存。`pm/registry.js` 维护 `{version, updatedAt, packs[]}` 注册表：每条含 `manifestSha256`、可选 `publicKey` / `signature` / `algorithm:'ed25519'`。`verifyManifest` 返回 `OK`、`DIGEST_MISMATCH`、`SIGNATURE_INVALID`、`UNSIGNED`、`NO_KEY`；`refresh()` 把条目标记为 `verified` / `stale` / `missing`。provider `dsh/registry` 暴露 `verify` / `refresh` / `register`。
+默认注册表文件在 `$DSH_HOME/programmatter/registry.json`（Host 未导出 `DSH_HOME` 时回退 `~/.dsh`）；`registryFile: null` 表示仅内存。`src/registry.js` 维护 `{version, updatedAt, packs[]}` 注册表：每条含 `manifestSha256`、可选 `publicKey` / `signature` / `algorithm:'ed25519'`。`verifyManifest` 返回 `OK`、`DIGEST_MISMATCH`、`SIGNATURE_INVALID`、`UNSIGNED`、`NO_KEY`；`refresh()` 把条目标记为 `verified` / `stale` / `missing`。provider `dsh/registry` 暴露 `verify` / `refresh` / `register`。
 
 ### 遥测
 
-`pm/telemetry.js` 维护规范 §10.3 命名的指标（`pm_calls_total`、`pm_call_duration_ms`、`pm_events_total`、`pm_lease_active` 等），在 `ctx.get('otel')` 可用时导出 OTel record，否则退化为内存计数；`createEventBridge` 把 store 事件广播为 Cordis 事件 `programmatter/event`。
+`src/telemetry.js` 维护规范 §10.3 命名的指标（`pm_calls_total`、`pm_call_duration_ms`、`pm_events_total`、`pm_lease_active` 等），在 `ctx.get('otel')` 可用时导出 OTel record，否则退化为内存计数；`createEventBridge` 把 store 事件广播为 Cordis 事件 `programmatter/event`。
+
+### 执行记录（Execution Ledger）
+
+`pm` 工具、鉴权 UI 通道、Console DSL、MCP **四类入口的每次调用**都落一条记录：跑了什么、打在哪个目标上、由谁执行、耗时多久、成没成。记录追加写入 `$DSH_HOME/programmatter/executions.jsonl`（按 8 MB 轮转），同时保留在有界的内存环里供 Provider、面板与 `/pm/executions` 快速读。
+
+- 对象面：`pm://dsh/execution/<id>`，动作 `summarize` / `clear`。
+- 字段含 `traceId` / `requestId` / `callId` / `source`（`tool` `ui` `console` `mcp`）/ `verb` / `code` / 耗时。
+- **不落原始提示词或脚本文本**：`detail` 可选且截断到 200 字符；经只读 HTTP 投影读取时再脱敏一层。
+- 统计面：monitor 的 `metrics.executions` 给出 `count` / `seq` / `lastAt` / `bySource` / `byCode`；Console 的 `history` 命令可按 `source` / `verb` / `ok` 过滤。
+
+### 可观测对象（Monitor）
+
+`pm://dsh/monitor/self`（`reconcile: observe`，动作 `refresh`）把规范 §10.3 的可观测性收成一个对象：
+
+| 字段 | 内容 |
+|---|---|
+| `status.health` | `live` / `ready` / `reasons[]` / `checkedAt`——`reasons` 非空即不就绪 |
+| `status.metrics` | `telemetry`（逐动词 code 分布与耗时）、`prometheus[]`（文本指标行）、`objects`（按 kind / quality / lifecycle）、`executions`、`approvals`、`leases`、`revision`、`binding`、`providers` |
+| `status.alerts[]` | 派生告警，含 `id` / `severity` / `code` / `message` / `at`（例如 `PM_EXECUTION_FAILED`） |
+| `status.events[]` | 最近的事件（seq / type / uri / kind） |
+
+同一份快照喂给四个只读端点：`/pm/healthz`（存活）、`/pm/readyz`（就绪 + reasons）、`/pm/metrics`（Prometheus 文本）、`/pm/monitor`（完整 JSON）。
+
+就绪判定**忽略未激活的不健康对象**——只有已激活（`ready` / `busy`）的对象才计入 `reasons`，避免退休中的插件或停用中的会话把整条总线判死。
 
 ## 怎么用
 
@@ -143,13 +210,30 @@ Web profile 下在**同源**注册三个只读路由（无 webServer 时自动�
 
 ## 一致性测试
 
-`/opt/dsh/Basic/pm.conformance.mjs` 在模拟 Cordis 上下文上跑 76 项检查：Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U16）。
-
-另有九套子系统测试：`pm.pack.test.mjs`（65 项）、`pm.mcp.test.mjs`（27 项）、`pm.binding.test.mjs`（18 项）、`pm.telemetry.test.mjs`（8 项）、`pm.takeover.test.mjs`（26 项）、`pm.registry.test.mjs`（69 项）、`pm.http.test.mjs`（20 项）、`pm.controls.test.mjs`（64 项）、`pm.client.test.mjs`（17 项）。运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **16 套、599 项检查**。一键运行：
 
 ```bash
-"$DSH_NODE_EXECUTABLE" /opt/dsh/Basic/pm.conformance.mjs
+node scripts/run-tests.mjs            # 16 套全跑，逐套打印一行摘要
+node tests/pm.conformance.mjs         # 单套
 ```
+
+| 套件 | 检查数 | 覆盖 |
+|---|---|---|
+| `pm.conformance.mjs` | 76/76 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
+| `pm.client.test.mjs` | 69/69 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作 |
+| `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
+| `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
+| `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
+| `pm.console.test.mjs` | 49/49 | DSL 分词/解析、块命令、计划预检、回环端点与令牌鉴权 |
+| `pm.lanes.test.mjs` | 39/39 | 泳道派生、决定追踪器、humanOnly 策略、provider 生命周期 |
+| `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
+| `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
+| `pm.monitor.test.mjs` | 26/26 | monitor 快照、alerts、探针/指标端点、approvals 指标 |
+| `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |
+| `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
+| `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
+| `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
+| `pm.smoke.mjs` / `programmatter-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 
 ## 限制
 
@@ -166,8 +250,12 @@ Web profile 下在**同源**注册三个只读路由（无 webServer 时自动�
 
 This plugin packages the ProgramMatter v2.0 specification as the `programmatter` skill and projects a ProgramMatter Hub onto DeepSeek Harness's own controllable objects through one fixed tool, `pm`.
 
-`pm` exposes all constant verbs (`list/get/describe/relations/query/create/update/delete/invoke/watch/subscribe/batch/lease`) plus an intent layer (`plan`/`exec`) over 14 Matter kinds covering tools, skills, jobs, sessions, agents, files, plugins, schedules, goals, workspaces, permissions, web, subagents, and the hub itself.
+`pm` exposes all constant verbs (`list/get/describe/relations/query/create/update/delete/invoke/watch/subscribe/batch/lease`) plus an intent layer (`plan`/`exec`) over **25 Matter kinds** — hub, tool, skill, job, session, agent, approval, fs, plugin, schedule, goal, workspace, permission, web, subagent, setting, command, mcp, team, pack, takeover, registry, execution, monitor and ui — covering tools, skills, jobs, sessions, agents, approvals, files, plugins, schedules, goals, workspaces, permissions, web access, subagents, settings, slash commands, MCP servers, agent-team tasks, Pack manifests, the local Pack registry, the execution ledger, observability and the host's own UI controls.
 
 Writes pass a role × risk policy: AI may perform R0–R1 directly, must `dryRun` then supply `approval` for R2+, and is denied R4. Sessions carry `budget:{maxOps,maxRisk}`; providers may declare interlocks; leases are TTL-bounded and non-preemptable by AI against a human holder; every write is idempotency-keyed and audited through `action_started`/`action_finished` events. The store owns version/generation arithmetic and emits a cursor-based event stream.
 
-Not implemented: saga compensation, push subscriptions, shadow/replay bindings, UI takeover feedback, a runtime pack registry with V1–V8 validation, and OTel metrics. Tool risk levels are heuristic and labelled as such.
+**Projections.** One fixed `pm` tool for agents; the 12 constant MCP tools plus a minimal JSON-RPC stdio server; a Console DSL shared by the `pmctl` CLI and the in-browser console; a read-only same-origin HTTP/SSE surface (`/pm/status`, `/pm/objects`, `/pm/events`, `/pm/healthz`, `/pm/readyz`, `/pm/metrics`, `/pm/monitor`); an authenticated owner-only write channel (`POST /pm-rpc/*`, DSH session cookie); and a bearer-token loopback console endpoint on `127.0.0.1` (the DSH web server only answers GET/HEAD, so script execution needs its own listener).
+
+**Also implemented.** Saga compensation with reverse-order rollback, shadow/replay bindings, UI takeover feedback, a runtime Pack registry with V1–V8 manifest validation and sha256/Ed25519 verification, an execution ledger covering all four entry points, and OTel metric export (degrading to in-memory counters when no OTel service is present). Tool risk levels remain heuristic and labelled as such.
+
+The repository is a monorepo: `packages/core` holds the host-independent runtime (Store / Hub / Policy / Lease / Intent / Binding / Control), `packages/host` is the installable DSH plugin, and `packages/console` is the `pmctl` CLI. See `ARCHITECTURE.md` for the layering, the security model and the known limitations.

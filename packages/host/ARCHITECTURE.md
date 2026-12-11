@@ -4,7 +4,7 @@
 
 > 本文描述 `programmatter-pack` 这个 DSH 插件在**当前**代码上的真实结构，不是规范愿景。规范原文在 `packages/host/skills/programmatter/`，运行时行为以本文与代码为准。
 >
-> 版本：package.json 0.2.0 · 23 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 16 个离线测试套件。
+> 版本：package.json 0.2.0 · 25 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 16 个离线测试套件。
 
 ---
 
@@ -22,11 +22,11 @@ programmatter/
 │     ├─ index.js            # Cordis 入口（apply/createBus）
 │     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 四 Tab 全局面板 + 泳道 + 控制台 + 后台调和循环）
 │     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor,approvals}.js
-│     ├─ src/providers/*.js  # 23 个对象种类的 Provider
+│     ├─ src/providers/*.js  # 25 个对象种类的 Provider
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 16 个离线套件（400 个检查点以上）
+├─ tests/                    # 16 个离线套件（599 项检查）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -47,7 +47,7 @@ programmatter/
 | 身份 | 载体 | 作用 |
 |---|---|---|
 | **知识包（Skill）** | `packages/host/skills/programmatter/SKILL.md` + 13 章 + schemas/types/examples/templates | 让 AI 学会 ProgramMatter 规范：对象模型、动词、Pack、策略、投影、成熟度 |
-| **运行时（Matter Bus）** | `packages/host/index.js` + `pm/` + `packages/host/client.js` | 把 DSH 自身的可操控对象投影成 Matter，用恒定动词开放给 AI、人与自动化 |
+| **运行时（Matter Bus）** | `packages/host/index.js` + `packages/{core,host}/src/` + `packages/host/client.js` | 把 DSH 自身的可操控对象投影成 Matter，用恒定动词开放给 AI、人与自动化 |
 
 两者共用同一个 `apply(ctx)`：先建总线，再注册 skill 与 `pm` 工具。
 
@@ -59,8 +59,8 @@ programmatter/
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| `packages/host/index.js` | ~397 | Cordis 入口：`apply()`、`createBus()`、`defaultControls()`、注册顺序与拆解 |
-| `packages/host/client.js` | ~1660 | 浏览器端模块：状态条 + 17 控件 + 四 Tab 全局面板（概览/工具泳道/执行记录/控制台）（无构建步骤，手写 `__ModuleLoader__` 工厂） |
+| `packages/host/index.js` | 431 | Cordis 入口：`apply()`、`createBus()`、`defaultControls()`、注册顺序与拆解 |
+| `packages/host/client.js` | 2024 | 浏览器端模块：状态条 + 17 控件 + 四 Tab 全局面板（概览/工具泳道/执行记录/控制台）（无构建步骤，手写 `__ModuleLoader__` 工厂） |
 | package.json | — | `dsh.bundle`（Host patch）、`dsh.client`（Web 平台、immediately、inject conversation） |
 | cordis.patch.yml | — | 把本包作为一行插入 profile 的 Loader |
 | locale/{en,zh}.json | — | 插件详情页文案（≤500 字符） |
@@ -68,51 +68,62 @@ programmatter/
 | icon.svg | — | 插件图标 |
 | `README.md` / `ARCHITECTURE.md` | — | 使用说明 / 本文 |
 
-### 2.2 运行时核心（`pm/`）
+### 2.2 运行时核心
+
+拆成两个包：**`packages/core/src/`** 是与宿主无关的内核，**`packages/host/src/`** 是 DSH 投影层。
+
+`packages/core/src/`（@local/pm-core）
 
 | 模块 | 行数 | 职责 |
 |---|---|---|
 | `core.js` | 184 | 结果封装 `ok/fail`、`RESULT_CODES`、`hlc` 时钟、URI 解析/构造、`meta`、`brief`、`projectView`、`stripUndefined` |
 | `store.js` | 241 | Matter 快照存储：version/generation/observedGeneration、字段 diff、事件日志（seq）、watch、freshness、`eventsSince` |
-| `runtime.js` | 774 | `PmHub`：13 个动词 + sync/query/relations/lease/batch saga、幂等缓存、binding 门、租约门、`status()` |
-| `policy.js` | 232 | actor×risk 矩阵、预算、互锁、审批桥、dryRun 短路、R4 拒绝 |
+| `runtime.js` | 791 | `PmHub`：13 个动词 + sync/query/relations/lease/batch saga、幂等缓存、binding 门、租约门、`status()` |
+| `policy.js` | 250 | actor×risk 矩阵、预算、互锁、审批桥、dryRun 短路、R4 拒绝 |
 | `lease.js` | 137 | TTL 租约、优先级抢占、持有者标识（`actor:session`） |
 | `intent.js` | 349 | `plan`/`exec`/`verify`、`$param` 插值、步骤编排 |
-| `tool.js` | 278 | 唯一 `pm` 工具定义：参数校验、乐观锁、指标记录、错误映射 |
 | `binding.js` | 318 | `real`/`replay`/`shadow` 三种绑定模式与写入门 |
+| `control.js` | 293 | 控制注册表：desired `spec`、`revision`、浏览器回报 `appliedRevision`、一次性动作队列 |
+
+`packages/host/src/`（@local/programmatter）
+
+| 模块 | 行数 | 职责 |
+|---|---|---|
+| `tool.js` | 289 | 唯一 `pm` 工具定义：参数校验、乐观锁、指标记录、错误映射 |
+| `invoke.js` | 83 | 通过 DSH 工具服务转发调用（Provider 复用内置工具） |
 | `telemetry.js` | 256 | §10.3 指标（calls/duration/events/lease）、OTel 可选导出、`programmatter/event` 事件桥 |
 | `takeover.js` | 761 | UI 接管状态机（begin/progress/awaiting/celebrate/end/interrupt）+ TTL 自动结束 |
-| `control.js` | 293 | 控制注册表：desired `spec`、`revision`、浏览器回报 `appliedRevision`、一次性动作队列 |
-| `channel.js` | 271 | 鉴权写回通道 `POST /pm-rpc/<endpoint>`：`connection.admit` → owner Peer → 策略路径 |
-| `http.js` | 230 | 只读投影：`/pm/status`、`/pm/objects`、`/pm/events`(SSE)，字段脱敏 |
-| `mcp.js` | 669 | MCP 投影：12 工具映射到动词 + 最小 stdio JSON-RPC 服务器 |
+| `channel.js` | 371 | 鉴权写回通道 `POST /pm-rpc/<endpoint>`：`connection.admit` → owner Peer → 策略路径 |
+| `http.js` | 344 | 只读投影：`/pm/status`、`/pm/objects`、`/pm/events`(SSE)，字段脱敏；探针端点由 `monitor.js` 提供 |
+| `console.js` | 864 | Console DSL：分词/解析/执行 + **独立回环 HTTP 端点**（bearer token） |
+| `mcp.js` | 684 | MCP 投影：12 工具映射到动词 + 最小 stdio JSON-RPC 服务器 |
 | `pack.js` | 764 | `pm.pack.yaml` 解析（YAML→JSON 回退）+ V1–V8 校验器 |
 | `registry.js` | 618 | Pack 注册表：sha256 摘要 + Ed25519 签名/校验 + refresh 状态 |
-| `invoke.js` | 83 | 通过 DSH 工具服务转发调用（Provider 复用内置工具） |
 | `executions.js` | 202 | 执行记录：JSONL 追加 + 内存环（1000 条 / 8MB 轮转）、查询/统计/清理 |
-| `monitor.js` | 164 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
-| `approvals.js` | 252 | 待决决定追踪器：以透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速 |
+| `monitor.js` | 160 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
+| `approvals.js` | 301 | 待决决定追踪器：以透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速 |
 
-### 2.3 Provider（`pm/providers/`，共 23 个对象种类）
+### 2.3 Provider（`packages/host/src/providers/`，共 25 个对象种类）
 
 | 文件 | 种类 | 行数 |
 |---|---|---|
-| `hub.js` | `dsh/hub`（根对象，控制 binding/capture/replay/telemetry/mcp） | 135 |
+| `hub.js` | `dsh/hub`（根对象，控制 binding/capture/replay/telemetry/mcp） | 141 |
 | `tools.js` | `dsh/tool`（invoke，delegated 策略） | 108 |
 | `skills.js` | `dsh/skill`（load） | 96 |
 | `jobs.js` | `dsh/job`（output/kill） | 102 |
 | `sessions.js` | `dsh/session`（tail / **create** / **prompt**） | 165 |
-| `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 210 |
-| `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 106 |
+| `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 170 |
+| `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 101 |
 | `fs.js` | `dsh/fs`（read/write/edit） | 148 |
 | `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/workspace`、`dsh/permission`、`dsh/web`、`dsh/subagent` | 556 |
 | `settings.js` | `dsh/setting`、`dsh/command` | 165 |
 | `ops.js` | `dsh/mcp`、`dsh/team` | 203 |
 | `pack.js` | `dsh/pack`（validate/reload） | 289 |
-| `takeover.js` 中 | `dsh/takeover`（状态机动作） | — |
 | `registry.js` | `dsh/registry`（verify/refresh/register） | 344 |
 | `ui.js` | `dsh/ui`（17 个控件，spec/status 收敛 + 动作） | 120 |
-| `executions.js` / `monitor.js` | `dsh/execution`（clear/summarize）、`dsh/monitor`（refresh） | 78 / 62 |
+| `executions.js` | `dsh/execution`（clear/summarize） | 105 |
+| `monitor.js` | `dsh/monitor`（refresh） | 66 |
+| `../takeover.js` | `dsh/takeover`（状态机动作） | — |
 
 ---
 
@@ -332,7 +343,8 @@ factory(require)
 |---|---|---|
 | `pm.conformance.mjs` | **76/76** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17） |
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
-| `pm.controls.test.mjs` | 66/66 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
+| `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
+| `pm.console.test.mjs` | 49/49 | DSL 分词/解析、块命令、计划预检、回环端点与令牌鉴权 |
 | `pm.client.test.mjs` | 69/69 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
@@ -363,7 +375,7 @@ factory(require)
 
 | 想加什么 | 改哪里 |
 |---|---|
-| 新对象种类 | `pm/providers/<name>.js` 实现 `list/get/describe/actions`，在 `packages/host/index.js` providers 数组注册 |
+| 新对象种类 | `packages/host/src/providers/<name>.js` 实现 `list/get/describe/actions`，在 `packages/host/index.js` providers 数组注册 |
 | 新 UI 控件 | `defaultControls()` 加描述（fields/actions/risk）+ `packages/host/client.js` 的 `fieldEntries` 与 `applyControl`/`applyAction` 各加一条分支 |
 | 新风险/策略 | `packages/core/src/policy.js` 的 MATRIX 与预算；Provider 用 `opRisk`/`actionRisk` 声明 |
 | 新投影 | 仿 `packages/host/src/mcp.js`（工具映射）或 `packages/host/src/http.js`（只读路由） |
@@ -381,3 +393,5 @@ factory(require)
 6. **takeover 与 UI 的联动**依赖客户端刷新，状态机本身可独立运行（Host 侧事件）。
 7. **Console 的 intent 回落**依赖 Pack 提供的 `intents`；内置 Pack 只有 UI/基础意图，未命中时返回 `NOT_SUPPORTED` 与候选建议（规范要求）。
 8. **Console 的 `plan`/`dry`** 在脚本内做静态预检（风险 + 策略判定），不产生持久化 plan 对象（规范允许持久化为 `pm://hub/plan/<id>`，尚未实现）。
+9. **`dsh/tool` 的 invoke 在启用宿主自动审查插件时不可用**：宿主启用 `@deepseek-ai/dsh-experimental-auto-review` 后，`pm invoke pm://dsh/tool/<name>` 一律返回 `INTERNAL`——`Auto review of tool "<name>" failed; its body was not executed: auto-review: the pending root call is missing or ambiguous in the session log`——**工具体根本不会执行**。根因：PM 用 `ctx.tools.execute` 发起内层调用，而该批量 API 的入参 `ToolBatchInput` 不接受 `rootCallId`，内层执行的 `rootCallId` 只能回落到 PM 自造的 `pm-<ts>-<n>` call id，会话日志里查不到；自动审查插件正是按 `exec.rootCallId` 去会话日志定位「待审根调用」。可行的修法是让 `invokeDshTool` 复用外层 `pm` 调用的真实 `exec.rootCallId`，使内层调用继承外层那次已审查的根调用——**但这等于让内层调用继承外层的审查结论**，采用前必须确认 `pm` 调用的参数里完整包含了内层调用的参数与目标，否则等于绕过审查。
+10. **Pack 注册表无签名样本**：本地 5 份示例 Pack 全部 `UNSIGNED`（只有 sha256 摘要被校验），Ed25519 校验路径没有真实样本走过。

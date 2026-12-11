@@ -4,15 +4,15 @@
 
 ```text
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
-packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 23 类对象 Provider + 投影 + Web 客户端
+packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 25 类对象 Provider + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           16 个离线套件（conformance 76 项、控件 70、pack 65、registry 69、泳道 38、MCP 27 …）
+tests/           16 个离线套件、599 项检查（conformance 76、控件 70、client 69、registry 69、pack 65、console 49、执行记录 37、泳道 39、MCP 27 …）
 scripts/         一键测试入口
 ```
 
 ## 能力概览
 
-- **对象模型**：23 个 `kind`（hub/tool/skill/job/session/agent/approval/fs/plugin/schedule/goal/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/execution/monitor/ui）
+- **对象模型**：25 个 `kind`（hub/tool/skill/job/session/agent/approval/fs/plugin/schedule/goal/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/execution/monitor/ui）
 - **动词面**：`list query get describe relations create update delete invoke watch subscribe lease batch plan exec`（对外恒定 13 个 + 编排扩展）
 - **安全层**：actor×risk 矩阵、预算、互锁、审批桥、dryRun、TTL 租约、`real|replay|shadow` 绑定、幂等键、deadline；`humanOnly` 决定只能由人类面（owner 浏览器 / 本地控制台）做出
 - **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、Console DSL（`pmctl` + 令牌鉴权的 `/pm-console`）、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
@@ -57,6 +57,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 16/16 离线套件全绿（conformance 76/76、lanes 38/38、client 43/43）。
+- 16/16 离线套件全绿（14 套共 599 项检查：conformance 76/76、controls 70/70、client 69/69、registry 69/69、pack 65/65、console 49/49、executions 37/37、lanes 39/39、mcp 27/27、monitor 26/26、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
 - 线上验证：DSH Web profile 下 25 类对象（含 `dsh/approval`）、17 个控件、agent 泳道实时可用、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。
