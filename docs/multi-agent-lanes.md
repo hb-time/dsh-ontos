@@ -159,7 +159,11 @@ approval/request,user-questions/request
 
 离线：`tests/pm.lanes.test.mjs`（39 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（51 项，其中 K18–K31）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、加载/离线状态与待决计数徽标。
 
-线上（DSH Web profile，2026-12-11）：`/pm/monitor` 的 `metrics.approvals` 可用；`dsh/agent` 实时返回 `lane`（8×IDLE、1×RUN）、标题、`queue`、`pending=[]`；`/pm/objects?kind=dsh/approval` 返回 0 条（无待决）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；面板客户端 bundle（rev `7253ab98cc60`）已含 `data-pm-lane-card` / `data-pm-tab-button`，即泳道界面已在页面加载。
+线上（DSH Web profile，2026-12-11）：
+- `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
+- `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
+- `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
+- 面板客户端 bundle（rev `387744f6cc05`，97327 字节）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`tools.working`、`panel.detailClose`，即泳道界面与审查修复都已在页面加载（浏览器需刷新一次以取新 bundle）。
 
 ## 6. 已知限制
 
