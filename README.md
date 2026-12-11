@@ -6,7 +6,7 @@
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 27 类对象 Provider + 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           17 个离线套件、695 项检查（conformance 76、client 104、控件 70、registry 69、pack 65、console 54、泳道 48、可观测 47、执行记录 37、MCP 27 …）
+tests/           17 个离线套件、700 项检查（conformance 76、client 106、控件 70、registry 69、pack 65、console 54、泳道 48、可观测 47、执行记录 37、MCP 27 …）
 scripts/         一键测试入口
 ```
 
@@ -18,11 +18,11 @@ scripts/         一键测试入口
 - **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、Console DSL（`pmctl` + 令牌鉴权的 `/pm-console`）、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
 - **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
 - **多智能体泳道**：全局面板「工具」Tab 用 `IDLE / RUN / APPROVE` 三条泳道管理所有 live agent；卡片上直接发消息 / 转向 / 取消 / 批准 / 拒绝 / 回答，决定走 `pm://dsh/approval/<id>` 对象
-- **工具面板工具栏**：泳道上方只有一行两个按钮——左侧 ☰ 打开「新建会话 / 刷新」等主操作弹层，右侧「☰▾」打开筛选栏（图标变为向上箭头），筛选参数含泳道开关、子代理、仅有活动、标题/路径搜索与重置；计数显示 `显示/总数`
+- **工具面板工具栏**：泳道上方只有一行两个**无底色图标按钮**（悬停才出现底色）——左侧三横杠打开不透明弹层（`New Session` / `Refresh`，行高 34px、宽 224px、悬停高亮）；右侧筛选图标（自上而下由长到短的三条横线）打开筛选栏、图标变为向上箭头；中间是标题、`显示/总数`、三泳道色点计数、待决数、生效筛选数与归档提示。筛选参数含泳道开关、子代理、仅有活动、标题/路径搜索与重置
 - **卡片上的实时活动**：RUN / APPROVE 卡片自带一条活动带——当前步骤、已运行秒数、最近事件名，以及最近 8 个事件的高低刻线（越慢越高）；点卡片（或「时间轴」）在同一张卡片内展开 `dsh/event` 瀑布，工具调用显示为带实测耗时的横条、未完成的显示为「运行中」脉冲。泳道轮询本身就用读动词续读事件环，控制台 `events <target>` 打印同一份时间线
 - **Web 界面内 Console**：PM 状态条上的「控制台」按钮，输入脚本即刻执行（走鉴权 `/pm-rpc/console/execute`，与 CLI 同一套 DSL）
 - **执行记录（Execution Ledger）**：`pm` 工具、UI 通道、Console、MCP 的每次调用都落一条记录（JSONL + 内存环，含 `traceId/requestId/callId`），以 `dsh/execution` 对象暴露，Console 里用 `history` 查看
-- **可观测对象（Monitor）**：`pm://dsh/monitor/self` 聚合 health（live/ready/reasons）、metrics（含 `approvals`、事件桥计数 `dshEvents`）、派生 alerts 与最近事件；配 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`
+- **可观测对象（Monitor）**：`pm://dsh/monitor/self` 聚合 health（live/ready/reasons）、metrics（含 `approvals`、事件桥计数 `dshEvents`）、派生 alerts 与最近事件；`PM_EXECUTION_FAILED` 只统计**意外**失败（`NOT_FOUND`/`NOT_SUPPORTED`/`PERMISSION_DENIED` 等预期拒绝不计入，仍可在 `executions.byCode` 查看）；配 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`
 - **DSH 状态覆盖**：Workspace 注册表（路径/标题/会话归属/顺序/归档/pin）与会话全量详情（live + 持久化冷会话：标题/模型/队列/上下文压力/goal/归档）都已对象化；29 个 Host 事件接入事件流
 - **全局面板**：中央主面板（`main` slot + 侧边栏入口）四个 Tab：概览 / 工具（泳道）/ 执行记录 / 控制台
 - **分发层**：`pm.pack.yaml` 目录扫描 + V1–V8 校验 + 本地注册表（sha256 摘要、Ed25519 签名）
@@ -60,6 +60,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 17/17 离线套件全绿（15 套共 695 项检查：conformance 76/76、client 104/104、controls 70/70、registry 69/69、pack 65/65、console 54/54、lanes 48/48、observe 47/47、executions 37/37、mcp 27/27、monitor 26/26、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
+- 17/17 离线套件全绿（15 套共 700 项检查：conformance 76/76、client 106/106、controls 70/70、registry 69/69、pack 65/65、console 54/54、lanes 48/48、observe 47/47、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
 - 线上验证：DSH Web profile 下 25 类对象（含 `dsh/approval`）、17 个控件、agent 泳道实时可用、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

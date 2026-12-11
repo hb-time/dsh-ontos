@@ -17,6 +17,38 @@
 const RECENT_EVENTS = 25
 const RECENT_EXECUTIONS = 40
 
+/**
+ * Error codes that are the expected outcome of a refused or unknown call, not
+ * incidents: a negative-path probe (`get pm://dsh/tool/nope` → NOT_FOUND) or a
+ * policy refusal (`PERMISSION_DENIED`) is part of normal operation. Only codes
+ * outside this set count as execution faults for the monitor alert; the
+ * per-code breakdown stays visible in `metrics.executions.byCode`.
+ */
+export const EXPECTED_REFUSAL_CODES = Object.freeze([
+  'NOT_FOUND',
+  'NOT_SUPPORTED',
+  'NOT_CONFIGURED',
+  'INVALID_ARGUMENT',
+  'PERMISSION_DENIED',
+  'CONFLICT',
+  'PRECONDITION_FAILED',
+  'ALREADY_EXISTS',
+  'APPROVAL_REQUIRED',
+])
+
+/** Split recent executions into unexpected faults and expected refusals. */
+export function classifyExecutionFailures(entries) {
+  const faults = []
+  const refusals = []
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (entry?.ok !== false) continue
+    const code = String(entry?.code ?? 'ERROR').toUpperCase()
+    if (EXPECTED_REFUSAL_CODES.includes(code)) refusals.push(entry)
+    else faults.push(entry)
+  }
+  return { faults, refusals }
+}
+
 const eventBrief = (event) => ({
   seq: event.seq,
   type: event.type,
@@ -70,15 +102,22 @@ export function deriveAlerts(hub) {
   }
 
   const recent = hub?.executions?.query?.({ limit: RECENT_EXECUTIONS }) ?? []
-  const failures = recent.filter(entry => entry.ok === false)
-  if (failures.length > 0) {
-    const byCode = {}
-    for (const entry of failures) byCode[entry.code ?? 'ERROR'] = (byCode[entry.code ?? 'ERROR'] ?? 0) + 1
+  const { faults, refusals } = classifyExecutionFailures(recent)
+  if (faults.length > 0) {
+    const countBy = entries => {
+      const byCode = {}
+      for (const entry of entries) {
+        const code = String(entry.code ?? 'ERROR').toUpperCase()
+        byCode[code] = (byCode[code] ?? 0) + 1
+      }
+      return Object.entries(byCode).map(([code, count]) => `${code}×${count}`).join(', ')
+    }
     alerts.push({
       id: 'executions:failed',
       severity: 'warning',
       code: 'PM_EXECUTION_FAILED',
-      message: `${failures.length} failed execution(s) in the last ${recent.length}: ${Object.entries(byCode).map(([code, count]) => `${code}×${count}`).join(', ')}`,
+      message: `${faults.length} unexpected failed execution(s) in the last ${recent.length}: ${countBy(faults)}`
+        + (refusals.length > 0 ? ` (expected refusals ignored: ${countBy(refusals)})` : ''),
       at: now,
     })
   }

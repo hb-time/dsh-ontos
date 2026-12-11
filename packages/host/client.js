@@ -157,6 +157,8 @@ window.__ModuleLoader__.load({
       'tools.filterReset': 'Reset',
       'tools.filterAllHidden': 'All lanes are hidden by the filter.',
       'tools.filterNoMatch': 'No card matches the filter.',
+      'tools.filterActiveCount': '{count} filter(s)',
+      'tools.toolbarSummary': 'Lane summary',
       'event.agentCreated': 'agent created',
       'event.agentDisposed': 'agent disposed',
       'event.agentStatus': 'agent status',
@@ -327,6 +329,8 @@ window.__ModuleLoader__.load({
       'tools.filterReset': '重置',
       'tools.filterAllHidden': '筛选把所有泳道都隐藏了。',
       'tools.filterNoMatch': '没有卡片符合筛选条件。',
+      'tools.filterActiveCount': '{count} 项筛选',
+      'tools.toolbarSummary': '泳道概览',
       'event.agentCreated': '代理创建',
       'event.agentDisposed': '代理销毁',
       'event.agentStatus': '代理状态',
@@ -1166,6 +1170,17 @@ window.__ModuleLoader__.load({
 .pmv2-waterfall-live { animation: pmv2-pulse 1.2s ease-in-out infinite; }
 .pmv2-waterfall-live:hover { animation-play-state: paused; }
 .pmv2-popover { animation: pmv2-popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+/* Ghost toolbar icons: chrome appears on hover / while the control is open. */
+.pmv2-icon-button { border-radius: var(--dsw-radius-md); }
+.pmv2-icon-button:hover:not(:disabled),
+.pmv2-icon-button[aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-tertiary, rgba(127, 127, 127, 0.16))) !important;
+  color: var(--dsw-alias-label-primary) !important;
+}
+/* Popover rows: a clear hover state on the opaque surface. */
+.pmv2-menu-item:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-tertiary, rgba(127, 127, 127, 0.14))) !important;
+}
 .pmv2-filters { animation: pmv2-enter 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @keyframes pmv2-enter { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @keyframes pmv2-card-in { from { opacity: 0; } to { opacity: 1; } }
@@ -1182,6 +1197,7 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
   .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters { animation: none; }
+  .pmv2-icon-button:hover:not(:disabled), .pmv2-menu-item:hover:not(:disabled) { background: none !important; }
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
   .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
 }
@@ -1254,16 +1270,20 @@ window.__ModuleLoader__.load({
      * is closed, and an up arrow once it is open.
      */
     function filterIcon(open) {
-      const bars = [3, 7, 11].map((y, index) => h('rect', {
-        key: `b${index}`, x: 1.2, y, width: 8.6, height: 1.5, rx: 0.75, fill: 'currentColor',
-      }))
-      const glyph = open
-        ? h('path', {
-          key: 'up', d: 'M12.6 12.4 L12.6 4.4 M9.8 7.2 L12.6 4.4 L15.4 7.2',
-          fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
-        })
-        : h('path', { key: 'down', d: 'M9.8 6.4 L12.6 9.2 L15.4 6.4 Z', fill: 'currentColor' })
-      return h('svg', { key: 'filter', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [...bars, glyph])
+      if (open === true) {
+        // Open: the same control reads as "collapse", an up arrow.
+        return h('svg', { key: 'filter', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [
+          h('path', {
+            key: 'up', d: 'M8 13.2 L8 3.6 M3.8 7.4 L8 3.2 L12.2 7.4',
+            fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+          }),
+        ])
+      }
+      // Closed: three horizontal lines, longest on top, shortest at the bottom.
+      return h('svg', { key: 'filter', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+        [12, 8.5, 5].map((width, index) => h('rect', {
+          key: `line-${index}`, x: 2, y: 4 + index * 4, width, height: 1.8, rx: 0.9, fill: 'currentColor',
+        })))
     }
 
     /** The lane an agent belongs to; anything unexpected is treated as idle. */
@@ -1558,6 +1578,15 @@ window.__ModuleLoader__.load({
 
       const buttonStyle = {
         ...selectStyle(), cursor: 'pointer', padding: '1px 8px', fontSize: 12,
+      }
+      // Icon-only toolbar buttons: no chrome until hover/focus (ghost style).
+      const iconButtonStyle = {
+        ...buttonStyle,
+        background: 'transparent',
+        border: '1px solid transparent',
+        padding: '3px 5px',
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        color: 'var(--dsw-alias-label-secondary)',
       }
       const primaryButtonStyle = {
         ...buttonStyle,
@@ -2440,18 +2469,17 @@ window.__ModuleLoader__.load({
         }
         const shownAgents = visibleAgents.filter(matchesFilters)
         const groups = groupLanes(shownAgents)
+        const laneTotals = groupLanes(visibleAgents)
         const visibleLanes = LANES.filter(lane => filters.lanes.includes(lane))
         const loaded = lanes.value !== null
         const total = visibleAgents.length
         const shown = shownAgents.length
         const decisions = groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0)
-        const counts = loaded
-          ? [
-            shown === total ? String(total) : `${shown} / ${total}`,
-            ...visibleLanes.map(lane => `${lane} ${groups[lane].length}`),
-            decisions > 0 ? `(${translate('tools.decisions', { count: decisions })})` : undefined,
-          ].filter(Boolean).join(' · ')
-          : '—'
+        const counts = loaded ? (shown === total ? String(total) : `${shown} / ${total}`) : '—'
+        const activeFilterCount = (filters.lanes.length === LANES.length ? 0 : 1)
+          + (filters.subagents === false ? 1 : 0)
+          + (filters.activeOnly === true ? 1 : 0)
+          + (String(filters.query ?? '').trim() !== '' ? 1 : 0)
         const newDisabled = busy === 'new-session'
 
         /** Primary-actions popover: everything that used to be bar buttons. */
@@ -2460,7 +2488,12 @@ window.__ModuleLoader__.load({
           const item = (key, label, onClick, disabled = false) => h('button', {
             key, type: 'button', role: 'menuitem', 'data-pm-action': key,
             disabled,
-            style: withDisabled({ ...buttonStyle, textAlign: 'left', border: '1px solid transparent', width: '100%' }, disabled),
+            className: 'pmv2-menu-item',
+            style: withDisabled({
+              ...buttonStyle, textAlign: 'left', border: '1px solid transparent', width: '100%',
+              minHeight: 34, padding: '8px 12px', fontSize: 13,
+              background: 'transparent', justifyContent: 'flex-start',
+            }, disabled),
             onClick: () => { setMenuOpen(false); if (disabled === false) onClick() },
           }, label)
           return h('div', {
@@ -2471,11 +2504,13 @@ window.__ModuleLoader__.load({
             role: 'menu',
             'aria-label': translate('tools.actions'),
             style: {
-              position: 'absolute', top: 'calc(100% + 4px)', left: 0, zIndex: 30,
-              display: 'flex', flexDirection: 'column', gap: 2, padding: 4, minWidth: 168,
-              background: 'var(--dsw-alias-bg-primary, var(--dsw-alias-bg-secondary))',
+              position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 30,
+              display: 'flex', flexDirection: 'column', gap: 2, padding: 6, minWidth: 224,
+              // Opaque surface: a composited popover must not let the lanes show
+              // through, so every layer has a solid fallback.
+              background: 'var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-primary, #ffffff))',
               border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-              boxShadow: '0 10px 28px rgba(0, 0, 0, 0.18)',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.28)',
             },
           }, [
             item('new-session', newDisabled ? translate('tools.creating') : translate('tools.newSession'), startSession, newDisabled),
@@ -2579,17 +2614,62 @@ window.__ModuleLoader__.load({
                 'aria-haspopup': 'menu',
                 'aria-expanded': menuOpen,
                 title: translate('tools.actions'),
-                style: { ...buttonStyle, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '3px 6px' },
+                className: 'pmv2-icon-button',
+                style: iconButtonStyle,
                 onClick: () => setMenuOpen(current => current === false),
               }, [barsIcon()]),
               renderActionsMenu(),
             ]),
-            h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600, flex: 'none' } }, translate('tools.title')),
-            h('span', { key: 'count', style: { ...captionStyle, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [
-              h('span', { key: `c-${counts}`, className: 'pmv2-count' }, counts),
+            h('div', {
+              key: 'middle',
+              'data-pm-toolbar-middle': '1',
+              style: { display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, overflow: 'hidden' },
+            }, [
+              h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600, flex: 'none' } }, translate('tools.title')),
+              h('span', {
+                key: 'count', 'data-pm-toolbar-count': loaded ? String(shown) + '/' + String(total) : '—',
+                className: 'pmv2-count', style: { ...captionStyle, flex: 'none' },
+              }, counts),
+              h('span', {
+                key: 'lanes', 'data-pm-toolbar-lanes': '1', 'aria-label': translate('tools.toolbarSummary'),
+                style: { display: 'inline-flex', alignItems: 'center', gap: 8, flex: 'none' },
+              }, LANES.map(lane => h('span', {
+                key: lane,
+                'data-pm-toolbar-lane': lane,
+                title: `${lane} ${laneTotals[lane].length}`,
+                style: {
+                  display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none',
+                  opacity: filters.lanes.includes(lane) ? 1 : 0.35,
+                },
+              }, [
+                h('span', { key: 'dot', style: { width: 6, height: 6, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
+                h('span', { key: 'n', style: captionStyle }, String(laneTotals[lane].length)),
+              ]))),
+              decisions > 0
+                ? h('span', {
+                  key: 'decisions', 'data-pm-toolbar-decisions': String(decisions),
+                  style: {
+                    ...captionStyle, flex: 'none', padding: '0 6px', borderRadius: 999,
+                    color: 'var(--dsw-alias-state-warn-primary)',
+                    border: '1px solid var(--dsw-alias-state-warn-primary)',
+                  },
+                }, translate('tools.decisions', { count: decisions }))
+                : null,
+              activeFilterCount > 0
+                ? h('span', {
+                  key: 'filtered', 'data-pm-toolbar-filtered': String(activeFilterCount),
+                  style: {
+                    ...captionStyle, flex: 'none', padding: '0 6px', borderRadius: 999,
+                    color: 'var(--dsw-alias-brand-primary)',
+                    border: '1px solid var(--dsw-alias-brand-primary)',
+                  },
+                }, translate('tools.filterActiveCount', { count: activeFilterCount }))
+                : null,
               archivedCount > 0
-                ? h('span', { key: 'archived', 'data-pm-archived-hidden': String(archivedCount), style: { marginLeft: 8, opacity: 0.75 } },
-                  translate('tools.hiddenArchived', { count: archivedCount }))
+                ? h('span', {
+                  key: 'archived', 'data-pm-archived-hidden': String(archivedCount),
+                  style: { ...captionStyle, opacity: 0.75, flex: 'none' },
+                }, translate('tools.hiddenArchived', { count: archivedCount }))
                 : null,
             ]),
             h('button', {
@@ -2601,7 +2681,8 @@ window.__ModuleLoader__.load({
               'aria-expanded': filtersOpen,
               'aria-controls': 'pm-filters',
               title: translate('tools.filters'),
-              style: { ...buttonStyle, flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '3px 6px' },
+              className: 'pmv2-icon-button',
+              style: iconButtonStyle,
               onClick: () => setFiltersOpen(current => !current),
             }, [filterIcon(filtersOpen)]),
           ]),

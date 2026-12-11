@@ -10,7 +10,7 @@ import { executeScript } from '../packages/host/src/console.js'
 import { createHttpProjection } from '../packages/host/src/http.js'
 import { createExecutionLog } from '../packages/host/src/executions.js'
 import { monitorProvider } from '../packages/host/src/providers/monitor.js'
-import { deriveAlerts, monitorSnapshot } from '../packages/host/src/monitor.js'
+import { classifyExecutionFailures, deriveAlerts, monitorSnapshot } from '../packages/host/src/monitor.js'
 
 const results = []
 function check(id, condition, detail = '') {
@@ -69,7 +69,7 @@ const broken = monitorSnapshot(fakeHub({
   providers: new Map(),
   executions: {
     stats: () => ({ count: 1, lastSeq: 1 }),
-    query: () => [{ id: 'exe-000001', ok: false, code: 'APPROVAL_REQUIRED', verb: 'invoke', source: 'tool' }],
+    query: () => [{ id: 'exe-000001', ok: false, code: 'INTERNAL', verb: 'invoke', source: 'tool' }],
   },
 }))
 check('M04', broken.health.ready === false && broken.health.reasons.some(reason => /sync error/i.test(reason))
@@ -82,6 +82,45 @@ check('M05', broken.alerts.some(alert => alert.code === 'PM_SYNC_ERROR')
   && broken.alerts.some(alert => alert.code === 'PM_BINDING_MODE' && alert.severity === 'info'),
   broken.alerts.map(alert => alert.code).join(','))
 check('M06', deriveAlerts(fakeHub()).length === 0, 'a clean hub raises no alerts')
+
+// Negative-path probes and policy refusals are normal operation, not incidents.
+const refused = fakeHub({
+  executions: {
+    stats: () => ({ count: 4, lastSeq: 4 }),
+    query: () => [
+      { id: 'exe-000001', ok: false, code: 'NOT_FOUND', verb: 'get', uri: 'pm://dsh/tool/nope', source: 'tool' },
+      { id: 'exe-000002', ok: false, code: 'NOT_SUPPORTED', verb: 'invoke', uri: 'pm://dsh/hub/self', action: 'explode', source: 'tool' },
+      { id: 'exe-000003', ok: false, code: 'PERMISSION_DENIED', verb: 'invoke', source: 'tool' },
+      { id: 'exe-000004', ok: true, code: 'OK', verb: 'list', source: 'tool' },
+    ],
+  },
+})
+check('M22', deriveAlerts(refused).some(alert => alert.code === 'PM_EXECUTION_FAILED') === false,
+  `alerts=${deriveAlerts(refused).map(alert => alert.code).join(',')}`)
+const mixed = fakeHub({
+  executions: {
+    stats: () => ({ count: 3, lastSeq: 3 }),
+    query: () => [
+      { id: 'exe-000001', ok: false, code: 'NOT_FOUND', verb: 'get', source: 'tool' },
+      { id: 'exe-000002', ok: false, code: 'UNAVAILABLE', verb: 'invoke', source: 'tool' },
+      { id: 'exe-000003', ok: false, code: 'INTERNAL', verb: 'invoke', source: 'tool' },
+    ],
+  },
+})
+const mixedAlert = deriveAlerts(mixed).find(alert => alert.code === 'PM_EXECUTION_FAILED')
+check('M22b', mixedAlert !== undefined && /unexpected failed execution/.test(mixedAlert.message)
+  && /UNAVAILABLE×1/.test(mixedAlert.message) && /INTERNAL×1/.test(mixedAlert.message)
+  && /expected refusals ignored: NOT_FOUND×1/.test(mixedAlert.message)
+  && /NOT_FOUND×1/.test(mixedAlert.message.split('expected refusals ignored')[0]) === false,
+  mixedAlert?.message)
+const split = classifyExecutionFailures([
+  { ok: true, code: 'OK' },
+  { ok: false, code: 'not_found' },
+  { ok: false, code: 'TIMEOUT' },
+])
+check('M22c', split.faults.length === 1 && split.refusals.length === 1
+  && split.faults[0].code === 'TIMEOUT' && split.refusals[0].code === 'not_found',
+  JSON.stringify(split))
 
 const inactiveBad = fakeHub({
   store: {
