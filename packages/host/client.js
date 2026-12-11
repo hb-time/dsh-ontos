@@ -148,6 +148,15 @@ window.__ModuleLoader__.load({
       'tools.timelineAria': 'Conversation event waterfall',
       'tools.cardActivityRunning': '{name} · {seconds}s',
       'tools.cardActivityLast': 'last · {name}',
+      'tools.actions': 'Actions',
+      'tools.filters': 'Filters',
+      'tools.filterLanes': 'Lanes',
+      'tools.filterSubagents': 'Subagents',
+      'tools.filterActive': 'With activity',
+      'tools.filterQuery': 'Filter by title or path',
+      'tools.filterReset': 'Reset',
+      'tools.filterAllHidden': 'All lanes are hidden by the filter.',
+      'tools.filterNoMatch': 'No card matches the filter.',
       'event.agentCreated': 'agent created',
       'event.agentDisposed': 'agent disposed',
       'event.agentStatus': 'agent status',
@@ -309,6 +318,15 @@ window.__ModuleLoader__.load({
       'tools.timelineAria': '对话事件瀑布',
       'tools.cardActivityRunning': '运行中 {name} · {seconds}s',
       'tools.cardActivityLast': '最近 · {name}',
+      'tools.actions': '操作',
+      'tools.filters': '筛选',
+      'tools.filterLanes': '泳道',
+      'tools.filterSubagents': '子代理',
+      'tools.filterActive': '仅有活动',
+      'tools.filterQuery': '按标题或路径筛选',
+      'tools.filterReset': '重置',
+      'tools.filterAllHidden': '筛选把所有泳道都隐藏了。',
+      'tools.filterNoMatch': '没有卡片符合筛选条件。',
       'event.agentCreated': '代理创建',
       'event.agentDisposed': '代理销毁',
       'event.agentStatus': '代理状态',
@@ -1147,6 +1165,8 @@ window.__ModuleLoader__.load({
 .pmv2-dot-run { animation: pmv2-pulse 2s ease-in-out infinite; }
 .pmv2-waterfall-live { animation: pmv2-pulse 1.2s ease-in-out infinite; }
 .pmv2-waterfall-live:hover { animation-play-state: paused; }
+.pmv2-popover { animation: pmv2-popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pmv2-filters { animation: pmv2-enter 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @keyframes pmv2-enter { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @keyframes pmv2-card-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pmv2-pop { from { transform: scale(0.72); opacity: 0.4; } to { transform: none; opacity: 1; } }
@@ -1158,9 +1178,10 @@ window.__ModuleLoader__.load({
 }
 @keyframes pmv2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @keyframes pmv2-waterfall-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.85; } }
+@keyframes pmv2-popover-in { from { opacity: 0; transform: translateY(-3px) scale(0.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
-  .pmv2-waterfall-live { animation: none; }
+  .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters { animation: none; }
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
   .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
 }
@@ -1218,6 +1239,31 @@ window.__ModuleLoader__.load({
       if (path === undefined) return undefined
       if (asRecord(candidate).kind === 'directory') return /\s/u.test(path) ? `@"${path}/` : `@${path}/`
       return /\s/u.test(path) ? `@"${path}"` : `@${path}`
+    }
+
+    /** Three-bar icon for the primary-actions menu button. */
+    function barsIcon() {
+      return h('svg', { key: 'bars', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+        [3.5, 7.5, 11.5].map((y, index) => h('rect', {
+          key: index, x: 2, y, width: 12, height: 1.6, rx: 0.8, fill: 'currentColor',
+        })))
+    }
+
+    /**
+     * Filter toggle icon: three bars plus a down chevron while the filter bar
+     * is closed, and an up arrow once it is open.
+     */
+    function filterIcon(open) {
+      const bars = [3, 7, 11].map((y, index) => h('rect', {
+        key: `b${index}`, x: 1.2, y, width: 8.6, height: 1.5, rx: 0.75, fill: 'currentColor',
+      }))
+      const glyph = open
+        ? h('path', {
+          key: 'up', d: 'M12.6 12.4 L12.6 4.4 M9.8 7.2 L12.6 4.4 L15.4 7.2',
+          fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+        })
+        : h('path', { key: 'down', d: 'M9.8 6.4 L12.6 9.2 L15.4 6.4 Z', fill: 'currentColor' })
+      return h('svg', { key: 'filter', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [...bars, glyph])
     }
 
     /** The lane an agent belongs to; anything unexpected is treated as idle. */
@@ -1728,6 +1774,11 @@ window.__ModuleLoader__.load({
         // `target` names the session, `events` is its filtered Host-event ring.
         // Which lane card has its inline waterfall expanded (click toggles it).
         const [timeline, setTimeline] = ReactRef.useState(null)
+        // One toolbar row: a primary-actions popover on the left and a filter
+        // bar toggle on the right. The bar itself renders under the row.
+        const [menuOpen, setMenuOpen] = ReactRef.useState(false)
+        const [filtersOpen, setFiltersOpen] = ReactRef.useState(false)
+        const [filters, setFilters] = ReactRef.useState({ lanes: [...LANES], subagents: true, query: '', activeOnly: false })
         const laneInputs = ReactRef.useRef(new Map())
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
@@ -2368,32 +2419,194 @@ window.__ModuleLoader__.load({
         }
 
         const allAgents = asArray(asRecord(lanes.value).items)
+        const sessionEvents = asArray(asRecord(lanes.value).events)
         const archivedCount = allAgents.filter(archivedOf).length
-        const groups = groupLanes(allAgents)
+        const visibleAgents = allAgents.filter(agent => archivedOf(agent) === false)
+        const matchesFilters = (agent) => {
+          const status = asRecord(agent.status)
+          const id = asText(agent.id) ?? ''
+          if (filters.lanes.includes(laneOf(agent)) === false) return false
+          if (filters.subagents === false && status.origin === 'subagent') return false
+          const query = String(filters.query ?? '').trim().toLowerCase()
+          if (query !== '') {
+            const haystack = [asText(status.title), asText(status.cwd), asText(status.model), id]
+              .filter(value => value !== undefined).join(' ').toLowerCase()
+            if (haystack.includes(query) === false) return false
+          }
+          if (filters.activeOnly === true) {
+            if (timelineRows(eventsOfSession(sessionEvents, id)).length === 0) return false
+          }
+          return true
+        }
+        const shownAgents = visibleAgents.filter(matchesFilters)
+        const groups = groupLanes(shownAgents)
+        const visibleLanes = LANES.filter(lane => filters.lanes.includes(lane))
         const loaded = lanes.value !== null
-        const total = groups.IDLE.length + groups.RUN.length + groups.APPROVE.length
+        const total = visibleAgents.length
+        const shown = shownAgents.length
         const decisions = groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0)
         const counts = loaded
-          ? `${total} · IDLE ${groups.IDLE.length} · RUN ${groups.RUN.length} · APPROVE ${groups.APPROVE.length}${decisions > 0 ? ` (${translate('tools.decisions', { count: decisions })})` : ''}`
+          ? [
+            shown === total ? String(total) : `${shown} / ${total}`,
+            ...visibleLanes.map(lane => `${lane} ${groups[lane].length}`),
+            decisions > 0 ? `(${translate('tools.decisions', { count: decisions })})` : undefined,
+          ].filter(Boolean).join(' · ')
           : '—'
         const newDisabled = busy === 'new-session'
-        return h('div', { key: 'tools', 'data-pm-tools': 'lanes', style: { display: 'flex', flexDirection: 'column', gap: 10 } }, [
-          h('div', { key: 'bar', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
-            h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600 } }, translate('tools.title')),
-            h('span', { key: 'count', style: { ...captionStyle, flex: 1 } }, [
+
+        /** Primary-actions popover: everything that used to be bar buttons. */
+        function renderActionsMenu() {
+          if (menuOpen === false) return null
+          const item = (key, label, onClick, disabled = false) => h('button', {
+            key, type: 'button', role: 'menuitem', 'data-pm-action': key,
+            disabled,
+            style: withDisabled({ ...buttonStyle, textAlign: 'left', border: '1px solid transparent', width: '100%' }, disabled),
+            onClick: () => { setMenuOpen(false); if (disabled === false) onClick() },
+          }, label)
+          return h('div', {
+            key: 'actions-menu',
+            'data-pm-actions-menu': '1',
+            id: 'pm-actions-menu',
+            className: 'pmv2-popover',
+            role: 'menu',
+            'aria-label': translate('tools.actions'),
+            style: {
+              position: 'absolute', top: 'calc(100% + 4px)', left: 0, zIndex: 30,
+              display: 'flex', flexDirection: 'column', gap: 2, padding: 4, minWidth: 168,
+              background: 'var(--dsw-alias-bg-primary, var(--dsw-alias-bg-secondary))',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              boxShadow: '0 10px 28px rgba(0, 0, 0, 0.18)',
+            },
+          }, [
+            item('new-session', newDisabled ? translate('tools.creating') : translate('tools.newSession'), startSession, newDisabled),
+            item('refresh', translate('tools.refresh'), () => lanes.reload()),
+          ])
+        }
+
+        /** Filter bar under the toolbar: lanes, subagents, activity, query. */
+        function renderFilters() {
+          if (filtersOpen === false) return null
+          const pressedStyle = active => ({
+            ...buttonStyle,
+            padding: '1px 8px',
+            background: 'transparent',
+            color: active ? 'var(--dsw-alias-brand-primary)' : undefined,
+            border: active ? '1px solid var(--dsw-alias-brand-primary)' : '1px solid var(--dsw-alias-border-l1)',
+          })
+          return h('div', {
+            key: 'filters',
+            'data-pm-filters': '1',
+            id: 'pm-filters',
+            className: 'pmv2-filters',
+            role: 'group',
+            'aria-label': translate('tools.filters'),
+            style: {
+              display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+              padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-secondary, transparent)',
+            },
+          }, [
+            h('span', { key: 'lane-label', style: captionStyle }, translate('tools.filterLanes')),
+            ...LANES.map(lane => h('button', {
+              key: `lane-${lane}`,
+              type: 'button',
+              'data-pm-filter-lane': lane,
+              'aria-pressed': filters.lanes.includes(lane),
+              style: pressedStyle(filters.lanes.includes(lane)),
+              onClick: () => setFilters(current => ({
+                ...current,
+                lanes: current.lanes.includes(lane)
+                  ? current.lanes.filter(value => value !== lane)
+                  : [...current.lanes, lane],
+              })),
+            }, lane)),
+            h('span', { key: 'sep', style: { ...captionStyle, opacity: 0.4 } }, '|'),
+            h('button', {
+              key: 'subagents',
+              type: 'button',
+              'data-pm-filter-subagents': String(filters.subagents),
+              'aria-pressed': filters.subagents,
+              style: pressedStyle(filters.subagents),
+              onClick: () => setFilters(current => ({ ...current, subagents: current.subagents === false })),
+            }, translate('tools.filterSubagents')),
+            h('button', {
+              key: 'active',
+              type: 'button',
+              'data-pm-filter-active': String(filters.activeOnly),
+              'aria-pressed': filters.activeOnly,
+              style: pressedStyle(filters.activeOnly),
+              onClick: () => setFilters(current => ({ ...current, activeOnly: current.activeOnly !== true })),
+            }, translate('tools.filterActive')),
+            h('input', {
+              key: 'query',
+              type: 'text',
+              'data-pm-filter-query': '1',
+              'aria-label': translate('tools.filterQuery'),
+              placeholder: translate('tools.filterQuery'),
+              value: filters.query,
+              onChange: event => setFilters(current => ({ ...current, query: event.target.value })),
+              style: { ...inputStyle, flex: 1, minWidth: 140, padding: '1px 6px', fontSize: 12 },
+            }),
+            h('button', {
+              key: 'reset',
+              type: 'button',
+              'data-pm-filter-reset': '1',
+              style: buttonStyle,
+              onClick: () => setFilters({ lanes: [...LANES], subagents: true, query: '', activeOnly: false }),
+            }, translate('tools.filterReset')),
+          ])
+        }
+        return h('div', {
+          key: 'tools',
+          'data-pm-tools': 'lanes',
+          style: { display: 'flex', flexDirection: 'column', gap: 10 },
+          // Clicking anywhere outside the popover closes it.
+          onClick: event => {
+            if (menuOpen === false) return
+            const target = event?.target
+            const inside = target !== undefined && target !== null && typeof target.closest === 'function'
+              && target.closest('[data-pm-actions-menu], [data-pm-actions-toggle]') !== null
+            if (inside === false) setMenuOpen(false)
+          },
+        }, [
+          h('div', { key: 'bar', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' } }, [
+            h('div', { key: 'actions', style: { position: 'relative', flex: 'none' } }, [
+              h('button', {
+                key: 'actions-toggle',
+                type: 'button',
+                'data-pm-actions-toggle': '1',
+                'aria-label': translate('tools.actions'),
+                'aria-haspopup': 'menu',
+                'aria-expanded': menuOpen,
+                title: translate('tools.actions'),
+                style: { ...buttonStyle, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '3px 6px' },
+                onClick: () => setMenuOpen(current => current === false),
+              }, [barsIcon()]),
+              renderActionsMenu(),
+            ]),
+            h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600, flex: 'none' } }, translate('tools.title')),
+            h('span', { key: 'count', style: { ...captionStyle, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [
               h('span', { key: `c-${counts}`, className: 'pmv2-count' }, counts),
               archivedCount > 0
                 ? h('span', { key: 'archived', 'data-pm-archived-hidden': String(archivedCount), style: { marginLeft: 8, opacity: 0.75 } },
                   translate('tools.hiddenArchived', { count: archivedCount }))
                 : null,
             ]),
-            h('button', { key: 'refresh', type: 'button', style: buttonStyle, onClick: lanes.reload }, translate('tools.refresh')),
             h('button', {
-              key: 'new', type: 'button', style: withDisabled(buttonStyle, newDisabled), disabled: newDisabled,
-              onClick: startSession,
-            }, newDisabled ? translate('tools.creating') : translate('tools.newSession')),
+              key: 'filter-toggle',
+              type: 'button',
+              'data-pm-filter-toggle': '1',
+              'data-pm-filter-icon': filtersOpen ? 'open' : 'closed',
+              'aria-label': translate('tools.filters'),
+              'aria-expanded': filtersOpen,
+              'aria-controls': 'pm-filters',
+              title: translate('tools.filters'),
+              style: { ...buttonStyle, flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '3px 6px' },
+              onClick: () => setFiltersOpen(current => !current),
+            }, [filterIcon(filtersOpen)]),
           ]),
           noteFor('new-session'),
+          renderFilters(),
           lanes.failed && loaded
             ? h('p', { key: 'stale', role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', margin: 0 } },
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
@@ -2403,10 +2616,12 @@ window.__ModuleLoader__.load({
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
             : null,
           lanes.value === null && !lanes.failed ? h('p', { key: 'loading', role: 'status', style: captionStyle }, translate('tools.loading')) : null,
-          !loaded ? null : h('div', {
+          !loaded ? null : visibleLanes.length === 0 ? h('p', {
+            key: 'lanes-hidden', 'data-pm-lanes-hidden': '1', role: 'status', style: captionStyle,
+          }, translate('tools.filterAllHidden')) : h('div', {
             key: 'lanes',
             style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, alignItems: 'start' },
-          }, LANES.map(lane => h('div', {
+          }, visibleLanes.map(lane => h('div', {
             key: lane,
             'data-pm-lane': lane,
             style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
@@ -2419,7 +2634,8 @@ window.__ModuleLoader__.load({
               h('span', { key: 'hint', style: { ...captionStyle, flex: 1, textAlign: 'right' } }, translate(`tools.lane.hint.${lane}`)),
             ]),
             ...(groups[lane].length === 0
-              ? [h('div', { key: 'empty', style: captionStyle }, translate('tools.empty'))]
+              ? [h('div', { key: 'empty', style: captionStyle },
+                shownAgents.length === 0 ? translate('tools.filterNoMatch') : translate('tools.empty'))]
               : groups[lane].map((agent, index) => renderCard(agent, index))),
           ]))),
         ].filter(Boolean))

@@ -411,7 +411,10 @@ const react = {
   await button(cardOf(renderTools(), 's-run'), 'confirm cancel').props.onClick()
   check('K25', bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'cancel', JSON.stringify(bodyOf().args))
   button(cardOf(tools, 's-wait'), 'Open').props.onClick()
-  button(findAll(tools, node => node.props?.['data-pm-tools'] !== undefined)[0], 'New session').props.onClick()
+  findAll(tools, node => node.props?.['data-pm-actions-toggle'] !== undefined)[0].props.onClick()
+  await flush()
+  button(renderTools(), 'New session').props.onClick()
+  await flush()
   check('K25b', opened.join(',') === 's-wait,new', opened.join(','))
 
   // A refused call (policy, conflict, transport) is reported on the card.
@@ -637,6 +640,105 @@ const react = {
     ], 's-1')
     check('K42c', mine.map(event => event.seq).join(',') === '9,2,3',
       `order=${mine.map(event => event.seq).join(',')}`)
+  }
+
+  // ── tools toolbar: actions popover + filter bar ───────────────────────────
+  {
+    const cardIds = () => findAll(renderTools(), node => node.props?.['data-pm-lane-card'] !== undefined)
+      .map(node => node.props['data-pm-session'])
+    const laneNames = () => findAll(renderTools(), node => node.props?.['data-pm-lane'] !== undefined)
+      .map(node => node.props['data-pm-lane'])
+    const actionsToggle = () => findAll(renderTools(), node => node.props?.['data-pm-actions-toggle'] !== undefined)[0]
+    const filterToggle = () => findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0]
+
+    // One row, two buttons: the old Refresh / New session buttons moved inside
+    // the left popover and only the two toggles remain on the bar.
+    check('K43', actionsToggle() !== undefined && filterToggle() !== undefined
+      && button(renderTools(), 'Refresh') === undefined && button(renderTools(), 'New session') === undefined,
+      'the toolbar keeps only the actions and filter buttons')
+    actionsToggle().props.onClick()
+    await flush()
+    const menu = findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined)[0]
+    const menuItems = findAll(menu, node => node.props?.['data-pm-action'] !== undefined)
+      .map(node => node.props['data-pm-action'])
+    check('K43b', menu !== undefined && menuItems.join(',') === 'new-session,refresh'
+      && actionsToggle().props['aria-expanded'] === true,
+      `items=${menuItems.join(',')}`)
+    const openedBefore = opened.length
+    findAll(menu, node => node.props?.['data-pm-action'] === 'new-session')[0].props.onClick()
+    await flush()
+    check('K43c', opened.length === openedBefore + 1 && opened.at(-1) === 'new'
+      && findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined).length === 0,
+      `opened=${opened.slice(openedBefore).join(',')}`)
+    // A click outside the popover closes it again.
+    actionsToggle().props.onClick()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0].props.onClick({ target: { closest: () => null } })
+    await flush()
+    check('K43d', findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined).length === 0,
+      'an outside click closes the action popover')
+
+    // The right button opens the filter bar and flips its icon to an up arrow.
+    check('K44', filterToggle().props['data-pm-filter-icon'] === 'closed'
+      && findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 0,
+      'filters start closed')
+    filterToggle().props.onClick()
+    await flush()
+    const bar = findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined)[0]
+    check('K44b', bar !== undefined && filterToggle().props['data-pm-filter-icon'] === 'open'
+      && filterToggle().props['aria-expanded'] === true
+      && findAll(bar, node => node.props?.['data-pm-filter-lane'] !== undefined).length === 3
+      && findAll(bar, node => node.props?.['data-pm-filter-query'] !== undefined).length === 1,
+      'the filter bar renders lanes, toggles and a query field')
+    // A lane chip hides the whole column and its cards.
+    findAll(bar, node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
+    await flush()
+    check('K44c', laneNames().join(',') === 'IDLE,APPROVE' && cardIds().includes('s-run') === false,
+      `lanes=${laneNames().join(',')}`)
+    findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
+    await flush()
+    check('K44d', laneNames().join(',') === 'IDLE,RUN,APPROVE' && cardIds().includes('s-run') === true,
+      `lanes=${laneNames().join(',')}`)
+    // The query filters cards by title.
+    findAll(renderTools(), node => node.props?.['data-pm-filter-query'] !== undefined)[0]
+      .props.onChange({ target: { value: 'idle' } })
+    await flush()
+    check('K44e', cardIds().join(',') === 's-idle', `cards=${cardIds().join(',')}`)
+    // Subagent toggle drops descendant cards.
+    findAll(renderTools(), node => node.props?.['data-pm-filter-query'] !== undefined)[0]
+      .props.onChange({ target: { value: '' } })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-filter-subagents'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K44f', cardIds().includes('s-sub') === false && cardIds().length > 0, `cards=${cardIds().join(',')}`)
+    findAll(renderTools(), node => node.props?.['data-pm-filter-subagents'] !== undefined)[0].props.onClick()
+    await flush()
+    // The activity toggle keeps only conversations with bridged events.
+    findAll(renderTools(), node => node.props?.['data-pm-filter-active'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K44g', cardIds().join(',') === 's-run', `cards=${cardIds().join(',')}`)
+    // Reset restores every card; the bar stays open until toggled.
+    findAll(renderTools(), node => node.props?.['data-pm-filter-reset'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K44h', cardIds().includes('s-idle') && cardIds().includes('s-sub') && cardIds().includes('s-run')
+      && findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 1,
+      `cards=${cardIds().join(',')}`)
+    // Hiding every lane shows the explanatory hint instead of an empty grid.
+    for (const lane of ['IDLE', 'RUN', 'APPROVE']) {
+      findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === lane)[0].props.onClick()
+      await flush()
+    }
+    check('K44i', findAll(renderTools(), node => node.props?.['data-pm-lanes-hidden'] !== undefined).length === 1
+      && laneNames().length === 0,
+      `lanes=${laneNames().join(',')}`)
+    findAll(renderTools(), node => node.props?.['data-pm-filter-reset'] !== undefined)[0].props.onClick()
+    await flush()
+    filterToggle().props.onClick()
+    await flush()
+    check('K44j', findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 0
+      && filterToggle().props['data-pm-filter-icon'] === 'closed'
+      && laneNames().join(',') === 'IDLE,RUN,APPROVE',
+      'the filter toggle closes the bar and restores the lanes')
   }
 
   // ── motion layer ─────────────────────────────────────────────────────────
