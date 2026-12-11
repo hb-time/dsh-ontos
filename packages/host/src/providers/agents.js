@@ -35,8 +35,9 @@ function titleOf(projections, session) {
   } catch { return undefined }
 }
 
-function toMatter(agent, { tracker, projections } = {}) {
+function toMatter(agent, { tracker, projections, archived } = {}) {
   const sessionId = String(agent.session?.id ?? agent.id)
+  const isArchived = archived?.has?.(sessionId) === true
   const header = agent.session?.header ?? {}
   const pending = tracker?.pendingFor(sessionId) ?? []
   const lane = laneStateOf(agent.status, pending.length)
@@ -52,6 +53,9 @@ function toMatter(agent, { tracker, projections } = {}) {
       session: sessionId,
       state: agent.status ?? 'idle',
       lane,
+      // Archived sessions are hidden from every grouping surface (and from the
+      // run lanes); the snapshot stays readable for direct access.
+      archived: isArchived,
       title: titleOf(projections, agent.session),
       origin: header.origin,
       parentSession: header.parentSession,
@@ -69,7 +73,7 @@ function toMatter(agent, { tracker, projections } = {}) {
     },
     meta: meta('dsh-agents', {
       version: 1,
-      lifecycle: agent.status === 'running' ? 'busy' : 'ready',
+      lifecycle: isArchived ? 'retired' : agent.status === 'running' ? 'busy' : 'ready',
     }),
     relations: [
       { role: 'belongs_to', uri: 'pm://dsh/hub/self' },
@@ -87,7 +91,11 @@ export function agentsProvider(ctx, options = {}) {
   if (agents === undefined) return undefined
   const tracker = options.approvals
   const projections = ctx.get?.('sessionProjections')
-  const project = agent => toMatter(agent, { tracker, projections })
+  const workspace = ctx.get?.('workspaceRegistry')
+  const archivedSet = () => {
+    try { return new Set(workspace?.archivedSessionIds ?? []) } catch { return new Set() }
+  }
+  const project = agent => toMatter(agent, { tracker, projections, archived: archivedSet() })
   return {
     kind: 'agent',
     title: 'DSH agent',
@@ -99,6 +107,10 @@ export function agentsProvider(ctx, options = {}) {
     },
     list() {
       return agents.list().map(project)
+    },
+    /** Archived sessions are excluded from the lane surface unless asked for. */
+    archivedSessionIds() {
+      return [...archivedSet()]
     },
     get(hub, id) {
       const agent = agents.get(id)

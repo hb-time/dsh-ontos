@@ -128,6 +128,12 @@ window.__ModuleLoader__.load({
       'tools.cancelConfirm': 'confirm cancel',
       'tools.offlineReason': 'ProgramMatter bus unreachable: {error}',
       'tools.decidedHere': 'decided here (the conversation card was closed)',
+      'tools.hiddenArchived': '{count} archived session(s) hidden',
+      'tools.mentionFiles': 'Files',
+      'tools.mentionSessions': 'Sessions',
+      'tools.mentionEmpty': 'No matches',
+      'tools.mentionSearching': 'Searching…',
+      'tools.mentionHint': 'type @ to mention a file or session',
       'tools.decisions': '{count} decisions',
       'panel.openTools': 'Tools',
       'panel.noLayout': 'the panel layout service is unavailable',
@@ -239,6 +245,12 @@ window.__ModuleLoader__.load({
       'tools.cancelConfirm': '确认取消',
       'tools.offlineReason': 'ProgramMatter 总线不可达：{error}',
       'tools.decidedHere': '已在此决定（会话卡片已关闭）',
+      'tools.hiddenArchived': '已隐藏 {count} 个归档会话',
+      'tools.mentionFiles': '文件',
+      'tools.mentionSessions': '会话',
+      'tools.mentionEmpty': '没有匹配项',
+      'tools.mentionSearching': '搜索中…',
+      'tools.mentionHint': '输入 @ 可引用文件或会话',
       'tools.decisions': '{count} 个待决',
       'panel.openTools': '工具',
       'panel.noLayout': '面板布局服务不可用',
@@ -1099,16 +1111,41 @@ window.__ModuleLoader__.load({
       return false
     }
 
+    /** Locate the `@query` token the caret sits in, or null. */
+    function mentionToken(text, caret) {
+      const before = String(text ?? '').slice(0, caret === undefined ? String(text ?? '').length : caret)
+      const match = /(^|[ \t\n])@([^\s@]*)$/u.exec(before)
+      if (match === null) return null
+      const query = match[2] ?? ''
+      return { query, start: before.length - query.length - 1 }
+    }
+
+    /** File candidate → the text the host's own `@file` grammar recognizes. */
+    function fileMention(candidate) {
+      const path = asText(asRecord(candidate).path)
+      if (path === undefined) return undefined
+      if (asRecord(candidate).kind === 'directory') return /\s/u.test(path) ? `@"${path}/` : `@${path}/`
+      return /\s/u.test(path) ? `@"${path}"` : `@${path}`
+    }
+
     /** The lane an agent belongs to; anything unexpected is treated as idle. */
     function laneOf(agent) {
       const lane = asText(asRecord(asRecord(agent).status).lane)
       return LANES.includes(lane) ? lane : 'IDLE'
     }
 
+    /** Archived sessions are hidden from every grouping surface, lanes included. */
+    function archivedOf(agent) {
+      return asRecord(asRecord(agent).status).archived === true
+    }
+
     /** Group agent snapshots into the three lanes, each sorted by display name. */
     function groupLanes(items) {
       const groups = { IDLE: [], RUN: [], APPROVE: [] }
-      for (const item of asArray(items)) groups[laneOf(item)].push(item)
+      for (const item of asArray(items)) {
+        if (archivedOf(item)) continue
+        groups[laneOf(item)].push(item)
+      }
       const name = agent => (asText(asRecord(agent.status).title) ?? asText(agent.id) ?? '').toLowerCase()
       for (const lane of LANES) groups[lane].sort((left, right) => name(left).localeCompare(name(right)))
       return groups
@@ -1450,6 +1487,9 @@ window.__ModuleLoader__.load({
         const [picks, setPicks] = ReactRef.useState({})
         const [confirming, setConfirming] = ReactRef.useState('')
         const [resolved, setResolved] = ReactRef.useState({})
+        const [mention, setMention] = ReactRef.useState(null)
+        const mentionSeq = ReactRef.useRef(0)
+        const laneInputs = ReactRef.useRef(new Map())
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
         const workspace = serviceOf(ctx, 'uiWorkspace')
@@ -1560,6 +1600,74 @@ window.__ModuleLoader__.load({
             setBusy('')
           }
         }
+        /**
+         * Ask the host's own discovery seams for file and session candidates.
+         * Both namespaces are optional; a missing service simply yields no rows.
+         */
+        const loadMentions = async (sessionId, query) => {
+          const seq = mentionSeq.current + 1
+          mentionSeq.current = seq
+          const remote = serviceOf(ctx, 'remote')
+          const signal = typeof AbortController === 'function' ? new AbortController().signal : undefined
+          const ask = (namespace, method) => {
+            try {
+              const target = remote && remote[namespace]
+              if (!target || typeof target[method] !== 'function') return Promise.resolve([])
+              return target[method](sessionId, query, signal).then(result => (result && result.ok === true ? result.value : [])).catch(() => [])
+            } catch { return Promise.resolve([]) }
+          }
+          const [files, sessions] = await Promise.all([
+            ask('fileReferences', 'list'),
+            ask('sessionReferenceResolver', 'candidates'),
+          ])
+          if (mentionSeq.current !== seq) return
+          const items = [
+            ...asArray(files).slice(0, 6).map(candidate => ({
+              kind: 'file',
+              label: (asText(asRecord(candidate).path) ?? '').split('/').pop() || asText(asRecord(candidate).path),
+              description: asText(asRecord(candidate).path),
+              mention: fileMention(candidate),
+            })),
+            ...asArray(sessions).slice(0, 4).map(candidate => ({
+              kind: 'session',
+              label: asText(asRecord(candidate).displayTitle) ?? asText(asRecord(candidate).label) ?? asText(asRecord(candidate).sessionId),
+              description: asText(asRecord(candidate).cwd),
+              mention: asText(asRecord(candidate).mention),
+            })),
+          ].filter(item => item.mention !== undefined)
+          setMention(current => (current === null || current.sessionId !== sessionId
+            ? current
+            : { ...current, items, loading: false, index: 0 }))
+        }
+
+        const onDraftChange = (sessionId, event) => {
+          const value = event.target.value
+          setDrafts(current => ({ ...current, [sessionId]: value }))
+          const caret = typeof event.target.selectionStart === 'number' ? event.target.selectionStart : value.length
+          const token = mentionToken(value, caret)
+          if (token === null) {
+            setMention(current => (current !== null && current.sessionId === sessionId ? null : current))
+            return
+          }
+          setMention(current => ({
+            sessionId, start: token.start, query: token.query, index: 0, loading: true,
+            items: current !== null && current.sessionId === sessionId && current.query === token.query ? current.items : [],
+          }))
+          loadMentions(sessionId, token.query)
+        }
+
+        const pickMention = (item) => {
+          if (mention === null || item.mention === undefined) return
+          const sessionId = mention.sessionId
+          const text = typeof drafts[sessionId] === 'string' ? drafts[sessionId] : ''
+          const end = mention.start + mention.query.length + 1
+          const next = `${text.slice(0, mention.start)}${item.mention} ${text.slice(end)}`
+          setDrafts(current => ({ ...current, [sessionId]: next }))
+          setMention(null)
+          const input = laneInputs.current.get(sessionId)
+          if (input && typeof input.focus === 'function') input.focus()
+        }
+
         const pickOf = (approvalId, questionId) => asRecord(picks[`${approvalId}:${questionId}`])
         const setPick = (approvalId, questionId, patch) => setPicks(current => ({
           ...current,
@@ -1714,26 +1822,96 @@ window.__ModuleLoader__.load({
             Number(queue.nextStep) > 0 ? translate('tools.steering', { count: Number(queue.nextStep) }) : undefined,
           ].filter(Boolean).join(' · ')
           const sendDisabled = busy !== '' || draft.trim() === ''
+          const picker = mention !== null && mention.sessionId === id ? mention : null
+
+          function renderMentionMenu(state) {
+            const rows = state.loading && state.items.length === 0
+              ? [h('span', { key: 'loading', style: captionStyle }, translate('tools.mentionSearching'))]
+              : state.items.length === 0
+                ? [h('span', { key: 'empty', style: captionStyle }, translate('tools.mentionEmpty'))]
+                : state.items.map((item, index) => h('button', {
+                  key: `${item.kind}-${item.mention}`,
+                  type: 'button',
+                  role: 'option',
+                  'aria-selected': index === state.index,
+                  'data-pm-mention': item.mention,
+                  onMouseDown: event => event.preventDefault(),
+                  onClick: () => pickMention(item),
+                  style: {
+                    ...buttonStyle,
+                    display: 'flex', justifyContent: 'space-between', gap: 8, textAlign: 'left',
+                    background: index === state.index ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
+                    border: '1px solid transparent', borderRadius: 'var(--dsw-radius-md)',
+                  },
+                }, [
+                  h('span', { key: 'label', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.label ?? ''),
+                  h('span', { key: 'kind', style: { ...captionStyle, flex: 'none' } },
+                    item.kind === 'file' ? translate('tools.mentionFiles') : translate('tools.mentionSessions')),
+                ]))
+            return h('div', {
+              key: 'mentions',
+              role: 'listbox',
+              'data-pm-mention-menu': id,
+              style: {
+                display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 190, overflow: 'auto',
+                border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                background: 'var(--dsw-alias-bg-secondary, transparent)', padding: 2,
+              },
+            }, rows)
+          }
+
           const composer = lane !== 'APPROVE' && !subagent
-            ? h('div', { key: 'composer', style: { display: 'flex', gap: 4 } }, [
-              h('input', {
-                key: 'in', type: 'text', value: draft, placeholder: translate('tools.placeholder'),
-                'aria-label': translate('tools.placeholder'),
-                'data-pm-lane-input': id,
-                onChange: event => setDrafts(current => ({ ...current, [id]: event.target.value })),
-                onKeyDown: event => {
-                  // Enter commits an IME candidate; it must not send the draft.
-                  if (event.nativeEvent?.isComposing === true || event.keyCode === 229) return
-                  if (event.key === 'Enter') { event.preventDefault(); send(agent, lane === 'RUN' ? 'steer' : 'queue') }
-                },
-                style: inputStyle,
-              }),
-              h('button', {
-                key: 'send', type: 'button',
-                style: withDisabled(lane === 'RUN' ? buttonStyle : primaryButtonStyle, sendDisabled),
-                disabled: sendDisabled,
-                onClick: () => send(agent, lane === 'RUN' ? 'steer' : 'queue'),
-              }, lane === 'RUN' ? translate('tools.steer') : translate('tools.send')),
+            ? h('div', { key: 'composer', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+              h('div', { key: 'row', style: { display: 'flex', gap: 4 } }, [
+                h('input', {
+                  key: 'in', type: 'text', value: draft, placeholder: translate('tools.placeholder'),
+                  'aria-label': translate('tools.placeholder'),
+                  'aria-expanded': picker !== null,
+                  'data-pm-lane-input': id,
+                  ref: node => {
+                    const inputs = laneInputs.current
+                    if (node) inputs.set(id, node)
+                    else inputs.delete(id)
+                  },
+                  onChange: event => onDraftChange(id, event),
+                  onKeyDown: event => {
+                    // The mention menu owns these keys while it is open.
+                    if (picker !== null) {
+                      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault()
+                        const step = event.key === 'ArrowDown' ? 1 : -1
+                        setMention(current => {
+                          if (current === null || current.items.length === 0) return current
+                          const index = (current.index + step + current.items.length) % current.items.length
+                          return { ...current, index }
+                        })
+                        return
+                      }
+                      if (event.key === 'Enter' && picker.items.length > 0) {
+                        event.preventDefault()
+                        pickMention(picker.items[picker.index] ?? picker.items[0])
+                        return
+                      }
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setMention(null)
+                        return
+                      }
+                    }
+                    // Enter commits an IME candidate; it must not send the draft.
+                    if (event.nativeEvent?.isComposing === true || event.keyCode === 229) return
+                    if (event.key === 'Enter') { event.preventDefault(); send(agent, lane === 'RUN' ? 'steer' : 'queue') }
+                  },
+                  style: inputStyle,
+                }),
+                h('button', {
+                  key: 'send', type: 'button',
+                  style: withDisabled(lane === 'RUN' ? buttonStyle : primaryButtonStyle, sendDisabled),
+                  disabled: sendDisabled,
+                  onClick: () => send(agent, lane === 'RUN' ? 'steer' : 'queue'),
+                }, lane === 'RUN' ? translate('tools.steer') : translate('tools.send')),
+              ]),
+              picker === null ? null : renderMentionMenu(picker),
             ])
             : subagent && lane !== 'APPROVE'
               ? h('div', { key: 'sub', style: captionStyle }, translate('tools.subagentHint'))
@@ -1776,7 +1954,9 @@ window.__ModuleLoader__.load({
           ].filter(Boolean))
         }
 
-        const groups = groupLanes(asRecord(lanes.value).items)
+        const allAgents = asArray(asRecord(lanes.value).items)
+        const archivedCount = allAgents.filter(archivedOf).length
+        const groups = groupLanes(allAgents)
         const loaded = lanes.value !== null
         const total = groups.IDLE.length + groups.RUN.length + groups.APPROVE.length
         const decisions = groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0)
@@ -1789,6 +1969,10 @@ window.__ModuleLoader__.load({
             h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600 } }, translate('tools.title')),
             h('span', { key: 'count', style: { ...captionStyle, flex: 1 } }, [
               h('span', { key: `c-${counts}`, className: 'pmv2-count' }, counts),
+              archivedCount > 0
+                ? h('span', { key: 'archived', 'data-pm-archived-hidden': String(archivedCount), style: { marginLeft: 8, opacity: 0.75 } },
+                  translate('tools.hiddenArchived', { count: archivedCount }))
+                : null,
             ]),
             h('button', { key: 'refresh', type: 'button', style: buttonStyle, onClick: lanes.reload }, translate('tools.refresh')),
             h('button', {

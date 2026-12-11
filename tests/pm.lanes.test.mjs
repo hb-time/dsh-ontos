@@ -6,6 +6,7 @@ import { PmHub } from '../packages/core/src/runtime.js'
 import { createApprovalTracker, intentAnswer, validateAnswers } from '../packages/host/src/approvals.js'
 import { approvalsProvider } from '../packages/host/src/providers/approvals.js'
 import { agentsProvider, laneStateOf } from '../packages/host/src/providers/agents.js'
+import { composePromptText, formatMention } from '../packages/host/src/providers/sessions.js'
 
 const results = []
 function check(id, condition, detail = '') {
@@ -319,6 +320,60 @@ check('L14b', intentAnswer([{ id: 'q', options: [{ label: 'A' }], intent: { kind
   check('L26', cancelled.ok === true && running.cancelled === true, 'a RUN lane can be cancelled')
   const bare = agentsProvider({ get: () => undefined })
   check('L26b', bare === undefined, 'no agents service, no provider')
+}
+
+// ── mentions (DSH's own @file / @session grammar) ───────────────────────────
+{
+  check('M01', formatMention({ kind: 'file', path: 'src/a.js' }) === '@src/a.js'
+    && formatMention({ kind: 'file', path: 'src/my notes.md' }) === '@"src/my notes.md"'
+    && formatMention({ kind: 'file', path: 'docs/design/' }) === '@docs/design/'
+    && formatMention({ kind: 'file', path: 'a"b' }) === undefined
+    && formatMention({ kind: 'file', path: 'ok\u0001' }) === undefined
+    && formatMention({ kind: 'file' }) === undefined,
+    'file mentions follow @path / @"path with spaces" and reject unsafe text')
+  const uri = formatMention({ kind: 'session', id: 'session-abc', label: 'Earlier [run]' })
+  const match = /^@\[(.*)\]\(dsh-session:([A-Za-z0-9_-]+)\)$/u.exec(uri ?? '')
+  const decoded = match === null ? undefined : JSON.parse(Buffer.from(match[2], 'base64url').toString('utf8'))
+  // Markdown link labels only need `]` and `\` escaped, matching the host's own encoder.
+  check('M02', match !== null && decoded === 'session-abc' && match[1] === 'Earlier [run\\]',
+    String(uri))
+  check('M02b', formatMention({ kind: 'session', sessionId: 'session-x' })?.endsWith(')') === true
+    && formatMention({ kind: 'session' }) === undefined && formatMention({ kind: 'other' }) === undefined
+    && formatMention(null) === undefined && formatMention('nope') === undefined,
+    'session mentions need an id and fall back to the id as label')
+  check('M03', composePromptText('Compare with', [
+    { kind: 'session', id: 's-1', label: 'run' },
+    { kind: 'file', path: 'src/a.js' },
+    { kind: 'bogus' },
+  ]) === `Compare with ${formatMention({ kind: 'session', id: 's-1', label: 'run' })} @src/a.js`
+    && composePromptText('', [{ kind: 'file', path: 'a' }]) === '@a'
+    && composePromptText('  ', []) === '',
+    'prompt text composes mentions and drops malformed ones')
+  check('M03b', composePromptText('x', undefined) === 'x' && composePromptText(undefined, [{ kind: 'file', path: 'a' }]) === '@a',
+    'mentions work with or without surrounding text')
+}
+
+// ── archived sessions never form a lane ─────────────────────────────────────
+{
+  const ctx = fakeCtx()
+  ctx.get = name => (name === 'agents' ? agents : name === 'workspaceRegistry' ? workspace : undefined)
+  const idle = fakeAgent('a-idle', 'idle')
+  const archivedAgent = fakeAgent('a-arch', 'idle')
+  const agents = { list: () => [idle, archivedAgent], get: id => (id === 'a-arch' ? archivedAgent : idle) }
+  const workspace = { archivedSessionIds: ['a-arch'] }
+  const provider = agentsProvider(ctx)
+  const lanes = provider.list()
+  const byId = Object.fromEntries(lanes.map(matter => [matter.id, matter]))
+  check('A01', byId['a-arch'].status.archived === true && byId['a-idle'].status.archived === false,
+    JSON.stringify({ arch: byId['a-arch'].status.archived, idle: byId['a-idle'].status.archived }))
+  check('A01b', byId['a-arch'].meta.lifecycle === 'retired' && byId['a-idle'].meta.lifecycle === 'ready',
+    `${byId['a-arch'].meta.lifecycle}/${byId['a-idle'].meta.lifecycle}`)
+  check('A02', provider.archivedSessionIds().join(',') === 'a-arch', provider.archivedSessionIds().join(','))
+  const bareCtx = fakeCtx()
+  bareCtx.get = name => (name === 'agents' ? agents : undefined)
+  const noWorkspace = agentsProvider(bareCtx)
+  check('A02b', noWorkspace.list()[0].status.archived === false && noWorkspace.archivedSessionIds().length === 0,
+    'a host without the workspace registry reports nothing archived')
 }
 
 // ── summary ─────────────────────────────────────────────────────────────────

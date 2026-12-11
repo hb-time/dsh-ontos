@@ -111,7 +111,7 @@ programmatter/
 | `tools.js` | `dsh/tool`（invoke，delegated 策略） | 108 |
 | `skills.js` | `dsh/skill`（load） | 96 |
 | `jobs.js` | `dsh/job`（output/kill） | 102 |
-| `sessions.js` | `dsh/session`（tail / **create** / **prompt**） | 165 |
+| `sessions.js` | `dsh/session`（tail / **create** / **prompt** / **mentions**，prompt 支持 `mentions` 渲染） | 250 |
 | `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 170 |
 | `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 101 |
 | `fs.js` | `dsh/fs`（read/write/edit） | 148 |
@@ -317,7 +317,8 @@ factory(require)
   │     ├─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
   │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：四 Tab
   │           ├─ 概览：健康/统计卡/告警/最近事件
-  │           ├─ 工具：IDLE/RUN/APPROVE 泳道 + 卡片操作（发消息/转向/取消/批准/拒绝/回答）
+  │           ├─ 工具：IDLE/RUN/APPROVE 泳道 + 卡片操作（发消息/转向/取消/批准/拒绝/回答），
+  │           │        归档会话不渲染、输入框 @ 引用文件/会话
   │           ├─ 执行记录：流 + 点行看详情
   │           └─ 控制台：全局 Console
   │           动效：作用域 <style> + WAAPI（Tab 淡入、卡片错峰入场、换泳道 FLIP 240ms、待决光环、
@@ -345,11 +346,11 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 49/49 | DSL 分词/解析、块命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 69/69 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标 |
+| `pm.client.test.mjs` | 74/74 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
-| `pm.lanes.test.mjs` | 39/39 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
+| `pm.lanes.test.mjs` | 48/48 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
 | `pm.monitor.test.mjs` | 26/26 | monitor 快照、alerts、探针/指标端点、关联 id、approvals 指标 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |

@@ -70,6 +70,17 @@
 | `reject` | — | 工具审批拒绝；提问取 reject 选项 |
 | `answer` | `{answers:[{id,selected,custom?}]}` | 完整回答批次；必须逐一覆盖提问、选项必须是 asker 提供的标签、单选不得多选 |
 
+### 2.3b mention 也是总线操作
+
+`dsh/session` 增加两个动作，让「引用」不再是纯 UI 行为：
+
+| 动作 | 参数 | 语义 |
+|---|---|---|
+| `prompt`（扩展） | `{text?, mentions?}` | `mentions: [{kind:'file',path} \| {kind:'session',id,label?}]` 会被渲染成与 UI 相同的 mention 文本，拼在 `text` 后面再投递 |
+| `mentions` | `{mentions}` | 只渲染不发送，返回 `{text}`；R0，可用于预览/校验 |
+
+`describe(dsh/session)` 的 `prompt.args` 与示例已列出这两条，AI 也能像 UI 一样引用文件或会话。
+
 `describe` 标 `risk: R2`、`humanOnly: true`、`allowedIn: ['busy']`。
 
 ### 2.3 决定追踪器（`packages/host/src/approvals.js`）
@@ -123,7 +134,8 @@ approval/request,user-questions/request
 └──────────────┴──────────────┴──────────────┘
 ```
 
-- **卡片**：标题（缺失回落 id）、泳道色点、模型、排队/转向数、`subagent` 标记、待决决定块、输入框、动作按钮。
+- **归档会话不进入泳道**：`dsh/agent.status.archived`（来自 Host 的 `workspaceRegistry.archivedSessionIds`）为真的卡片一律不渲染，标题栏右侧显示「已隐藏 N 个归档会话」。归档对象快照仍可通过 URI 直接读取（`meta.lifecycle = retired`）。
+- **卡片**：标题（缺失回落 id）、泳道色点、模型、cwd、排队/转向数、`subagent` 标记、待决决定块、输入框、动作按钮。
 - **IDLE**：输入框 + `发送`（`invoke pm://dsh/session/<id> prompt mode=queue`）。
 - **RUN**：输入框 + `转向`（`mode=steer`）+ `取消`（`invoke pm://dsh/agent/<id> cancel`）。
 - **APPROVE**：渲染每个待决决定——
@@ -136,6 +148,10 @@ approval/request,user-questions/request
 - **上下文足够决策**：提问的 `detail`（如 plan-review 的计划正文）完整可滚动阅读，选项描述显示在按钮下方；工具审批优先显示 `displayReason` 的本地化文案，回落到审计 `reason`。
 - **状态可信**：首次加载只显示「正在读取泳道…」，离线且无旧数据时只显示带原因的离线提示（不会同时显示空的泳道让人误判为「没有智能体」）；已有旧数据时离线提示为「数据可能过期」横幅。轮询带 in-flight 保护，避免慢响应回退视图。
 - **子智能体**：不提供输入框（输入由父智能体投递），保留打开/决定操作。
+- **@mention（文件 / 会话）**：输入框里在行首或空格后输入 `@` 会打开候选菜单——上半是文件（走 `remote.fileReferences.list`），下半是其他会话（走 `remote.sessionReferenceResolver.candidates`）。`↑/↓` 移动、`Enter` 选中、`Esc` 关闭；点击也行。选中后插入宿主自己的 mention 文本：
+  - 文件：`@src/a.js`（含空格时 `@"my notes.md"`，目录 `@docs/`）
+  - 会话：`@[标题](dsh-session:<base64url(id)>)`——DSH 的 `agent/pre-step` 会把它翻译成只读、不可信的「被引用会话」上下文。
+  这两个 Remote 命名空间是可选的：没有装对应插件时菜单只会显示另一类候选（或「没有匹配项」）。
 - 轮询 2s；只读轮询走 `pm/verb list`，**不写执行记录**（`channel.js` 的 `READ_VERBS` 过滤），写操作照常入库。
 - 窄宽度下泳道用 `auto-fit` 自动从三列折为两列/一列。
 
@@ -176,7 +192,7 @@ approval/request,user-questions/request
 
 ## 5. 验证
 
-离线：`tests/pm.lanes.test.mjs`（39 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（69 项，其中 K18–K35）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），以及 FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理）。
+离线：`tests/pm.lanes.test.mjs`（48 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（74 项，其中 K18–K38）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、归档会话过滤、@mention 菜单与插入文本、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），以及 FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理）。
 
 线上（DSH Web profile，2026-12-11）：
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。

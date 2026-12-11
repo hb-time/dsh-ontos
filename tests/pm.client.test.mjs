@@ -196,6 +196,15 @@ const react = {
       if (name === 'layout') return { selectPanel: id => selected.push(id) }
       if (name === 'uiWorkspace') return { openSession: id => opened.push(id), startSession: () => opened.push('new') }
       if (name === 'uiSession') return { sessionStatus: { getSnapshot: () => status, subscribe: () => () => {} } }
+      if (name === 'remote') return {
+        fileReferences: { list: async (sessionId, query) => ({ ok: true, value: [
+          { kind: 'file', path: `src/${query === '' ? 'main.js' : `${query}.js`}` },
+          { kind: 'directory', path: 'docs' },
+        ] }) },
+        sessionReferenceResolver: { candidates: async () => ({ ok: true, value: [
+          { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)' },
+        ] }) },
+      }
       if (name === 'locale') return { register() {}, getLocale: () => 'en' }
       return undefined
     },
@@ -284,6 +293,7 @@ const react = {
     { id: 's-idle', status: { lane: 'IDLE', title: 'Idle session', queue: { nextTurn: 0, nextStep: 0 } } },
     { id: 's-run', status: { lane: 'RUN', title: 'Running session', model: 'p/m', queue: { nextTurn: 1, nextStep: 2 } } },
     { id: 's-sub', status: { lane: 'IDLE', title: 'Child', origin: 'subagent', queue: {} } },
+    { id: 's-arch', status: { lane: 'IDLE', title: 'Archived run', archived: true, queue: {} } },
     {
       id: 's-wait2',
       status: {
@@ -432,6 +442,44 @@ const react = {
   const toolsTab = findAll(badged, node => node.props?.['data-pm-tab-button'] === 'tools')[0]
   check('K31', /Tools \(2\)/.test(textOf(toolsTab)), `tools tab label = ${textOf(toolsTab).trim()}`)
   states.panel[1] = { value: null, failed: false, error: '' }
+
+  // ── archived sessions and @mentions ──────────────────────────────────────
+  const archivedCard = findAll(renderTools(), node => node.props?.['data-pm-session'] === 's-arch')
+  const hiddenNote = findAll(renderTools(), node => node.props?.['data-pm-archived-hidden'] !== undefined)
+  check('K36', archivedCard.length === 0 && hiddenNote.length === 1
+    && hiddenNote[0].props['data-pm-archived-hidden'] === '1',
+    `archived cards=${archivedCard.length} hiddenNote=${hiddenNote.length}`)
+
+  // '@' opens the host's own file/session discovery menu.
+  const idleInputNode = () => findAll(renderTools(), node => node.props?.['data-pm-lane-input'] === 's-idle')[0]
+  idleInputNode().props.onChange({ target: { value: 'compare @', selectionStart: 9 } })
+  await flush()
+  const menu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] === 's-idle')[0]
+  const rows = findAll(renderTools(), node => node.props?.['data-pm-mention'] !== undefined)
+    .map(node => node.props['data-pm-mention'])
+  check('K37', menu !== undefined && rows.length === 3
+    && rows[0] === '@src/main.js' && rows[1] === '@docs/' && rows[2] === '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)',
+    `rows=${rows.join(',')}`)
+  // Arrow keys move the highlight; Enter inserts the canonical mention text.
+  idleInputNode().props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, nativeEvent: {}, keyCode: 40 })
+  await flush()
+  idleInputNode().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+  await flush()
+  const afterPickDraft = findAll(renderTools(), node => node.props?.['data-pm-lane-input'] === 's-idle')[0].props.value
+  check('K37b', afterPickDraft === 'compare @docs/ ' && findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
+    JSON.stringify(afterPickDraft))
+  idleInputNode().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+  await flush()
+  check('K37c', bodyOf().args.uri === 'pm://dsh/session/s-idle' && bodyOf().args.args.text === 'compare @docs/',
+    JSON.stringify(bodyOf().args.args))
+
+  // Escape closes the menu without touching the draft; a lone '@' never sends.
+  idleInputNode().props.onChange({ target: { value: '@', selectionStart: 1 } })
+  await flush()
+  idleInputNode().props.onKeyDown({ key: 'Escape', preventDefault() {}, nativeEvent: {}, keyCode: 27 })
+  await flush()
+  check('K38', findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
+    'Escape closes the mention menu')
 
   // ── motion layer ─────────────────────────────────────────────────────────
   const styles = findAll(badged, node => node.type === 'style')

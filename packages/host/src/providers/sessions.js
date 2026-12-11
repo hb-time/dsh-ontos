@@ -6,6 +6,41 @@ import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
 
 const MAX_EVENTS = 50
 
+/**
+ * Render one mention as the text DSH's own mention pipeline understands:
+ * files stay plain `@path` / `@"path with spaces"`, sessions use the canonical
+ * `@[label](dsh-session:<base64url(id)>)` form that `agent/pre-step` turns into
+ * untrusted referenced-session context.
+ * @param {object} mention `{kind:'file',path}` or `{kind:'session',id,label?}`
+ * @returns {string|undefined} mention text, or undefined when malformed
+ */
+export function formatMention(mention) {
+  if (mention === null || typeof mention !== 'object') return undefined
+  if (mention.kind === 'file') {
+    const path = typeof mention.path === 'string' ? mention.path : undefined
+    if (path === undefined || path.length === 0) return undefined
+    if (/[\u0000-\u001f\u007f-\u009f"]/u.test(path)) return undefined
+    return /\s/u.test(path) ? `@"${path}"` : `@${path}`
+  }
+  if (mention.kind === 'session') {
+    const id = typeof mention.id === 'string' && mention.id.length > 0
+      ? mention.id
+      : typeof mention.sessionId === 'string' && mention.sessionId.length > 0 ? mention.sessionId : undefined
+    if (id === undefined) return undefined
+    const raw = typeof mention.label === 'string' && mention.label.trim().length > 0 ? mention.label.trim() : id
+    const label = raw.replace(/[\\\]]/gu, match => `\\${match}`)
+    const payload = Buffer.from(JSON.stringify(id), 'utf8').toString('base64url')
+    return `@[${label}](dsh-session:${payload})`
+  }
+  return undefined
+}
+
+/** Append rendered mentions to the prompt text, one space separated. */
+export function composePromptText(text, mentions) {
+  const rendered = (Array.isArray(mentions) ? mentions : []).map(formatMention).filter(value => value !== undefined)
+  return [text, ...rendered].filter(part => typeof part === 'string' && part.trim().length > 0).join(' ').trim()
+}
+
 function toMatter(session) {
   const seq = Number(session.seq ?? 0)
   return {
@@ -44,6 +79,7 @@ export function sessionsProvider(ctx) {
       tail: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
       create: { risk: 'R1', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
       prompt: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
+      mentions: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
     },
     list() {
       return sessions.list().map(toMatter)
@@ -62,9 +98,24 @@ export function sessionsProvider(ctx) {
             risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none',
             args: { limit: { type: 'int', default: 20 }, since: { type: 'int' } },
           },
+          prompt: {
+            risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none',
+            args: {
+              text: { type: 'string' },
+              mentions: { type: 'array', description: "[{kind:'file',path}|{kind:'session',id,label?}] rendered as DSH mention text" },
+              mode: { type: 'string', enum: ['queue', 'steer'] },
+            },
+          },
+          mentions: {
+            risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none',
+            description: 'Render mention text without sending: {mentions:[…]} → {text}',
+          },
         },
         lifecycle: { states: ['ready'] },
-        examples: [{ verb: 'invoke', uri: m.uri, action: 'tail', args: { limit: 5 } }],
+        examples: [
+          { verb: 'invoke', uri: m.uri, action: 'tail', args: { limit: 5 } },
+          { verb: 'invoke', uri: m.uri, action: 'prompt', args: { text: 'Compare with', mentions: [{ kind: 'session', id: 'session-…', label: 'Earlier run' }] } },
+        ],
       }
     },
     kindDescribe() {
@@ -74,6 +125,7 @@ export function sessionsProvider(ctx) {
           tail: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
           create: { risk: 'R1', idempotent: false, returns: 'result', compensate: 'none' },
           prompt: { risk: 'R2', idempotent: false, returns: 'result', compensate: 'none' },
+          mentions: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
         },
         }
     },
@@ -98,8 +150,8 @@ export function sessionsProvider(ctx) {
       async prompt(hub, m, args = {}) {
         const controller = controllerOf(ctx)
         if (controller === undefined) return fail('NOT_SUPPORTED', 'session controller is not mounted')
-        const text = typeof args.text === 'string' ? args.text : ''
-        if (text.trim().length === 0) return fail('INVALID_ARGUMENT', 'prompt requires non-empty text')
+        const text = composePromptText(typeof args.text === 'string' ? args.text : '', args.mentions)
+        if (text.length === 0) return fail('INVALID_ARGUMENT', 'prompt requires non-empty text or mentions')
         const sessionId = typeof args.sessionId === 'string' && args.sessionId.length > 0 ? args.sessionId : m.id
         const mode = args.mode === 'steer' ? 'steer' : 'queue'
         try {
@@ -116,6 +168,11 @@ export function sessionsProvider(ctx) {
         } catch (error) {
           return fail('PRECONDITION_FAILED', String(error?.message ?? error), { retryable: true })
         }
+      },
+      /** Render mention text only (no prompt), so callers can preview it. */
+      async mentions(hub, m, args = {}) {
+        const text = composePromptText('', args?.mentions)
+        return ok({ text, mentions: (Array.isArray(args?.mentions) ? args.mentions : []).length }, { uri: m.uri })
       },
       async tail(hub, m, args, exec) {
         const session = sessions.get(m.id)
