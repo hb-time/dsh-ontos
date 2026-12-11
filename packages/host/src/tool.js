@@ -141,7 +141,7 @@ export function createPmTool(ctx, hub) {
     name: 'pm',
     description: [
       'ProgramMatter (PM) control bus over DeepSeek Harness capabilities.',
-      'Start with `pm({verb:"list"})` to see the Matter catalog (dsh/tool, dsh/skill, dsh/job, dsh/session, dsh/agent, dsh/fs, dsh/hub, dsh/plugin, dsh/schedule, dsh/goal, dsh/workspace, dsh/permission, dsh/web, dsh/subagent).',
+      'Start with `pm({verb:"list"})` to see the Matter catalog (dsh/tool, dsh/skill, dsh/job, dsh/session, dsh/agent, dsh/fs, dsh/hub, dsh/plugin, dsh/schedule, dsh/goal, dsh/cwd, dsh/workspace, dsh/permission, dsh/web, dsh/subagent, dsh/event).',
       'Then `describe` the URI or kind before acting; `invoke` runs a named action, and `pm://dsh/tool/<name>` with args {args:{...}} runs a Harness tool through its normal policy pipeline.',
       'Read verbs: list/get/describe/relations/query. Write verbs: create/update/delete/invoke. Also watch/subscribe (cursor events), lease (TTL locks), batch (stop-on-error/best-effort), and plan/exec (intent → plan → traced execution).',
       'Writes are gated by role risk policy: ai may do R0–R1 directly and needs dryRun then approval for R2+, never R4; use dryRun:true first. Every result is a standard envelope with code/retryable/hint.',

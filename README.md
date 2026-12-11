@@ -4,23 +4,25 @@
 
 ```text
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
-packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 25 类对象 Provider + 投影 + Web 客户端
+packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 27 类对象 Provider + 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           16 个离线套件、599 项检查（conformance 76、控件 70、client 69、registry 69、pack 65、console 49、执行记录 37、泳道 39、MCP 27 …）
+tests/           17 个离线套件、677 项检查（conformance 76、client 86、控件 70、registry 69、pack 65、console 54、泳道 48、可观测 47、执行记录 37、MCP 27 …）
 scripts/         一键测试入口
 ```
 
 ## 能力概览
 
-- **对象模型**：25 个 `kind`（hub/tool/skill/job/session/agent/approval/fs/plugin/schedule/goal/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/execution/monitor/ui）
+- **对象模型**：27 个 `kind`（hub/tool/skill/job/session/agent/approval/fs/plugin/schedule/goal/cwd/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/execution/monitor/ui/event）
 - **动词面**：`list query get describe relations create update delete invoke watch subscribe lease batch plan exec`（对外恒定 13 个 + 编排扩展）
 - **安全层**：actor×risk 矩阵、预算、互锁、审批桥、dryRun、TTL 租约、`real|replay|shadow` 绑定、幂等键、deadline；`humanOnly` 决定只能由人类面（owner 浏览器 / 本地控制台）做出
 - **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、Console DSL（`pmctl` + 令牌鉴权的 `/pm-console`）、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
 - **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
 - **多智能体泳道**：全局面板「工具」Tab 用 `IDLE / RUN / APPROVE` 三条泳道管理所有 live agent；卡片上直接发消息 / 转向 / 取消 / 批准 / 拒绝 / 回答，决定走 `pm://dsh/approval/<id>` 对象
+- **对话运行时间线（瀑布）**：点泳道卡片（或卡片上的「时间轴」）展开该会话的 `dsh/event` 瀑布——工具调用显示为带实测耗时的横条、未完成的显示为「运行中」脉冲；面板每 2s 用读动词续读，控制台 `events <target>` 打印同一份时间线
 - **Web 界面内 Console**：PM 状态条上的「控制台」按钮，输入脚本即刻执行（走鉴权 `/pm-rpc/console/execute`，与 CLI 同一套 DSL）
 - **执行记录（Execution Ledger）**：`pm` 工具、UI 通道、Console、MCP 的每次调用都落一条记录（JSONL + 内存环，含 `traceId/requestId/callId`），以 `dsh/execution` 对象暴露，Console 里用 `history` 查看
-- **可观测对象（Monitor）**：`pm://dsh/monitor/self` 聚合 health（live/ready/reasons）、metrics（含 `approvals`）、派生 alerts 与最近事件；配 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`
+- **可观测对象（Monitor）**：`pm://dsh/monitor/self` 聚合 health（live/ready/reasons）、metrics（含 `approvals`、事件桥计数 `dshEvents`）、派生 alerts 与最近事件；配 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`
+- **DSH 状态覆盖**：Workspace 注册表（路径/标题/会话归属/顺序/归档/pin）与会话全量详情（live + 持久化冷会话：标题/模型/队列/上下文压力/goal/归档）都已对象化；29 个 Host 事件接入事件流
 - **全局面板**：中央主面板（`main` slot + 侧边栏入口）四个 Tab：概览 / 工具（泳道）/ 执行记录 / 控制台
 - **分发层**：`pm.pack.yaml` 目录扫描 + V1–V8 校验 + 本地注册表（sha256 摘要、Ed25519 签名）
 - **技能**：`packages/host/skills/programmatter` 包含 SKILL.md、13 章规范、schemas、types、examples、templates
@@ -31,7 +33,7 @@ scripts/         一键测试入口
 # 依赖与工作区链接（无外部运行时依赖）
 pnpm install --offline        # 或 npm install
 
-# 全部离线测试（16 套）
+# 全部离线测试（17 套）
 node scripts/run-tests.mjs
 
 # 单个套件
@@ -57,6 +59,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 16/16 离线套件全绿（14 套共 599 项检查：conformance 76/76、controls 70/70、client 69/69、registry 69/69、pack 65/65、console 49/49、executions 37/37、lanes 39/39、mcp 27/27、monitor 26/26、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
+- 17/17 离线套件全绿（15 套共 677 项检查：conformance 76/76、client 86/86、controls 70/70、registry 69/69、pack 65/65、console 54/54、lanes 48/48、observe 47/47、executions 37/37、mcp 27/27、monitor 26/26、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
 - 线上验证：DSH Web profile 下 25 类对象（含 `dsh/approval`）、17 个控件、agent 泳道实时可用、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

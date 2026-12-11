@@ -69,7 +69,7 @@
 
 本插件同时注册了一个固定 Agent 工具 `pm`，把 DeepSeek Harness 自己的可操控对象投影为 Matter。任务涉及“DSH 里有哪些能力 / 工具”“调用某个 DSH 工具”“查看或调整后台任务、会话、技能、插件、计划、目标、工作区、权限”时直接用它，不必读源码。
 
-**对象种类**（`pm(verb:"list")` 可枚举）：`dsh/hub`、`dsh/tool`、`dsh/skill`、`dsh/job`、`dsh/session`、`dsh/agent`、`dsh/fs`、`dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/workspace`、`dsh/permission`、`dsh/web`、`dsh/subagent`、`dsh/setting`、`dsh/command`、`dsh/mcp`、`dsh/team`、`dsh/pack`、`dsh/takeover`、`dsh/registry`。
+**对象种类**（`pm(verb:"list")` 可枚举）：`dsh/hub`、`dsh/tool`、`dsh/skill`、`dsh/job`、`dsh/session`、`dsh/agent`、`dsh/approval`、`dsh/fs`、`dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/cwd`、`dsh/workspace`、`dsh/permission`、`dsh/web`、`dsh/subagent`、`dsh/setting`、`dsh/command`、`dsh/mcp`、`dsh/team`、`dsh/pack`、`dsh/takeover`、`dsh/registry`、`dsh/execution`、`dsh/monitor`、`dsh/ui`、`dsh/event`。
 
 **13 个恒定动词**：`list get describe relations query create update delete invoke watch subscribe batch lease`，另有意图层 `plan` / `exec`。
 

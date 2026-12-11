@@ -334,8 +334,30 @@ const react = {
 
   const previousFetch = globalThis.fetch
   const calls = []
+  // The conversation timeline polls `list kind=dsh/event`; serve a small ring
+  // (including one event for a DIFFERENT session, which must be filtered out).
+  const timelineEvents = [
+    { name: 'agent/status', at: 1000, facts: { sessionId: 's-run', status: 'running' } },
+    { name: 'tools/execute', at: 1120, phase: 'start', startedAt: 1120, facts: { sessionId: 's-run', toolName: 'bash', callId: 'call-1' } },
+    { name: 'tools/execute', at: 1162, phase: 'end', startedAt: 1120, durationMs: 42, ok: true, facts: { sessionId: 's-run', toolName: 'bash', callId: 'call-1' } },
+    { name: 'agent/status', at: 1005, facts: { sessionId: 's-other', status: 'idle' } },
+    { name: 'tools/execute', at: 1200, phase: 'start', startedAt: 1200, facts: { sessionId: 's-run', toolName: 'read', callId: 'call-2' } },
+  ]
   const recordingFetch = async (url, init) => {
-    calls.push({ url, body: JSON.parse(init.body) })
+    const body = JSON.parse(init.body)
+    calls.push({ url, body })
+    if (body.verb === 'list' && body.args?.kind === 'dsh/event') {
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          value: {
+            ok: true, code: 'OK',
+            data: { items: timelineEvents.map((status, index) => ({ uri: `pm://dsh/event/e-00000${index}`, kind: 'dsh/event', id: `e-00000${index}`, status })) },
+          },
+        }),
+      }
+    }
     return { ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK', data: {} } }) }
   }
   globalThis.fetch = recordingFetch
@@ -518,6 +540,78 @@ const react = {
       && fallbackNote.join(',') === '1',
       `rows=${fallbackRows.join(',')} hidden=${fallbackNote.join(',')}`)
     ctx.get = originalGet
+  }
+
+  // ── conversation timeline (waterfall from a lane card) ───────────────────
+  {
+    const bodyClick = () => ({ target: {} })
+    const controlClick = () => ({ target: { closest: () => ({ tagName: 'BUTTON' }) } })
+    // A click on an inner control keeps its own meaning.
+    cardOf(renderTools(), 's-run').props.onClick(controlClick())
+    await flush()
+    check('K40', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
+      'clicking a card control does not open the timeline')
+    // Clicking the card opens the live waterfall for that session only.
+    cardOf(renderTools(), 's-run').props.onClick(bodyClick())
+    await flush()
+    const withTimeline = renderTools()
+    const waterfall = findAll(withTimeline, node => node.props?.['data-pm-waterfall'] !== undefined)[0]
+    const rows = findAll(withTimeline, node => node.props?.['data-pm-waterfall-event'] !== undefined)
+      .map(node => ({ name: node.props['data-pm-waterfall-event'], phase: node.props['data-pm-waterfall-phase'], duration: node.props['data-pm-waterfall-duration'] }))
+    const count = findAll(withTimeline, node => node.props?.['data-pm-waterfall-count'] !== undefined)[0]
+    check('K40b', waterfall !== undefined && waterfall.props['data-pm-waterfall'] === 's-run'
+      && count?.props['data-pm-waterfall-count'] === '3'
+      && rows.length === 3
+      && rows[0].name === 'agent/status' && rows[0].phase === 'settled'
+      && rows[1].name === 'tools/execute' && rows[1].phase === 'settled' && rows[1].duration === '42'
+      && rows[2].name === 'tools/execute' && rows[2].phase === 'running' && rows[2].duration === ''
+      && /Running session · run timeline/.test(textOf(waterfall)),
+      JSON.stringify({ count: count?.props['data-pm-waterfall-count'], rows }))
+    // The opened card is marked and its timeline button reads as pressed.
+    const openedCard = cardOf(withTimeline, 's-run')
+    check('K40c', openedCard.props['data-pm-card-open'] === 'true'
+      && String(openedCard.props.style?.outline ?? '').includes('brand-primary')
+      && findAll(withTimeline, node => node.props?.['data-pm-timeline-open'] === 's-run')[0].props['aria-pressed'] === true,
+      'the open card is highlighted and its timeline button is pressed')
+    // The timeline polls the ring through the read verb, never a ledger-writing invoke.
+    const listCall = calls.filter(call => call.body.verb === 'list' && call.body.args?.kind === 'dsh/event').at(-1)
+    check('K40d', listCall !== undefined && listCall.url === '/pm-rpc/pm/verb' && listCall.body.args.view === 'status',
+      JSON.stringify(listCall?.body))
+    // The same button closes it; a second card opens its own empty timeline.
+    findAll(withTimeline, node => node.props?.['data-pm-timeline-open'] === 's-run')[0].props.onClick()
+    await flush()
+    check('K41', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
+      'the timeline button toggles the waterfall closed')
+    cardOf(renderTools(), 's-idle').props.onClick(bodyClick())
+    await flush()
+    const idleTimeline = findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined)[0]
+    check('K41b', idleTimeline?.props['data-pm-waterfall'] === 's-idle' && /No event yet/.test(textOf(idleTimeline)),
+      `timeline=${idleTimeline?.props['data-pm-waterfall']}`)
+    findAll(renderTools(), node => node.props?.['data-pm-waterfall-close'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K41c', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
+      'the close button removes the waterfall')
+  }
+
+  // ── waterfall row pairing (pure helpers) ──────────────────────────────────
+  {
+    const { timelineRows, eventLabel, formatOffset, timelineDetail } = module.__test
+    const rows = timelineRows([
+      { name: 'tools/execute', seq: 1, at: 100, phase: 'start', startedAt: 100, facts: { sessionId: 's', toolName: 'bash', callId: 'c1' } },
+      { name: 'tools/execute', seq: 2, at: 140, phase: 'end', startedAt: 100, durationMs: 40, ok: true, facts: { sessionId: 's', toolName: 'bash', callId: 'c1' } },
+      { name: 'agent/status', seq: 3, at: 90, facts: { sessionId: 's', status: 'running' } },
+      { name: 'approval/request', seq: 4, at: 150, phase: 'start', startedAt: 150, facts: { sessionId: 's', kind: 'tool' } },
+      { name: 'tools/execute', seq: 5, at: 160, phase: 'end', startedAt: 155, durationMs: 5, ok: false, facts: { sessionId: 's', toolName: 'edit', callId: 'c9' } },
+    ])
+    check('K42', rows.length === 4 && rows[0].name === 'agent/status' && rows[0].at === 90
+      && rows[1].name === 'tools/execute' && rows[1].durationMs === 40 && rows[1].running === false && rows[1].ok === true
+      && rows[2].name === 'approval/request' && rows[2].running === true
+      && rows[3].name === 'tools/execute' && rows[3].durationMs === 5 && rows[3].ok === false,
+      JSON.stringify(rows.map(row => `${row.name}:${row.running ? 'run' : row.durationMs}`)))
+    check('K42b', eventLabel('tools/execute') === 'tool call' && eventLabel('made/up') === 'made/up'
+      && formatOffset(0) === '+0ms' && formatOffset(1450) === '+1.4s'
+      && timelineDetail({ facts: { sessionId: 's', toolName: 'bash', callId: 'c1' }, error: 'denied' }) === 'bash · c1 · denied',
+      `${eventLabel('tools/execute')} | ${formatOffset(1450)}`)
   }
 
   // ── motion layer ─────────────────────────────────────────────────────────

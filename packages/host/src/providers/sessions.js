@@ -41,28 +41,109 @@ export function composePromptText(text, mentions) {
   return [text, ...rendered].filter(part => typeof part === 'string' && part.trim().length > 0).join(' ').trim()
 }
 
-function toMatter(session) {
-  const seq = Number(session.seq ?? 0)
+/** Persisted session listing is a storage read: cache it across sync polls. */
+const PERSISTED_SESSION_TTL_MS = 2000
+
+/** The agent's live model selection, when the agent and its model service are present. */
+function modelOf(agent) {
+  try {
+    const selection = agent?.model?.current?.()
+    if (selection === undefined || selection === null) return undefined
+    return {
+      ...(selection.provider === undefined ? {} : { provider: selection.provider }),
+      ...(selection.model === undefined ? {} : { model: selection.model }),
+      ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+    }
+  } catch { return undefined }
+}
+
+/** Committed context pressure from the token meter, when that service is mounted. */
+function contextOf(tokenMeter, session) {
+  try {
+    const pressure = tokenMeter?.contextPressure?.(session)
+    if (pressure === undefined || pressure === null) return undefined
+    const tokens = Number(pressure.pressureTokens)
+    const window = Number(pressure.contextWindow)
+    return {
+      ...Number.isFinite(tokens) ? { pressureTokens: tokens } : {},
+      ...Number.isFinite(window) ? { contextWindow: window } : {},
+      ...Number.isFinite(tokens) && Number.isFinite(window) && window > 0 ? { percent: Math.round((tokens / window) * 100) } : {},
+    }
+  } catch { return undefined }
+}
+
+/** The live agent's persisted goal phase, when goals and the agent are both present. */
+function goalOf(goals, agent) {
+  try {
+    const view = goals?.get?.(agent)
+    if (view === undefined || view === null) return undefined
+    return {
+      id: view.id,
+      revision: view.revision,
+      phase: view.phase,
+      roundsStarted: view.roundsStarted,
+      maxGoalRounds: view.maxGoalRounds,
+    }
+  } catch { return undefined }
+}
+
+/**
+ * One session matter. The same shape serves a live session (full live detail:
+ * seq, surface size, model, queue, context pressure, goal) and a persisted
+ * session that is currently cold (header facts plus its archived/pinned state).
+ * @param {string} id session id
+ * @param {{header?: object, live?: boolean, formatStatus?: string, agent?: object,
+ *   session?: object, archived?: boolean, pinned?: boolean, workspaceId?: string,
+ *   title?: string, tokenMeter?: object, goals?: object}} input observed facts
+ */
+function toMatter(id, input = {}) {
+  const session = input.session
+  const live = session !== undefined
+  const header = input.header ?? session?.header ?? {}
+  const seq = live ? Number(session.seq ?? 0) : undefined
+  const visibleNodes = live ? session.surface?.nodes?.length ?? 0 : undefined
+  const model = live ? modelOf(input.agent) : undefined
+  const queue = live && input.agent !== undefined
+    ? { nextTurn: input.agent.inbox?.nextTurn?.length ?? 0, nextStep: input.agent.inbox?.nextStep?.length ?? 0 }
+    : undefined
+  const context = live && input.tokenMeter !== undefined ? contextOf(input.tokenMeter, session) : undefined
+  const goal = live && input.goals !== undefined ? goalOf(input.goals, input.agent) : undefined
+  const archived = input.archived === true
+  const pinned = input.pinned === true
   return {
-    uri: makeUri('session', session.id),
+    uri: makeUri('session', id),
     kind: 'dsh/session',
-    id: String(session.id),
-    label: String(session.id),
-    tags: ['dsh', 'session'],
+    id: String(id),
+    label: typeof input.title === 'string' && input.title.length > 0 ? input.title : String(id),
+    tags: ['dsh', 'session', live ? 'live' : 'persisted', ...archived ? ['archived'] : [], ...pinned ? ['pinned'] : []],
     traits: ['Describable'],
     spec: {},
     status: {
-      seq,
-      cwd: session.header?.cwd,
-      agentPreset: session.header?.agentPreset,
-      origin: session.header?.origin,
-      parentSession: session.header?.parentSession,
-      visibleNodes: session.surface?.nodes?.length ?? 0,
+      live,
+      archived,
+      pinned,
+      ...input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId },
+      ...input.title === undefined ? {} : { title: input.title },
+      seq: seq ?? null,
+      cwd: header.cwd,
+      agentPreset: header.agentPreset,
+      origin: header.origin,
+      parentSession: header.parentSession,
+      delegationDepth: header.delegationDepth,
+      isSeeded: header.isSeeded,
+      createdAt: header.createdAt,
+      visibleNodes: visibleNodes ?? null,
+      ...input.formatStatus === undefined ? {} : { formatStatus: input.formatStatus },
+      ...model === undefined ? {} : { model },
+      ...queue === undefined ? {} : { queue },
+      ...context === undefined ? {} : { context },
+      ...goal === undefined ? {} : { goal },
     },
-    meta: meta('dsh-sessions', { version: 1, quality: 'good' }),
+    meta: meta('dsh-sessions', { version: 2, ...archived ? { lifecycle: 'retired' } : {} }),
     relations: [
       { role: 'belongs_to', uri: 'pm://dsh/hub/self' },
-      ...session.header?.parentSession === undefined ? [] : [{ role: 'depends_on', uri: makeUri('session', session.header.parentSession) }],
+      ...header.parentSession === undefined ? [] : [{ role: 'depends_on', uri: makeUri('session', header.parentSession) }],
+      ...input.workspaceId === undefined ? [] : [{ role: 'belongs_to', uri: makeUri('workspace', input.workspaceId) }],
     ],
   }
 }
@@ -70,23 +151,115 @@ function toMatter(session) {
 export function sessionsProvider(ctx) {
   const sessions = ctx.get('sessions')
   if (sessions === undefined) return undefined
+  const agents = ctx.get?.('agents')
+  const projections = ctx.get?.('sessionProjections')
+  const projectionCache = ctx.get?.('sessionProjectionCache')
+  const query = ctx.get?.('sessionQuery')
+  const tokenMeter = ctx.get?.('tokenMeter')
+  const goals = ctx.get?.('goals')
+  const registry = ctx.get?.('workspaceRegistry')
+
+  // A persisted listing is a storage read; the live session list is cheap.
+  let persistedCache = { at: 0, records: [] }
+  async function persisted() {
+    if (query === undefined || typeof query.listSessions !== 'function') return []
+    if (Date.now() - persistedCache.at < PERSISTED_SESSION_TTL_MS) return persistedCache.records
+    try {
+      const records = await query.listSessions()
+      persistedCache = { at: Date.now(), records: Array.isArray(records) ? records : [] }
+    } catch {
+      // A storage fault must not erase the last readable listing.
+      persistedCache = { at: Date.now(), records: persistedCache.records }
+    }
+    return persistedCache.records
+  }
+
+  /** Facts shared by every matter in one observation pass. */
+  function environment() {
+    let archived = new Set()
+    let pinned = new Set()
+    try { archived = new Set((registry?.archivedSessionIds ?? []).map(String)) } catch { /* registry optional */ }
+    try { pinned = new Set((registry?.pinnedSessionIds ?? []).map(String)) } catch { /* registry optional */ }
+    const workspaceByPath = new Map()
+    try {
+      for (const workspace of registry?.list?.() ?? []) workspaceByPath.set(String(workspace.path), String(workspace.id))
+    } catch { /* registry optional */ }
+    return { archived, pinned, workspaceByPath }
+  }
+
+  /** Latest log-backed title, from the live projection or the cold checkpoint. */
+  function titleOf(header, session) {
+    try {
+      if (session !== undefined && projections !== undefined) {
+        const title = projections.stateOf?.(session, 'title')
+        if (typeof title === 'string' && title.length > 0) return title
+      }
+      if (projectionCache !== undefined) {
+        const title = projectionCache.cachedSnapshot?.(header, ['title'])?.values?.title
+        if (typeof title === 'string' && title.length > 0) return title
+      }
+    } catch { /* a title is a hint, never a failure */ }
+    return undefined
+  }
+
+  /** One observed session, live when the registry still holds it. */
+  function matterFor(id, observed, env) {
+    const session = observed.session
+    const header = observed.header ?? session?.header ?? {}
+    const cwd = header.cwd === undefined ? undefined : String(header.cwd)
+    return toMatter(String(id), {
+      header,
+      session,
+      agent: session === undefined ? undefined : agents?.get?.(id),
+      formatStatus: observed.record?.formatStatus,
+      archived: env.archived.has(String(id)),
+      pinned: env.pinned.has(String(id)),
+      workspaceId: cwd === undefined ? undefined : env.workspaceByPath.get(cwd),
+      title: titleOf(header, session),
+      tokenMeter,
+      goals,
+    })
+  }
+
   return {
     kind: 'session',
     title: 'DSH session',
-    description: 'An event-sourced conversation session. Tail reads a bounded slice of its committed log.',
+    description: 'An event-sourced conversation session, live or persisted. Tail reads a bounded slice of its committed log; live sessions also expose model, queue, context pressure and goal.',
     traits: ['Describable'],
     actionSpecs: {
       tail: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
       create: { risk: 'R1', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
       prompt: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
       mentions: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+      events: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
     },
-    list() {
-      return sessions.list().map(toMatter)
+    /** Every session the Host knows: live first, then persisted-only ones. */
+    async list() {
+      const env = environment()
+      const liveSessions = sessions.list()
+      const liveById = new Map(liveSessions.map(item => [String(item.id), item]))
+      const items = []
+      const seen = new Set()
+      for (const record of await persisted()) {
+        const id = String(record?.header?.id ?? '')
+        if (id === '' || seen.has(id)) continue
+        seen.add(id)
+        items.push(matterFor(id, { header: record.header, session: liveById.get(id), record }, env))
+      }
+      for (const session of liveSessions) {
+        const id = String(session?.id ?? '')
+        if (id === '' || seen.has(id)) continue
+        seen.add(id)
+        items.push(matterFor(id, { header: session.header, session }, env))
+      }
+      return items
     },
-    get(hub, id) {
-      const session = sessions.get(id)
-      return session === undefined ? undefined : toMatter(session)
+    async get(hub, id) {
+      const env = environment()
+      const session = sessions.get(String(id))
+      if (session !== undefined) return matterFor(String(id), { header: session.header, session }, env)
+      const record = (await persisted()).find(item => String(item?.header?.id ?? '') === String(id))
+      return record === undefined ? undefined : matterFor(String(id), { header: record.header, record }, env)
     },
     async describe(hub, id, m) {
       return {
@@ -110,10 +283,16 @@ export function sessionsProvider(ctx) {
             risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none',
             description: 'Render mention text without sending: {mentions:[…]} → {text}',
           },
+          events: {
+            risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none',
+            args: { limit: { type: 'int', default: 100 } },
+            description: 'Bridged Host events for this session, oldest first: what an in-flight conversation is doing (agent status, tool calls with duration, approvals, flushes)',
+          },
         },
-        lifecycle: { states: ['ready'] },
+        lifecycle: { states: ['ready', 'retired'] },
         examples: [
           { verb: 'invoke', uri: m.uri, action: 'tail', args: { limit: 5 } },
+          { verb: 'invoke', uri: m.uri, action: 'events', args: { limit: 50 } },
           { verb: 'invoke', uri: m.uri, action: 'prompt', args: { text: 'Compare with', mentions: [{ kind: 'session', id: 'session-…', label: 'Earlier run' }] } },
         ],
       }
@@ -126,6 +305,7 @@ export function sessionsProvider(ctx) {
           create: { risk: 'R1', idempotent: false, returns: 'result', compensate: 'none' },
           prompt: { risk: 'R2', idempotent: false, returns: 'result', compensate: 'none' },
           mentions: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
+          events: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
         },
         }
     },
@@ -174,27 +354,83 @@ export function sessionsProvider(ctx) {
         const text = composePromptText('', args?.mentions)
         return ok({ text, mentions: (Array.isArray(args?.mentions) ? args.mentions : []).length }, { uri: m.uri })
       },
-      async tail(hub, m, args, exec) {
-        const session = sessions.get(m.id)
-        if (session === undefined) return fail('NOT_FOUND', `session "${m.id}" is gone`)
-        const limit = Math.max(1, Math.min(Number(args?.limit ?? 20), MAX_EVENTS))
-        const since = Number(args?.since ?? Math.max(0, Number(session.seq ?? 0) - limit))
-        let events
-        try {
-          events = session.snapshotEvents(since, Math.min(Number(session.seq ?? 0), since + limit))
-        } catch {
-          return fail('NOT_SUPPORTED', 'this session does not expose event snapshots')
+      /**
+       * The live timeline of this session: bridged Host events whose facts name
+       * the session (or its agent), oldest first. This is what the console
+       * panel's waterfall draws; it answers "what is this conversation doing
+       * right now" without reading the log.
+       */
+      async events(hub, m, args = {}) {
+        const bridge = hub?.dshEvents
+        if (bridge === undefined || !Array.isArray(bridge.buffer)) {
+          return fail('NOT_SUPPORTED', 'the Host event bridge is not mounted')
         }
-        const projected = events.map(e => ({
-          seq: Number(e.seq),
-          type: e.type,
-          time: e.time,
-          data: safeData(e.data),
-        }))
-        return ok({ events: projected, seq: Number(session.seq ?? 0) }, { uri: m.uri })
+        const id = String(m.id)
+        const limit = Math.max(1, Math.min(Number(args?.limit ?? 100), 200))
+        const events = bridge.buffer
+          .filter(matter => {
+            const facts = matter?.status?.facts ?? {}
+            return facts.sessionId === id || facts.agentId === id || facts.parentSessionId === id
+          })
+          .slice(-limit)
+          .map(matter => {
+            const status = matter.status
+            return {
+              seq: status.seq,
+              name: status.name,
+              at: status.at,
+              facts: status.facts,
+              ...status.phase === undefined ? {} : { phase: status.phase, startedAt: status.startedAt },
+              ...status.durationMs === undefined ? {} : { durationMs: status.durationMs },
+              ...status.ok === undefined ? {} : { ok: status.ok },
+              ...status.error === undefined ? {} : { error: status.error },
+            }
+          })
+        return ok({ sessionId: id, count: events.length, ring: bridge.buffer.length, events }, { uri: m.uri })
+      },
+      async tail(hub, m, args, exec) {
+        const limit = Math.max(1, Math.min(Number(args?.limit ?? 20), MAX_EVENTS))
+        const session = sessions.get(m.id)
+        if (session !== undefined) {
+          const since = Number(args?.since ?? Math.max(0, Number(session.seq ?? 0) - limit))
+          let events
+          try {
+            events = session.snapshotEvents(since, Math.min(Number(session.seq ?? 0), since + limit))
+          } catch {
+            return fail('NOT_SUPPORTED', 'this session does not expose event snapshots')
+          }
+          return ok({ live: true, events: projectEvents(events), seq: Number(session.seq ?? 0) }, { uri: m.uri })
+        }
+        // A cold session's log is read on demand; the tail window is still bounded.
+        if (query === undefined || typeof query.readSession !== 'function') {
+          return fail('NOT_FOUND', `session "${m.id}" is not live and no session query engine is mounted`)
+        }
+        try {
+          const snapshot = await query.readSession(m.id)
+          const events = Array.isArray(snapshot?.events) ? snapshot.events : []
+          const seq = events.length === 0 ? 0 : Number(events.at(-1)?.seq ?? events.length - 1) + 1
+          const since = Number(args?.since ?? Math.max(0, seq - limit))
+          return ok({
+            live: false,
+            events: projectEvents(events.filter(event => Number(event?.seq ?? 0) >= since).slice(-limit)),
+            seq,
+          }, { uri: m.uri })
+        } catch (error) {
+          return fail('NOT_FOUND', `session "${m.id}" is not readable: ${String(error?.message ?? error)}`)
+        }
       },
     },
   }
+}
+
+/** Project stored events into the bounded, redacted window `tail` returns. */
+function projectEvents(events) {
+  return (Array.isArray(events) ? events : []).map(event => ({
+    seq: Number(event?.seq),
+    type: event?.type,
+    time: event?.time,
+    data: safeData(event?.data),
+  }))
 }
 
 function safeData(data) {

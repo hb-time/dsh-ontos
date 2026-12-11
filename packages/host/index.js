@@ -22,8 +22,8 @@ import { sessionsProvider } from './src/providers/sessions.js'
 import { skillsProvider } from './src/providers/skills.js'
 import { toolsProvider } from './src/providers/tools.js'
 import {
-  goalsProvider, permissionsProvider, pluginsProvider, scheduleProvider,
-  subagentsProvider, webProvider, workspaceProvider,
+  cwdProvider, goalsProvider, permissionsProvider, pluginsProvider, scheduleProvider,
+  subagentsProvider, webProvider, workspaceRegistryProvider,
 } from './src/providers/platform.js'
 import { commandsProvider, settingsProvider } from './src/providers/settings.js'
 import { mcpProvider, teamProvider } from './src/providers/ops.js'
@@ -44,6 +44,7 @@ import { executionsProvider } from './src/providers/executions.js'
 import { monitorProvider } from './src/providers/monitor.js'
 import { approvalsProvider } from './src/providers/approvals.js'
 import { createApprovalTracker } from './src/approvals.js'
+import { createDshEventBridge, eventsProvider } from './src/events.js'
 
 const PROVIDER_NAME = 'programmatter'
 const SKILL_NAME = 'programmatter'
@@ -338,6 +339,19 @@ export function createBus(ctx, options = {}) {
     try { approvals.dispose() } catch { /* teardown only */ }
   }, 'programmatter.pm.approvals')
 
+  // DSH host events: the curated bridge set becomes short-lived `dsh/event`
+  // matters. Recording straight into the store pushes each event on the PM
+  // stream (SSE, telemetry) before the next throttled provider sync could see
+  // it; the provider's `exact` reconciliation prunes events that left the ring.
+  const dshEvents = createDshEventBridge(ctx, {
+    capacity: options.dshEventCapacity,
+    onRecord: matter => { try { hub.store.upsert(matter) } catch { /* projection is best effort */ } },
+  })
+  hub.dshEvents = dshEvents
+  ctx.effect(() => () => {
+    try { dshEvents.dispose() } catch { /* teardown only */ }
+  }, 'programmatter.pm.dsh-events')
+
   // Web UI controls: desired state (spec) here, applied by the client module.
   const controls = new ControlRegistry()
   for (const descriptor of defaultControls()) controls.register(descriptor)
@@ -384,13 +398,15 @@ export function createBus(ctx, options = {}) {
       skillsProvider(ctx),
       jobsProvider(ctx),
       sessionsProvider(ctx),
+      eventsProvider(ctx, dshEvents),
       agentsProvider(ctx, { approvals }),
       approvalsProvider(ctx, approvals),
       fsProvider(ctx),
       pluginsProvider(ctx),
       scheduleProvider(ctx),
       goalsProvider(ctx),
-      workspaceProvider(ctx),
+      cwdProvider(ctx),
+      workspaceRegistryProvider(ctx),
       permissionsProvider(ctx),
       webProvider(ctx),
       subagentsProvider(ctx),

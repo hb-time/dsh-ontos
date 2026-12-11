@@ -16,6 +16,7 @@
  *   set <target> k=v ...
  *   del <target>
  *   call <target> <action> k=v ...
+ *   events <target> [limit=N]
  *   watch <target> | unwatch <target>
  *   lease acquire|release|renew|list <target> [ttl=duration] [mode=exclusive] [purpose=text]
  *   focus <target>
@@ -107,7 +108,7 @@ export function unquoteScalar(raw) {
 // ── parser ──────────────────────────────────────────────────────────────────
 
 const CORE_COMMANDS = new Set([
-  'get', 'ls', 'describe', 'rel', 'new', 'set', 'del', 'call', 'watch', 'unwatch',
+  'get', 'ls', 'describe', 'events', 'rel', 'new', 'set', 'del', 'call', 'watch', 'unwatch',
   'lease', 'focus', 'plan', 'dry', 'batch', 'status', 'help', 'history', 'log',
 ])
 
@@ -246,6 +247,11 @@ export function parseScript(text) {
         return { cmd: 'ls', kind, trait, filters, positional }
       }
       case 'describe': return { cmd: 'describe', target: readTarget('target') }
+      case 'events': {
+        const target = readTarget('target')
+        const pairs = readPairs()
+        return { cmd: 'events', target, limit: typeof pairs.limit === 'number' ? pairs.limit : undefined }
+      }
       case 'rel': {
         const target = readTarget('target')
         const pairs = readPairs()
@@ -331,6 +337,22 @@ export function renderResult(statement, envelope) {
     ].filter(Boolean).join('  '))
     const stats = data?.stats ? ` · ${data.stats.count} kept / ${data.stats.lastSeq ?? 0} total` : ''
     return [`${items.length} execution(s)${stats}`, ...lines].join('\n')
+  }
+  if (statement.cmd === 'events') {
+    const items = Array.isArray(data?.events) ? data.events : []
+    if (items.length === 0) return `no bridged event yet for ${data?.sessionId ?? statement.target} (ring=${data?.ring ?? 0})`
+    const first = Number(items[0].at) || Number(items[0].startedAt) || 0
+    const lines = items.map(item => {
+      const at = Number(item.at) || 0
+      const offset = at - first
+      const budget = item.durationMs === undefined ? '' : ` ${item.durationMs}ms`
+      const phase = item.phase === undefined ? '' : ` ${item.phase}`
+      // The target already names the conversation; keep the line compact.
+      const compact = item.facts === undefined ? {} : Object.fromEntries(Object.entries(item.facts).filter(([key]) => key !== 'sessionId' && key !== 'agentId'))
+      const facts = Object.keys(compact).length === 0 ? '' : ` ${JSON.stringify(compact)}`
+      return `+${String(offset).padStart(6)}ms ${String(item.name).padEnd(26)}${phase}${budget}${facts}`
+    })
+    return `${items.length} event(s) for ${data?.sessionId ?? statement.target} (ring=${data?.ring ?? 0})\n${lines.join('\n')}`
   }
   if (statement.cmd === 'status') {
     // `hub.status()` returns the runtime state directly (no data wrapper).
@@ -476,6 +498,7 @@ export async function executeStatement(hub, statement, options = {}) {
       case 'get': return await hub.get(statement.target, statement.view === undefined ? {} : { view: statement.view })
       case 'ls': return await hub.list({ kind: statement.kind, trait: statement.trait, limit: MAX_LIST_ITEMS })
       case 'describe': return await hub.describe(statement.target)
+      case 'events': return await hub.invoke(statement.target, 'events', { limit: statement.limit ?? 100 }, exec)
       case 'rel': return await hub.relations(statement.target, statement.depth === undefined ? {} : { depth: statement.depth })
       case 'new': return await hub.create(statement.kind, statement.spec, exec)
       case 'set': return await hub.update(statement.target, statement.patch, exec)
@@ -571,7 +594,7 @@ export function consoleHelp() {
   return [
     'get <target> [view=brief|spec|status|full]',
     'ls [kind] [kind:x] [trait:x] [k=v|k~v|k<v|k>v ...]',
-    'describe <target>', 'rel <target> [depth=N]',
+    'describe <target>', 'events <target> [limit=N]', 'rel <target> [depth=N]',
     'new <kind> k=v ...', 'set <target> k=v ...', 'del <target>',
     'call <target> <action> k=v ...',
     'watch <target>', 'unwatch <target>',

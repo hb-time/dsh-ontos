@@ -113,10 +113,25 @@ pmctl 'history limit=10'
 
 ---
 
-## 6. 验证证据
+## 6. 后续补强（本轮：状态覆盖 + 事件桥 + 对话时间线）
 
-- 新增测试 `tests/pm.monitor.test.mjs`：**25 项**（快照派生、告警、Provider、HTTP 探针/指标、关联 id、runtime/tool/channel/console 记录、非活跃 bad 对象不影响就绪）。
-- 套件总数 **15/15 全绿**：conformance 76、executions 36、monitor 25、controls 70、console 49、http 20、client 25、pack 65、registry 69、MCP 27、binding 18、takeover 26、telemetry 8、2 个 smoke。
+审计暴露的两个真实盲区（「状态层缺 workspace/会话详情」「事件层 94 个事件只接了 2 个」）已在本轮补上：
+
+| 补强项 | 实现 | 验证 |
+|---|---|---|
+| **Workspace 注册表** | `dsh/workspace` 行对象（path/title/会话归属/顺序/归档/pin）+ `pm://dsh/workspace/registry` 板；动作 `create`/`rename`/`delete`/`reorder`/`move_session`/`archive_session`/`unarchive_session`/`pin_session`/`unpin_session`/`resolve_path`，其中归档/删除/创建为 `humanOnly`；原「会话 cwd」独立为 `dsh/cwd` | 线上 2 个对象：1 行「插件开发」（5 会话、行内 3 归档）+ 板（1 顺序、6 全局归档）；`pm.observe` O01–O18 |
+| **会话全量详情** | `dsh/session` 从 9 个 live 会话扩到 **全部持久化会话（线上 48 个，含冷会话）**；status 增 `live/archived/pinned/workspaceId/title/model/queue/context{pressureTokens,contextWindow,percent}/goal/createdAt/parent/delegationDepth/formatStatus`；`get`/`tail` 支持冷会话，新增 R0 `events` 时间线 | 线上 live 会话读到 `model=opencode-go/deepseek-v4.1-flash`、`context 351623/1000000 (35%)`、`goal phase=complete`；`pm.observe` O19–O27 |
+| **Host 事件桥** | 29 个精选 DSH 事件 → `dsh/event` 有界环（200），即时 `store.upsert` 推上 SSE/遥测；waterfall 事件**透传 `next()`** 并记 `start/end + durationMs/ok/error`；只投影脱敏身份事实 | 线上 `dshEvents{bridged:29, byName:{tools/execute,session/flush,…}}`；一次 bash 调用 `durationMs=28`、一次 `pm` 调用 `795ms`；`pm.observe` O28–O47 |
+| **对话时间线（瀑布）** | 面板点泳道卡片 → `data-pm-waterfall` 展示该会话事件流（start/end 配对、耗时横条、running 脉冲、偏移时间）；Console `events <target> [limit=N]` 打印同源文本 | `pm.client` K40–K42（86/86）、`pm.console` C55–C59（54/54）；线上 Console 实测输出偏移时间线 |
+
+> 事故发生与修复记录：事件桥首版把 `tools/execute` 当普通监听器（未 `return next()`），导致工具结果变 `undefined`、全工具管线不可用；修复为透传 + start/end 计时，并新增 O42–O45 回归测试锁住「waterfall 监听器必须原样返回下游结果」。
+
+---
+
+## 7. 验证证据
+
+- 新增测试 `tests/pm.monitor.test.mjs`：**26 项**（快照派生、告警、Provider、HTTP 探针/指标、关联 id、runtime/tool/channel/console 记录、非活跃 bad 对象不影响就绪）。
+- 当前 **17/17 全绿**：conformance 76、client 86、controls 70、registry 69、pack 65、console 54、lanes 48、observe 47、executions 37、MCP 27、monitor 26、takeover 26、http 20、binding 18、telemetry 8，另加 2 个 smoke。
 - 线上重载后（HTTP 实测）：`/pm/healthz` 200、`/pm/readyz` 200（`ready:true`、`reasons:[]`）、`/pm/monitor` 200（health/metrics/alerts/events）、`/pm/metrics` 200；`pm get pm://dsh/monitor/self view=status` 返回同一快照；`/pm/objects` 中出现 `dsh/monitor` 与 78 条 `dsh/execution`。
 - 实测抓到的真实告警：`PM_EXECUTION_FAILED`（最近 40 条中 6 条失败：NOT_SUPPORTED×3、NOT_FOUND×3），以及 1 个 disabled 可选插件 bundle 的 `quality=bad`（按设计不阻断就绪，仅出现在指标里）。
 - 执行记录关联 id 实测：`/pm/executions` 条目带 `callId`（如 `callId:"test-1"`）；`traceId/requestId` 仅在调用方提供时出现。

@@ -245,6 +245,45 @@ await new Promise(resolve => setTimeout(resolve, 30))
 const closed = await fetch(endpoint.url, { headers: { authorization: 'Bearer test-token' } }).then(() => false, () => true)
 check('C41', closed, 'server closed on dispose')
 
+// ── events statement: the conversation timeline ─────────────────────────────
+{
+  const parsed = parseScript('events pm://dsh/session/s-1 limit=25')[0]
+  check('C55', parsed.cmd === 'events' && parsed.target === 'pm://dsh/session/s-1' && parsed.limit === 25,
+    JSON.stringify(parsed))
+  const at = 1700000000000
+  const envelope = {
+    ok: true,
+    uri: 'pm://dsh/session/s-1',
+    data: {
+      sessionId: 's-1',
+      count: 3,
+      ring: 12,
+      events: [
+        { seq: 1, name: 'agent/status', at, facts: { sessionId: 's-1', status: 'running' } },
+        { seq: 2, name: 'tools/execute', at: at + 120, phase: 'start', startedAt: at + 120, facts: { sessionId: 's-1', toolName: 'bash', callId: 'call-1' } },
+        { seq: 3, name: 'tools/execute', at: at + 120 + 42, phase: 'end', startedAt: at + 120, durationMs: 42, ok: true, facts: { sessionId: 's-1', toolName: 'bash', callId: 'call-1' } },
+      ],
+    },
+  }
+  const timeline = renderResult({ cmd: 'events', target: 'pm://dsh/session/s-1' }, envelope)
+  const lines = timeline.split('\n')
+  check('C56', /3 event\(s\) for s-1 \(ring=12\)/.test(lines[0])
+    && lines.length === 4 && /^\+\s+0ms agent\/status\s+\{/.test(lines[1])
+    && /^\+\s+120ms tools\/execute\s+start\s+\{/.test(lines[2])
+    && /^\+\s+162ms tools\/execute\s+end 42ms\s+\{/.test(lines[3]),
+    JSON.stringify(lines))
+  const empty = renderResult({ cmd: 'events', target: 'pm://dsh/session/s-2' }, { ok: true, data: { sessionId: 's-2', ring: 0, events: [] } })
+  check('C57', /no bridged event yet for s-2/.test(empty), empty)
+  reset()
+  const executed = await executeStatement(stubHub, parsed, {})
+  check('C58', executed.ok === true && calls.at(-1)[0] === 'invoke'
+    && calls.at(-1)[1] === 'pm://dsh/session/s-1' && calls.at(-1)[2] === 'events'
+    && calls.at(-1)[3].limit === 25,
+    JSON.stringify(calls.at(-1)))
+  check('C59', CORE_COMMANDS.has('events') && consoleHelp().some(line => line.startsWith('events <target>')),
+    'events is a core command with help text')
+}
+
 // ── token file handling ─────────────────────────────────────────────────────
 const tokenDir = mkdtempSync(join(tmpdir(), 'pm-console-'))
 const tokenFile = join(tokenDir, 'console.token')

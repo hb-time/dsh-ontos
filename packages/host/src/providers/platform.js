@@ -325,16 +325,16 @@ function goalOp(ctx, action, m, extra) {
   }
 }
 
-/** `dsh/workspace` — the agent's working directory. */
-export function workspaceProvider(ctx) {
+/** `dsh/cwd` — the agent's working directory, independently of the registry. */
+export function cwdProvider(ctx) {
   const workingDirectory = ctx.get('workingDirectory')
   const agents = ctx.get('agents')
   const toMatter = (agent, cwd) => ({
-    uri: makeUri('workspace', agent.session.id),
-    kind: 'dsh/workspace',
+    uri: makeUri('cwd', agent.session.id),
+    kind: 'dsh/cwd',
     id: String(agent.session.id),
-    label: `workspace ${cwd ?? agent.session.id}`,
-    tags: ['dsh', 'workspace'],
+    label: `cwd ${cwd ?? agent.session.id}`,
+    tags: ['dsh', 'cwd'],
     traits: ['Describable'],
     spec: { cwd },
     status: json({ cwd, session: String(agent.session.id), default: workingDirectory?.defaultDirectory }),
@@ -342,8 +342,8 @@ export function workspaceProvider(ctx) {
     relations: [{ role: 'belongs_to', uri: makeUri('agent', agent.session.id) }],
   })
   return {
-    kind: 'workspace',
-    title: 'DSH agent workspace',
+    kind: 'cwd',
+    title: 'DSH agent working directory',
     description: 'The working directory of one agent session. Invoke set to change it.',
     traits: ['Describable'],
     actionSpecs: { set: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' } },
@@ -378,6 +378,272 @@ export function workspaceProvider(ctx) {
           const next = await workingDirectory.set(agent, cwd, exec.signal)
           return ok({ cwd: next }, { uri: m.uri })
         } catch (error) { return fail('INVALID_ARGUMENT', String(error?.message ?? error)) }
+      },
+    },
+  }
+}
+
+/**
+ * `dsh/workspace` — the Host Workspace registry: one object per registration
+ * plus the singleton board (`pm://dsh/workspace/registry`) carrying the global
+ * display order, archive set and pin set. Session membership lives on the rows;
+ * session-level archived/pinned flags are also mirrored in `dsh/session.status`.
+ */
+export function workspaceRegistryProvider(ctx) {
+  const registry = ctx.get('workspaceRegistry')
+  const BOARD_ID = 'registry'
+  const archivedIds = () => { try { return [...(registry?.archivedSessionIds ?? [])].map(String) } catch { return [] } }
+  const pinnedIds = () => { try { return [...(registry?.pinnedSessionIds ?? [])].map(String) } catch { return [] } }
+  const workspaces = () => { try { return registry?.list?.() ?? [] } catch { return [] } }
+  const workspaceOf = id => workspaces().find(candidate => String(candidate.id) === String(id))
+
+  const boardMatter = () => {
+    const order = workspaces().map(workspace => String(workspace.id))
+    return {
+      uri: makeUri('workspace', BOARD_ID),
+      kind: 'dsh/workspace',
+      id: BOARD_ID,
+      label: 'DSH workspace registry',
+      tags: ['dsh', 'workspace', 'registry'],
+      traits: ['Describable', 'Container'],
+      spec: {},
+      status: json({
+        order,
+        count: order.length,
+        archivedSessionIds: archivedIds(),
+        pinnedSessionIds: pinnedIds(),
+      }),
+      meta: meta('workspace-registry', { version: 1 }),
+      relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+    }
+  }
+
+  const rowMatter = (workspace, index) => {
+    const sessionIds = [...(workspace.sessionIds ?? [])].map(String)
+    const archived = archivedIds()
+    const pinned = pinnedIds()
+    return {
+      uri: makeUri('workspace', workspace.id),
+      kind: 'dsh/workspace',
+      id: String(workspace.id),
+      label: workspace.title ?? String(workspace.id),
+      tags: ['dsh', 'workspace', 'registration'],
+      traits: ['Describable', 'Configurable'],
+      spec: { path: workspace.path, title: workspace.title },
+      status: json({
+        workspaceId: String(workspace.id),
+        path: workspace.path,
+        title: workspace.title,
+        order: index,
+        createdAt: workspace.createdAt,
+        updatedAt: workspace.updatedAt,
+        sessionIds,
+        sessionCount: sessionIds.length,
+        archivedSessionIds: sessionIds.filter(id => archived.includes(id)),
+        pinnedSessionIds: sessionIds.filter(id => pinned.includes(id)),
+      }),
+      meta: meta('workspace-registry', { version: 1 }),
+      relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+    }
+  }
+
+  const conflict = (message, details) => fail('CONFLICT', message, { retryable: true, ...details === undefined ? {} : { details } })
+
+  return {
+    kind: 'workspace',
+    title: 'DSH workspace registration',
+    description: 'One Host Workspace registration (a directory with a title and an ordered session account), or the singleton `registry` board carrying the global order, archive set and pin set. archive/delete/create are human-only: archiving hides a session everywhere and stops its work.',
+    traits: ['Describable', 'Configurable', 'Container'],
+    actionSpecs: {
+      create: { risk: 'R2', humanOnly: true, idempotent: false, allowedIn: ['ready'], returns: 'result' },
+      rename: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      delete: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      reorder: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      move_session: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      archive_session: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      unarchive_session: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      pin_session: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      unpin_session: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      resolve_path: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result' },
+    },
+    list() {
+      if (registry === undefined) return []
+      return [boardMatter(), ...workspaces().map((workspace, index) => rowMatter(workspace, index))]
+    },
+    get(hub, id) {
+      if (registry === undefined) return undefined
+      if (String(id) === BOARD_ID) return boardMatter()
+      const workspace = workspaceOf(id)
+      return workspace === undefined ? undefined : rowMatter(workspace, workspaces().indexOf(workspace))
+    },
+    async describe(hub, id, m) {
+      const fields = Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }]))
+      if (m.id === BOARD_ID) {
+        return {
+          version: '1.0.0',
+          reconcile: 'direct',
+          fields,
+          actions: {
+            create: { risk: 'R2', humanOnly: true, idempotent: false, allowedIn: ['ready'], args: { path: { type: 'string', required: true }, title: { type: 'string' } }, returns: 'result', compensate: { action: 'delete' } },
+            reorder: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { workspaceId: { type: 'string', required: true }, beforeId: { type: 'string' } }, returns: 'result', compensate: 'none' },
+            archive_session: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: { sessionId: { type: 'string', required: true }, stopActivity: { type: 'bool' } }, returns: 'result', compensate: { action: 'unarchive_session' } },
+            unarchive_session: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], args: { sessionId: { type: 'string', required: true } }, returns: 'result', compensate: 'none' },
+            pin_session: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], args: { sessionId: { type: 'string', required: true } }, returns: 'result', compensate: { action: 'unpin_session' } },
+            unpin_session: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], args: { sessionId: { type: 'string', required: true } }, returns: 'result', compensate: 'none' },
+            resolve_path: { risk: 'R0', idempotent: true, allowedIn: ['*'], args: { path: { type: 'string', required: true } }, returns: 'result', compensate: 'none' },
+          },
+          lifecycle: { states: ['ready'] },
+          examples: [{ verb: 'invoke', uri: m.uri, action: 'pin_session', args: { sessionId: 'session-…' } }],
+        }
+      }
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields,
+        actions: {
+          rename: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { title: { type: 'string', required: true } }, returns: 'result', compensate: 'none' },
+          delete: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
+          move_session: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { sessionId: { type: 'string', required: true }, beforeSessionId: { type: 'string' } }, returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['ready'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'rename', args: { title: 'New title' } }],
+      }
+    },
+    kindDescribe() {
+      return {
+        reconcile: 'direct',
+        actions: {
+          create: { risk: 'R2', humanOnly: true, returns: 'result' },
+          rename: { risk: 'R1', returns: 'result' },
+          delete: { risk: 'R2', humanOnly: true, returns: 'result' },
+          reorder: { risk: 'R1', returns: 'result' },
+          move_session: { risk: 'R1', returns: 'result' },
+          archive_session: { risk: 'R2', humanOnly: true, returns: 'result' },
+          unarchive_session: { risk: 'R1', returns: 'result' },
+          pin_session: { risk: 'R1', returns: 'result' },
+          unpin_session: { risk: 'R1', returns: 'result' },
+          resolve_path: { risk: 'R0', returns: 'result' },
+        },
+      }
+    },
+    actions: {
+      async create(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const path = typeof args?.path === 'string' ? args.path : undefined
+        if (path === undefined || path.trim() === '') return fail('INVALID_ARGUMENT', 'create requires path')
+        try {
+          const workspace = await registry.create(path, typeof args?.title === 'string' ? args.title : undefined)
+          return ok({ workspaceId: String(workspace.id), path: workspace.path, title: workspace.title }, { uri: makeUri('workspace', workspace.id) })
+        } catch (error) {
+          return fail(error?.code === 'ENOENT' ? 'NOT_FOUND' : 'INVALID_ARGUMENT', String(error?.message ?? error))
+        }
+      },
+      async rename(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const workspace = workspaceOf(m.id)
+        if (workspace === undefined) return fail('NOT_FOUND', `workspace ${m.id} is not registered`)
+        const title = typeof args?.title === 'string' ? args.title.trim() : ''
+        if (title === '') return fail('INVALID_ARGUMENT', 'rename requires a non-blank title')
+        if (workspaces().some(candidate => candidate.id !== workspace.id && candidate.title === title)) {
+          return conflict(`workspace title "${title}" is already in use`, { name: title })
+        }
+        try {
+          await workspace.setTitle(title)
+          return ok({ workspaceId: String(workspace.id), title }, { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
+      },
+      async delete(hub, m) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const workspace = workspaceOf(m.id)
+        if (workspace === undefined) return fail('NOT_FOUND', `workspace ${m.id} is not registered`)
+        try {
+          const deleted = await registry.delete(workspace.id)
+          return ok({ deleted: deleted === true, workspaceId: String(workspace.id) }, { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
+      },
+      async reorder(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const workspaceId = typeof args?.workspaceId === 'string' ? args.workspaceId : undefined
+        if (workspaceId === undefined) return fail('INVALID_ARGUMENT', 'reorder requires workspaceId')
+        if (workspaceOf(workspaceId) === undefined) return fail('NOT_FOUND', `workspace ${workspaceId} is not registered`)
+        const beforeId = typeof args?.beforeId === 'string' ? args.beforeId : undefined
+        if (beforeId !== undefined && workspaceOf(beforeId) === undefined) return fail('NOT_FOUND', `workspace ${beforeId} is not registered`)
+        try {
+          const order = await registry.insertBefore(workspaceId, beforeId)
+          return ok({ order: [...order].map(String) }, { uri: m.uri })
+        } catch (error) { return fail('INVALID_ARGUMENT', String(error?.message ?? error)) }
+      },
+      async move_session(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const workspace = workspaceOf(m.id)
+        if (workspace === undefined) return fail('NOT_FOUND', `workspace ${m.id} is not registered`)
+        const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
+        if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'move_session requires sessionId')
+        try {
+          await workspace.insertSessionBefore(sessionId, typeof args?.beforeSessionId === 'string' ? args.beforeSessionId : undefined)
+          return ok({ workspaceId: String(workspace.id), sessionId }, { uri: m.uri })
+        } catch (error) { return fail('CONFLICT', String(error?.message ?? error), { retryable: false }) }
+      },
+      async archive_session(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
+        if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'archive_session requires sessionId')
+        try {
+          await registry.archiveSession(sessionId, args?.stopActivity === true ? { stopActivity: true } : {})
+          return ok({ sessionId, archived: true, stopped: args?.stopActivity === true }, { uri: m.uri })
+        } catch (error) {
+          if (error?.name === 'WorkspaceActiveSessionError') {
+            return fail('CONFLICT', 'session still has running work; retry with stopActivity:true to stop it first', {
+              retryable: true,
+              details: { sessionId, activity: error.activity ?? [] },
+              hint: 'Archiving with stopActivity stops the running turn, subagents, jobs and schedules of that session.',
+            })
+          }
+          if (error?.name === 'WorkspaceUnknownSessionError') return fail('NOT_FOUND', `session ${sessionId} is unknown`, { details: { sessionId } })
+          return fail('UNAVAILABLE', String(error?.message ?? error))
+        }
+      },
+      async unarchive_session(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
+        if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'unarchive_session requires sessionId')
+        try {
+          await registry.unarchiveSession(sessionId)
+          return ok({ sessionId, archived: false }, { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
+      },
+      async pin_session(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
+        if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'pin_session requires sessionId')
+        try {
+          await registry.pinSession(sessionId)
+          return ok({ sessionId, pinned: true }, { uri: m.uri })
+        } catch (error) {
+          if (error?.name === 'WorkspaceArchivedSessionPinError') return conflict('an archived session cannot be pinned; unarchive it first', { sessionId })
+          if (error?.name === 'WorkspaceUnknownSessionError') return fail('NOT_FOUND', `session ${sessionId} is unknown`, { details: { sessionId } })
+          return fail('UNAVAILABLE', String(error?.message ?? error))
+        }
+      },
+      async unpin_session(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
+        if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'unpin_session requires sessionId')
+        try {
+          await registry.unpinSession(sessionId)
+          return ok({ sessionId, pinned: false }, { uri: m.uri })
+        } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
+      },
+      async resolve_path(hub, m, args) {
+        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        const path = typeof args?.path === 'string' ? args.path : undefined
+        if (path === undefined || path.trim() === '') return fail('INVALID_ARGUMENT', 'resolve_path requires path')
+        try {
+          const workspace = await registry.resolveByPath(path)
+          return ok(workspace === undefined ? { workspaceId: null } : { workspaceId: String(workspace.id), title: workspace.title }, { uri: m.uri })
+        } catch (error) {
+          return fail(error?.code === 'ENOENT' ? 'NOT_FOUND' : 'INVALID_ARGUMENT', String(error?.message ?? error))
+        }
       },
     },
   }

@@ -103,7 +103,7 @@ programmatter/
 | `monitor.js` | 160 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
 | `approvals.js` | 301 | 待决决定追踪器：以透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速 |
 
-### 2.3 Provider（`packages/host/src/providers/`，共 25 个对象种类）
+### 2.3 Provider（`packages/host/src/providers/`，共 27 个对象种类）
 
 | 文件 | 种类 | 行数 |
 |---|---|---|
@@ -111,19 +111,30 @@ programmatter/
 | `tools.js` | `dsh/tool`（invoke，delegated 策略） | 108 |
 | `skills.js` | `dsh/skill`（load） | 96 |
 | `jobs.js` | `dsh/job`（output/kill） | 102 |
-| `sessions.js` | `dsh/session`（tail / **create** / **prompt** / **mentions**，prompt 支持 `mentions` 渲染） | 250 |
+| `sessions.js` | `dsh/session`（tail / **events** 时间线 / **create** / **prompt** / **mentions**；status 覆盖 live+persisted 全量会话：标题、模型、队列、上下文压力、goal、归档/pin、workspace 归属） | 458 |
 | `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 170 |
 | `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 101 |
 | `fs.js` | `dsh/fs`（read/write/edit） | 148 |
-| `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/workspace`、`dsh/permission`、`dsh/web`、`dsh/subagent` | 556 |
+| `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/cwd`、**`dsh/workspace`（Host Workspace 注册表：行对象 + `registry` 板；rename/delete/reorder/move_session/archive/pin 等，归档/删除/create 为 humanOnly）**、`dsh/permission`、`dsh/web`、`dsh/subagent` | 822 |
 | `settings.js` | `dsh/setting`、`dsh/command` | 165 |
 | `ops.js` | `dsh/mcp`、`dsh/team` | 203 |
 | `pack.js` | `dsh/pack`（validate/reload） | 289 |
 | `registry.js` | `dsh/registry`（verify/refresh/register） | 344 |
 | `ui.js` | `dsh/ui`（17 个控件，spec/status 收敛 + 动作） | 120 |
 | `executions.js` | `dsh/execution`（clear/summarize） | 105 |
-| `monitor.js` | `dsh/monitor`（refresh） | 66 |
+| `monitor.js` | `dsh/monitor`（refresh；metrics 增加 `dshEvents` 桥计数，环形丢事件时给出 `PM_HOST_EVENTS_DROPPED`） | 66 |
+| `../events.js` | **`dsh/event`（DSH Host 事件桥：29 个精选事件 → 有界环形缓冲；waterfall 事件透传 `next()` 并记录 start/end + 实测耗时；只投影脱敏身份事实）** | 373 |
 | `../takeover.js` | `dsh/takeover`（状态机动作） | — |
+
+### 2.4 DSH 事件桥与对话时间线
+
+Provider 快照回答「现在是什么状态」，事件桥回答「刚才发生了什么」——两者互补：
+
+- **桥接面（`src/events.js`）**：订阅 29 个精选 Host 事件（agent/session/tools/approval/schedule/goal/workspace/plugin/settings/mcp/subagent/llm/web/compaction/authorization），每条事件投影成一个 `pm://dsh/event/<e-NNNNNN>` 对象（`status{name,seq,at,facts}`），写入有界环形缓冲（默认 200）。事件到达即 `hub.store.upsert`，因此会**立刻**出现在 SSE `/pm/events` 与遥测里，不必等下一次 250ms 快照同步；离开环的对象由 `exact: true` 对账删除。
+- **waterfall 语义**：`tools/execute`、`approval/request`、`user-questions/request`、`compaction/summary-error` 是 waterfall 事件。桥的监听器**必须** `return next()`，否则会把工具结果吞成 `undefined`（会打断整个工具管线）。因此桥对这类事件记录两次：调用前 `phase=start`，`next()` 结算后 `phase=end` 并带 `durationMs`/`ok`/`error`——这不是装饰，而是时间轴瀑布的数据源。
+- **脱敏边界**：只投影身份事实（sessionId/agentId/callId/toolName/kind/status/phase/ns/… 白名单），绝不带 prompt 正文、工具参数、消息内容或凭据；单字段截断 160 字符，单对象最多 10 个事实。
+- **消费面**：`dsh/session/<id>` 的 R0 `events` 动作按会话过滤返回时间线（`{sessionId,count,ring,events[]}`），Console 用 `events <target> [limit=N]` 打印同一份数据；Web 面板点泳道卡片后调 `pm/verb list kind=dsh/event view=status`（读动词、不写执行账本），在客户端按会话过滤并配对 start/end 画成瀑布。
+- **可观测性**：`dsh/monitor` 的 `metrics.dshEvents` 给出 `{bridged,total,dropped,capacity,size,byName}`；`dropped > 0` 时派生 `PM_HOST_EVENTS_DROPPED` 提示（环形被高频事件冲掉）。
 
 ---
 
@@ -338,20 +349,21 @@ factory(require)
 
 ---
 
-## 9. 测试矩阵（16 套，离线；在模拟 Cordis 上下文上运行）
+## 9. 测试矩阵（17 套，离线；在模拟 Cordis 上下文上运行）
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
 | `pm.conformance.mjs` | **76/76** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17） |
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
-| `pm.console.test.mjs` | 49/49 | DSL 分词/解析、块命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 77/77 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、@mention 菜单（含归档候选过滤） |
+| `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
+| `pm.client.test.mjs` | 86/86 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、@mention 菜单（含归档候选过滤）、**点卡片打开对话时间轴瀑布（running/耗时条/切换/关闭）** |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.lanes.test.mjs` | 48/48 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
 | `pm.monitor.test.mjs` | 26/26 | monitor 快照、alerts、探针/指标端点、关联 id、approvals 指标 |
+| `pm.observe.test.mjs` | 47/47 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
 | `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |

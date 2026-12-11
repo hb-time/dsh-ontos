@@ -148,6 +148,7 @@ approval/request,user-questions/request
 - **上下文足够决策**：提问的 `detail`（如 plan-review 的计划正文）完整可滚动阅读，选项描述显示在按钮下方；工具审批优先显示 `displayReason` 的本地化文案，回落到审计 `reason`。
 - **状态可信**：首次加载只显示「正在读取泳道…」，离线且无旧数据时只显示带原因的离线提示（不会同时显示空的泳道让人误判为「没有智能体」）；已有旧数据时离线提示为「数据可能过期」横幅。轮询带 in-flight 保护，避免慢响应回退视图。
 - **子智能体**：不提供输入框（输入由父智能体投递），保留打开/决定操作。
+- **点卡片看时间线**：点泳道卡片本体会在泳道下方展开该会话的**运行时间轴（瀑布）**，再点一次（或卡片上的「时间轴」按钮）收起；卡片内按钮/输入框/审批块的点击仍走各自的语义。展开的卡片有品牌色描边，按钮为 pressed 态。
 - **@mention（文件 / 会话）**：输入框里在行首或空格后输入 `@` 会打开候选菜单——上半是文件（走 `remote.fileReferences.list`），下半是其他会话（走 `remote.sessionReferenceResolver.candidates`）。`↑/↓` 移动、`Enter` 选中、`Esc` 关闭；点击也行。选中后插入宿主自己的 mention 文本：
   - 文件：`@src/a.js`（含空格时 `@"my notes.md"`，目录 `@docs/`）
   - 会话：`@[标题](dsh-session:<base64url(id)>)`——DSH 的 `agent/pre-step` 会把它翻译成只读、不可信的「被引用会话」上下文。
@@ -179,6 +180,22 @@ approval/request,user-questions/request
 
 健康（`/pm/monitor` 的 ready/reasons）、统计卡（对象/种类/执行/保留/待决/绑定）、告警列表、最近事件。待决数来自 `metrics.approvals.pending`。
 
+### 3.4 对话运行时间线（瀑布）
+
+点卡片展开的 `data-pm-waterfall` 区块，数据来自 DSH Host 事件桥（`dsh/event`，29 个精选事件，200 条有界环）：
+
+| 行内元素 | 含义 |
+|---|---|
+| `+0ms / +1.4s` | 相对该会话第一条事件的偏移 |
+| 事件名 | 本地化标签（代理状态 / 工具调用 / 会话落盘 / 审批请求 / 子代理开始 …） |
+| 横条 | 有耗时的 waterfall 事件按比例绘制；未结束的 `start` 显示为「运行中」脉冲条（全宽、半透明） |
+| 详情 | 脱敏身份事实（工具名、callId、状态、错误码……） |
+| 右侧 `28ms` | 该次 waterfall 的实测耗时（`next()` 前后计时） |
+
+- **配对规则**：同名 + 同 `callId/id/sessionId` 的 `start`/`end` 合并为一行；只有 start 的行保持 running；孤立的 end（start 已被环淘汰）单独成行但仍显示耗时。
+- **数据通道**：面板每 2s 用**读动词** `list kind=dsh/event view=status` 续读（`READ_VERBS` 不写执行账本），客户端按 `facts.sessionId/agentId/parentSessionId` 过滤后再配对——所以时间线只含当前会话，且不会因为轮询污染 ledger。
+- **其他入口**：Console `events <target> [limit=N]` 打印同样内容；总线 `pm invoke pm://dsh/session/<id> events {limit}` 返回 `{sessionId,count,ring,events[]}`，AI/MCP 也能读。
+
 ## 4. 数据流
 
 ```
@@ -193,16 +210,17 @@ approval/request,user-questions/request
 
 ## 5. 验证
 
-离线：`tests/pm.lanes.test.mjs`（48 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（77 项，其中 K18–K39）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、归档会话过滤、@mention 菜单与插入文本（会话候选里的归档会话同样不出现）、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），以及 FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理）。
+离线：`tests/pm.lanes.test.mjs`（48 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（86 项，其中 K18–K42）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、归档会话过滤、@mention 菜单与插入文本（会话候选里的归档会话同样不出现）、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理），以及点卡片打开时间线瀑布（含 running/耗时行、切换/关闭、只读轮询）与行配对纯函数。
 
 线上（DSH Web profile，2026-12-11）：
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `e39349a6feb4`，115932 字节）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`，即泳道界面、动效、mention 菜单与归档过滤都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `e907a85f7a3d`，134116 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`、`data-pm-waterfall`、`data-pm-card-open`，即泳道界面、动效、mention 菜单、归档过滤与对话时间线都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 
+- **时间线实测**：`pm invoke pm://dsh/session/<id> events` 返回 `{count,ring,events[]}`；一次真实 bash 调用记录为 `tools/execute start → end durationMs=28 ok=true`，一次 `pm` 工具调用为 `795ms`，即面板瀑布里的横条就是这对 start/end 的实测耗时。Console `events <target> limit=6` 打印同一份偏移时间线。
 ## 6. 已知限制
 
 - **决定必须发生在 owner 浏览器或本地控制台**：AI 不能被授予 `humanOnly`；这是设计，不是缺陷。

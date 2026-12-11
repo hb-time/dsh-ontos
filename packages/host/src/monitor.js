@@ -5,8 +5,9 @@
  * specification asks for:
  *   - health: liveness + readiness with reasons
  *   - metrics: telemetry counters (calls/durations/events/leases) + object stats
+ *     + the DSH host event bridge counters
  *   - alerts: derived, current warnings (sync failures, bad-quality objects,
- *     recent failed executions, non-real bindings)
+ *     recent failed executions, non-real bindings, ring-buffer churn)
  *   - events: the most recent Matter events (create/update/lifecycle/action)
  *
  * The same snapshot feeds `/pm/healthz`, `/pm/readyz` and `/pm/metrics`, so the
@@ -93,6 +94,17 @@ export function deriveAlerts(hub) {
     })
   }
 
+  const dshEvents = (() => { try { return hub?.dshEvents?.stats?.() ?? null } catch { return null } })()
+  if (dshEvents !== null && dshEvents.dropped > 0) {
+    alerts.push({
+      id: 'dsh-events:dropped',
+      severity: 'info',
+      code: 'PM_HOST_EVENTS_DROPPED',
+      message: `${dshEvents.dropped} bridged DSH host event(s) left the ${dshEvents.capacity}-event ring`,
+      at: now,
+    })
+  }
+
   const pending = (() => { try { return hub?.approvals?.stats?.()?.pending ?? 0 } catch { return 0 } })()
   if (pending > 0) {
     alerts.push({
@@ -117,6 +129,7 @@ export function monitorSnapshot(hub) {
   const leases = (() => { try { return hub?.leases?.list?.() ?? [] } catch { return [] } })()
   const executions = (() => { try { return hub?.executions?.stats?.() ?? null } catch { return null } })()
   const approvals = (() => { try { return hub?.approvals?.stats?.() ?? null } catch { return null } })()
+  const dshEvents = (() => { try { return hub?.dshEvents?.stats?.() ?? null } catch { return null } })()
   const events = (() => {
     try {
       const seq = hub?.store?.seq ?? 0
@@ -149,6 +162,7 @@ export function monitorSnapshot(hub) {
       objects: stats,
       executions,
       approvals,
+      dshEvents,
       leases: { active: leases.length, items: leases.map(lease => ({ id: lease.id, scope: lease.scope, expiresAt: lease.expiresAt })) },
       revision: hub?.revision ?? 0,
       binding: mode,

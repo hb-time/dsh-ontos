@@ -134,6 +134,47 @@ window.__ModuleLoader__.load({
       'tools.mentionEmpty': 'No matches',
       'tools.mentionSearching': 'Searching…',
       'tools.mentionHiddenArchived': '{count} archived session(s) not offered',
+      'tools.timeline': 'Timeline',
+      'tools.openTimeline': 'Timeline',
+      'tools.timelineTitle': '{title} · run timeline',
+      'tools.timelineCount': '{count} event(s)',
+      'tools.timelineRunning': '{count} running',
+      'tools.timelineRunningLabel': 'running…',
+      'tools.timelineRefresh': 'Refresh',
+      'tools.timelineClose': 'Close',
+      'tools.timelineLoading': 'Reading events…',
+      'tools.timelineEmpty': 'No event yet — start a turn and this fills live.',
+      'tools.timelineError': 'Event stream unavailable: {error}',
+      'tools.timelineAria': 'Conversation event waterfall',
+      'event.agentCreated': 'agent created',
+      'event.agentDisposed': 'agent disposed',
+      'event.agentStatus': 'agent status',
+      'event.agentError': 'agent error',
+      'event.turnStopping': 'turn stopping',
+      'event.sessionCreated': 'session created',
+      'event.sessionDisposed': 'session disposed',
+      'event.sessionFlush': 'session flush',
+      'event.tool': 'tool call',
+      'event.toolsCatalog': 'tool catalog',
+      'event.skillsCatalog': 'skill catalog',
+      'event.commandsCatalog': 'command catalog',
+      'event.approval': 'approval request',
+      'event.question': 'question',
+      'event.schedule': 'schedule changed',
+      'event.goal': 'goal changed',
+      'event.archived': 'session archived',
+      'event.unarchived': 'session unarchived',
+      'event.stopped': 'session stopped',
+      'event.plugin': 'plugin changed',
+      'event.settings': 'settings changed',
+      'event.permissions': 'permission catalog',
+      'event.mcp': 'mcp status',
+      'event.subagentStart': 'subagent started',
+      'event.subagentEnd': 'subagent ended',
+      'event.models': 'models updated',
+      'event.web': 'web providers',
+      'event.compaction': 'compaction error',
+      'event.authorization': 'authorization',
       'tools.mentionHint': 'type @ to mention a file or session',
       'tools.decisions': '{count} decisions',
       'panel.openTools': 'Tools',
@@ -252,6 +293,47 @@ window.__ModuleLoader__.load({
       'tools.mentionEmpty': '没有匹配项',
       'tools.mentionSearching': '搜索中…',
       'tools.mentionHiddenArchived': '{count} 个归档会话不可引用',
+      'tools.timeline': '时间轴',
+      'tools.openTimeline': '时间轴',
+      'tools.timelineTitle': '{title} · 运行时间轴',
+      'tools.timelineCount': '{count} 个事件',
+      'tools.timelineRunning': '{count} 个运行中',
+      'tools.timelineRunningLabel': '运行中…',
+      'tools.timelineRefresh': '刷新',
+      'tools.timelineClose': '关闭',
+      'tools.timelineLoading': '正在读取事件…',
+      'tools.timelineEmpty': '还没有事件——发起一轮对话后这里会实时长出来。',
+      'tools.timelineError': '事件流不可用：{error}',
+      'tools.timelineAria': '对话事件瀑布',
+      'event.agentCreated': '代理创建',
+      'event.agentDisposed': '代理销毁',
+      'event.agentStatus': '代理状态',
+      'event.agentError': '代理错误',
+      'event.turnStopping': '回合停止',
+      'event.sessionCreated': '会话创建',
+      'event.sessionDisposed': '会话销毁',
+      'event.sessionFlush': '会话落盘',
+      'event.tool': '工具调用',
+      'event.toolsCatalog': '工具目录',
+      'event.skillsCatalog': '技能目录',
+      'event.commandsCatalog': '命令目录',
+      'event.approval': '审批请求',
+      'event.question': '提问',
+      'event.schedule': '定时变更',
+      'event.goal': '目标变更',
+      'event.archived': '会话归档',
+      'event.unarchived': '取消归档',
+      'event.stopped': '会话停止',
+      'event.plugin': '插件变更',
+      'event.settings': '设置变更',
+      'event.permissions': '权限目录',
+      'event.mcp': 'MCP 状态',
+      'event.subagentStart': '子代理开始',
+      'event.subagentEnd': '子代理结束',
+      'event.models': '模型更新',
+      'event.web': '网络提供方',
+      'event.compaction': '压缩错误',
+      'event.authorization': '授权',
       'tools.mentionHint': '输入 @ 可引用文件或会话',
       'tools.decisions': '{count} 个待决',
       'panel.openTools': '工具',
@@ -1059,6 +1141,8 @@ window.__ModuleLoader__.load({
 .pmv2-count { display: inline-block; animation: pmv2-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .pmv2-approval { animation: pmv2-attention 1.2s ease-out 1; }
 .pmv2-dot-run { animation: pmv2-pulse 2s ease-in-out infinite; }
+.pmv2-waterfall-live { animation: pmv2-pulse 1.2s ease-in-out infinite; }
+.pmv2-waterfall-live:hover { animation-play-state: paused; }
 @keyframes pmv2-enter { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @keyframes pmv2-card-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pmv2-pop { from { transform: scale(0.72); opacity: 0.4; } to { transform: none; opacity: 1; } }
@@ -1069,8 +1153,10 @@ window.__ModuleLoader__.load({
   100% { box-shadow: none; }
 }
 @keyframes pmv2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes pmv2-waterfall-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.85; } }
 @media (prefers-reduced-motion: reduce) {
-  .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run { animation: none; }
+  .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
+  .pmv2-waterfall-live { animation: none; }
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
   .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
 }
@@ -1155,6 +1241,110 @@ window.__ModuleLoader__.load({
         const snapshot = serviceOf(ctx, 'workspaces')?.list?.getSnapshot?.()
         return new Set(asArray(asRecord(snapshot).archivedSessionIds).map(id => String(id)))
       } catch { return new Set() }
+    }
+
+    /** Readable label per bridged DSH event name (the waterfall's left column). */
+    const EVENT_LABEL_KEYS = Object.freeze({
+      'agent/created': 'event.agentCreated',
+      'agent/disposed': 'event.agentDisposed',
+      'agent/status': 'event.agentStatus',
+      'agent/error': 'event.agentError',
+      'agent/turn-stopping': 'event.turnStopping',
+      'session/created': 'event.sessionCreated',
+      'session/disposed': 'event.sessionDisposed',
+      'session/flush': 'event.sessionFlush',
+      'tools/execute': 'event.tool',
+      'tools/change': 'event.toolsCatalog',
+      'skills/change': 'event.skillsCatalog',
+      'commands/change': 'event.commandsCatalog',
+      'approval/request': 'event.approval',
+      'user-questions/request': 'event.question',
+      'schedule/changed': 'event.schedule',
+      'goal/changed': 'event.goal',
+      'workspace/session-archived': 'event.archived',
+      'workspace/session-unarchiving': 'event.unarchived',
+      'workspace/session-stop': 'event.stopped',
+      'plugin-manager/changed': 'event.plugin',
+      'settings/document-updated': 'event.settings',
+      'permission-presets/catalog-changed': 'event.permissions',
+      'mcp-manager/status': 'event.mcp',
+      'subagent/start': 'event.subagentStart',
+      'subagent/end': 'event.subagentEnd',
+      'llm/models-updated': 'event.models',
+      'web/providers-changed': 'event.web',
+      'compaction/summary-error': 'event.compaction',
+      'authorization/settled': 'event.authorization',
+    })
+
+    /** Localize one bridged event name; unknown names stay verbatim. */
+    function eventLabel(name) {
+      const key = EVENT_LABEL_KEYS[String(name ?? '')]
+      return key === undefined ? String(name ?? '?') : translate(key)
+    }
+
+    /** Compact timeline offset: milliseconds below one second, else seconds. */
+    function formatOffset(ms) {
+      const value = Number(ms)
+      if (!Number.isFinite(value) || value <= 0) return '+0ms'
+      return value < 1000 ? `+${Math.round(value)}ms` : `+${(value / 1000).toFixed(1)}s`
+    }
+
+    /** One-line detail for a timeline row, from its redacted identity facts. */
+    function timelineDetail(row) {
+      const facts = asRecord(asRecord(row).facts)
+      const parts = []
+      for (const [key, value] of Object.entries(facts)) {
+        if (key === 'sessionId' || key === 'agentId' || key === 'parentSessionId') continue
+        if (value === undefined || value === null) continue
+        parts.push(typeof value === 'object' ? JSON.stringify(value) : String(value))
+        if (parts.length >= 2) break
+      }
+      if (row.error !== undefined && row.error !== null && String(row.error) !== '') parts.push(String(row.error))
+      return parts.join(' · ')
+    }
+
+    /**
+     * Pair bridged events into waterfall rows. A waterfall start/end pair with
+     * the same name and call identity becomes ONE row carrying the measured
+     * duration; a start without its end stays running. Emit events are rows.
+     */
+    function timelineRows(events) {
+      const rows = []
+      const open = new Map()
+      const keyOf = status => {
+        const facts = asRecord(asRecord(status).facts)
+        return `${String(asRecord(status).name ?? '')}:${String(facts.callId ?? facts.id ?? facts.sessionId ?? asRecord(status).seq ?? '')}`
+      }
+      for (const status of asArray(events)) {
+        const record = asRecord(status)
+        const phase = record.phase
+        const key = keyOf(record)
+        const at = Number(record.at ?? 0)
+        if (phase === 'start') {
+          const row = { name: record.name, at, startedAt: Number(record.startedAt ?? at), facts: asRecord(record.facts), durationMs: undefined, running: true, ok: undefined, error: undefined, key }
+          rows.push(row)
+          open.set(key, row)
+          continue
+        }
+        if (phase === 'end') {
+          const row = open.get(key)
+          if (row !== undefined) {
+            open.delete(key)
+            row.running = false
+            row.durationMs = Number(record.durationMs ?? 0)
+            row.ok = record.ok
+            row.error = record.error
+            continue
+          }
+        }
+        rows.push({
+          name: record.name, at, startedAt: Number(record.startedAt ?? at), facts: asRecord(record.facts),
+          durationMs: record.durationMs === undefined ? undefined : Number(record.durationMs),
+          running: false, ok: record.ok, error: record.error, key,
+        })
+      }
+      rows.sort((left, right) => left.at - right.at || String(left.key).localeCompare(String(right.key)))
+      return rows
     }
 
     /** Group agent snapshots into the three lanes, each sorted by display name. */
@@ -1507,6 +1697,10 @@ window.__ModuleLoader__.load({
         const [resolved, setResolved] = ReactRef.useState({})
         const [mention, setMention] = ReactRef.useState(null)
         const mentionSeq = ReactRef.useRef(0)
+        // The conversation timeline (waterfall) opened from one lane card:
+        // `target` names the session, `events` is its filtered Host-event ring.
+        const [timeline, setTimeline] = ReactRef.useState(null)
+        const [timelineState, setTimelineState] = ReactRef.useState({ events: [], loading: false, error: '' })
         const laneInputs = ReactRef.useRef(new Map())
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
@@ -1665,6 +1859,55 @@ window.__ModuleLoader__.load({
             ? current
             : { ...current, items, hidden: asArray(sessions).length - offered.length, loading: false, index: 0 }))
         }
+
+        /**
+         * Read the bridged Host-event ring and keep only this conversation's
+         * events. A plain `list` keeps the poll out of the execution ledger.
+         */
+        const loadTimeline = async (sessionId) => {
+          const outcome = await callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/event', view: 'status', limit: 200 } })
+          if (timelineSeq.current !== sessionId) return
+          if (!outcome.ok) {
+            setTimelineState({ events: [], loading: false, error: outcome.error })
+            return
+          }
+          const envelope = asRecord(outcome.value)
+          if (envelope.ok === false) {
+            setTimelineState({ events: [], loading: false, error: `${envelope.code}: ${envelope.message ?? ''}` })
+            return
+          }
+          const events = asArray(asRecord(envelope.data).items)
+            .map(matter => asRecord(matter.status))
+            .filter(status => {
+              const facts = asRecord(status.facts)
+              return facts.sessionId === sessionId || facts.agentId === sessionId || facts.parentSessionId === sessionId
+            })
+            .sort((left, right) => Number(left.at ?? 0) - Number(right.at ?? 0) || Number(left.seq ?? 0) - Number(right.seq ?? 0))
+          setTimelineState({ events, loading: false, error: '' })
+        }
+        const timelineSeq = ReactRef.useRef('')
+        const openTimeline = (agent) => {
+          const id = asText(agent.id) ?? ''
+          if (id === '') return
+          // Clicking the open card closes it again.
+          if (timeline !== null && timeline.sessionId === id) {
+            timelineSeq.current = ''
+            setTimeline(null)
+            return
+          }
+          timelineSeq.current = id
+          setTimeline({ sessionId: id, title: asText(asRecord(asRecord(agent).status).title) ?? id })
+          setTimelineState({ events: [], loading: true, error: '' })
+          loadTimeline(id)
+        }
+        // While a timeline is open it follows the running conversation.
+        ReactRef.useEffect(() => {
+          if (timeline === null) return undefined
+          const sessionId = timeline.sessionId
+          const timer = setInterval(() => { loadTimeline(sessionId) }, LANE_POLL_MS)
+          timer?.unref?.()
+          return () => clearInterval(timer)
+        }, [timeline === null ? '' : timeline.sessionId])
 
         const onDraftChange = (sessionId, event) => {
           const value = event.target.value
@@ -1950,13 +2193,27 @@ window.__ModuleLoader__.load({
             : subagent && lane !== 'APPROVE'
               ? h('div', { key: 'sub', style: captionStyle }, translate('tools.subagentHint'))
               : null
+          const timelineOpen = timeline !== null && timeline.sessionId === id
           return h('article', {
             key: id,
             'data-pm-lane-card': lane,
             'data-pm-session': id,
+            'data-pm-card-open': timelineOpen ? 'true' : undefined,
+            onClick: event => {
+              // Clicks on the card's own controls keep their meaning.
+              const target = event?.target
+              if (target !== undefined && target !== null && typeof target.closest === 'function'
+                && target.closest('button, input, textarea, select, [data-pm-approval]') !== null) return
+              openTimeline(agent)
+            },
             ref: node => registerCard(id, node),
             className: `pmv2-card${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
-            style: { ...laneCardStyle, animationDelay: `${Math.min(Number(index), 6) * 24}ms` },
+            style: {
+              ...laneCardStyle,
+              cursor: 'pointer',
+              ...(timelineOpen ? { outline: '2px solid var(--dsw-alias-brand-primary)', outlineOffset: 1 } : {}),
+              animationDelay: `${Math.min(Number(index), 6) * 24}ms`,
+            },
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('span', {
@@ -1981,11 +2238,97 @@ window.__ModuleLoader__.load({
                   else setConfirming(id)
                 },
               }, confirming === id ? translate('tools.cancelConfirm') : translate('tools.cancel')),
+              h('button', {
+                key: 'timeline', type: 'button',
+                'data-pm-timeline-open': id,
+                'aria-pressed': timelineOpen,
+                style: timelineOpen ? primaryButtonStyle : buttonStyle,
+                onClick: () => openTimeline(agent),
+              }, translate('tools.openTimeline')),
               h('button', { key: 'open', type: 'button', style: buttonStyle, onClick: () => open(id) }, translate('tools.open')),
             ].filter(Boolean)),
             workingNote,
             note,
           ].filter(Boolean))
+        }
+
+        /**
+         * The waterfall for one conversation: every bridged Host event, ordered
+         * by time, with in-flight tool calls drawn as a running bar and finished
+         * ones as a measured duration. Opened by clicking a lane card.
+         */
+        function renderTimeline() {
+          if (timeline === null) return null
+          const rows = timelineRows(timelineState.events)
+          const firstAt = rows.length === 0 ? 0 : Number(rows[0].at) || 0
+          const maxDuration = rows.reduce((max, row) => Math.max(max, Number(row.durationMs ?? 0)), 1)
+          const running = rows.filter(row => row.running === true).length
+          const head = h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
+            h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600 } }, translate('tools.timelineTitle', { title: timeline.title })),
+            h('span', { key: 'count', 'data-pm-waterfall-count': String(rows.length), style: captionStyle }, translate('tools.timelineCount', { count: rows.length })),
+            running > 0
+              ? h('span', { key: 'running', className: 'pmv2-waterfall-live', style: { ...captionStyle, color: 'var(--dsw-alias-brand-primary)' } }, translate('tools.timelineRunning', { count: running }))
+              : null,
+            h('span', { key: 'spacer', style: { flex: 1 } }),
+            h('button', {
+              key: 'refresh', type: 'button', 'data-pm-waterfall-refresh': '1', style: buttonStyle,
+              onClick: () => { setTimelineState(current => ({ ...current, loading: true })); loadTimeline(timeline.sessionId) },
+            }, translate('tools.timelineRefresh')),
+            h('button', {
+              key: 'close', type: 'button', 'data-pm-waterfall-close': '1', style: buttonStyle,
+              onClick: () => { timelineSeq.current = ''; setTimeline(null) },
+            }, translate('tools.timelineClose')),
+          ])
+          const body = timelineState.loading && rows.length === 0
+            ? h('p', { key: 'loading', role: 'status', style: captionStyle }, translate('tools.timelineLoading'))
+            : timelineState.error !== ''
+              ? h('p', { key: 'error', role: 'alert', style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } },
+                translate('tools.timelineError', { error: timelineState.error }))
+              : rows.length === 0
+                ? h('p', { key: 'empty', role: 'status', style: captionStyle }, translate('tools.timelineEmpty'))
+                : h('div', { key: 'rows', style: { display: 'flex', flexDirection: 'column', gap: 3 } }, rows.map((row, index) => h('div', {
+                  key: `${row.key}-${index}`,
+                  'data-pm-waterfall-event': String(row.name ?? ''),
+                  'data-pm-waterfall-phase': row.running === true ? 'running' : row.ok === false ? 'failed' : 'settled',
+                  'data-pm-waterfall-duration': row.durationMs === undefined ? '' : String(Math.round(Number(row.durationMs))),
+                  title: JSON.stringify(asRecord(row.facts)),
+                  style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+                }, [
+                  h('span', { key: 'offset', style: { ...captionStyle, width: 54, flex: 'none', textAlign: 'right' } }, formatOffset(Number(row.at) - firstAt)),
+                  h('span', {
+                    key: 'name',
+                    className: row.running === true ? 'pmv2-waterfall-live' : undefined,
+                    style: { fontSize: 11, flex: 'none', width: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                  }, eventLabel(row.name)),
+                  h('span', { key: 'bar', style: { flex: 1, minWidth: 40, height: 6, borderRadius: 999, background: 'var(--dsw-alias-bg-tertiary, var(--dsw-alias-bg-secondary))', position: 'relative', overflow: 'hidden' } }, [
+                    h('span', {
+                      key: 'fill',
+                      style: {
+                        position: 'absolute', top: 0, bottom: 0, left: 0,
+                        width: `${row.running === true ? 100 : Math.max(2, Math.round((Number(row.durationMs ?? 0) / maxDuration) * 100))}%`,
+                        background: row.running === true
+                          ? 'var(--dsw-alias-brand-primary)'
+                          : row.ok === false ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-brand-primary)',
+                        opacity: row.running === true ? 0.45 : 0.85,
+                        borderRadius: 999,
+                      },
+                    }),
+                  ]),
+                  h('span', { key: 'detail', style: { ...captionStyle, flex: 'none', maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    row.running === true ? translate('tools.timelineRunningLabel') : timelineDetail(row)),
+                  h('span', { key: 'duration', style: { ...captionStyle, flex: 'none', minWidth: 46, textAlign: 'right' } },
+                    row.durationMs === undefined ? '' : `${Math.round(Number(row.durationMs))}ms`),
+                ].filter(Boolean))))
+          return h('section', {
+            key: 'waterfall',
+            'data-pm-waterfall': timeline.sessionId,
+            'aria-label': translate('tools.timelineAria'),
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-secondary, transparent)',
+            },
+          }, [head, body])
         }
 
         const allAgents = asArray(asRecord(lanes.value).items)
@@ -2043,6 +2386,7 @@ window.__ModuleLoader__.load({
               ? [h('div', { key: 'empty', style: captionStyle }, translate('tools.empty'))]
               : groups[lane].map((agent, index) => renderCard(agent, index))),
           ]))),
+          renderTimeline(),
         ].filter(Boolean))
       }
 
@@ -2234,7 +2578,7 @@ window.__ModuleLoader__.load({
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, flipCards, motionAllowed,
-        archivedSessionIdsOf,
+        archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail,
       },
     }
   },
