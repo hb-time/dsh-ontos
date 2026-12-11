@@ -232,6 +232,7 @@ export function sessionsProvider(ctx) {
       prompt: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
       mentions: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
       events: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+      select_model: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
     },
     /** Every session the Host knows: live first, then persisted-only ones. */
     async list() {
@@ -288,11 +289,17 @@ export function sessionsProvider(ctx) {
             args: { limit: { type: 'int', default: 100 } },
             description: 'Bridged Host events for this session, oldest first: what an in-flight conversation is doing (agent status, tool calls with duration, approvals, flushes)',
           },
+          select_model: {
+            risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: { action: 'select_model' },
+            args: { provider: { type: 'string', required: true }, model: { type: 'string', required: true }, reasoningEffort: { type: 'string' } },
+            description: 'Switch this session to another routed model (see kind dsh/model for the catalog)',
+          },
         },
         lifecycle: { states: ['ready', 'retired'] },
         examples: [
           { verb: 'invoke', uri: m.uri, action: 'tail', args: { limit: 5 } },
           { verb: 'invoke', uri: m.uri, action: 'events', args: { limit: 50 } },
+          { verb: 'invoke', uri: m.uri, action: 'select_model', args: { provider: 'deepseek-official', model: 'deepseek-chat' } },
           { verb: 'invoke', uri: m.uri, action: 'prompt', args: { text: 'Compare with', mentions: [{ kind: 'session', id: 'session-…', label: 'Earlier run' }] } },
         ],
       }
@@ -306,6 +313,7 @@ export function sessionsProvider(ctx) {
           prompt: { risk: 'R2', idempotent: false, returns: 'result', compensate: 'none' },
           mentions: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
           events: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
+          select_model: { risk: 'R1', idempotent: true, returns: 'result', compensate: 'none' },
         },
         }
     },
@@ -353,6 +361,31 @@ export function sessionsProvider(ctx) {
       async mentions(hub, m, args = {}) {
         const text = composePromptText('', args?.mentions)
         return ok({ text, mentions: (Array.isArray(args?.mentions) ? args.mentions : []).length }, { uri: m.uri })
+      },
+      /** Switch this session's routed model through the Host session controller. */
+      async select_model(hub, m, args = {}) {
+        const direct = ctx.get?.('sessionController')
+        const sessionsService = ctx.get?.('sessions')
+        const service = direct !== undefined && typeof direct.selectModel === 'function'
+          ? direct
+          : sessionsService !== undefined && typeof sessionsService.selectModel === 'function' ? sessionsService : undefined
+        if (service === undefined) return fail('NOT_SUPPORTED', 'session model selection is not mounted')
+        const provider = typeof args.provider === 'string' && args.provider.length > 0 ? args.provider : undefined
+        const model = typeof args.model === 'string' && args.model.length > 0 ? args.model : undefined
+        if (provider === undefined || model === undefined) {
+          return fail('INVALID_ARGUMENT', 'select_model requires provider and model')
+        }
+        try {
+          const value = await service.selectModel({
+            sessionId: String(m.id),
+            provider,
+            model,
+            ...typeof args.reasoningEffort === 'string' && args.reasoningEffort.length > 0 ? { reasoningEffort: args.reasoningEffort } : {},
+          })
+          return ok({ sessionId: String(m.id), selected: value?.selected ?? { provider, model } }, { uri: m.uri })
+        } catch (error) {
+          return fail('PRECONDITION_FAILED', String(error?.message ?? error), { retryable: true })
+        }
       },
       /**
        * The live timeline of this session: bridged Host events whose facts name

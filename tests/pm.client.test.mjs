@@ -293,8 +293,8 @@ const react = {
     'the panel follows the shared tab state')
 
   const items = [
-    { id: 's-idle', status: { lane: 'IDLE', title: 'Idle session', queue: { nextTurn: 0, nextStep: 0 } } },
-    { id: 's-run', status: { lane: 'RUN', title: 'Running session', model: 'p/m', queue: { nextTurn: 1, nextStep: 2 } } },
+    { id: 's-idle', status: { lane: 'IDLE', title: 'Idle session', agentPreset: 'standard', model: 'p/m', modelInfo: { provider: 'p', model: 'm' }, queue: { nextTurn: 0, nextStep: 0 } } },
+    { id: 's-run', status: { lane: 'RUN', title: 'Running session', agentPreset: 'standard', model: 'p/m', modelInfo: { provider: 'p', model: 'm' }, queue: { nextTurn: 1, nextStep: 2 } } },
     { id: 's-sub', status: { lane: 'IDLE', title: 'Child', origin: 'subagent', queue: {} } },
     { id: 's-arch', status: { lane: 'IDLE', title: 'Archived run', archived: true, queue: {} } },
     {
@@ -332,11 +332,13 @@ const react = {
   const lanes = findAll(tools, node => node.props?.['data-pm-lane'] !== undefined).map(node => node.props['data-pm-lane'])
   const cards = findAll(tools, node => node.props?.['data-pm-lane-card'] !== undefined)
     .map(node => `${node.props['data-pm-session']}:${node.props['data-pm-lane-card']}`)
-  const inputs = findAll(tools, node => node.props?.['data-pm-lane-input'] !== undefined).map(node => node.props['data-pm-lane-input'])
+  const cardInputs = findAll(tools, node => node.props?.['data-pm-lane-input'] !== undefined)
+  const cardButtons = findAll(tools, node => node.type === 'button' && String(node.props?.['data-pm-lane-card'] ?? '') === '')
+    .filter(node => ['Send', 'Steer', 'Timeline', 'Open', 'Cancel'].includes(textOf(node)))
   check('K20', lanes.join(',') === 'IDLE,RUN,APPROVE'
     && cards.join(',') === 's-sub:IDLE,s-idle:IDLE,s-run:RUN,s-wait:APPROVE,s-wait2:APPROVE'
-    && inputs.join(',') === 's-idle,s-run',
-    `${lanes.join(',')} | ${cards.join(',')} | inputs=${inputs.join(',')}`)
+    && cardInputs.length === 0 && cardButtons.length === 0,
+    `${lanes.join(',')} | ${cards.join(',')} | inputs=${cardInputs.length} buttons=${cardButtons.length}`)
   const approvals = findAll(tools, node => node.props?.['data-pm-approval'] !== undefined).map(node => node.props['data-pm-approval'])
   check('K20b', approvals.join(',') === 'apr-1,apr-2,apr-3,apr-4,apr-5', approvals.join(','))
 
@@ -347,6 +349,21 @@ const react = {
   const recordingFetch = async (url, init) => {
     const body = JSON.parse(init.body)
     calls.push({ url, body })
+    if (body.verb === 'list' && body.args?.kind === 'dsh/model') {
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          value: {
+            ok: true, code: 'OK',
+            data: { items: [
+              { uri: 'pm://dsh/model/p::m', kind: 'dsh/model', id: 'p::m', status: { provider: 'p', providerName: 'P', model: 'm', name: 'M' } },
+              { uri: 'pm://dsh/model/q::n', kind: 'dsh/model', id: 'q::n', status: { provider: 'q', providerName: 'Q', model: 'n', name: 'N' } },
+            ] },
+          },
+        }),
+      }
+    }
     if (body.verb === 'list' && body.args?.kind === 'dsh/event') {
       return {
         ok: true,
@@ -395,27 +412,50 @@ const react = {
     && JSON.stringify(bodyOf().args.args.answers) === JSON.stringify([{ id: 'q1', selected: ['X'] }, { id: 'q2', selected: [] }]),
     JSON.stringify(bodyOf().args.args))
 
-  // IDLE sends a queued prompt; RUN steers; both go through the session object.
-  findAll(tools, node => node.props?.['data-pm-lane-input'] === 's-idle')[0].props.onChange({ target: { value: '  hello  ' } })
-  await button(cardOf(renderTools(), 's-idle'), 'Send').props.onClick()
-  check('K24', bodyOf().args.uri === 'pm://dsh/session/s-idle' && bodyOf().args.action === 'prompt'
+  // The shared dock carries the chat surface: focusing a card opens it.
+  const focus = async (sessionId) => {
+    cardOf(renderTools(), sessionId).props.onClick({ target: {} })
+    await flush()
+    return findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+  }
+  const dockInput = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+  const dockButton = label => button(renderTools(), label)
+
+  const idleDock = await focus('s-idle')
+  check('K24', idleDock !== undefined && idleDock.props['data-pm-dock'] === 's-idle'
+    && idleDock.props['data-pm-dock-state'] === 'open'
+    && cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === 'true'
+    && String(cardOf(renderTools(), 's-idle').props.className).includes('pmv2-card-focused'),
+    `dock=${idleDock?.props['data-pm-dock']}`)
+  dockInput().props.onChange({ target: { value: '  hello  ' } })
+  await dockButton('Send').props.onClick()
+  check('K24b', bodyOf().args.uri === 'pm://dsh/session/s-idle' && bodyOf().args.action === 'prompt'
     && bodyOf().args.args.text === 'hello' && bodyOf().args.args.mode === 'queue', JSON.stringify(bodyOf().args))
-  findAll(tools, node => node.props?.['data-pm-lane-input'] === 's-run')[0].props.onChange({ target: { value: 'focus' } })
-  await button(cardOf(renderTools(), 's-run'), 'Steer').props.onClick()
-  check('K24b', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.args.mode === 'steer', JSON.stringify(bodyOf().args))
+  const runDock = await focus('s-run')
+  check('K24c', runDock.props['data-pm-dock'] === 's-run'
+    && cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined
+    && findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0].props.value === 'steer',
+    'moving the focus moves the dock and defaults RUN to steer')
+  dockInput().props.onChange({ target: { value: 'focus' } })
+  await dockButton('Steer').props.onClick()
+  check('K24d', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.args.mode === 'steer', JSON.stringify(bodyOf().args))
+  // Cancel lives in the dock and still asks for confirmation first.
   const callsBefore = calls.length
-  await button(cardOf(renderTools(), 's-run'), 'Cancel').props.onClick()
-  check('K24c', calls.length === callsBefore
-    && button(cardOf(renderTools(), 's-run'), 'confirm cancel') !== undefined,
+  await findAll(renderTools(), node => node.props?.['data-pm-dock-cancel'] !== undefined)[0].props.onClick()
+  check('K25', calls.length === callsBefore && dockButton('confirm cancel') !== undefined,
     'cancel asks for confirmation first (no request is sent)')
-  await button(cardOf(renderTools(), 's-run'), 'confirm cancel').props.onClick()
-  check('K25', bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'cancel', JSON.stringify(bodyOf().args))
-  button(cardOf(tools, 's-wait'), 'Open').props.onClick()
-  findAll(tools, node => node.props?.['data-pm-actions-toggle'] !== undefined)[0].props.onClick()
+  await dockButton('confirm cancel').props.onClick()
+  check('K25b', bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'cancel', JSON.stringify(bodyOf().args))
+  // Open is a dock action too.
+  const openedBefore = opened.length
+  await findAll(renderTools(), node => node.props?.['data-pm-dock-open'] !== undefined)[0].props.onClick()
+  check('K25c', opened.length === openedBefore + 1 && opened.at(-1) === 's-run', opened.join(','))
+  findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined)[0].props.onClick()
+  findAll(renderTools(), node => node.props?.['data-pm-actions-toggle'] !== undefined)[0].props.onClick()
   await flush()
   button(renderTools(), 'New session').props.onClick()
   await flush()
-  check('K25b', opened.join(',') === 's-wait,new', opened.join(','))
+  check('K25d', opened.at(-1) === 'new', opened.join(','))
 
   // A refused call (policy, conflict, transport) is reported on the card.
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'PERMISSION_DENIED', message: 'user-only' } }) })
@@ -428,7 +468,8 @@ const react = {
   globalThis.fetch = recordingFetch
   // ── review fixes ─────────────────────────────────────────────────────────
   // IME composition: Enter commits a candidate, it must not send the draft.
-  const laneInput = () => findAll(renderTools(), node => node.props?.['data-pm-lane-input'] === 's-idle')[0]
+  await focus('s-idle')
+  const laneInput = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
   laneInput().props.onChange({ target: { value: 'ni hao' } })
   const beforeIme = calls.length
   laneInput().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true }, preventDefault() {}, keyCode: 229 })
@@ -441,8 +482,8 @@ const react = {
   // Double submit: a second send while one is in flight is refused.
   laneInput().props.onChange({ target: { value: 'twice' } })
   const beforeDouble = calls.length
-  const first = button(cardOf(renderTools(), 's-idle'), 'Send').props.onClick()
-  const second = button(cardOf(renderTools(), 's-idle'), 'Send').props.onClick()
+  const first = findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0].props.onClick()
+  const second = findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0].props.onClick()
   await Promise.all([first, second])
   await flush()
   check('K28', calls.length === beforeDouble + 1, `double submit issued ${calls.length - beforeDouble} request(s)`)
@@ -483,8 +524,10 @@ const react = {
   findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
   await flush()
 
-  // '@' opens the host's own file/session discovery menu.
-  const idleInputNode = () => findAll(renderTools(), node => node.props?.['data-pm-lane-input'] === 's-idle')[0]
+  // '@' opens the host's own file/session discovery menu, inside the dock.
+  const idleInputNode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] === 's-idle')[0]
+  cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+  await flush()
   idleInputNode().props.onChange({ target: { value: 'compare @', selectionStart: 9 } })
   await flush()
   const menu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] === 's-idle')[0]
@@ -498,7 +541,7 @@ const react = {
   await flush()
   idleInputNode().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
   await flush()
-  const afterPickDraft = findAll(renderTools(), node => node.props?.['data-pm-lane-input'] === 's-idle')[0].props.value
+  const afterPickDraft = findAll(renderTools(), node => node.props?.['data-pm-dock-input'] === 's-idle')[0].props.value
   check('K37b', afterPickDraft === 'compare @docs/ ' && findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
     JSON.stringify(afterPickDraft))
   idleInputNode().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
@@ -571,8 +614,17 @@ const react = {
     check('K40b', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
       'clicking a card control does not open the waterfall')
 
-    // Clicking the card body expands the waterfall INSIDE that card only.
+    // Clicking the card body focuses the conversation (dock opens); the
+    // Timeline control in the dock expands the waterfall INSIDE that card.
     cardOf(renderTools(), 's-run').props.onClick(bodyClick())
+    await flush()
+    const focusedCard = cardOf(renderTools(), 's-run')
+    check('K40c', focusedCard.props['data-pm-card-focused'] === 'true'
+      && String(focusedCard.props.className).includes('pmv2-card-focused')
+      && findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock'] === 's-run'
+      && findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
+      'clicking a card focuses it and opens the dock, without expanding a waterfall yet')
+    await findAll(renderTools(), node => node.props?.['data-pm-dock-timeline'] !== undefined)[0].props.onClick()
     await flush()
     const withTimeline = renderTools()
     const runCardOpen = cardOf(withTimeline, 's-run')
@@ -580,41 +632,52 @@ const react = {
     const rows = findAll(runCardOpen, node => node.props?.['data-pm-waterfall-event'] !== undefined)
       .map(node => ({ name: node.props['data-pm-waterfall-event'], phase: node.props['data-pm-waterfall-phase'], duration: node.props['data-pm-waterfall-duration'] }))
     const count = findAll(runCardOpen, node => node.props?.['data-pm-waterfall-count'] !== undefined)[0]
-    check('K40c', waterfall !== undefined && waterfall.props['data-pm-waterfall'] === 's-run'
+    check('K40d', waterfall !== undefined && waterfall.props['data-pm-waterfall'] === 's-run'
       && count?.props['data-pm-waterfall-count'] === '3'
       && rows.length === 3
       && rows[0].name === 'agent/status' && rows[0].phase === 'settled'
       && rows[1].name === 'tools/execute' && rows[1].phase === 'settled' && rows[1].duration === '42'
       && rows[2].name === 'tools/execute' && rows[2].phase === 'running' && rows[2].duration === '',
       JSON.stringify({ count: count?.props['data-pm-waterfall-count'], rows }))
-    // The waterfall lives in the card itself, not in a separate panel.
-    check('K40d', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 1
-      && findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
-      'exactly one inline waterfall, owned by the clicked card')
-    // The opened card is marked and its timeline button reads as pressed.
-    check('K40e', runCardOpen.props['data-pm-card-open'] === 'true'
-      && String(runCardOpen.props.style?.outline ?? '').includes('brand-primary')
-      && findAll(withTimeline, node => node.props?.['data-pm-timeline-open'] === 's-run')[0].props['aria-pressed'] === true,
-      'the open card is highlighted and its timeline button is pressed')
+    // The waterfall lives in the focused card only.
+    check('K40e', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 1
+      && findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0
+      && runCardOpen.props['data-pm-card-open'] === 'true'
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-timeline'] !== undefined)[0].props['aria-pressed'] === true,
+      'exactly one inline waterfall, owned by the focused card; dock Timeline reads pressed')
     // The lane poll itself carries the ring, both through the read verb only.
     check('K40f', /kind: 'dsh\/agent'/.test(source) && /kind: 'dsh\/event', view: 'status'/.test(source)
       && /verb: 'list'/.test(source),
       'the lane poll reads agents and the bridged event ring with read verbs')
-    // The inside close button collapses the card again.
-    findAll(runCardOpen, node => node.props?.['data-pm-waterfall-close'] !== undefined)[0].props.onClick()
+    // The dock Timeline toggles it closed again.
+    findAll(renderTools(), node => node.props?.['data-pm-dock-timeline'] !== undefined)[0].props.onClick()
     await flush()
     check('K41', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
-      'the inline close button removes the waterfall')
-    // A second card opens its own (empty) timeline; the timeline button toggles too.
+      'the dock Timeline toggles the inline waterfall closed')
+    // Moving the focus to another card expands that card's (empty) timeline.
     cardOf(renderTools(), 's-idle').props.onClick(bodyClick())
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-dock-timeline'] !== undefined)[0].props.onClick()
     await flush()
     const idleTimeline = findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-waterfall'] !== undefined)[0]
     check('K41b', idleTimeline?.props['data-pm-waterfall'] === 's-idle' && /No event yet/.test(textOf(idleTimeline)),
       `timeline=${idleTimeline?.props['data-pm-waterfall']}`)
-    findAll(renderTools(), node => node.props?.['data-pm-timeline-open'] === 's-idle')[0].props.onClick()
+    // Closing the dock drops the focus and slides it down.
+    findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined)[0].props.onClick()
     await flush()
-    check('K41c', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
-      'the timeline button toggles the inline waterfall closed')
+    const closingDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+    check('K41c', cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined
+      && closingDock?.props['data-pm-dock-state'] === 'closed',
+      `dock=${closingDock?.props['data-pm-dock-state']}`)
+    // An outside click while focused also blurs the card and hides the dock.
+    cardOf(renderTools(), 's-run').props.onClick(bodyClick())
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
+      .props.onClick({ target: { closest: () => null } })
+    await flush()
+    check('K41d', findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock-state'] === 'closed'
+      && cardOf(renderTools(), 's-run').props['data-pm-card-focused'] === undefined,
+      'an outside click drops the focus and hides the dock')
   }
 
   // ── waterfall row pairing (pure helpers) ──────────────────────────────────
@@ -781,6 +844,38 @@ const react = {
       && filterToggle().props['data-pm-filter-icon'] === 'closed'
       && laneNames().join(',') === 'IDLE,RUN,APPROVE',
       'the filter toggle closes the bar and restores the lanes')
+  }
+
+  // ── dock: interaction mode + model switching ──────────────────────────────
+  {
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    const modeSelect = findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0]
+    const modelSelect = findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
+    check('K45', modeSelect?.props.value === 'steer' && modelSelect?.props.value === 'p::m'
+      && findAll(modelSelect, node => node.props?.value === 'q::n').length === 1
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-preset'] === 'standard').length === 1,
+      `mode=${modeSelect?.props.value} model=${modelSelect?.props.value}`)
+    // Switching the model calls the session action with provider/model split.
+    await modelSelect.props.onChange({ target: { value: 'q::n' } })
+    await flush()
+    check('K45b', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.action === 'select_model'
+      && bodyOf().args.args.provider === 'q' && bodyOf().args.args.model === 'n', JSON.stringify(bodyOf().args))
+    // Mode = inject sends agent context instead of a prompt.
+    findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0].props.onChange({ target: { value: 'inject' } })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0].props.onChange({ target: { value: 'note' } })
+    await button(renderTools(), 'Inject').props.onClick()
+    check('K45c', bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'inject'
+      && bodyOf().args.args.message === 'note', JSON.stringify(bodyOf().args))
+    // Queue mode sends a queued prompt (RUN default is steer).
+    findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0].props.onChange({ target: { value: 'queue' } })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0].props.onChange({ target: { value: 'later' } })
+    await button(renderTools(), 'Send').props.onClick()
+    check('K45d', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.args.mode === 'queue', JSON.stringify(bodyOf().args))
+    findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined)[0].props.onClick()
+    await flush()
   }
 
   // ── motion layer ─────────────────────────────────────────────────────────

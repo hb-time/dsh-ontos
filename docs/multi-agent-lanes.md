@@ -135,9 +135,8 @@ approval/request,user-questions/request
 ```
 
 - **归档会话不进入泳道**：`dsh/agent.status.archived`（来自 Host 的 `workspaceRegistry.archivedSessionIds`）为真的卡片一律不渲染，标题栏右侧显示「已隐藏 N 个归档会话」。归档对象快照仍可通过 URI 直接读取（`meta.lifecycle = retired`）。
-- **卡片**：标题（缺失回落 id）、泳道色点、模型、cwd、排队/转向数、`subagent` 标记、待决决定块、输入框、动作按钮。
-- **IDLE**：输入框 + `发送`（`invoke pm://dsh/session/<id> prompt mode=queue`）。
-- **RUN**：输入框 + `转向`（`mode=steer`）+ `取消`（`invoke pm://dsh/agent/<id> cancel`）。
+- **卡片 = 纯状态面**：标题（缺失回落 id）、泳道色点、模型/cwd/排队/转向数、`subagent` 标记、活动带、待决决定块。输入框、发送/转向/Timeline/Open/Cancel 全部迁到下方共享 dock（见 §3.6）。
+- **Focus**：点卡片本体进入 Focus（`data-pm-card-focused=true` + `.pmv2-card-focused` 呼吸光环），底部浮出共享 dock；再点同一张卡片、点 dock 的 ×、或点面板其他空白处失焦，dock 自动向**下**隐藏。卡片内按钮/审批块/输入类控件的点击仍走自己的语义，不触发 Focus 切换。
 - **APPROVE**：渲染每个待决决定——
   - 工具审批：`工具：<toolName>` + 原因 + `批准` / `拒绝`；
   - 提问：问题/标题/详情 + 选项按钮。**单题单选 + 有选项**时点选项即提交（`answer`，单条批次）；
@@ -172,6 +171,8 @@ approval/request,user-questions/request
 | 计数变化 `.pmv2-count` | 200ms pop（scale 0.72→1，key 变化触发） | 泳道人数/待决数变化可感知 |
 | 操作成功卡片 | 620ms 绿色光环一次（`.pmv2-card-flash`） | 已发送/已转向这类“没有请求块消失”的动作也有反馈 |
 | 已决定的请求 | 乐观移除：决定成功即刻从泳道消失，不等 2s 轮询；总线不再列出该 id 时清掉记录 | 点了就消失，避免“批了还挂着” |
+| **卡片 Focus** `.pmv2-card-focused` | 2.4s 呼吸光环（box-shadow 1px↔4px，品牌色），聚焦即开始；离开 Focus 立即停止 | 明确“dock 正在驱动哪张卡片”，且不打扰其他卡片 |
+| **共享 dock 浮出/下滑** | 打开 220ms 从底部上浮（`pmv2-dock-in`：translateY 18px + 淡入）；关闭 `transform: translateY(calc(100% + 16px))` + 透明度 180ms 过渡后卸载 | “从底部浮出、向下隐藏”的手感，关闭也不闪断 |
 | 按钮 / 输入框 | 背景/边框/颜色/透明度 100–120ms 过渡；hover 亮度 +6%；active 下移 1px；`focus-visible` 主题焦点环 | 操作有即时反馈，键盘可见 |
 | 禁用态 | 透明度过渡 + `opacity 0.55` | 禁用不再“看起来能点” |
 
@@ -183,7 +184,7 @@ approval/request,user-questions/request
 
 ### 3.4 对话运行时间线（瀑布）
 
-点卡片后在**卡片内部**展开的 `data-pm-waterfall` 区块（`data-pm-card-activity` 是收起时的活动带），数据来自 DSH Host 事件桥（`dsh/event`，29 个精选事件，200 条有界环）：
+在 dock 里点 **Timeline** 后，在**当前 Focus 卡片内部**展开的 `data-pm-waterfall` 区块（`data-pm-card-activity` 是收起时的活动带），数据来自 DSH Host 事件桥（`dsh/event`，29 个精选事件，200 条有界环）：
 
 | 行内元素 | 含义 |
 |---|---|
@@ -220,6 +221,22 @@ approval/request,user-questions/request
 
 筛选只作用于已渲染视图，不改动数据；中间概览的 `显示/总数` 与筛选徽标会随筛选变化。筛选后无卡片时每列显示「没有卡片符合筛选条件」。
 
+### 3.6 共享聊天浮层（dock）
+
+卡片不再各自带输入框；聊天能力集中在泳道底部的**共享 dock**，只在有 Focus 卡片时出现（`data-pm-dock` / `data-pm-dock-state=open|closed`，`position: sticky; bottom: 0`，实底主题层、上浮阴影）：
+
+| 区域 | 元素 | 行为 |
+|---|---|---|
+| 头部 | 泳道色点 + 标题 + agent preset 只读 chip + `×` | `×` 或失焦关闭；关闭时 dock 下滑 |
+| 模式 | `data-pm-dock-mode`（queue/steer/inject） | 默认按泳道：RUN→steer，其余→queue；`queue`/`steer` 走 `prompt {text, mode}`，`inject` 走 `agent inject {message}`（不唤醒，只注入下一步上下文） |
+| 模型 | `data-pm-dock-model` | 选项来自 `dsh/model` 目录（`pm://dsh/model/<provider>::<model>`，35 条路由）；切换调用 `pm://dsh/session/<id> select_model {provider, model}`（R1），成功后刷新泳道 |
+| 输入 | `data-pm-dock-input` | 与旧卡片输入一致：`@` mention 菜单（文件/会话，归档候选过滤）、IME Enter 保护、Enter 发送、草稿按 session 保留 |
+| 发送 | `data-pm-dock-send` | 文案随模式变化（发送/转向/注入）；busy 或空草稿禁用，重复点击只发一次 |
+| 动作 | `data-pm-dock-timeline` / `data-pm-dock-open` / `data-pm-dock-cancel` | Timeline 切换 Focus 卡片的卡内瀑布（`aria-pressed`）；Open 打开会话；Cancel 仅 RUN，二次确认 |
+| 反馈 | `role="status"` 行 | 与旧卡片一致：成功/拒绝/`CODE: message`，自动消退 |
+
+焦点规则：点卡片 → Focus + dock 打开；点同一卡片 / dock × / 面板空白处 → 失焦，dock 下滑；子代理与 APPROVE 卡片仍可 Focus，但 dock 只显示提示 + Timeline/Open（输入解锁在请求结算后）。
+
 ## 4. 数据流
 
 ```
@@ -234,13 +251,13 @@ approval/request,user-questions/request
 
 ## 5. 验证
 
-离线：`tests/pm.lanes.test.mjs`（48 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（106 项，其中 K18–K44）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、归档会话过滤、@mention 菜单与插入文本（会话候选里的归档会话同样不出现）、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理），以及卡片活动带（running/最近事件/刻线/IDLE 不显示）与卡内联时间线瀑布（含 running/耗时行、切换/关闭、只读轮询）与行配对/过滤纯函数。
+离线：`tests/pm.lanes.test.mjs`（48 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（114 项，其中 K18–K45）用可执行 React 桩渲染工具 Tab，断言三泳道分组与卡片状态面、Focus/dock 开合与失焦下滑、发送/转向/注入三模式、模型切换、批准/拒绝/回答/批次/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、归档会话过滤、@mention 菜单与插入文本（会话候选里的归档会话同样不出现）、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理），以及卡片活动带（running/最近事件/刻线/IDLE 不显示）与卡内联时间线瀑布（含 running/耗时行、切换/关闭、只读轮询）与行配对/过滤纯函数。
 
 线上（DSH Web profile，2026-12-11）：
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `6a518792167d`，148958 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`、`data-pm-waterfall`、`data-pm-card-open`、`data-pm-card-activity`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`、`data-pm-toolbar-middle`，即泳道界面、动效、mention 菜单、归档过滤与对话时间线都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `002be7f80c29`，158571 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-card-focused`、`data-pm-dock`、`data-pm-dock-mode`、`data-pm-dock-model`、`data-pm-dock-input`、`data-pm-dock-send`、`data-pm-dock-timeline`、`data-pm-mention-menu`、`data-pm-waterfall`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`，即 Focus、共享 dock、模式/模型切换、卡内瀑布、mention 与筛选都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 

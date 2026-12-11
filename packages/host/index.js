@@ -22,7 +22,7 @@ import { sessionsProvider } from './src/providers/sessions.js'
 import { skillsProvider } from './src/providers/skills.js'
 import { toolsProvider } from './src/providers/tools.js'
 import {
-  cwdProvider, goalsProvider, permissionsProvider, pluginsProvider, scheduleProvider,
+  cwdProvider, goalsProvider, modelProvider, permissionsProvider, pluginsProvider, scheduleProvider,
   subagentsProvider, webProvider, workspaceRegistryProvider,
 } from './src/providers/platform.js'
 import { commandsProvider, settingsProvider } from './src/providers/settings.js'
@@ -398,6 +398,7 @@ export function createBus(ctx, options = {}) {
       skillsProvider(ctx),
       jobsProvider(ctx),
       sessionsProvider(ctx),
+      modelProvider(ctx),
       eventsProvider(ctx, dshEvents),
       agentsProvider(ctx, { approvals }),
       approvalsProvider(ctx, approvals),

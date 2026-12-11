@@ -649,6 +649,87 @@ export function workspaceRegistryProvider(ctx) {
   }
 }
 
+/**
+ * `dsh/model` — the Host model catalog: one object per routable provider/model
+ * route, flagged with the deployment default and its reasoning efforts. Model
+ * selection is a session action (`pm://dsh/session/<id>` `select_model`), so
+ * this kind stays read-only and cache-friendly.
+ */
+export function modelProvider(ctx) {
+  const controller = ctx.get('sessionController')
+  const CATALOG_TTL_MS = 30_000
+  let cache = { at: 0, catalog: undefined }
+  const catalog = async () => {
+    if (controller === undefined || typeof controller.modelCatalog !== 'function') return undefined
+    if (Date.now() - cache.at < CATALOG_TTL_MS) return cache.catalog
+    try {
+      const value = await controller.modelCatalog()
+      cache = { at: Date.now(), catalog: value }
+      return value
+    } catch {
+      return cache.catalog
+    }
+  }
+  const idOf = (providerId, modelId) => `${providerId}::${modelId}`
+  const toMatter = (catalogValue, group, model) => {
+    const fallback = asRecordish(catalogValue.default)
+    const isDefault = fallback.provider === group.id && fallback.model === model.id
+    return {
+      uri: makeUri('model', idOf(group.id, model.id)),
+      kind: 'dsh/model',
+      id: idOf(group.id, model.id),
+      label: `${model.name ?? model.id} · ${group.name ?? group.id}`,
+      tags: ['dsh', 'model', group.id, ...isDefault ? ['default'] : []],
+      traits: ['Describable'],
+      spec: {},
+      status: json({
+        provider: group.id,
+        providerName: group.name,
+        model: model.id,
+        name: model.name,
+        description: model.description,
+        badge: model.badge,
+        reasoning: model.reasoning,
+        default: isDefault,
+      }),
+      meta: meta('model-catalog', { version: 1 }),
+      relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+    }
+  }
+  return {
+    kind: 'model',
+    title: 'DSH model route',
+    description: 'One routable provider/model route from the Host model catalog. Read-only: switch a session with `invoke pm://dsh/session/<id> select_model {provider, model, reasoningEffort?}`.',
+    traits: ['Describable'],
+    actionSpecs: {},
+    async list() {
+      const value = await catalog()
+      if (value === undefined) return []
+      const groups = Array.isArray(value.groups) ? value.groups : []
+      return groups.flatMap(group => (Array.isArray(group.models) ? group.models : []).map(model => toMatter(value, group, model)))
+    },
+    async get(hub, id) {
+      return (await this.list()).find(matter => matter.id === String(id))
+    },
+    async describe(hub, id, matter) {
+      return {
+        version: '1.0.0',
+        reconcile: 'observe',
+        fields: Object.fromEntries(Object.keys(matter.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {},
+        lifecycle: { states: ['ready'] },
+        examples: [{ verb: 'list', kind: 'dsh/model', view: 'status' }],
+      }
+    },
+    kindDescribe() { return { reconcile: 'observe', actions: {} } },
+  }
+}
+
+/** Local shallow record guard (platform.js keeps its providers dependency-free). */
+function asRecordish(value) {
+  return value !== null && typeof value === 'object' && Array.isArray(value) === false ? value : {}
+}
+
 /** `dsh/permission` — the session's permission preset. */
 export function permissionsProvider(ctx) {
   const presets = ctx.get('permissionPresets')

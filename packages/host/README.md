@@ -15,7 +15,7 @@
 | `pm://dsh/tool/<name>` | Agent 工具；`invoke` 走 DSH 工具策略管线 | 间接 |
 | `pm://dsh/skill/<name>` | 技能；`load` 读取正文 | — |
 | `pm://dsh/job/<id>` | 后台任务；`output` / `kill` | 控制 |
-| `pm://dsh/session/<id>` | 会话（live + 持久化冷会话全量）；status 含 live/标题/模型/队列/上下文压力/goal/归档/workspace；`tail` 读有界事件切片、**`events` 返回该会话的运行时间线**、`create` / `prompt` 建会话并发消息 | 是 |
+| `pm://dsh/session/<id>` | 会话（live + 持久化冷会话全量）；status 含 live/标题/模型/队列/上下文压力/goal/归档/workspace；`tail` 读有界事件切片、**`events` 返回该会话的运行时间线**、`select_model` 切换模型、`create` / `prompt` 建会话并发消息 | 是 |
 | `pm://dsh/agent/<id>` | Agent；`inject`（不唤醒）/ `cancel`；`status.lane` = `IDLE`/`RUN`/`APPROVE`，带标题、模型、队列与待决决定 | 是 |
 | `pm://dsh/approval/<id>` | 待决的人机决定（工具审批或 `ask_user_question`）；`approve` / `reject` / `answer` 仅人类可调用 | 是（仅人类） |
 | `pm://dsh/fs/<path>` | 工作区文件；`read` / `write` / `edit`（后两者走 write/edit 工具） | 是 |
@@ -25,6 +25,7 @@
 | `pm://dsh/cwd/<session>` | 会话工作目录；`set` | 是 |
 | `pm://dsh/workspace/<workspaceId>` | Host Workspace 注册表行：path/title/会话归属/顺序/归档/pin；`rename` / `delete`(humanOnly) / `move_session` | 是 |
 | `pm://dsh/workspace/registry` | 注册表板：`order` + 全局归档/pin 集合；`create`(humanOnly) / `reorder` / `archive_session`(humanOnly) / `unarchive_session` / `pin_session` / `unpin_session` / `resolve_path` | 是 |
+| `pm://dsh/model/<provider>::<model>` | Host 模型目录中的一条可路由路由（含 reasoning efforts、部署默认标记）；切换走会话动作 `select_model` | 否（观测） |
 | `pm://dsh/event/<e-id>` | DSH Host 事件桥投影（29 个精选事件的有界环，含 `start/end` + 耗时）；只读 | 否（观测） |
 | `pm://dsh/permission/<session>` | 权限预设；`set` | 是 |
 | `pm://dsh/web/self` | Web 能力；`search` / `fetch` | 只读 |
@@ -40,7 +41,7 @@
 | `pm://dsh/monitor/self` | 可观测对象；聚合 health（live/ready/reasons）、metrics（含 approvals）、派生 alerts 与最近事件；`refresh` | 否（观测） |
 | `pm://dsh/ui/<id>` | 宿主前端控件；`spec` 是期望状态、`status` 是浏览器回报（异步 reconcile）；动作型控件为一次性请求 | 是 |
 
-共 27 类。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
+共 28 类。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
 
 ### 动词
 

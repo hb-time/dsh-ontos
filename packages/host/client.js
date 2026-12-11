@@ -159,6 +159,17 @@ window.__ModuleLoader__.load({
       'tools.filterNoMatch': 'No card matches the filter.',
       'tools.filterActiveCount': '{count} filter(s)',
       'tools.toolbarSummary': 'Lane summary',
+      'tools.dockAria': 'Conversation dock',
+      'tools.mode': 'Mode',
+      'tools.mode.queue': 'Queue',
+      'tools.mode.steer': 'Steer',
+      'tools.mode.inject': 'Inject',
+      'tools.model': 'Model',
+      'tools.modelUnknown': 'No model catalog',
+      'tools.modelChanged': 'Model switched',
+      'tools.injected': 'Context injected',
+      'tools.subagentHint': 'A subagent receives input from its parent; timeline and open stay available.',
+      'tools.approveHint': 'Decide pending requests on the card; the prompt unlocks after they settle.',
       'event.agentCreated': 'agent created',
       'event.agentDisposed': 'agent disposed',
       'event.agentStatus': 'agent status',
@@ -331,6 +342,17 @@ window.__ModuleLoader__.load({
       'tools.filterNoMatch': '没有卡片符合筛选条件。',
       'tools.filterActiveCount': '{count} 项筛选',
       'tools.toolbarSummary': '泳道概览',
+      'tools.dockAria': '对话浮层',
+      'tools.mode': '模式',
+      'tools.mode.queue': '排队',
+      'tools.mode.steer': '转向',
+      'tools.mode.inject': '注入',
+      'tools.model': '模型',
+      'tools.modelUnknown': '暂无模型目录',
+      'tools.modelChanged': '模型已切换',
+      'tools.injected': '上下文已注入',
+      'tools.subagentHint': '子代理的输入由父代理投递；时间轴与打开仍可用。',
+      'tools.approveHint': '待决请求在卡片上处理；处理完即可发送。',
       'event.agentCreated': '代理创建',
       'event.agentDisposed': '代理销毁',
       'event.agentStatus': '代理状态',
@@ -1170,6 +1192,15 @@ window.__ModuleLoader__.load({
 .pmv2-waterfall-live { animation: pmv2-pulse 1.2s ease-in-out infinite; }
 .pmv2-waterfall-live:hover { animation-play-state: paused; }
 .pmv2-popover { animation: pmv2-popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+/* The shared dock floats up from the bottom while a card is focused. */
+.pmv2-dock[data-pm-dock-state="open"] { animation: pmv2-dock-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+/* Focused card: a steady ring plus a slow breathing pulse so it is obvious
+   which conversation the dock is driving. */
+.pmv2-card-focused {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+  animation: pmv2-focus-ring 2.4s ease-in-out infinite;
+}
 /* Ghost toolbar icons: chrome appears on hover / while the control is open. */
 .pmv2-icon-button { border-radius: var(--dsw-radius-md); }
 .pmv2-icon-button:hover:not(:disabled),
@@ -1194,9 +1225,15 @@ window.__ModuleLoader__.load({
 @keyframes pmv2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @keyframes pmv2-waterfall-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.85; } }
 @keyframes pmv2-popover-in { from { opacity: 0; transform: translateY(-3px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pmv2-dock-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes pmv2-focus-ring {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); }
+}
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
-  .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters { animation: none; }
+  .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused { animation: none; }
+  .pmv2-dock { transition: none !important; }
   .pmv2-icon-button:hover:not(:disabled), .pmv2-menu-item:hover:not(:disabled) { background: none !important; }
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
   .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
@@ -1808,14 +1845,21 @@ window.__ModuleLoader__.load({
         const mentionSeq = ReactRef.useRef(0)
         // The conversation timeline (waterfall) opened from one lane card:
         // `target` names the session, `events` is its filtered Host-event ring.
-        // Which lane card has its inline waterfall expanded (click toggles it).
+        // Which lane card has its inline waterfall expanded (dock toggles it).
         const [timeline, setTimeline] = ReactRef.useState(null)
+        // Focused lane card + the shared floating dock it drives. The dock is
+        // the only chat surface: cards no longer carry inputs or action buttons.
+        const [focused, setFocused] = ReactRef.useState(null)
+        const [dock, setDock] = ReactRef.useState(null)
+        const [dockMode, setDockMode] = ReactRef.useState('queue')
+        const [catalog, setCatalog] = ReactRef.useState({ models: [], requested: false })
+        const dockInputRef = ReactRef.useRef(null)
+        let dockTimer
         // One toolbar row: a primary-actions popover on the left and a filter
         // bar toggle on the right. The bar itself renders under the row.
         const [menuOpen, setMenuOpen] = ReactRef.useState(false)
         const [filtersOpen, setFiltersOpen] = ReactRef.useState(false)
         const [filters, setFilters] = ReactRef.useState({ lanes: [...LANES], subagents: true, query: '', activeOnly: false })
-        const laneInputs = ReactRef.useRef(new Map())
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
         const workspace = serviceOf(ctx, 'uiWorkspace')
@@ -1873,15 +1917,6 @@ window.__ModuleLoader__.load({
           report(key, okText)
           lanes.reload()
           return true
-        }
-        const send = async (agent, mode) => {
-          if (busy !== '') return
-          const id = asText(agent.id) ?? ''
-          const text = String(drafts[id] ?? '').trim()
-          if (text === '') return
-          const ok = await invoke(id, `pm://dsh/session/${encodeURIComponent(id)}`, 'prompt', { text, mode },
-            mode === 'steer' ? translate('tools.steered') : translate('tools.sent'))
-          if (ok) setDrafts(current => ({ ...current, [id]: '' }))
         }
         const cancel = (agent) => {
           setConfirming('')
@@ -1974,15 +2009,72 @@ window.__ModuleLoader__.load({
             : { ...current, items, hidden: asArray(sessions).length - offered.length, loading: false, index: 0 }))
         }
 
-        const openTimeline = (agent) => {
+        /** Load the Host model catalog once (read verb, no ledger writes). */
+        const loadCatalog = async () => {
+          if (catalog.requested === true) return
+          setCatalog(current => ({ ...current, requested: true }))
+          let models = []
+          try {
+            const outcome = await callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/model', view: 'status', limit: 200 } })
+            const envelope = asRecord(outcome.ok ? outcome.value : {})
+            if (asRecord(envelope).ok !== false) {
+              models = asArray(asRecord(asRecord(envelope).data).items).map(matter => asRecord(asRecord(matter).status))
+            }
+          } catch { models = [] }
+          setCatalog({ models, requested: true })
+        }
+
+        const focusAgent = (agent) => {
           const id = asText(agent.id) ?? ''
           if (id === '') return
-          // Clicking the open card closes it again.
-          if (timeline !== null && timeline.sessionId === id) {
-            setTimeline(null)
-            return
-          }
-          setTimeline({ sessionId: id, title: asText(asRecord(asRecord(agent).status).title) ?? id })
+          if (focused === id) { blurDock(); return }
+          setFocused(id)
+          setDock({ sessionId: id, closing: false })
+          setTimeline(null)
+          setDockMode(laneOf(agent) === 'RUN' ? 'steer' : 'queue')
+          loadCatalog()
+        }
+
+        /** Slide the shared dock down and forget the focus. */
+        const blurDock = () => {
+          setFocused(null)
+          if (dock === null) return
+          setDock(current => current === null ? null : { ...current, closing: true })
+          try {
+            clearTimeout(dockTimer)
+            dockTimer = setTimeout(() => setDock(null), 240)
+            dockTimer.unref?.()
+          } catch { /* timers are best effort */ }
+        }
+
+        /** Send the dock draft with the selected interaction mode. */
+        const sendDock = async (agent) => {
+          const id = asText(agent.id) ?? ''
+          if (id === '') return
+          const text = String(drafts[id] ?? '').trim()
+          if (text === '') return
+          const enc = encodeURIComponent(id)
+          const ok = dockMode === 'inject'
+            ? await invoke(id, `pm://dsh/agent/${enc}`, 'inject', { message: text }, translate('tools.injected'))
+            : await invoke(id, `pm://dsh/session/${enc}`, 'prompt', { text, mode: dockMode === 'steer' ? 'steer' : 'queue' },
+              dockMode === 'steer' ? translate('tools.steered') : translate('tools.sent'))
+          if (ok) setDrafts(current => ({ ...current, [id]: '' }))
+        }
+
+        /** Switch the focused session's routed model. */
+        const changeModel = async (agent, key) => {
+          const id = asText(agent.id) ?? ''
+          const [provider, model] = String(key ?? '').split('::')
+          if (id === '' || provider === undefined || model === undefined) return
+          await invoke(id, `pm://dsh/session/${encodeURIComponent(id)}`, 'select_model', { provider, model }, translate('tools.modelChanged'))
+        }
+
+        const toggleTimeline = (agent) => {
+          const id = asText(agent.id) ?? ''
+          if (id === '') return
+          setTimeline(current => (current !== null && current.sessionId === id
+            ? null
+            : { sessionId: id, title: asText(asRecord(asRecord(agent).status).title) ?? id }))
         }
 
         const onDraftChange = (sessionId, event) => {
@@ -2010,7 +2102,7 @@ window.__ModuleLoader__.load({
           const next = `${text.slice(0, mention.start)}${item.mention} ${text.slice(end)}`
           setDrafts(current => ({ ...current, [sessionId]: next }))
           setMention(null)
-          const input = laneInputs.current.get(sessionId)
+          const input = dockInputRef.current
           if (input && typeof input.focus === 'function') input.focus()
         }
 
@@ -2147,6 +2239,50 @@ window.__ModuleLoader__.load({
           else nodes.delete(id)
         }
 
+    function renderMentionMenu(state) {
+      const rows = state.loading && state.items.length === 0
+        ? [h('span', { key: 'loading', style: captionStyle }, translate('tools.mentionSearching'))]
+        : state.items.length === 0
+          ? [h('span', { key: 'empty', style: captionStyle }, translate('tools.mentionEmpty'))]
+          : state.items.map((item, index) => h('button', {
+            key: `${item.kind}-${item.mention}`,
+            type: 'button',
+            role: 'option',
+            'aria-selected': index === state.index,
+            'data-pm-mention': item.mention,
+            onMouseDown: event => event.preventDefault(),
+            onClick: () => pickMention(item),
+            style: {
+              ...buttonStyle,
+              display: 'flex', justifyContent: 'space-between', gap: 8, textAlign: 'left',
+              background: index === state.index ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
+              border: '1px solid transparent', borderRadius: 'var(--dsw-radius-md)',
+            },
+          }, [
+            h('span', { key: 'label', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.label ?? ''),
+            h('span', { key: 'kind', style: { ...captionStyle, flex: 'none' } },
+              item.kind === 'file' ? translate('tools.mentionFiles') : translate('tools.mentionSessions')),
+          ]))
+      const hidden = Number(state.hidden) > 0
+        ? [h('span', {
+          key: 'hidden',
+          'data-pm-mention-hidden': String(state.hidden),
+          style: { ...captionStyle, opacity: 0.75, padding: '2px 4px' },
+        }, translate('tools.mentionHiddenArchived', { count: Number(state.hidden) }))]
+        : []
+      return h('div', {
+        key: 'mentions',
+        role: 'listbox',
+        'data-pm-mention-menu': state.sessionId,
+        style: {
+          display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 190, overflow: 'auto',
+          border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+          background: 'var(--dsw-alias-bg-secondary, transparent)', padding: 2,
+        },
+      }, [...rows, ...hidden])
+    }
+
+
         /**
          * The card's live activity strip: what this conversation is doing right
          * now, from the bridged event ring the lane poll already carries. A
@@ -2276,144 +2412,36 @@ window.__ModuleLoader__.load({
           // A request decided here disappears at once; the next poll would
           // otherwise keep it on screen for up to 2s after the decision.
           const pending = pendingOf(agent).filter(approval => asRecord(resolved)[asText(approval.id) ?? ''] !== true)
-          const draft = typeof drafts[id] === 'string' ? drafts[id] : ''
-          const note = noteFor(id)
-          const working = busy === id || pending.some(approval => busy === asText(approval.id))
-          const workingNote = working ? h('div', { key: 'working', role: 'status', style: captionStyle }, translate('tools.working')) : null
           const meta = [
             asText(status.model),
             asText(status.cwd),
             Number(queue.nextTurn) > 0 ? translate('tools.queued', { count: Number(queue.nextTurn) }) : undefined,
             Number(queue.nextStep) > 0 ? translate('tools.steering', { count: Number(queue.nextStep) }) : undefined,
           ].filter(Boolean).join(' · ')
-          const sendDisabled = busy !== '' || draft.trim() === ''
-          const picker = mention !== null && mention.sessionId === id ? mention : null
           // The lane poll carries the bridged event ring, so every card can show
           // its own live activity without an extra request.
           const rows = timelineRows(eventsOfSession(asArray(asRecord(lanes.value).events), id))
           const timelineOpen = timeline !== null && timeline.sessionId === id
+          const focusedCard = focused === id
           // IDLE cards stay quiet; RUN/APPROVE cards surface what is happening now.
           const activity = lane === 'IDLE' ? null : renderActivity(rows)
 
-          function renderMentionMenu(state) {
-            const rows = state.loading && state.items.length === 0
-              ? [h('span', { key: 'loading', style: captionStyle }, translate('tools.mentionSearching'))]
-              : state.items.length === 0
-                ? [h('span', { key: 'empty', style: captionStyle }, translate('tools.mentionEmpty'))]
-                : state.items.map((item, index) => h('button', {
-                  key: `${item.kind}-${item.mention}`,
-                  type: 'button',
-                  role: 'option',
-                  'aria-selected': index === state.index,
-                  'data-pm-mention': item.mention,
-                  onMouseDown: event => event.preventDefault(),
-                  onClick: () => pickMention(item),
-                  style: {
-                    ...buttonStyle,
-                    display: 'flex', justifyContent: 'space-between', gap: 8, textAlign: 'left',
-                    background: index === state.index ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
-                    border: '1px solid transparent', borderRadius: 'var(--dsw-radius-md)',
-                  },
-                }, [
-                  h('span', { key: 'label', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.label ?? ''),
-                  h('span', { key: 'kind', style: { ...captionStyle, flex: 'none' } },
-                    item.kind === 'file' ? translate('tools.mentionFiles') : translate('tools.mentionSessions')),
-                ]))
-            const hidden = Number(state.hidden) > 0
-              ? [h('span', {
-                key: 'hidden',
-                'data-pm-mention-hidden': String(state.hidden),
-                style: { ...captionStyle, opacity: 0.75, padding: '2px 4px' },
-              }, translate('tools.mentionHiddenArchived', { count: Number(state.hidden) }))]
-              : []
-            return h('div', {
-              key: 'mentions',
-              role: 'listbox',
-              'data-pm-mention-menu': id,
-              style: {
-                display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 190, overflow: 'auto',
-                border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-                background: 'var(--dsw-alias-bg-secondary, transparent)', padding: 2,
-              },
-            }, [...rows, ...hidden])
-          }
-
-          const composer = lane !== 'APPROVE' && !subagent
-            ? h('div', { key: 'composer', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
-              h('div', { key: 'row', style: { display: 'flex', gap: 4 } }, [
-                h('input', {
-                  key: 'in', type: 'text', value: draft, placeholder: translate('tools.placeholder'),
-                  'aria-label': translate('tools.placeholder'),
-                  'aria-expanded': picker !== null,
-                  'data-pm-lane-input': id,
-                  ref: node => {
-                    const inputs = laneInputs.current
-                    if (node) inputs.set(id, node)
-                    else inputs.delete(id)
-                  },
-                  onChange: event => onDraftChange(id, event),
-                  onKeyDown: event => {
-                    // The mention menu owns these keys while it is open.
-                    if (picker !== null) {
-                      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                        event.preventDefault()
-                        const step = event.key === 'ArrowDown' ? 1 : -1
-                        setMention(current => {
-                          if (current === null || current.items.length === 0) return current
-                          const index = (current.index + step + current.items.length) % current.items.length
-                          return { ...current, index }
-                        })
-                        return
-                      }
-                      if (event.key === 'Enter' && picker.items.length > 0) {
-                        event.preventDefault()
-                        pickMention(picker.items[picker.index] ?? picker.items[0])
-                        return
-                      }
-                      if (event.key === 'Escape') {
-                        event.preventDefault()
-                        setMention(null)
-                        return
-                      }
-                    }
-                    // Enter commits an IME candidate; it must not send the draft.
-                    if (event.nativeEvent?.isComposing === true || event.keyCode === 229) return
-                    if (event.key === 'Enter') { event.preventDefault(); send(agent, lane === 'RUN' ? 'steer' : 'queue') }
-                  },
-                  style: inputStyle,
-                }),
-                h('button', {
-                  key: 'send', type: 'button',
-                  style: withDisabled(lane === 'RUN' ? buttonStyle : primaryButtonStyle, sendDisabled),
-                  disabled: sendDisabled,
-                  onClick: () => send(agent, lane === 'RUN' ? 'steer' : 'queue'),
-                }, lane === 'RUN' ? translate('tools.steer') : translate('tools.send')),
-              ]),
-              picker === null ? null : renderMentionMenu(picker),
-            ])
-            : subagent && lane !== 'APPROVE'
-              ? h('div', { key: 'sub', style: captionStyle }, translate('tools.subagentHint'))
-              : null
           return h('article', {
             key: id,
             'data-pm-lane-card': lane,
             'data-pm-session': id,
+            'data-pm-card-focused': focusedCard ? 'true' : undefined,
             'data-pm-card-open': timelineOpen ? 'true' : undefined,
             onClick: event => {
               // Clicks on the card's own controls keep their meaning.
               const target = event?.target
               if (target !== undefined && target !== null && typeof target.closest === 'function'
                 && target.closest('button, input, textarea, select, [data-pm-approval]') !== null) return
-              openTimeline(agent)
+              focusAgent(agent)
             },
             ref: node => registerCard(id, node),
-            className: `pmv2-card${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
-            style: {
-              ...laneCardStyle,
-              cursor: 'pointer',
-              ...(timelineOpen ? { outline: '2px solid var(--dsw-alias-brand-primary)', outlineOffset: 1 } : {}),
-              animationDelay: `${Math.min(Number(index), 6) * 24}ms`,
-            },
+            className: `pmv2-card${focusedCard ? ' pmv2-card-focused' : ''}${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
+            style: { ...laneCardStyle, cursor: 'pointer', animationDelay: `${Math.min(Number(index), 6) * 24}ms` },
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('span', {
@@ -2428,29 +2456,6 @@ window.__ModuleLoader__.load({
             activity,
             ...pending.map(approval => renderApproval(id, asRecord(approval))),
             timelineOpen ? renderWaterfall(rows) : null,
-            composer,
-            h('div', { key: 'actions', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, [
-              lane === 'IDLE' ? null : h('button', {
-                key: 'cancel', type: 'button',
-                style: withDisabled(confirming === id ? primaryButtonStyle : dangerButtonStyle, busy !== ''),
-                disabled: busy !== '',
-                onClick: () => {
-                  // Cancelling a turn also drops its pending decisions: confirm first.
-                  if (confirming === id) cancel(agent)
-                  else setConfirming(id)
-                },
-              }, confirming === id ? translate('tools.cancelConfirm') : translate('tools.cancel')),
-              h('button', {
-                key: 'timeline', type: 'button',
-                'data-pm-timeline-open': id,
-                'aria-pressed': timelineOpen,
-                style: timelineOpen ? primaryButtonStyle : buttonStyle,
-                onClick: () => openTimeline(agent),
-              }, translate('tools.openTimeline')),
-              h('button', { key: 'open', type: 'button', style: buttonStyle, onClick: () => open(id) }, translate('tools.open')),
-            ].filter(Boolean)),
-            workingNote,
-            note,
           ].filter(Boolean))
         }
 
@@ -2513,7 +2518,7 @@ window.__ModuleLoader__.load({
               // Opaque surface. DSH themes expose layer-1..4 / base, not the
               // older bg-primary/secondary aliases: use the real tokens and end
               // the chain on a solid colour so the lanes never show through.
-              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, #ffffff))',
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
               color: 'var(--dsw-alias-label-primary)',
               border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
               boxShadow: '0 14px 36px rgba(0, 0, 0, 0.28)',
@@ -2615,17 +2620,175 @@ window.__ModuleLoader__.load({
               : null,
           ])
         }
+        /**
+         * The shared floating dock. It only exists while a card is focused:
+         * input, mode, model, send, timeline, open and cancel all live here, so
+         * cards stay status surfaces. Leaving the focus slides it down.
+         */
+        function renderDock() {
+          if (dock === null) return null
+          const agent = allAgents.find(candidate => asText(candidate.id) === dock.sessionId)
+          const status = asRecord(agent?.status)
+          const lane = agent === undefined ? 'IDLE' : laneOf(agent)
+          const subagent = status.origin === 'subagent'
+          const canChat = agent !== undefined && subagent === false && lane !== 'APPROVE'
+          const title = asText(status.title) ?? dock.sessionId
+          const draft = typeof drafts[dock.sessionId] === 'string' ? drafts[dock.sessionId] : ''
+          const picker = mention !== null && mention.sessionId === dock.sessionId ? mention : null
+          const sendDisabled = busy !== '' || draft.trim() === ''
+          const modelInfo = asRecord(status.modelInfo)
+          const currentModel = modelInfo.provider !== undefined && modelInfo.model !== undefined
+            ? `${modelInfo.provider}::${modelInfo.model}`
+            : (asText(status.model) ?? '')
+          const modelOptions = catalog.models.length === 0
+            ? [h('option', { key: 'current', value: currentModel }, currentModel === '' ? translate('tools.modelUnknown') : currentModel)]
+            : catalog.models.map(model => h('option', {
+              key: `${model.provider}::${model.model}`,
+              value: `${model.provider}::${model.model}`,
+            }, `${model.name ?? model.model} · ${model.providerName ?? model.provider}`))
+          const timelineOpen = timeline !== null && timeline.sessionId === dock.sessionId
+          const sendLabel = dockMode === 'inject'
+            ? translate('tools.mode.inject')
+            : dockMode === 'steer' ? translate('tools.steer') : translate('tools.send')
+          const note = noteFor(dock.sessionId)
+          return h('section', {
+            key: 'dock',
+            'data-pm-dock': dock.sessionId,
+            'data-pm-dock-state': dock.closing === true ? 'closed' : 'open',
+            className: 'pmv2-dock',
+            'aria-label': translate('tools.dockAria'),
+            style: {
+              position: 'sticky', bottom: 0, zIndex: 40, marginTop: 8,
+              display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+              color: 'var(--dsw-alias-label-primary)',
+              boxShadow: '0 -10px 30px rgba(0, 0, 0, 0.18)',
+              transition: 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease',
+              ...(dock.closing === true
+                ? { transform: 'translateY(calc(100% + 16px))', opacity: 0, pointerEvents: 'none' }
+                : { transform: 'none', opacity: 1 }),
+            },
+          }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
+              h('span', { key: 'dot', style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
+              h('span', { key: 'title', style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 120, textAlign: 'left' } }, title),
+              asText(status.agentPreset) === undefined
+                ? null
+                : h('span', {
+                  key: 'preset', 'data-pm-dock-preset': String(status.agentPreset),
+                  style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 6px' },
+                }, String(status.agentPreset)),
+              h('button', {
+                key: 'close', type: 'button', 'data-pm-dock-close': '1',
+                'aria-label': translate('tools.timelineClose'),
+                style: { ...buttonStyle, flex: 'none', padding: '0 6px' },
+                onClick: () => blurDock(),
+              }, '×'),
+            ].filter(Boolean)),
+            canChat
+              ? h('div', { key: 'chat', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+                h('div', { key: 'row', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
+                  h('select', {
+                    key: 'mode', 'data-pm-dock-mode': dockMode, 'aria-label': translate('tools.mode'),
+                    value: dockMode, onChange: event => setDockMode(event.target.value),
+                    style: { ...selectStyle(), flex: 'none', height: 24 },
+                  }, ['queue', 'steer', 'inject'].map(mode => h('option', { key: mode, value: mode }, translate(`tools.mode.${mode}`)))),
+                  h('select', {
+                    key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
+                    value: currentModel, onChange: event => changeModel(agent, event.target.value),
+                    style: { ...selectStyle(), flex: 'none', height: 24, maxWidth: 220 },
+                  }, modelOptions),
+                  h('input', {
+                    key: 'in', type: 'text', value: draft, placeholder: translate('tools.placeholder'),
+                    'aria-label': translate('tools.placeholder'), 'aria-expanded': picker !== null,
+                    'data-pm-dock-input': dock.sessionId,
+                    ref: node => { dockInputRef.current = node },
+                    onChange: event => onDraftChange(dock.sessionId, event),
+                    onKeyDown: event => {
+                      // The mention menu owns these keys while it is open.
+                      if (picker !== null) {
+                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                          event.preventDefault()
+                          const step = event.key === 'ArrowDown' ? 1 : -1
+                          setMention(current => {
+                            if (current === null || current.items.length === 0) return current
+                            const index = (current.index + step + current.items.length) % current.items.length
+                            return { ...current, index }
+                          })
+                          return
+                        }
+                        if (event.key === 'Enter' && picker.items.length > 0) {
+                          event.preventDefault()
+                          pickMention(picker.items[picker.index] ?? picker.items[0])
+                          return
+                        }
+                        if (event.key === 'Escape') {
+                          event.preventDefault()
+                          setMention(null)
+                          return
+                        }
+                      }
+                      // Enter commits an IME candidate; it must not send the draft.
+                      if (event.nativeEvent?.isComposing === true || event.keyCode === 229) return
+                      if (event.key === 'Enter') { event.preventDefault(); sendDock(agent) }
+                    },
+                    style: inputStyle,
+                  }),
+                  h('button', {
+                    key: 'send', type: 'button', 'data-pm-dock-send': '1',
+                    style: withDisabled(lane === 'RUN' || dockMode !== 'queue' ? buttonStyle : primaryButtonStyle, sendDisabled),
+                    disabled: sendDisabled,
+                    onClick: () => sendDock(agent),
+                  }, sendLabel),
+                ]),
+                picker === null ? null : renderMentionMenu(picker),
+              ])
+              : h('p', { key: 'hint', style: captionStyle },
+                subagent ? translate('tools.subagentHint') : translate('tools.approveHint')),
+            h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
+              h('button', {
+                key: 'timeline', type: 'button', 'data-pm-dock-timeline': '1', 'aria-pressed': timelineOpen,
+                style: timelineOpen ? primaryButtonStyle : buttonStyle,
+                onClick: () => toggleTimeline(agent ?? { id: dock.sessionId }),
+              }, translate('tools.timeline')),
+              h('button', {
+                key: 'open', type: 'button', 'data-pm-dock-open': '1', style: buttonStyle,
+                onClick: () => open(dock.sessionId),
+              }, translate('tools.open')),
+              lane === 'IDLE' || subagent
+                ? null
+                : h('button', {
+                  key: 'cancel', type: 'button', 'data-pm-dock-cancel': '1',
+                  style: withDisabled(confirming === dock.sessionId ? primaryButtonStyle : dangerButtonStyle, busy !== ''),
+                  disabled: busy !== '',
+                  onClick: () => {
+                    if (confirming === dock.sessionId) cancel(agent)
+                    else setConfirming(dock.sessionId)
+                  },
+                }, confirming === dock.sessionId ? translate('tools.cancelConfirm') : translate('tools.cancel')),
+            ].filter(Boolean)),
+            busy === dock.sessionId ? h('div', { key: 'working', role: 'status', style: captionStyle }, translate('tools.working')) : null,
+            note,
+          ].filter(Boolean))
+        }
+
         return h('div', {
           key: 'tools',
           'data-pm-tools': 'lanes',
           style: { display: 'flex', flexDirection: 'column', gap: 10 },
-          // Clicking anywhere outside the popover closes it.
+          // Clicking outside the popover closes it; clicking outside both the
+          // dock and any card drops the focus, which slides the dock down.
           onClick: event => {
-            if (menuOpen === false) return
             const target = event?.target
-            const inside = target !== undefined && target !== null && typeof target.closest === 'function'
-              && target.closest('[data-pm-actions-menu], [data-pm-actions-toggle]') !== null
-            if (inside === false) setMenuOpen(false)
+            const closest = selector => (target !== undefined && target !== null && typeof target.closest === 'function'
+              ? target.closest(selector)
+              : null)
+            if (menuOpen === true && closest('[data-pm-actions-menu], [data-pm-actions-toggle]') === null) setMenuOpen(false)
+            if (focused !== null && dock !== null && dock.closing !== true
+              && closest('[data-pm-dock], [data-pm-lane-card], [data-pm-actions-menu], [data-pm-actions-toggle], [data-pm-filter-toggle], [data-pm-filters]') === null) {
+              blurDock()
+            }
           },
         }, [
           h('div', { key: 'bar', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' } }, [
@@ -2694,6 +2857,7 @@ window.__ModuleLoader__.load({
                 shownAgents.length === 0 ? translate('tools.filterNoMatch') : translate('tools.empty'))]
               : groups[lane].map((agent, index) => renderCard(agent, index))),
           ]))),
+          renderDock(),
         ].filter(Boolean))
       }
 

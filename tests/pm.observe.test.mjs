@@ -5,8 +5,9 @@ import assert from 'node:assert/strict'
 
 import { PmHub } from '../packages/core/src/runtime.js'
 import { monitorSnapshot } from '../packages/host/src/monitor.js'
-import { cwdProvider, workspaceRegistryProvider } from '../packages/host/src/providers/platform.js'
+import { cwdProvider, modelProvider, workspaceRegistryProvider } from '../packages/host/src/providers/platform.js'
 import { sessionsProvider } from '../packages/host/src/providers/sessions.js'
+import { agentsProvider } from '../packages/host/src/providers/agents.js'
 import {
   BRIDGED_EVENT_NAMES, createDshEventBridge, eventsProvider, summarizeEvent,
 } from '../packages/host/src/events.js'
@@ -438,6 +439,66 @@ async function invoke(provider, id, action, args = {}, exec = {}) {
     && small.stats().size === 0,
     JSON.stringify({ afterDispose, again: small.stats() }))
   bridge.dispose()
+}
+
+// ── Model catalog, session model switch and agent model info ───────────────
+{
+  const controller = {
+    calls: [],
+    async modelCatalog() {
+      return {
+        default: { provider: 'p', model: 'm' },
+        routableProviders: ['p', 'q'],
+        groups: [
+          { id: 'p', name: 'Provider P', models: [{ id: 'm', name: 'Model M', description: 'fast', reasoning: { efforts: [{ id: 'low', name: 'Low' }], defaultEffort: 'low' } }] },
+          { id: 'q', name: 'Provider Q', models: [{ id: 'n', name: 'Model N' }] },
+        ],
+        failures: [],
+      }
+    },
+    async selectModel(request) {
+      this.calls.push(request)
+      return { selected: { provider: request.provider, model: request.model } }
+    },
+  }
+  const provider = modelProvider(fakeCtx({ sessionController: controller }))
+  const models = await provider.list()
+  const second = await provider.get({}, 'q::n')
+  const missing = await provider.get({}, 'x::y')
+  check('O48', models.length === 2 && models[0].id === 'p::m' && models[0].status.default === true
+    && models[0].tags.includes('default') && models[0].status.reasoning?.defaultEffort === 'low'
+    && models[1].status.default === false && second?.id === 'q::n' && missing === undefined,
+    JSON.stringify(models.map(matter => matter.status)))
+  const bare = modelProvider(fakeCtx({}))
+  check('O49', (await bare.list()).length === 0, 'a host without a session controller declares the kind empty')
+
+  const sessionsProviderInstance = sessionsProvider(fakeCtx({
+    sessions: { list: () => [], get: () => undefined },
+    sessionController: controller,
+  }))
+  const switched = await sessionsProviderInstance.actions.select_model({}, { id: 's-x', uri: 'pm://dsh/session/s-x' }, { provider: 'p', model: 'm', reasoningEffort: 'low' })
+  const invalid = await sessionsProviderInstance.actions.select_model({}, { id: 's-x', uri: 'pm://dsh/session/s-x' }, { provider: 'p' })
+  const noController = await sessionsProvider(fakeCtx({ sessions: { list: () => [], get: () => undefined } }))
+    .actions.select_model({}, { id: 's-x', uri: 'pm://dsh/session/s-x' }, { provider: 'p', model: 'm' })
+  check('O50', switched.ok === true && controller.calls.length === 1
+    && controller.calls[0].sessionId === 's-x' && controller.calls[0].provider === 'p'
+    && controller.calls[0].model === 'm' && controller.calls[0].reasoningEffort === 'low'
+    && invalid.ok === false && invalid.code === 'INVALID_ARGUMENT'
+    && noController.ok === false && noController.code === 'NOT_SUPPORTED',
+    `${switched.code}/${invalid.code}/${noController.code}`)
+
+  const agent = {
+    id: 's-live',
+    status: 'running',
+    session: { id: 's-live', seq: 3, header: { id: 's-live', cwd: '/work', agentPreset: 'standard' } },
+    model: { current: () => ({ provider: 'q', model: 'n', reasoningEffort: 'high' }) },
+    inbox: { nextTurn: [], nextStep: [] },
+  }
+  const agents = agentsProvider(fakeCtx({ agents: { list: () => [agent], get: () => agent } }))
+  const agentMatter = agents.list()[0]
+  check('O51', agentMatter.status.modelInfo?.provider === 'q' && agentMatter.status.modelInfo?.model === 'n'
+    && agentMatter.status.modelInfo?.reasoningEffort === 'high' && agentMatter.status.model === 'q/n',
+    JSON.stringify(agentMatter.status.modelInfo))
 }
 
 // ── Monitor: bridge counters and churn alert ────────────────────────────────

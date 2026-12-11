@@ -28,6 +28,18 @@ function modelOf(agent) {
   } catch { return undefined }
 }
 
+function modelInfoOf(agent) {
+  try {
+    const selection = agent.model?.current?.()
+    if (selection === undefined || selection === null) return undefined
+    return {
+      ...selection.provider === undefined ? {} : { provider: selection.provider },
+      ...selection.model === undefined ? {} : { model: selection.model },
+      ...selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort },
+    }
+  } catch { return undefined }
+}
+
 function titleOf(projections, session) {
   try {
     const title = projections?.stateOf?.(session, 'title')
@@ -63,6 +75,7 @@ function toMatter(agent, { tracker, projections, archived } = {}) {
       agentPreset: header.agentPreset,
       cwd: header.cwd,
       model: modelOf(agent),
+      modelInfo: modelInfoOf(agent),
       seq: Number(agent.session?.seq ?? 0),
       queue: {
         nextTurn: agent.inbox?.nextTurn?.length ?? 0,

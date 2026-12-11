@@ -60,7 +60,7 @@ programmatter/
 | 文件 | 行数 | 职责 |
 |---|---|---|
 | `packages/host/index.js` | 431 | Cordis 入口：`apply()`、`createBus()`、`defaultControls()`、注册顺序与拆解 |
-| `packages/host/client.js` | 2024 | 浏览器端模块：状态条 + 17 控件 + 四 Tab 全局面板（概览/工具泳道/执行记录/控制台）（无构建步骤，手写 `__ModuleLoader__` 工厂） |
+| `packages/host/client.js` | 3058 | 浏览器端模块：状态条 + 17 控件 + 四 Tab 全局面板（概览/工具泳道/执行记录/控制台）；泳道卡片 = 状态面，Focus 卡片驱动底部共享聊天浮层（dock）（无构建步骤，手写 `__ModuleLoader__` 工厂） |
 | package.json | — | `dsh.bundle`（Host patch）、`dsh.client`（Web 平台、immediately、inject conversation） |
 | cordis.patch.yml | — | 把本包作为一行插入 profile 的 Loader |
 | locale/{en,zh}.json | — | 插件详情页文案（≤500 字符） |
@@ -115,7 +115,7 @@ programmatter/
 | `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 170 |
 | `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 101 |
 | `fs.js` | `dsh/fs`（read/write/edit） | 148 |
-| `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/cwd`、**`dsh/workspace`（Host Workspace 注册表：行对象 + `registry` 板；rename/delete/reorder/move_session/archive/pin 等，归档/删除/create 为 humanOnly）**、`dsh/permission`、`dsh/web`、`dsh/subagent` | 822 |
+| `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/cwd`、**`dsh/model`（Host 模型目录，35 条路由实测）**、**`dsh/workspace`（Host Workspace 注册表：行对象 + `registry` 板；rename/delete/reorder/move_session/archive/pin 等，归档/删除/create 为 humanOnly）**、`dsh/permission`、`dsh/web`、`dsh/subagent` | 822 |
 | `settings.js` | `dsh/setting`、`dsh/command` | 165 |
 | `ops.js` | `dsh/mcp`、`dsh/team` | 203 |
 | `pack.js` | `dsh/pack`（validate/reload） | 289 |
@@ -259,7 +259,7 @@ approval/request,user-questions/request（DSH 阻塞瀑布）
   → 请求结算 → lifecycle busy→ready（历史保留最近 50 条，不参与泳道）→ agent.status.pending 清空 → 泳道回 RUN/IDLE
 ```
 
-面板侧（`client.js` 工具 Tab）按 `lane` 分三列渲染卡片：IDLE 发消息（`prompt mode=queue`）、RUN 转向（`mode=steer`）+ 取消（`agent cancel`）、APPROVE 渲染每个待决决定（工具审批 → 批准/拒绝；提问 → 选项/批次回答）。决定成功后撤回同一请求的会话卡片（best effort）。只读轮询走 `pm/verb list`，不写执行记录。
+面板侧（`client.js` 工具 Tab）按 `lane` 分三列渲染卡片：卡片只呈现状态（标题、模型/队列、活动带、待决决定块）；点卡片进入 **Focus** 并浮出共享 dock——输入 + `prompt mode=queue|steer`、注入（`agent inject`）、模型切换（`select_model`）、Timeline（卡内瀑布）、Open、Cancel；失焦/点外部下滑隐藏。APPROVE 的待决决定仍在卡片上批准/拒绝/回答。决定成功后撤回同一请求的会话卡片（best effort）。只读轮询走 `pm/verb list`，不写执行记录。
 
 人机边界：`approve/reject/answer` 声明 `humanOnly`，策略层要求 `actor ∈ {human,local-operator}` **且** `exec.humanVerified === true`；后者只由 owner 浏览器通道与本地控制台设置，因此 `pm` 工具（AI）伪造 `actor:"human"` 仍返回 `PERMISSION_DENIED`。详见 `docs/multi-agent-lanes.md`。
 
@@ -328,7 +328,7 @@ factory(require)
   │     ├─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
   │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：四 Tab
   │           ├─ 概览：健康/统计卡/告警/最近事件
-  │           ├─ 工具：IDLE/RUN/APPROVE 泳道 + 卡片操作（发消息/转向/取消/批准/拒绝/回答），
+  │           ├─ 工具：IDLE/RUN/APPROVE 泳道（卡片=状态面）+ Focus 驱动的共享 dock（消息/模式/模型/Timeline/Open/Cancel），
   │           │        归档会话不渲染、输入框 @ 引用文件/会话
   │           ├─ 执行记录：流 + 点行看详情
   │           └─ 控制台：全局 Console
@@ -357,13 +357,13 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 106/106 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、@mention 菜单（含归档候选过滤）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头；泳道开关、子代理、仅有活动、查询、重置、筛选栏内的归档/筛选提示；两个图标之间留空）** |
+| `pm.client.test.mjs` | 114/114 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、@mention 菜单（含归档候选过滤）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、下滑隐藏、模式/模型切换、Timeline/Open/Cancel）** |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.lanes.test.mjs` | 48/48 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、**预期拒绝与意外失败的分类**、探针/指标端点、关联 id、approvals 指标 |
-| `pm.observe.test.mjs` | 47/47 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |
+| `pm.observe.test.mjs` | 51/51 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
 | `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |
