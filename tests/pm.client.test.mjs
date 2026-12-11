@@ -203,14 +203,17 @@ const react = {
         ] }) },
         sessionReferenceResolver: { candidates: async () => ({ ok: true, value: [
           { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)' },
+          { sessionId: 's-arch', label: 'Archived run', displayTitle: 'Archived run', mention: '@[Archived run](dsh-session:InNlc3Npb24tYXJjaA)' },
+          { sessionId: 's-cold-arch', label: 'Cold archived', displayTitle: 'Cold archived', mention: '@[Cold archived](dsh-session:InNlc3Npb24tY29sZA)' },
         ] }) },
       }
+      if (name === 'workspaces') return { list: { getSnapshot: () => ({ archivedSessionIds: ['s-arch', 's-cold-arch'] }), subscribe: () => () => {} } }
       if (name === 'locale') return { register() {}, getLocale: () => 'en' }
       return undefined
     },
   }
   module.apply(ctx)
-  const { laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES } = module.__test
+  const { laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, archivedSessionIdsOf } = module.__test
 
   const agent = (id, lane, extra = {}) => ({ id, status: { lane, title: id, ...extra } })
   const grouped = groupLanes([
@@ -480,6 +483,42 @@ const react = {
   await flush()
   check('K38', findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
     'Escape closes the mention menu')
+
+  // Archived sessions are never offerable as reference candidates, even the
+  // ones that are no longer live agents and so carry no archived lane flag.
+  {
+    const ids = archivedSessionIdsOf(ctx)
+    check('K39a', ids.has('s-arch') && ids.has('s-cold-arch') && ids.size === 2,
+      `archived set=${[...ids].join(',')}`)
+    idleInputNode().props.onChange({ target: { value: 'again @', selectionStart: 8 } })
+    await flush()
+    const filteredRows = findAll(renderTools(), node => node.props?.['data-pm-mention'] !== undefined)
+      .map(node => node.props['data-pm-mention'])
+    const mentionNote = findAll(renderTools(), node => node.props?.['data-pm-mention-hidden'] !== undefined)
+      .map(node => node.props['data-pm-mention-hidden'])
+    check('K39', filteredRows.length === 3
+      && filteredRows.some(value => value.includes('InNlc3Npb24tb3RoZXIi'))
+      && filteredRows.some(value => value.includes('InNlc3Npb24tYXJjaA')) === false
+      && filteredRows.some(value => value.includes('InNlc3Npb24tY29sZA')) === false
+      && mentionNote.join(',') === '2',
+      `rows=${filteredRows.join(',')} hidden=${mentionNote.join(',')}`)
+
+    // Without the Workspace projection the lane list's own archived flag still filters.
+    const originalGet = ctx.get
+    ctx.get = name => (name === 'workspaces' ? undefined : originalGet(name))
+    idleInputNode().props.onChange({ target: { value: 'third @', selectionStart: 8 } })
+    await flush()
+    const fallbackRows = findAll(renderTools(), node => node.props?.['data-pm-mention'] !== undefined)
+      .map(node => node.props['data-pm-mention'])
+    const fallbackNote = findAll(renderTools(), node => node.props?.['data-pm-mention-hidden'] !== undefined)
+      .map(node => node.props['data-pm-mention-hidden'])
+    check('K39b', fallbackRows.length === 4
+      && fallbackRows.some(value => value.includes('InNlc3Npb24tYXJjaA')) === false
+      && fallbackRows.some(value => value.includes('InNlc3Npb24tY29sZA'))
+      && fallbackNote.join(',') === '1',
+      `rows=${fallbackRows.join(',')} hidden=${fallbackNote.join(',')}`)
+    ctx.get = originalGet
+  }
 
   // ── motion layer ─────────────────────────────────────────────────────────
   const styles = findAll(badged, node => node.type === 'style')

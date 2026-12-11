@@ -152,6 +152,7 @@ approval/request,user-questions/request
   - 文件：`@src/a.js`（含空格时 `@"my notes.md"`，目录 `@docs/`）
   - 会话：`@[标题](dsh-session:<base64url(id)>)`——DSH 的 `agent/pre-step` 会把它翻译成只读、不可信的「被引用会话」上下文。
   这两个 Remote 命名空间是可选的：没有装对应插件时菜单只会显示另一类候选（或「没有匹配项」）。
+  - **归档会话不作为候选**：会话候选来自宿主的 `sessionReferenceResolver`，它列出全部持久化会话（含归档），所以面板再按归档集合过一遍——优先用客户端 Workspace 投影（`ctx.get('workspaces').list.getSnapshot().archivedSessionIds`，由 Host 推送，**冷会话也能覆盖**），缺失时回落到泳道列表里 `status.archived` 的 live agent。被过滤掉多少条会在菜单底部以「N 个归档会话不可引用」标出（`data-pm-mention-hidden`），既不静默丢弃，也不让用户以为候选列表不全。
 - 轮询 2s；只读轮询走 `pm/verb list`，**不写执行记录**（`channel.js` 的 `READ_VERBS` 过滤），写操作照常入库。
 - 窄宽度下泳道用 `auto-fit` 自动从三列折为两列/一列。
 
@@ -192,13 +193,13 @@ approval/request,user-questions/request
 
 ## 5. 验证
 
-离线：`tests/pm.lanes.test.mjs`（48 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（74 项，其中 K18–K38）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、归档会话过滤、@mention 菜单与插入文本、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），以及 FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理）。
+离线：`tests/pm.lanes.test.mjs`（48 项）覆盖泳道派生、追踪器竞态/撤销/失败/拆除、批次校验、`intent` 批准/拒绝、`describe`、策略（AI/自动/伪造 actor 全部拒绝）、provider 生命周期；`pm.client.test.mjs`（77 项，其中 K18–K39）用可执行 React 桩渲染工具 Tab，断言三泳道分组、卡片/输入框、批准/拒绝/回答/批次/发送/转向/二次确认取消/打开/新建的实际 `pm/verb` 请求与错误提示、本地卡片撤回（无 callId 时不撤回）、IME 组词 Enter 不发送、重复提交只发一次、归档会话过滤、@mention 菜单与插入文本（会话候选里的归档会话同样不出现）、加载/离线状态与待决计数徽标、动效层（样式表在子树内、只用主题 token、卡片错峰、待决光环、RUN 呼吸点、reduced-motion 覆盖），以及 FLIP 的纯函数测试（首次记录/未移动不动画/位移换算/无 WAAPI 退化/reduce 抑制/卸载清理）。
 
 线上（DSH Web profile，2026-12-11）：
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `dfc80778b57a`，113855 字节）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`，即泳道界面、动效、mention 菜单与归档过滤都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `e39349a6feb4`，115932 字节）已含 `data-pm-lane-card`、`data-pm-tab-button`、`data-pm-pending`、`data-pm-mention-menu`、`data-pm-archived-hidden`、`data-pm-mention-hidden`，即泳道界面、动效、mention 菜单与归档过滤都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 

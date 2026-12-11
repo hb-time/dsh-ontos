@@ -133,6 +133,7 @@ window.__ModuleLoader__.load({
       'tools.mentionSessions': 'Sessions',
       'tools.mentionEmpty': 'No matches',
       'tools.mentionSearching': 'Searching…',
+      'tools.mentionHiddenArchived': '{count} archived session(s) not offered',
       'tools.mentionHint': 'type @ to mention a file or session',
       'tools.decisions': '{count} decisions',
       'panel.openTools': 'Tools',
@@ -250,6 +251,7 @@ window.__ModuleLoader__.load({
       'tools.mentionSessions': '会话',
       'tools.mentionEmpty': '没有匹配项',
       'tools.mentionSearching': '搜索中…',
+      'tools.mentionHiddenArchived': '{count} 个归档会话不可引用',
       'tools.mentionHint': '输入 @ 可引用文件或会话',
       'tools.decisions': '{count} 个待决',
       'panel.openTools': '工具',
@@ -1139,6 +1141,22 @@ window.__ModuleLoader__.load({
       return asRecord(asRecord(agent).status).archived === true
     }
 
+    /**
+     * The host's authoritative archived-session set, read from the client
+     * Workspace projection. That projection is pushed by the Host, so it also
+     * covers sessions that are no longer live and therefore never appear as an
+     * agent snapshot. The service is optional: without it the caller still
+     * falls back to the archived flags carried by the lane list itself.
+     * @param ctx plugin context
+     * @returns the archived session ids (empty when the projection is absent)
+     */
+    function archivedSessionIdsOf(ctx) {
+      try {
+        const snapshot = serviceOf(ctx, 'workspaces')?.list?.getSnapshot?.()
+        return new Set(asArray(asRecord(snapshot).archivedSessionIds).map(id => String(id)))
+      } catch { return new Set() }
+    }
+
     /** Group agent snapshots into the three lanes, each sorted by display name. */
     function groupLanes(items) {
       const groups = { IDLE: [], RUN: [], APPROVE: [] }
@@ -1621,6 +1639,14 @@ window.__ModuleLoader__.load({
             ask('sessionReferenceResolver', 'candidates'),
           ])
           if (mentionSeq.current !== seq) return
+          // Archived sessions are hidden from the lanes, so they must not be
+          // offerable as mention targets either: the reference resolver lists
+          // every persisted session, including archived ones.
+          const archived = archivedSessionIdsOf(ctx)
+          for (const agent of asArray(asRecord(lanes.value).items)) {
+            if (archivedOf(agent)) archived.add(String(asRecord(agent).id ?? ''))
+          }
+          const offered = asArray(sessions).filter(candidate => archived.has(String(asRecord(candidate).sessionId)) === false)
           const items = [
             ...asArray(files).slice(0, 6).map(candidate => ({
               kind: 'file',
@@ -1628,7 +1654,7 @@ window.__ModuleLoader__.load({
               description: asText(asRecord(candidate).path),
               mention: fileMention(candidate),
             })),
-            ...asArray(sessions).slice(0, 4).map(candidate => ({
+            ...offered.slice(0, 4).map(candidate => ({
               kind: 'session',
               label: asText(asRecord(candidate).displayTitle) ?? asText(asRecord(candidate).label) ?? asText(asRecord(candidate).sessionId),
               description: asText(asRecord(candidate).cwd),
@@ -1637,7 +1663,7 @@ window.__ModuleLoader__.load({
           ].filter(item => item.mention !== undefined)
           setMention(current => (current === null || current.sessionId !== sessionId
             ? current
-            : { ...current, items, loading: false, index: 0 }))
+            : { ...current, items, hidden: asArray(sessions).length - offered.length, loading: false, index: 0 }))
         }
 
         const onDraftChange = (sessionId, event) => {
@@ -1652,6 +1678,7 @@ window.__ModuleLoader__.load({
           setMention(current => ({
             sessionId, start: token.start, query: token.query, index: 0, loading: true,
             items: current !== null && current.sessionId === sessionId && current.query === token.query ? current.items : [],
+            hidden: current !== null && current.sessionId === sessionId && current.query === token.query ? current.hidden : 0,
           }))
           loadMentions(sessionId, token.query)
         }
@@ -1848,6 +1875,13 @@ window.__ModuleLoader__.load({
                   h('span', { key: 'kind', style: { ...captionStyle, flex: 'none' } },
                     item.kind === 'file' ? translate('tools.mentionFiles') : translate('tools.mentionSessions')),
                 ]))
+            const hidden = Number(state.hidden) > 0
+              ? [h('span', {
+                key: 'hidden',
+                'data-pm-mention-hidden': String(state.hidden),
+                style: { ...captionStyle, opacity: 0.75, padding: '2px 4px' },
+              }, translate('tools.mentionHiddenArchived', { count: Number(state.hidden) }))]
+              : []
             return h('div', {
               key: 'mentions',
               role: 'listbox',
@@ -1857,7 +1891,7 @@ window.__ModuleLoader__.load({
                 border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
                 background: 'var(--dsw-alias-bg-secondary, transparent)', padding: 2,
               },
-            }, rows)
+            }, [...rows, ...hidden])
           }
 
           const composer = lane !== 'APPROVE' && !subagent
@@ -2200,6 +2234,7 @@ window.__ModuleLoader__.load({
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, flipCards, motionAllowed,
+        archivedSessionIdsOf,
       },
     }
   },
