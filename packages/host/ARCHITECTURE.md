@@ -27,7 +27,7 @@ programmatter/
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 18 个离线套件（1049 项检查，含 pm.pipeline.test.mjs 163 项）
+├─ tests/                    # 19 个离线套件（1058 项检查，含 pm.pipeline.test.mjs 163 项、pm.journey.test.mjs 端到端 9 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -381,6 +381,7 @@ factory(require)
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除/`next()` 被远端 answerer 吞掉时的 prepend 回归）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
+| `pm.journey.test.mjs` | 9/9 | 纯 PM verb 的端到端旅程：goal/contract → stage.assign → stage.advance（契约注入）→ stage.provide（pipe 投递）→ send_back+advance → artifact draft/write/commit(humanVerified) → pass → terminate → 只读归档与 stage 枚举 |
 | `pm.pipeline.test.mjs` | 163/163 | 五阶段常量与 `stageOf`、pipeline 派生（根/子代理/assign/release/状态推导/TOOLS 活动/MCP/HUMAN pending）、`advance`（含 turn budget 闸门与阶段契约注入）/`set_goal`/`set_budget`（含 onExceeded 策略）/`set_contract`/`verdict`/`terminate`、活动时钟、pipe `send/deliver`（环上限/幂等/注入/auto-deliver/seq 单条）、`dsh/stage` 对象（list/get/委托动作、provide/verdict 阶段限制）、artifact `draft/write/commit(humanOnly)/discard`、状态持久化、降级与 dispose |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、**预期拒绝与意外失败的分类**、探针/指标端点、关联 id、approvals 指标 |
 | `pm.observe.test.mjs` | 53/53 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |

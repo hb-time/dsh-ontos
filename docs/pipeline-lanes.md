@@ -136,6 +136,7 @@
 - **管道头**：目标、预算（turns/tokens 用量对上限）、**健康徽标**（`health.state`：ok / blocked[待决或预算耗尽] / attention[阶段 waiting] / terminated，reasons 作为 title）、终止状态、`终止` 动作。
 - **阶段流动计数**：每列头部显示该阶段的 `in N` / `out N`（按管道消息 from/to 统计），无消息的阶段不显示；
 - **编排活动**：ORCHESTRATE 列显示 `last advance {age}`（来自 `status.lastAdvancedAt`，null 不显示）；
+- **端到端离线旅程**：`tests/pm.journey.test.mjs` 只用 PM verbs 走完 goal/契约 → stage.assign → stage.advance（契约注入）→ stage.provide（投递）→ send_back+nudge → artifact draft/write/commit(humanVerified) → pass → terminate/只读归档。
 - **工具列动作**：MCP/sandbox server 行带「探测」「重启」按钮，分别调用 `pm://dsh/mcp/<id>` 的 `probe` / `restart`；没有 id 的 server 只读。
 - **只读归档**：terminated 管道进入只读模式——assign/release/set_goal/set_budget/set_contract/draft_artifact/artifact write+commit+discard/pause 全部返回 `CONFLICT`（`read-only archive`），面板里契约 chip 与工件提交按钮也相应禁用；读取与 pipe 审计消息仍可用。
 - **管道选择器分组**：多个管道时选择器按 active / archived（terminated）分组，默认优先当前屏上或第一个进行中的管道，避免落到已终止管道。

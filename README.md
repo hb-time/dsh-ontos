@@ -6,7 +6,7 @@
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 32 类对象 Provider（含五阶段管道）+ 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           18 个离线套件、1049 项检查（conformance 78、client 282、控件 70、registry 69、管道 163、pack 65、console 54、泳道 50、可观测 53、执行记录 37、MCP 27 …）
+tests/           19 个离线套件、1058 项检查（conformance 78、client 282、控件 70、registry 69、管道 163、pack 65、console 54、泳道 50、可观测 53、执行记录 37、MCP 27 …）
 scripts/         一键测试入口
 ```
 
@@ -64,6 +64,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 18/18 离线套件全绿（16 套共 1049 项检查：conformance 78/78、client 282/282、controls 70/70、registry 69/69、pipeline 163/163、pack 65/65、console 54/54、lanes 50/50、observe 53/53、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
+- 19/19 离线套件全绿：17 套共 1058 项检查（conformance 78/78、client 282/282、controls 70/70、registry 69/69、pipeline 163/163、journey 9/9、pack 65/65、console 54/54、lanes 50/50、observe 53/53、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8）+ 2 个冒烟套件。
 - 线上验证：DSH Web profile 下 32 类对象（含 `dsh/pipeline|pipe|artifact|stage`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。
