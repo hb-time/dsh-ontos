@@ -1087,6 +1087,33 @@ const react = {
     await flush()
   }
 
+  // ── dock: provider-grouped models, no bottom status notice ───────────────
+  {
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    const modelSelect = findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
+    const groups = findAll(modelSelect, node => node.type === 'optgroup')
+    const groupLabels = groups.map(node => node.props.label)
+    const groupProviders = groups.map(node => node.props['data-pm-model-provider'])
+    const groupedOptions = findAll(modelSelect, node => node.type === 'option').map(node => node.props.value)
+    check('K49', groups.length === 2 && groupLabels.join(',') === 'P,Q' && groupProviders.join(',') === 'p,q'
+      && groupedOptions.join(',') === 'p::m,q::n',
+      `groups=${groupLabels.join(',')} options=${groupedOptions.join(',')}`)
+    // Switching the model no longer renders a bottom status notice.
+    await modelSelect.props.onChange({ target: { value: 'q::n' } })
+    await flush()
+    const dock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+    const statusNodes = findAll(dock, node => node.props?.role === 'status')
+    check('K49b', statusNodes.length === 0 && /Model switched/.test(textOf(dock)) === false,
+      `statusNodes=${statusNodes.length}`)
+    await closeDock()
+    drainTimers()
+    await flush()
+  }
+
   // ── dock: thinking depth (model reasoning effort) ────────────────────────
   {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }

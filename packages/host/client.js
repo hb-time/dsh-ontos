@@ -2790,12 +2790,32 @@ window.__ModuleLoader__.load({
           const effortValue = reasoning ?? asText(reasoningMeta.defaultEffort) ?? ''
           const modelOptions = catalog.models.length === 0
             ? [h('option', { key: 'current', value: currentModel }, currentModel === '' ? translate('tools.modelUnknown') : currentModel)]
-            : catalog.models.map(model => {
-              const selected = model.provider === modelInfo.provider && model.model === modelInfo.model
-              // Only the model name (plus ` * effort` for the selected route).
-              const label = `${model.name ?? model.model}${selected && reasoning !== undefined ? ` * ${reasoning}` : ''}`
-              return h('option', { key: `${model.provider}::${model.model}`, value: `${model.provider}::${model.model}` }, label)
-            })
+            // Group the catalog by provider: one <optgroup> per provider, named
+            // routes inside it (value stays provider::model).
+            : (() => {
+              const groups = []
+              const index = new Map()
+              for (const model of catalog.models) {
+                const providerId = asText(model.provider) ?? ''
+                let group = index.get(providerId)
+                if (group === undefined) {
+                  group = { provider: providerId, label: asText(model.providerName) ?? providerId, models: [] }
+                  index.set(providerId, group)
+                  groups.push(group)
+                }
+                group.models.push(model)
+              }
+              return groups.map(group => h('optgroup', {
+                key: `provider-${group.provider}`,
+                label: group.label,
+                'data-pm-model-provider': group.provider,
+              }, group.models.map(model => {
+                const selected = model.provider === modelInfo.provider && model.model === modelInfo.model
+                // Only the model name (plus ` * effort` for the selected route).
+                const label = `${model.name ?? model.model}${selected && reasoning !== undefined ? ` * ${reasoning}` : ''}`
+                return h('option', { key: `${model.provider}::${model.model}`, value: `${model.provider}::${model.model}` }, label)
+              })))
+            })()
           const modeLabel = translate(`tools.mode.${dockMode}`)
           const timelineOpen = timeline !== null && timeline.sessionId === dock.sessionId
           // The send button is the state machine: disabled (no draft) / enabled /
@@ -2833,7 +2853,6 @@ window.__ModuleLoader__.load({
             h('span', { key: 'label' }, phaseLabel),
           ].filter(Boolean))
 
-          const note = noteFor(dock.sessionId)
           const runDockAction = action => {
             setDockMenuOpen(false)
             if (action === 'timeline') { toggleTimeline(agent ?? { id: dock.sessionId }); return }
@@ -3078,7 +3097,6 @@ window.__ModuleLoader__.load({
               canChat ? sendButton : null,
             ].filter(Boolean)),
             ]),
-            note,
           ].filter(Boolean))
         }
 
