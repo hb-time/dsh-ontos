@@ -399,6 +399,20 @@ function stateOfTerminated(runtime, rootSessionId) {
   return runtime.pipelines.get(rootSessionId)?.terminated === true
 }
 
+/**
+ * Terminated pipelines are a read-only archive: assignments, goal/budget/
+ * contract edits and artifact mutations are refused, while reads and the pipe
+ * audit trail stay available.
+ */
+function ensureNotTerminated(runtime, rootSessionId, action) {
+  const state = runtime.pipelines.get(rootSessionId)
+  if (state?.terminated !== true) return undefined
+  return fail('CONFLICT', `the pipeline is terminated; ${action} is closed (read-only archive)`, {
+    retryable: false,
+    details: { terminatedReason: state.terminatedReason ?? null, action },
+  })
+}
+
 function ensurePipelineState(runtime, rootSessionId) {
   let state = runtime.pipelines.get(rootSessionId)
   if (state === undefined) {
@@ -1214,6 +1228,8 @@ function pipelineProvider(env) {
         if (blocked !== undefined) return blocked
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'assign')
+        if (readOnly !== undefined) return readOnly
         const stage = stageOf(args?.stage)
         if (stage === undefined || !ASSIGNABLE_SET.has(stage)) {
           return fail('INVALID_ARGUMENT', `assign requires stage to be one of ${ASSIGNABLE_STAGES.join(', ')}`, { details: { available: [...ASSIGNABLE_STAGES] } })
@@ -1239,6 +1255,8 @@ function pipelineProvider(env) {
         if (blocked !== undefined) return blocked
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'release')
+        if (readOnly !== undefined) return readOnly
         const stage = stageOf(args?.stage)
         if (stage === undefined || !ASSIGNABLE_SET.has(stage)) {
           return fail('INVALID_ARGUMENT', `release requires stage to be one of ${ASSIGNABLE_STAGES.join(', ')}`, { details: { available: [...ASSIGNABLE_STAGES] } })
@@ -1301,6 +1319,8 @@ function pipelineProvider(env) {
         if (blocked !== undefined) return blocked
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_goal')
+        if (readOnly !== undefined) return readOnly
         if (typeof args?.text !== 'string') return fail('INVALID_ARGUMENT', 'set_goal requires a string text')
         const state = ensurePipelineState(runtime, rootSessionId)
         state.goal = args.text.trim()
@@ -1317,6 +1337,8 @@ function pipelineProvider(env) {
         if (stage === undefined || !ASSIGNABLE_SET.has(stage)) {
           return fail('INVALID_ARGUMENT', `set_contract requires stage to be one of ${ASSIGNABLE_STAGES.join(', ')}`, { details: { available: [...ASSIGNABLE_STAGES] } })
         }
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_contract')
+        if (readOnly !== undefined) return readOnly
         const state = ensurePipelineState(runtime, rootSessionId)
         if (args?.clear === true) {
           delete state.contracts[stage]
@@ -1415,6 +1437,8 @@ function pipelineProvider(env) {
           patch.onExceeded = args.onExceeded
         }
         if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns, maxTokens and/or onExceeded')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_budget')
+        if (readOnly !== undefined) return readOnly
         const state = ensurePipelineState(runtime, rootSessionId)
         Object.assign(state.budget, patch)
         touchPipeline(runtime, state)
@@ -1482,6 +1506,8 @@ function pipelineProvider(env) {
         if (blocked !== undefined) return blocked
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'draft_artifact')
+        if (readOnly !== undefined) return readOnly
         const title = typeof args?.title === 'string' ? args.title.trim() : ''
         if (title.length === 0) return fail('INVALID_ARGUMENT', 'draft_artifact requires a non-empty title')
         const content = typeof args?.content === 'string' ? args.content : ''
@@ -1693,6 +1719,8 @@ function artifactProvider(env) {
         if (blocked !== undefined) return blocked
         const record = findArtifact(runtime, m?.id)
         if (record === undefined) return fail('NOT_FOUND', `artifact "${String(m?.id ?? '')}" does not exist`)
+        const readOnly = ensureNotTerminated(runtime, record.rootSessionId, 'artifact.write')
+        if (readOnly !== undefined) return readOnly
         if (record.state === 'committed') {
           return fail('CONFLICT', 'a committed artifact is read-only', { retryable: false, details: { state: record.state, version: record.version } })
         }
@@ -1716,6 +1744,8 @@ function artifactProvider(env) {
         if (blocked !== undefined) return blocked
         const record = findArtifact(runtime, m?.id)
         if (record === undefined) return fail('NOT_FOUND', `artifact "${String(m?.id ?? '')}" does not exist`)
+        const readOnly = ensureNotTerminated(runtime, record.rootSessionId, 'artifact.commit')
+        if (readOnly !== undefined) return readOnly
         if (record.state === 'discarded') return fail('NOT_FOUND', 'the artifact was discarded')
         if (record.state === 'committed') {
           return fail('CONFLICT', 'the artifact is already committed', { retryable: false, details: { state: record.state, version: record.version } })
@@ -1740,6 +1770,8 @@ function artifactProvider(env) {
         if (blocked !== undefined) return blocked
         const record = findArtifact(runtime, m?.id)
         if (record === undefined) return fail('NOT_FOUND', `artifact "${String(m?.id ?? '')}" does not exist`)
+        const readOnly = ensureNotTerminated(runtime, record.rootSessionId, 'artifact.discard')
+        if (readOnly !== undefined) return readOnly
         if (record.state === 'committed') {
           return fail('CONFLICT', 'a committed artifact is read-only and cannot be discarded', { retryable: false, details: { state: record.state } })
         }

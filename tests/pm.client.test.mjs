@@ -1152,6 +1152,55 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // A terminated pipeline is a read-only archive: the contract chip is inert
+    // and the HUMAN commit controls are disabled.
+    const archiveArtifacts = [{ id: 'art-arch', rootSessionId: 's-idle', title: 'Frozen', version: 2, state: 'draft', content: 'c', updatedAt: Date.now() - 60 * 1000 }]
+    const archivedPipeline = pipelineOf({
+      terminated: true, terminatedReason: 'budget',
+      contracts: { EXECUTE: { input: 'i', output: 'module A', acceptance: 'tests green' } },
+      stages: { HUMAN: { state: 'done', pending: [], artifacts: [] } },
+    })
+    states.tools[0] = laneState({ artifacts: archiveArtifacts, pipelines: [archivedPipeline] })
+    drainTimers()
+    await flush()
+    const archivedChip = findAll(renderTools(), node => node.props?.['data-pm-stage-contract-chip'] !== undefined)[0]
+    archivedChip.props.onClick?.()
+    archivedChip.props.onKeyDown?.({ key: 'Enter', preventDefault() {} })
+    await flush()
+    check('K142', archivedChip !== undefined && archivedChip.props.role === undefined
+      && archivedChip.props.tabIndex === undefined
+      && archivedChip.props.title === 'read-only archive'
+      && archivedChip.props.style?.cursor === 'default'
+      && archivedChip.props.onClick === undefined && archivedChip.props.onKeyDown === undefined
+      && contractFormOf() === undefined,
+      `role=${archivedChip?.props.role} tab=${archivedChip?.props.tabIndex} handlers=${archivedChip?.props.onClick !== undefined}/${archivedChip?.props.onKeyDown !== undefined}`)
+    const archivedCommit = findAll(renderTools(), node => node.props?.['data-pm-artifact-commit'] !== undefined)[0]
+    check('K143', archivedCommit !== undefined && archivedCommit.props.disabled === true
+      && archivedCommit.props.style?.opacity === 0.55
+      && archivedCommit.props.style?.cursor === 'default',
+      `disabled=${archivedCommit?.props.disabled} opacity=${archivedCommit?.props.style?.opacity}`)
+    // A live pipeline keeps the chip actionable and Commit enabled.
+    states.tools[0] = laneState({
+      artifacts: archiveArtifacts,
+      pipelines: [pipelineOf({
+        contracts: { EXECUTE: { input: 'i', output: 'module A', acceptance: 'tests green' } },
+        stages: { HUMAN: { state: 'waiting', pending: [], artifacts: [] } },
+      })],
+    })
+    drainTimers()
+    await flush()
+    const liveChip = findAll(renderTools(), node => node.props?.['data-pm-stage-contract-chip'] !== undefined)[0]
+    const liveCommit = findAll(renderTools(), node => node.props?.['data-pm-artifact-commit'] !== undefined)[0]
+    check('K144', liveChip?.props.role === 'button' && liveChip?.props.tabIndex === 0
+      && liveChip?.props.title === 'Output: module A · Acceptance: tests green'
+      && liveChip?.props.style?.cursor === 'pointer'
+      && liveCommit !== undefined && liveCommit.props.disabled === false
+      && liveCommit.props.style?.opacity !== 0.55,
+      `chipRole=${liveChip?.props.role} commitDisabled=${liveCommit?.props.disabled}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Provide overlay from a stage button: target + text → pipe send; the
     // overlay closes on success and a Cancel never invokes anything.
     const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]

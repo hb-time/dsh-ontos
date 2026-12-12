@@ -852,6 +852,51 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   scenario.dispose()
 }
 
+// ── 6h. terminated pipelines are a read-only archive ───────────────────────
+
+{
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+  const drafted = await scenario.pipelineProvider.actions.draft_artifact(scenario.hub, matter.data,
+    { title: 'Handbook', content: 'v1' })
+  const artifactKey = `${'root'}:${drafted.data.artifact.id}`
+  const artifactUri = makeUri('artifact', artifactKey)
+  const artifactMatter = await scenario.hub.get(artifactUri)
+  check('P111', drafted.ok === true && artifactMatter !== undefined,
+    JSON.stringify(drafted.data))
+
+  await scenario.pipelineProvider.actions.terminate(scenario.hub, scenario.pipelineProvider.get(scenario.hub, 'root'), { reason: 'shipped' })
+  const liveMatter = scenario.pipelineProvider.get(scenario.hub, 'root')
+  const attempt = (label, call) => call().then(result => ({ label, result }))
+  const outcomes = await Promise.all([
+    attempt('assign', () => scenario.pipelineProvider.actions.assign(scenario.hub, liveMatter, { stage: 'EXECUTE', sessionId: 'sub' })),
+    attempt('release', () => scenario.pipelineProvider.actions.release(scenario.hub, liveMatter, { stage: 'EXECUTE', sessionId: 'sub' })),
+    attempt('set_goal', () => scenario.pipelineProvider.actions.set_goal(scenario.hub, liveMatter, { text: 'new goal' })),
+    attempt('set_budget', () => scenario.pipelineProvider.actions.set_budget(scenario.hub, liveMatter, { maxTurns: 9 })),
+    attempt('set_contract', () => scenario.pipelineProvider.actions.set_contract(scenario.hub, liveMatter, { stage: 'EXECUTE', output: 'x' })),
+    attempt('draft_artifact', () => scenario.pipelineProvider.actions.draft_artifact(scenario.hub, liveMatter, { title: 'after', content: '' })),
+    attempt('write', () => scenario.artifactProvider.actions.write(scenario.hub, artifactMatter.data, { content: 'v2' })),
+    attempt('commit', () => scenario.artifactProvider.actions.commit(scenario.hub, artifactMatter.data, {})),
+    attempt('discard', () => scenario.artifactProvider.actions.discard(scenario.hub, artifactMatter.data)),
+  ])
+  const refused = outcomes.filter(outcome => outcome.result.ok === false && outcome.result.code === 'CONFLICT'
+    && /read-only archive/.test(outcome.result.message))
+  check('P111b', refused.length === outcomes.length,
+    JSON.stringify(outcomes.map(outcome => [outcome.label, outcome.result.ok, outcome.result.code])))
+  const artifactAfter = await scenario.hub.get(artifactUri)
+  check('P111c', artifactAfter.data?.status?.state === 'draft' && artifactAfter.data?.status?.version === 1,
+    JSON.stringify(artifactAfter.data?.status))
+
+  // Read-only means frozen, not silent: the pipe audit trail stays writable.
+  const pipeMatter = await scenario.hub.get(makeUri('pipe', 'root'))
+  const audit = await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'HUMAN', to: 'EXECUTE', text: 'archived note' })
+  check('P111d', audit.ok === true && audit.data.message.text === 'archived note', JSON.stringify(audit.data))
+  scenario.dispose()
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {

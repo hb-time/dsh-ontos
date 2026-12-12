@@ -146,6 +146,7 @@ window.__ModuleLoader__.load({
       'pipeline.pendingDecisions': 'Pending decisions',
       'pipeline.activePipelines': 'Active pipelines',
       'pipeline.archivedPipelines': 'Archived pipelines',
+      'pipeline.readOnly': 'read-only archive',
       'pipeline.pendingCount': '{count} pending',
       'pipeline.lastVerdict': 'last verdict: {verdict} · {age}',
       'pipeline.lastArtifact': 'last artifact: {title} v{version} · {age}',
@@ -494,6 +495,7 @@ window.__ModuleLoader__.load({
       'pipeline.pendingDecisions': '待决事项',
       'pipeline.activePipelines': '进行中的管道',
       'pipeline.archivedPipelines': '已归档管道',
+      'pipeline.readOnly': '只读归档',
       'pipeline.pendingCount': '待决 {count}',
       'pipeline.lastVerdict': '最近判定：{verdict} · {age}',
       'pipeline.lastArtifact': '最近工件：{title} v{version} · {age}',
@@ -4660,8 +4662,8 @@ window.__ModuleLoader__.load({
                   }),
                 }, translate('pipeline.edit')),
                 state === 'committed' ? null : h('button', {
-                  key: 'commit', type: 'button', 'data-pm-artifact-commit': artifactId, disabled: busy !== '',
-                  style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 },
+                  key: 'commit', type: 'button', 'data-pm-artifact-commit': artifactId, disabled: busy !== '' || pipelineTerminated,
+                  style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 }, busy !== '' || pipelineTerminated),
                   onClick: () => invoke(`commit-${artifactId}`, `pm://dsh/artifact/${encodeURIComponent(`${pipelineRoot}:${artifactId}`)}`, 'commit', {}, translate('pipeline.committed')),
                 }, translate('pipeline.commit')),
               ].filter(Boolean)))
@@ -5048,14 +5050,19 @@ window.__ModuleLoader__.load({
                   acceptance: asText(current.acceptance) ?? '',
                 })
               }
+              const readOnly = pipelineTerminated
               return h('div', {
                 key: 'contract-summary', 'data-pm-stage-contract-summary': stage,
                 'data-pm-stage-contract-chip': stage,
-                role: 'button', tabIndex: 0,
-                title: parts.join(' · '),
-                style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' },
-                onClick: editContract,
-                onKeyDown: event => {
+                role: readOnly ? undefined : 'button', tabIndex: readOnly ? undefined : 0,
+                title: readOnly ? translate('pipeline.readOnly') : parts.join(' · '),
+                style: {
+                  ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  cursor: readOnly ? 'default' : 'pointer',
+                  opacity: readOnly ? 0.7 : 1,
+                },
+                onClick: readOnly ? undefined : editContract,
+                onKeyDown: readOnly ? undefined : event => {
                   if (event?.key !== 'Enter' && event?.key !== ' ') return
                   if (typeof event.preventDefault === 'function') event.preventDefault()
                   editContract()
