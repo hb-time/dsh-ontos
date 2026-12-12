@@ -889,6 +889,17 @@ const react = {
     const trigger = () => findAll(renderTools(), node => node.props?.['data-pm-dock-more'] !== undefined)[0]
     const selectedModel = findAll(modelSelect(), node => node.type === 'option' && node.props?.value === 'p::m')[0]
     const surface = findAll(renderTools(), node => node.props?.['data-pm-dock-surface'] !== undefined)[0]
+    const rowOrder = (() => {
+      const row = findAll(renderTools(), node => node.props?.['data-pm-dock-actions-row'] !== undefined)[0]
+      return findAll(row, node => node.props?.['data-pm-dock-row-spacer'] !== undefined
+        || node.props?.['data-pm-dock-model'] !== undefined
+        || node.props?.['data-pm-dock-effort'] !== undefined
+        || node.props?.['data-pm-dock-send'] !== undefined)
+        .map(node => node.props['data-pm-dock-row-spacer'] !== undefined ? 'spacer'
+          : node.props['data-pm-dock-model'] !== undefined ? 'model'
+            : node.props['data-pm-dock-effort'] !== undefined ? 'effort' : 'send')
+        .join(',')
+    })()
     check('K45', dockMode() === 'steer' && modelSelect().props.value === 'p::m'
       && findAll(modelSelect(), node => node.props?.value === 'q::n').length === 1
       && textOf(selectedModel) === 'M'
@@ -905,6 +916,7 @@ const react = {
         node => node.props?.['data-pm-dock-send'] !== undefined).length === 1
       && findAll(findAll(renderTools(), node => node.props?.['data-pm-dock-actions-row'] !== undefined)[0],
         node => node.props?.['data-pm-dock-more'] !== undefined).length === 1
+      && rowOrder === 'model,effort,spacer,send'
       && dock().props.style?.position === 'absolute'
       && dock().props.style?.bottom === 12 && dock().props.style?.left === 0 && dock().props.style?.right === 0
       && dock().props.style?.width === '50%'
@@ -931,7 +943,7 @@ const react = {
         pos: dock().props.style?.position, bottom: dock().props.style?.bottom, width: dock().props.style?.width,
         bg: dock().props.style?.background, border: dock().props.style?.border, shadow: dock().props.style?.boxShadow,
         closes: findAll(renderTools(), n => n.props?.['data-pm-dock-close'] !== undefined).length,
-        sendBg: sendBtn().props.style?.background, sendColor: sendBtn().props.style?.color,
+        sendBg: sendBtn().props.style?.background, sendColor: sendBtn().props.style?.color, order: rowOrder,
       }))
     // Switching the model calls the session action with provider/model split.
     await modelSelect().props.onChange({ target: { value: 'q::n' } })

@@ -231,7 +231,7 @@ approval/request,user-questions/request
 | 区域 | 元素 | 行为 |
 |---|---|---|
 | 输入行 | `data-pm-dock-input` | **4 行 textarea**（rows=4，无边框、无拖拽缩放空间，落在统一容器里）；`@` 文件/文件夹/会话与 `/` 技能 mention、IME 保护、**Enter 发送 / Shift+Enter 换行** |
-| 发送行 | `data-pm-dock-actions-row` | 右侧依次：**模型选择** `data-pm-dock-model`（按供应商 `<optgroup>` 分组、只渲染模型名）+ **思考深度** `data-pm-dock-effort`（取自该路由 `reasoning.efforts`，无元数据时不渲染）+ ▲/▼ 三角触发器 `data-pm-dock-more`（`more-state=closed|open`，正上方弹出 排队/转向/注入 与 Timeline/Open/Cancel）+ 紧凑胶囊发送键 `data-pm-dock-send`（深底浅字、五态；发送中保持深底浅字 + spinner）。切换模型/effort 时两框 `disabled`+`aria-busy`、行上 `data-pm-dock-switching=model|effort` 并显示 spinner |
+| 发送行 | `data-pm-dock-actions-row` | **左右对称**：左下角依次 **模型选择** `data-pm-dock-model`（按供应商 `<optgroup>` 分组、只渲染模型名）+ **思考深度** `data-pm-dock-effort`（取自该路由 `reasoning.efforts`，无元数据时不渲染），中间 `data-pm-dock-row-spacer` 撑开，右下角依次 ▲/▼ 三角触发器 `data-pm-dock-more`（`more-state=closed|open`，正上方弹出 排队/转向/注入 与 Timeline/Open/Cancel）+ 紧凑胶囊发送键 `data-pm-dock-send`（深底浅字、五态；发送中保持深底浅字 + spinner）。切换模型/effort 时两框 `disabled`+`aria-busy`、行上 `data-pm-dock-switching=model|effort` 并显示 spinner |
 | 反馈 | 无独立状态行 | dock 不再渲染任何 `role="status"` 通知（不再有底部 working/model-switched 提示）——结果反馈只通过按钮五态与卡片 flash 动效隐含表达；子代理与 APPROVE 卡片只显示提示（输入解锁在请求结算后） |
 
 焦点规则：点卡片 → Focus + dock 打开；点同一卡片 / 面板其他空白处 → 失焦，dock 下滑（无关闭按钮）。Focus 卡片带品牌色描边与 2.4s 呼吸光环（`data-pm-card-focused`）。
@@ -256,7 +256,7 @@ approval/request,user-questions/request
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `044ad6a2eb91`，175349 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-card-focused`、`data-pm-dock`、`data-pm-dock-mode`、`data-pm-dock-model`、`data-pm-dock-effort`、`data-pm-dock-switching`、`data-pm-dock-actions-row`、`data-pm-dock-input`、`data-pm-dock-send`、`data-pm-dock-send-state`、`data-pm-dock-surface`、`data-pm-dock-more`、`data-pm-dock-more-state`、`data-pm-dock-action`、`data-pm-dock-mode-option`、`data-pm-mention-menu`、`data-pm-mention-kind`、`data-pm-waterfall`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`，即 Focus、共享 dock、模式/模型切换、卡内瀑布、mention 与筛选都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `c3e9ce6ba6e8`，175598 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-card-focused`、`data-pm-dock`、`data-pm-dock-mode`、`data-pm-dock-model`、`data-pm-dock-effort`、`data-pm-dock-switching`、`data-pm-dock-actions-row`、`data-pm-dock-row-spacer`、`data-pm-dock-input`、`data-pm-dock-send`、`data-pm-dock-send-state`、`data-pm-dock-surface`、`data-pm-dock-more`、`data-pm-dock-more-state`、`data-pm-dock-action`、`data-pm-dock-mode-option`、`data-pm-mention-menu`、`data-pm-mention-kind`、`data-pm-waterfall`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`，即 Focus、共享 dock、模式/模型切换、卡内瀑布、mention 与筛选都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 

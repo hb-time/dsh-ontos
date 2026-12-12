@@ -3003,7 +3003,9 @@ window.__ModuleLoader__.load({
               key: 'actions-row',
               'data-pm-dock-actions-row': '1',
               'data-pm-dock-switching': switchPending === '' ? undefined : switchPending,
-              style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' },
+              // Left corner: model + thinking depth. Right corner: actions
+              // trigger + send, so both corners balance.
+              style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' },
             }, [
               switchPending === '' ? null : h('span', { key: 'switch-spin', className: 'pmv2-send-spinner', 'aria-hidden': 'true' }),
               h('select', {
@@ -3031,6 +3033,7 @@ window.__ModuleLoader__.load({
                     background: 'transparent', border: '1px solid transparent',
                   },
                 }, effortChoices.map(effort => h('option', { key: effort.id, value: effort.id }, effort.name))),
+              h('span', { key: 'row-spacer', 'data-pm-dock-row-spacer': '1', style: { flex: 1, minWidth: 4 } }),
               canChat
                 ? h('div', {
                   key: 'trigger-wrap',
