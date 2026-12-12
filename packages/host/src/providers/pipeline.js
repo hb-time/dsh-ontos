@@ -945,6 +945,10 @@ function appendPipeMessage(runtime, rootSessionId, args) {
   }
   const pipe = pipeStateOf(runtime, rootSessionId)
   pipe.seq += 1
+  // HUMAN is the terminal lane: its "target" is the operator reading the
+  // pipeline, so a message addressed there is delivered by construction. Any
+  // assignable stage keeps it undelivered until a live agent receives it.
+  const terminal = to === 'HUMAN'
   const message = {
     seq: pipe.seq,
     from,
@@ -952,8 +956,8 @@ function appendPipeMessage(runtime, rootSessionId, args) {
     kind: PIPE_MESSAGE_KIND,
     text: args.text,
     at: runtime.now(),
-    delivered: false,
-    deliveredAt: null,
+    delivered: terminal,
+    deliveredAt: terminal ? runtime.now() : null,
   }
   pipe.messages.push(message)
   while (pipe.messages.length > runtime.pipeCapacity) pipe.messages.shift()

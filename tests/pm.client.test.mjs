@@ -1157,6 +1157,65 @@ function makeLocaleFace(active) {
       && findAll(emptyTools, node => node.props?.['data-pm-tool-active'] !== undefined).length === 0,
       `empty=${textOf(emptyTool ?? {})}`)
 
+    // TOOLS server actions: an identified MCP/sandbox server can be probed or
+    // restarted from its row; a server without an id renders no buttons.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: {
+      state: 'running', active: [],
+      servers: [
+        { id: 'files', label: 'Files', state: 'ready' },
+        { label: 'Orphan server', state: 'idle' },
+      ],
+    } } })] })
+    drainTimers()
+    await flush()
+    const serverColumn = () => stageColumn(renderTools(), 'TOOLS')
+    const serverActionButtons = () => findAll(serverColumn() ?? {},
+      node => node.props?.['data-pm-tool-server-action'] !== undefined)
+    const namedServerRow = findAll(serverColumn() ?? {}, node => node.props?.['data-pm-tool-server'] === 'files')[0]
+    const orphanServerRow = findAll(serverColumn() ?? {}, node => node.props?.['data-pm-tool-server'] === '')[0]
+    check('K114', namedServerRow !== undefined && orphanServerRow !== undefined
+      && serverActionButtons().map(node => `${node.props['data-pm-tool-server-action']}:${node.props['data-pm-tool-server-id']}`)
+        .join(',') === 'probe:files,restart:files'
+      && serverActionButtons().map(textOf).join(',') === 'Probe,Restart'
+      && serverActionButtons().every(node => node.type === 'button' && node.props['data-pm-tool-server-id'] === 'files')
+      && /Files/.test(textOf(namedServerRow)) && /ready/.test(textOf(namedServerRow))
+      && /Orphan server/.test(textOf(orphanServerRow)),
+      `buttons=${serverActionButtons().map(node => `${node.props['data-pm-tool-server-action']}:${node.props['data-pm-tool-server-id']}`).join(',')}`)
+    const callsBeforeProbe = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-tool-server-action'] === 'probe')[0].props.onClick()
+    await flush()
+    check('K115', calls.length === callsBeforeProbe + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/mcp/files' && bodyOf().args.action === 'probe'
+      && JSON.stringify(bodyOf().args.args) === '{}',
+      JSON.stringify(bodyOf().args))
+    const callsBeforeRestart = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-tool-server-action'] === 'restart')[0].props.onClick()
+    await flush()
+    check('K116', calls.length === callsBeforeRestart + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/mcp/files' && bodyOf().args.action === 'restart'
+      && JSON.stringify(bodyOf().args.args) === '{}',
+      JSON.stringify(bodyOf().args))
+    // The unnamed server row keeps its label/state but has no action buttons.
+    check('K117', findAll(orphanServerRow ?? {}, node => node.props?.['data-pm-tool-server-action'] !== undefined).length === 0
+      && orphanServerRow?.props['data-pm-tool-server'] === ''
+      && /idle/.test(textOf(orphanServerRow))
+      && serverActionButtons().length === 2,
+      `unnamedButtons=${findAll(orphanServerRow ?? {}, node => node.props?.['data-pm-tool-server-action'] !== undefined).length}`)
+    // A rejected server action surfaces the host error in the TOOLS column.
+    const mcpFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ ok: true, value: { ok: false, code: 'CONFLICT', message: 'server busy' } }),
+    })
+    await findAll(renderTools(), node => node.props?.['data-pm-tool-server-action'] === 'probe')[0].props.onClick()
+    await flush()
+    check('K118', /CONFLICT: server busy/.test(textOf(stageColumn(renderTools(), 'TOOLS') ?? {})),
+      textOf(stageColumn(renderTools(), 'TOOLS') ?? {}).slice(0, 160))
+    globalThis.fetch = mcpFetch
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Without a dsh/pipeline list the client synthesizes the stages from the
     // live agents: the root session lands in ORCHESTRATE, the rest in EXECUTE.
     states.tools[0] = laneState({ pipelines: [] })

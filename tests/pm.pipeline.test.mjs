@@ -488,6 +488,12 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     JSON.stringify({ delivered: rest.data?.delivered, injected: agents.injected.length }))
   const badSeq = await scenario.pipeProvider.actions.deliver(scenario.hub, pipeMatter.data, { seq: 'one' })
   check('P107c', badSeq.ok === false && badSeq.code === 'INVALID_ARGUMENT', badSeq.code)
+  // HUMAN is terminal: a message addressed there counts as delivered already.
+  const humanAddressed = await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'EXECUTE', to: 'HUMAN', text: 'for the operator' })
+  check('P107d', humanAddressed.ok === true && humanAddressed.data.message.delivered === true
+    && humanAddressed.data.undelivered === 0,
+    JSON.stringify({ delivered: humanAddressed.data?.message?.delivered, undelivered: humanAddressed.data?.undelivered }))
   scenario.dispose()
 }
 

@@ -123,6 +123,10 @@ window.__ModuleLoader__.load({
       'pipeline.toolActive': 'Active tool calls',
       'pipeline.toolServers': 'MCP / sandbox',
       'pipeline.noTools': 'No tool activity',
+      'pipeline.probe': 'Probe',
+      'pipeline.restart': 'Restart',
+      'pipeline.probed': 'MCP server probed',
+      'pipeline.restarted': 'MCP server restarted',
       'pipeline.artifacts': 'Artifacts',
       'pipeline.noArtifacts': 'No artifacts',
       'pipeline.artifactDraft': 'draft v{version}',
@@ -452,6 +456,10 @@ window.__ModuleLoader__.load({
       'pipeline.toolActive': '活动工具调用',
       'pipeline.toolServers': 'MCP / 沙箱',
       'pipeline.noTools': '暂无工具活动',
+      'pipeline.probe': '探测',
+      'pipeline.restart': '重启',
+      'pipeline.probed': 'MCP 探测完成',
+      'pipeline.restarted': 'MCP 已重启',
       'pipeline.artifacts': '工件',
       'pipeline.noArtifacts': '暂无工件',
       'pipeline.artifactDraft': '草稿 v{version}',
@@ -4426,15 +4434,40 @@ window.__ModuleLoader__.load({
               h('span', { key: 'age', style: captionStyle }, waitingAge(asRecord(call).at)),
             ])),
             servers.length === 0 ? null : h('div', { key: 's-title', style: captionStyle }, translate('pipeline.toolServers')),
-            ...servers.slice(0, 8).map((server, index) => h('div', {
-              key: `s-${index}`,
-              'data-pm-tool-server': asText(asRecord(server).id) ?? '',
-              style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px' },
-            }, [
-              h('span', { key: 'label', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                asText(asRecord(server).label) ?? asText(asRecord(server).id) ?? 'server'),
-              h('span', { key: 'state', style: captionStyle }, asText(asRecord(server).state) ?? ''),
-            ])),
+            ...servers.slice(0, 8).map((server, index) => {
+              const serverId = asText(asRecord(server).id)
+              const serverUri = serverId === undefined ? undefined : `pm://dsh/mcp/${encodeURIComponent(serverId)}`
+              return h('div', {
+                key: `s-${index}`,
+                style: { display: 'flex', flexDirection: 'column', gap: 2 },
+              }, [h('div', {
+                key: 'row',
+                'data-pm-tool-server': serverId ?? '',
+                style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px' },
+              }, [
+                h('span', { key: 'label', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                  asText(asRecord(server).label) ?? serverId ?? 'server'),
+                h('span', { key: 'state', style: captionStyle }, asText(asRecord(server).state) ?? ''),
+                serverUri === undefined ? null : h('button', {
+                  key: 'probe', type: 'button', 'data-pm-tool-server-action': 'probe', 'data-pm-tool-server-id': serverId,
+                  disabled: busy !== '',
+                  title: translate('pipeline.probe'),
+                  style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
+                  onClick: () => invoke(`mcp-probe-${serverId}`, serverUri, 'probe', {}, translate('pipeline.probed')),
+                }, translate('pipeline.probe')),
+                serverUri === undefined ? null : h('button', {
+                  key: 'restart', type: 'button', 'data-pm-tool-server-action': 'restart', 'data-pm-tool-server-id': serverId,
+                  disabled: busy !== '',
+                  title: translate('pipeline.restart'),
+                  style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
+                  onClick: () => invoke(`mcp-restart-${serverId}`, serverUri, 'restart', {}, translate('pipeline.restarted')),
+                }, translate('pipeline.restart')),
+              ].filter(Boolean)),
+              // A rejected probe/restart surfaces inside the TOOLS column.
+              serverUri === undefined ? null : noteFor(`mcp-probe-${serverId}`),
+              serverUri === undefined ? null : noteFor(`mcp-restart-${serverId}`),
+              ].filter(Boolean))
+            }),
           ].filter(Boolean))
         }
 
