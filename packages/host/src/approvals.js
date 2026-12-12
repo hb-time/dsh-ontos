@@ -252,8 +252,15 @@ export function createApprovalTracker(ctx, options = {}) {
 
   const disposers = []
   if (typeof ctx?.on === 'function') {
-    disposers.push(ctx.on('approval/request', (request, next) => track('tool', request, next)))
-    disposers.push(ctx.on('user-questions/request', (request, next) => track('question', request, next)))
+    // `prepend` is load-bearing: the Web application's remote answerer bridges
+    // these waterfalls to the browser and returns without calling `next()`
+    // once a client answers, so a listener registered after it would never run
+    // (the lane surface would stay empty while approvals are pending). As the
+    // outermost listener this tracker delegates with `next()` immediately and
+    // observes whichever answerer settles the race.
+    const first = { prepend: true }
+    disposers.push(ctx.on('approval/request', (request, next) => track('tool', request, next), first))
+    disposers.push(ctx.on('user-questions/request', (request, next) => track('question', request, next), first))
   }
 
   return {

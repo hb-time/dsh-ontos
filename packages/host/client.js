@@ -125,6 +125,10 @@ window.__ModuleLoader__.load({
       'tools.creating': 'starting…',
       'tools.sessionStarted': 'session started',
       'tools.working': 'working…',
+      'tools.decisionQueue': 'Pending decisions',
+      'tools.decisionTool': 'Approval',
+      'tools.decisionQuestion': 'Question',
+      'tools.decisionOpen': 'Open',
       'tools.clickToAnswer': 'click an option to answer',
       'tools.pickFirst': 'select or type an answer first',
       'tools.cancelConfirm': 'confirm cancel',
@@ -354,6 +358,10 @@ window.__ModuleLoader__.load({
       'tools.creating': '正在创建…',
       'tools.sessionStarted': '会话已创建',
       'tools.working': '处理中…',
+      'tools.decisionQueue': '待决事项',
+      'tools.decisionTool': '审批',
+      'tools.decisionQuestion': '提问',
+      'tools.decisionOpen': '查看',
       'tools.clickToAnswer': '点击选项即回答',
       'tools.pickFirst': '请先选择或输入答案',
       'tools.cancelConfirm': '确认取消',
@@ -1575,6 +1583,76 @@ window.__ModuleLoader__.load({
 @keyframes pmv2-menu-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pmv2-skeleton { 0% { opacity: 1; } 40% { opacity: 0.6; } 80%, 100% { opacity: 1; } }
 
+/* Pinned decision queue: every pending human decision across sessions. */
+.pmv2-decision-queue {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-state-warn-primary);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  animation: pmv2-enter 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.pmv2-decision-queue-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-state-warn-primary);
+}
+.pmv2-decision-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-bg-base, white);
+  font-size: 10px;
+  line-height: 16px;
+}
+.pmv2-decision-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 2px 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  cursor: pointer;
+}
+.pmv2-decision-badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-xs);
+  border: 1px solid var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-state-warn-primary);
+  font-size: 10px;
+  line-height: 16px;
+}
+.pmv2-decision-session {
+  flex: none;
+  max-width: 26%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+.pmv2-decision-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+.pmv2-decision-wait { flex: none; font-size: 10px; color: var(--dsw-alias-label-caption); }
+.pmv2-decision-actions { flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
   .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused, .pmv2-send-spinner,
@@ -2487,7 +2565,8 @@ window.__ModuleLoader__.load({
         let language = 'en'
         try {
           const locale = serviceOf(ctx, 'locale')
-          if (locale && typeof locale.getLocale === 'function') language = String(locale.getLocale() ?? 'en')
+          const active = locale === undefined || locale === null ? undefined : activeLocaleOf(locale)
+          if (active !== undefined) language = String(active)
         } catch { /* locale is optional */ }
         if (typeof map[language] === 'string') return map[language]
         const prefix = language.slice(0, 2)
@@ -2527,9 +2606,10 @@ window.__ModuleLoader__.load({
        * the execution ledger.
        */
       const loadLanes = async () => {
-        const [agentsOutcome, eventsOutcome] = await Promise.all([
+        const [agentsOutcome, eventsOutcome, approvalsOutcome] = await Promise.all([
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/agent', view: 'full', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/event', view: 'status', limit: 200 } }),
+          callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/approval', view: 'full', limit: 200 } }),
         ])
         if (!agentsOutcome.ok) return agentsOutcome
         const envelope = asRecord(agentsOutcome.value)
@@ -2538,7 +2618,14 @@ window.__ModuleLoader__.load({
         const events = asRecord(eventsEnvelope).ok === false
           ? []
           : asArray(asRecord(asRecord(eventsEnvelope).data).items).map(matter => asRecord(asRecord(matter).status))
-        return { ok: true, value: { ...asRecord(envelope.data), events } }
+        // The tracker owns the live decision set (pending + bounded history);
+        // the pinned queue reads it so a pending approval never hides inside a
+        // lane card that the operator may not be looking at.
+        const approvalsEnvelope = approvalsOutcome.ok ? asRecord(approvalsOutcome.value) : {}
+        const approvals = asRecord(approvalsEnvelope).ok === false
+          ? []
+          : asArray(asRecord(asRecord(approvalsEnvelope).data).items).map(matter => asRecord(asRecord(matter).status))
+        return { ok: true, value: { ...asRecord(envelope.data), events, approvals } }
       }
 
       /**
@@ -3697,6 +3784,102 @@ window.__ModuleLoader__.load({
           }, [head, body])
         }
 
+        /**
+         * Pinned decision queue: every pending human decision across sessions,
+         * with direct actions. A pending approval can no longer hide inside a
+         * lane card the operator is not looking at — the queue is always at the
+         * top of the lanes view, and the APPROVE surface stays reachable.
+         */
+        function renderDecisionQueue(rows) {
+          if (rows.length === 0) return null
+          const agentOf = sessionId => allAgents.find(candidate => asText(asRecord(candidate).id) === sessionId)
+          const titleOf = (sessionId) => {
+            const agent = agentOf(sessionId)
+            return asText(asRecord(asRecord(agent).status).title) ?? sessionId
+          }
+          const waitOf = (askedAt) => {
+            const at = Date.parse(String(askedAt ?? ''))
+            return Number.isFinite(at) ? relativeAge(at) : ''
+          }
+          const action = (id, key, label, onClick, skin = 'normal') => h('button', {
+            key, type: 'button', 'data-pm-decision-action': key, 'data-pm-decision-for': id,
+            style: {
+              ...(skin === 'primary' ? primaryButtonStyle : skin === 'danger' ? dangerButtonStyle : buttonStyle),
+              flex: 'none', minHeight: 24, padding: '2px 8px', fontSize: 11,
+            },
+            onClick: event => { event.stopPropagation(); onClick() },
+          }, label)
+          return h('section', {
+            key: 'decision-queue',
+            'data-pm-decision-queue': String(rows.length),
+            'data-pm-decision-queue-count': String(rows.length),
+            className: 'pmv2-decision-queue',
+            'aria-label': translate('tools.decisionQueue'),
+          }, [
+            h('div', { key: 'head', className: 'pmv2-decision-queue-head' }, [
+              h('span', { key: 'label' }, translate('tools.decisionQueue')),
+              h('span', { key: 'count', className: 'pmv2-decision-count' }, String(rows.length)),
+            ]),
+            ...rows.map(entry => {
+              const id = asText(entry.id) ?? ''
+              const kind = asText(entry.kind) === 'tool' ? 'tool' : 'question'
+              const session = asText(entry.session) ?? ''
+              const questions = asArray(entry.questions).map(question => asRecord(question))
+              const question = asRecord(questions[0])
+              const intent = asRecord(question.intent)
+              const reason = localized(entry.displayReason) ?? asText(entry.reason)
+              const detail = kind === 'tool'
+                ? [asText(entry.toolName), reason].filter(value => value !== undefined && value !== '').join(' · ')
+                : asText(question.question) ?? asText(question.header) ?? ''
+              const quick = []
+              if (kind === 'tool') {
+                quick.push(action(id, 'approve', translate('tools.approve'),
+                  () => decide(session, entry, 'approve', {}, translate('tools.approved')), 'primary'))
+                quick.push(action(id, 'reject', translate('tools.reject'),
+                  () => decide(session, entry, 'reject', {}, translate('tools.rejected')), 'danger'))
+              } else if (questions.length === 1 && intent.kind !== undefined) {
+                quick.push(action(id, 'approve', translate('tools.approve'),
+                  () => decide(session, entry, 'approve', {}, translate('tools.approved')), 'primary'))
+                quick.push(action(id, 'reject', translate('tools.reject'),
+                  () => decide(session, entry, 'reject', {}, translate('tools.rejected')), 'danger'))
+              } else if (questions.length === 1 && question.multiSelect !== true && asArray(question.options).length > 0) {
+                asArray(question.options).slice(0, 3).forEach((option, index) => {
+                  const label = asText(asRecord(option).label)
+                  if (label === undefined) return
+                  quick.push(action(id, `option-${index}`, label, () => decide(session, entry, 'answer',
+                    { answers: [answerItem(question, [label])] }, translate('tools.answered'))))
+                })
+              }
+              if (quick.length === 0) {
+                const owner = agentOf(session)
+                quick.push(action(id, 'open', translate('tools.decisionOpen'), () => {
+                  if (owner !== undefined) focusAgent(owner)
+                }))
+              }
+              return h('div', {
+                key: id,
+                'data-pm-decision': id,
+                'data-pm-decision-kind': kind,
+                className: 'pmv2-decision-row',
+                onClick: event => {
+                  const target = event?.target
+                  if (target !== undefined && target !== null && typeof target.closest === 'function'
+                    && target.closest('button') !== null) return
+                  const owner = agentOf(session)
+                  if (owner !== undefined) focusAgent(owner)
+                },
+              }, [
+                h('span', { key: 'badge', className: 'pmv2-decision-badge' },
+                  translate(kind === 'tool' ? 'tools.decisionTool' : 'tools.decisionQuestion')),
+                h('span', { key: 'session', className: 'pmv2-decision-session', title: titleOf(session) }, titleOf(session)),
+                h('span', { key: 'detail', className: 'pmv2-decision-detail', title: detail }, detail),
+                h('span', { key: 'wait', className: 'pmv2-decision-wait' }, waitOf(entry.askedAt)),
+                h('span', { key: 'actions', className: 'pmv2-decision-actions' }, quick),
+              ])
+            }),
+          ])
+        }
+
         function renderCard(agent, index = 0) {
           const id = asText(agent.id) ?? ''
           const status = asRecord(agent.status)
@@ -3776,6 +3959,17 @@ window.__ModuleLoader__.load({
         }
         const shownAgents = visibleAgents.filter(matchesFilters)
         const groups = groupLanes(shownAgents)
+        // Global decision queue: every pending decision, independent of lane
+        // filters, because a blocked approval is the operator's highest-priority
+        // work even when its card is filtered out of the visible lanes.
+        const approvalRows = asArray(asRecord(lanes.value).approvals)
+          .filter(entry => asText(asRecord(entry).state) === 'pending')
+          .filter(entry => asRecord(resolved)[asText(asRecord(entry).id) ?? ''] !== true)
+          .sort((left, right) => {
+            const a = Date.parse(String(asRecord(left).askedAt ?? ''))
+            const b = Date.parse(String(asRecord(right).askedAt ?? ''))
+            return (Number.isFinite(a) ? a : 0) - (Number.isFinite(b) ? b : 0)
+          })
         const visibleLanes = LANES.filter(lane => filters.lanes.includes(lane))
         const loaded = lanes.value !== null
         const decisions = groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0)
@@ -4357,6 +4551,7 @@ window.__ModuleLoader__.load({
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
             : null,
           lanes.value === null && !lanes.failed ? h('p', { key: 'loading', role: 'status', style: captionStyle }, translate('tools.loading')) : null,
+          approvalRows.length === 0 ? null : renderDecisionQueue(approvalRows),
           !loaded ? null : visibleLanes.length === 0 ? h('p', {
             key: 'lanes-hidden', 'data-pm-lanes-hidden': '1', role: 'status', style: captionStyle,
           }, translate('tools.filterAllHidden')) : h('div', {

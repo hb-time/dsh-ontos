@@ -101,7 +101,7 @@ programmatter/
 | `registry.js` | 618 | Pack 注册表：sha256 摘要 + Ed25519 签名/校验 + refresh 状态 |
 | `executions.js` | 202 | 执行记录：JSONL 追加 + 内存环（1000 条 / 8MB 轮转）、查询/统计/清理 |
 | `monitor.js` | 160 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
-| `approvals.js` | 301 | 待决决定追踪器：以透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速 |
+| `approvals.js` | ~300 | 待决决定追踪器：以 **`prepend`** 透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速（Web 远端 answerer 先注册且结算后不调用 `next()`，后注册的监听器会被饿死） |
 
 ### 2.3 Provider（`packages/host/src/providers/`，共 27 个对象种类）
 
@@ -131,7 +131,7 @@ programmatter/
 Provider 快照回答「现在是什么状态」，事件桥回答「刚才发生了什么」——两者互补：
 
 - **桥接面（`src/events.js`）**：订阅 29 个精选 Host 事件（agent/session/tools/approval/schedule/goal/workspace/plugin/settings/mcp/subagent/llm/web/compaction/authorization），每条事件投影成一个 `pm://dsh/event/<e-NNNNNN>` 对象（`status{name,seq,at,facts}`），写入有界环形缓冲（默认 200）。事件到达即 `hub.store.upsert`，因此会**立刻**出现在 SSE `/pm/events` 与遥测里，不必等下一次 250ms 快照同步；离开环的对象由 `exact: true` 对账删除。
-- **waterfall 语义**：`tools/execute`、`approval/request`、`user-questions/request`、`compaction/summary-error` 是 waterfall 事件。桥的监听器**必须** `return next()`，否则会把工具结果吞成 `undefined`（会打断整个工具管线）。因此桥对这类事件记录两次：调用前 `phase=start`，`next()` 结算后 `phase=end` 并带 `durationMs`/`ok`/`error`——这不是装饰，而是时间轴瀑布的数据源。
+- **waterfall 语义**：`tools/execute`、`approval/request`、`user-questions/request`、`compaction/summary-error` 是 waterfall 事件。**监听顺序即语义**：外层监听器不调用 `next()` 就会饿死内层——Web 的远端 answerer 把审批瀑布转发给浏览器后直接以客户端答案结算，所以任何后注册的观察者都必须 `prepend` 到它前面并立即 `next()`（tracker 就是这样的观察者）。桥的监听器**必须** `return next()`，否则会把工具结果吞成 `undefined`（会打断整个工具管线）。因此桥对这类事件记录两次：调用前 `phase=start`，`next()` 结算后 `phase=end` 并带 `durationMs`/`ok`/`error`——这不是装饰，而是时间轴瀑布的数据源。
 - **脱敏边界**：只投影身份事实（sessionId/agentId/callId/toolName/kind/status/phase/ns/… 白名单），绝不带 prompt 正文、工具参数、消息内容或凭据；单字段截断 160 字符，单对象最多 10 个事实。
 - **会话命令执行**：`dsh/session` 新增 `commands`（R0，按 live Agent 列出命令描述符，含 scoped 的 goal/plan/compact）与 `execute_command`（R1，走宿主 `commands.execute`，未知命令返回 NOT_FOUND 由客户端回落为普通文本）；根面板无法使用 session-scoped 的 `remote.commands`，因此命令菜单改走 PM 会话动作。
 
@@ -263,7 +263,11 @@ approval/request,user-questions/request（DSH 阻塞瀑布）
   → 请求结算 → lifecycle busy→ready（历史保留最近 50 条，不参与泳道）→ agent.status.pending 清空 → 泳道回 RUN/IDLE
 ```
 
-面板侧（`client.js` 工具 Tab）按 `lane` 分三列渲染卡片：卡片只呈现状态（标题、模型/队列、活动带、待决决定块）；点卡片进入 **Focus** 并浮出共享 dock——输入 + `prompt mode=queue|steer`、注入（`agent inject`）、模型切换（`select_model`）、Timeline（卡内瀑布）、Open、Cancel；失焦/点外部下滑隐藏。APPROVE 的待决决定仍在卡片上批准/拒绝/回答。决定成功后撤回同一请求的会话卡片（best effort）。只读轮询走 `pm/verb list`，不写执行记录。
+面板侧（`client.js` 工具 Tab）按 `lane` 分三列渲染卡片：卡片只呈现状态（标题、模型/队列、活动带、待决决定块）；点卡片进入 **Focus** 并浮出共享 dock——输入 + `prompt mode=queue|steer`、注入（`agent inject`）、模型切换（`select_model`）、Timeline（卡内瀑布）、Open、Cancel；失焦/点外部下滑隐藏。APPROVE 的待决决定仍在卡片上批准/拒绝/回答。决定成功后撤回同一请求的会话卡片（best effort）。
+
+**APPROVE 泳道为何曾经永远为空**：DSH 的 `dsh-api-remotes` 在 Host 侧先注册了 `approval/request` / `user-questions/request` 的转发监听器，它把请求转给浏览器并在客户端回答后直接结算、**不再调用 `next()`**；PM 的 tracker 在 profile 插件里更晚注册，因此永远收不到请求，`status.pending` 恒空、APPROVE 泳道恒空。修复：tracker 以 `{ prepend: true }` 注册在最外层，先 `next()` 把请求交给远端 answerer，再用 `Promise.race` 观察比赛结果（`pm.lanes.test.mjs` L02c/L02d 用「先注册且不调 next 的转发器」锁住这条回归）。
+
+**待决事项置顶队列**：工具 Tab 顶部（泳道之上、sticky）汇总所有 pending 决定（来自 `list kind=dsh/approval view=full`，与 `dsh/agent.status.pending` 同源），每行显示类型徽标、会话标题、工具+原因或问题正文、等待时长，并可直接 批准/拒绝（工具审批、intent 提问）、点选项回答（单题单选）、或「查看」聚焦所属卡片，点击整行也会聚焦卡片；队列不受泳道筛选影响（待决决定是最高优先级工作），决定成功后乐观隐藏、下一轮轮询移除。只读轮询走 `pm/verb list`，不写执行记录。
 
 人机边界：`approve/reject/answer` 声明 `humanOnly`，策略层要求 `actor ∈ {human,local-operator}` **且** `exec.humanVerified === true`；后者只由 owner 浏览器通道与本地控制台设置，因此 `pm` 工具（AI）伪造 `actor:"human"` 仍返回 `PERMISSION_DENIED`。详见 `docs/multi-agent-lanes.md`。
 
@@ -361,11 +365,11 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 170/170 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、**文案跟随宿主语言**（按 locale 快照的 `active` 每次调用选本地 en/zh 字典 + 快照订阅重渲染 + locale 服务迟到时的可选注入/挂载重绑定；快照对象 `active` 解析回归、注册被拒也不会画出 i18n key）、**原生 mention 表达与候选层**（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 右对齐尾随详情 + 目录 Tab 下钻与面包屑；`/` 添加/指令/技能分组 + 内置命令本地化标题/别名/描述 + 加载骨架；菜单原生表面 token、34px 行高、共享键盘高亮、全空自动关闭；纯函数覆盖触发边界、`rankByName`、相对时间、本地化 token 回译）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、绝对定位半宽页脚、上滑淡入/下滑淡出不变高度、4 行输入、▲/▼ 触发弹出模式+Timeline/Open/Cancel、发送键五态与成功自动退场、claim/bare 命令 pick、chip 原生处理）** |
+| `pm.client.test.mjs` | 177/177 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、**文案跟随宿主语言**（按 locale 快照的 `active` 每次调用选本地 en/zh 字典 + 快照订阅重渲染 + locale 服务迟到时的可选注入/挂载重绑定；快照对象 `active` 解析回归、注册被拒也不会画出 i18n key）、**原生 mention 表达与候选层**（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 右对齐尾随详情 + 目录 Tab 下钻与面包屑；`/` 添加/指令/技能分组 + 内置命令本地化标题/别名/描述 + 加载骨架；菜单原生表面 token、34px 行高、共享键盘高亮、全空自动关闭；纯函数覆盖触发边界、`rankByName`、相对时间、本地化 token 回译）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、绝对定位半宽页脚、上滑淡入/下滑淡出不变高度、4 行输入、▲/▼ 触发弹出模式+Timeline/Open/Cancel、发送键五态与成功自动退场、claim/bare 命令 pick、chip 原生处理、待决事项置顶队列（跨会话汇总待决审批/提问、直接 approve/reject/answer/open、置顶与空态消失）** |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
-| `pm.lanes.test.mjs` | 48/48 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
+| `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除/`next()` 被远端 answerer 吞掉时的 prepend 回归）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、**预期拒绝与意外失败的分类**、探针/指标端点、关联 id、approvals 指标 |
 | `pm.observe.test.mjs` | 53/53 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |

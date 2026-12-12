@@ -18,10 +18,25 @@ function fakeCtx() {
   const listeners = new Map()
   return {
     listeners,
-    on(name, listener) { listeners.set(name, listener); return () => { if (listeners.get(name) === listener) listeners.delete(name) } },
+    on(name, listener, options) {
+      const prepend = options === true || (options !== null && typeof options === 'object' && options.prepend === true)
+      const list = listeners.get(name) ?? []
+      if (prepend) list.unshift(listener)
+      else list.push(listener)
+      listeners.set(name, list)
+      return () => {
+        const index = list.indexOf(listener)
+        if (index >= 0) list.splice(index, 1)
+        if (list.length === 0) listeners.delete(name)
+      }
+    },
+    // Waterfall dispatch: listeners run outermost-first, each receiving the
+    // inner `next`; the caller-supplied `next` is the innermost fallback.
     dispatch(name, ...args) {
-      const listener = listeners.get(name)
-      return listener === undefined ? undefined : listener(...args)
+      const fallback = args.pop()
+      const list = [...(listeners.get(name) ?? [])]
+      const run = index => index >= list.length ? fallback() : list[index](...args, () => run(index + 1))
+      return run(0)
     },
   }
 }
@@ -83,6 +98,29 @@ check('L01', laneStateOf('idle', 0) === 'IDLE' && laneStateOf('running', 0) === 
     JSON.stringify({ nextCalls, id: pending[0]?.id }))
   check('L02b', tracker.pendingFor('s1').length === 1 && tracker.pendingFor('other').length === 0
     && tracker.stats().pending === 1 && tracker.stats().byKind.tool === 1, JSON.stringify(tracker.stats()))
+
+{
+  // The Web application's forwarded waterfall bridge answers from the browser
+  // and stops the chain without calling next() once it settles. It registers
+  // before this plugin, so without `prepend` the tracker listener would never
+  // run and the APPROVE lane would stay empty while a decision is pending.
+  const ctx = fakeCtx()
+  let bridgeResolve
+  const bridged = new Promise(resolve => { bridgeResolve = resolve })
+  let bridgeCalls = 0
+  ctx.on('approval/request', () => { bridgeCalls += 1; return bridged })
+  const tracker = createApprovalTracker(ctx)
+  const race = ctx.dispatch('approval/request', toolRequest('s-bridge'), () => { throw new Error('fallback must not run') })
+  const pending = tracker.pendingFor('s-bridge')
+  check('L02c', bridgeCalls === 1 && pending.length === 1 && pending[0].state === 'pending',
+    `bridgeCalls=${bridgeCalls} pending=${pending.length}`)
+  const decided = tracker.reject(pending[0].id)
+  const outcome = await race
+  check('L02d', decided.ok === true && outcome === 'rejected'
+    && tracker.get(pending[0].id).state === 'rejected' && tracker.get(pending[0].id).decidedBy === 'pm',
+    `outcome=${outcome} state=${tracker.get(pending[0].id)?.state}`)
+  bridgeResolve('unavailable')
+}
 
   const invalid = tracker.decide(pending[0].id, 'maybe')
   check('L03', invalid.ok === false && invalid.reason === 'invalid' && tracker.get(pending[0].id).state === 'pending',

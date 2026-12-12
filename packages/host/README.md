@@ -170,7 +170,7 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 ### 客户端面板
 
-`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「泳道」两个入口：前者在 `main` slot 打开四 Tab 仪表盘（概览 / 工具 / 执行记录 / 控制台），后者直接切到工具 Tab——三条泳道 `IDLE / RUN / APPROVE`，卡片上可发消息、转向、取消，并对待决决定直接批准/拒绝/回答（详见 `docs/multi-agent-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
+`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「泳道」两个入口：前者在 `main` slot 打开四 Tab 仪表盘（概览 / 工具 / 执行记录 / 控制台），后者直接切到工具 Tab——三条泳道 `IDLE / RUN / APPROVE`，卡片上可发消息、转向、取消，并对待决决定直接批准/拒绝/回答；工具 Tab 顶部还有 sticky 的**待决事项队列**（跨会话汇总审批/提问，可直接决定），APPROVE 泳道由 `prepend` 追踪器保证真实可用（详见 `docs/multi-agent-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
 
 ### Pack 注册表与签名
 
@@ -229,10 +229,10 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.console.test.mjs` | 49/49 | DSL 分词/解析、块命令、计划预检、回环端点与令牌鉴权 |
-| `pm.lanes.test.mjs` | 39/39 | 泳道派生、决定追踪器、humanOnly 策略、provider 生命周期 |
+| `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（含 prepend 回归）、humanOnly 策略、provider 生命周期 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
-| `pm.monitor.test.mjs` | 26/26 | monitor 快照、alerts、探针/指标端点、approvals 指标 |
+| `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、探针/指标端点、approvals 指标 |
 | `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |

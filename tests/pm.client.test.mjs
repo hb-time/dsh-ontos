@@ -745,6 +745,74 @@ function makeLocaleFace(active) {
     ctx.get = originalGet
   }
 
+  // ── pinned decision queue: pending approvals are always reachable ────────
+  {
+    const askedAt = new Date(Date.now() - 90 * 1000).toISOString()
+    const approvalStatuses = [
+      { id: 'apr-tool', kind: 'tool', state: 'pending', session: 's-run', askedAt, toolName: 'bash', reason: 'needs danger-full-access' },
+      { id: 'apr-question', kind: 'question', state: 'pending', session: 's-idle', askedAt, questions: [
+        { id: 'q1', question: 'Which approach?', options: [{ label: 'A' }, { label: 'B' }] },
+      ] },
+      { id: 'apr-multi', kind: 'question', state: 'pending', session: 's-run', askedAt, questions: [
+        { id: 'q1', question: 'First?' }, { id: 'q2', question: 'Second?' },
+      ] },
+      { id: 'apr-done', kind: 'tool', state: 'allowed', session: 's-run', askedAt, toolName: 'read', decidedBy: 'pm' },
+    ]
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: approvalStatuses }, failed: false }
+    drainTimers()
+    await flush()
+    const tree = renderTools()
+    const queue = findAll(tree, node => node.props?.['data-pm-decision-queue'] !== undefined)[0]
+    const rows = () => findAll(renderTools(), node => node.props?.['data-pm-decision'] !== undefined)
+    check('K56', queue !== undefined && queue.props['data-pm-decision-queue'] === '3'
+      && queue.props['data-pm-decision-queue-count'] === '3'
+      && rows().map(node => node.props['data-pm-decision']).join(',') === 'apr-tool,apr-question,apr-multi'
+      && rows()[0].props['data-pm-decision-kind'] === 'tool'
+      && textOf(rows()[0]).includes('bash') && textOf(rows()[0]).includes('needs danger-full-access')
+      && textOf(rows()[0]).includes('1min')
+      && textOf(rows()[1]).includes('Which approach?')
+      && textOf(rows()[2]).includes('Open'),
+      `queue=${queue?.props['data-pm-decision-queue']} rows=${rows().map(node => node.props['data-pm-decision']).join(',')}`)
+    // The queue is pinned above the lanes, where the operator looks first.
+    const order = []
+    walk(tree, node => {
+      if (node.props?.['data-pm-decision-queue'] !== undefined) order.push('queue')
+      if (node.props?.['data-pm-lane'] !== undefined) order.push(`lane:${node.props['data-pm-lane']}`)
+    })
+    check('K56b', order[0] === 'queue' && order.includes('lane:IDLE') && order.includes('lane:RUN'),
+      order.join(','))
+    // Direct tool approval from the queue.
+    await findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'approve')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    check('K56c', bodyOf().verb === 'invoke' && bodyOf().args.uri === 'pm://dsh/approval/apr-tool'
+      && bodyOf().args.action === 'approve',
+      JSON.stringify(bodyOf().args))
+    check('K56d', rows().length === 2 && findAll(renderTools(), node => node.props?.['data-pm-decision'] === 'apr-tool').length === 0,
+      `rows=${rows().length}`)
+    // A single-question single-select row answers directly with the full batch.
+    const option = findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'option-0')[0]
+    await option.props.onClick({ stopPropagation() {} })
+    await flush()
+    check('K56e', bodyOf().args.uri === 'pm://dsh/approval/apr-question' && bodyOf().args.action === 'answer'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ answers: [{ id: 'q1', selected: ['A'] }] }),
+      JSON.stringify(bodyOf().args))
+    // Complex questions surface an Open action that focuses the owning card.
+    const openButton = findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'open')[0]
+    openButton.props.onClick({ stopPropagation() {} })
+    await flush()
+    check('K56f', findAll(renderTools(), node => node.props?.['data-pm-dock'] === 's-run').length === 1,
+      'the Open action focuses the blocked session card')
+    // No pending decisions: the queue disappears entirely.
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [approvalStatuses[3]] }, failed: false }
+    drainTimers()
+    await flush()
+    check('K56g', findAll(renderTools(), node => node.props?.['data-pm-decision-queue'] !== undefined).length === 0,
+      'settled history never fabricates a queue')
+    await closeDock()
+    drainTimers()
+    await flush()
+  }
+
   // ── conversation timeline: on-card activity + inline waterfall ────────────
   {
     const bodyClick = () => ({ target: {} })
