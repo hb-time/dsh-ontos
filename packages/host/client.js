@@ -4609,10 +4609,11 @@ window.__ModuleLoader__.load({
                 key: 'send', type: 'button', disabled: text.trim() === '' || busy !== '',
                 style: withDisabled(primaryButtonStyle, text.trim() === '' || busy !== ''),
                 onClick: async () => {
-                  const sent = await pipeAction(`provide-${from}-${to}`, 'send', { from, to, text: text.trim() }, translate('pipeline.provided'))
-                  if (!sent) return
-                  if (provide.deliver !== false) await pipeAction(`deliver-${from}-${to}`, 'deliver', {}, translate('pipeline.provided'))
-                  setProvide(null)
+                  // One round-trip for record-and-deliver: the host appends the
+                  // message and injects it into the target stage's live agents.
+                  const args = { from, to, text: text.trim(), ...provide.deliver === false ? {} : { deliver: true } }
+                  const sent = await pipeAction(`provide-${from}-${to}`, 'send', args, translate('pipeline.provided'))
+                  if (sent) setProvide(null)
                 },
               }, translate('pipeline.send')),
             ]),

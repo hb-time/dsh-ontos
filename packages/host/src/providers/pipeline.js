@@ -702,6 +702,63 @@ function toPipeMatter(runtime, rootSessionId) {
  * Validate and append one message. The pipeline `provide` action and the pipe
  * `send` action share this payload and this validation.
  */
+/**
+ * Inject undelivered pipe messages into the live agent of the target stage.
+ * `onlySeq` narrows a `send{deliver:true}` to the message just appended. An
+ * agent refusing injection does not block the rest of the ring.
+ */
+function deliverPipeMessages(runtime, env, hub, rootSessionId, onlySeq) {
+  if (env.agents === undefined || typeof env.agents.get !== 'function') {
+    return { ok: false, code: 'NOT_SUPPORTED', message: 'the agents service is not mounted; pipe delivery is unavailable' }
+  }
+  const observation = observeStore(hub)
+  const pipe = pipeStateOf(runtime, rootSessionId)
+  const targetsFor = stage => stageIds(runtime, rootSessionId, stage, observation).filter(sessionId => {
+    try {
+      return env.agents.get(sessionId) !== undefined
+    } catch {
+      return false
+    }
+  })
+  let delivered = 0
+  for (const message of pipe.messages) {
+    if (message.delivered === true) continue
+    if (onlySeq !== undefined && message.seq !== onlySeq) continue
+    const targets = targetsFor(message.to)
+    if (targets.length === 0) continue
+    let injected = 0
+    for (const sessionId of targets) {
+      let agent
+      try {
+        agent = env.agents.get(sessionId)
+      } catch {
+        agent = undefined
+      }
+      if (agent === undefined || typeof agent.inject !== 'function') continue
+      injectionCounter += 1
+      try {
+        // Same message shape the agents provider's own `inject` action uses.
+        agent.inject({
+          id: `pm-pipe-${runtime.now()}-${injectionCounter}`,
+          role: 'user',
+          content: [{ type: 'text', text: message.text }],
+          source: { kind: 'user' },
+        })
+        injected += 1
+      } catch {
+        // One agent refusing injection must not block the rest of the ring.
+      }
+    }
+    if (injected === 0) continue
+    message.delivered = true
+    message.deliveredAt = runtime.now()
+    delivered += 1
+  }
+  const undelivered = pipe.messages.filter(message => message.delivered !== true).length
+  if (delivered > 0) markDirty(runtime)
+  return { ok: true, delivered, undelivered }
+}
+
 function appendPipeMessage(runtime, rootSessionId, args) {
   const from = stageOf(args?.from)
   if (from === undefined) {
@@ -1213,13 +1270,35 @@ function pipeProvider(env) {
       async send(hub, m, args = {}) {
         const blocked = ensureRuntimeUsable(runtime)
         if (blocked !== undefined) return blocked
+        if (args?.deliver !== undefined && typeof args.deliver !== 'boolean') {
+          return fail('INVALID_ARGUMENT', 'deliver must be a boolean')
+        }
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipe matter has no id')
         const appended = appendPipeMessage(runtime, rootSessionId, args)
         if (appended.ok !== true) return appended.envelope
         const state = ensurePipelineState(runtime, rootSessionId)
         touchPipeline(runtime, state)
-        return ok({ message: appended.message, count: appended.count, undelivered: appended.undelivered }, { uri: m.uri })
+        const result = {
+          message: appended.message,
+          count: appended.count,
+          undelivered: appended.undelivered,
+        }
+        const warnings = []
+        if (args?.deliver === true) {
+          // One round-trip for "record and deliver": the message just appended
+          // is injected into the live agents of its target stage.
+          const outcome = deliverPipeMessages(runtime, env, hub, rootSessionId, appended.message.seq)
+          if (outcome.ok === true) {
+            result.delivered = outcome.delivered
+            result.undelivered = outcome.undelivered
+            result.message = { ...result.message, delivered: outcome.delivered > 0, deliveredAt: outcome.delivered > 0 ? runtime.now() : null }
+          } else {
+            result.delivered = 0
+            warnings.push(outcome.message)
+          }
+        }
+        return ok(result, { uri: m.uri, ...warnings.length > 0 ? { warnings } : {} })
       },
 
       async deliver(hub, m) {
@@ -1227,54 +1306,9 @@ function pipeProvider(env) {
         if (blocked !== undefined) return blocked
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipe matter has no id')
-        if (env.agents === undefined || typeof env.agents.get !== 'function') {
-          return fail('NOT_SUPPORTED', 'the agents service is not mounted; pipe delivery is unavailable')
-        }
-        const observation = observeStore(hub)
-        const pipe = pipeStateOf(runtime, rootSessionId)
-        const targetsFor = stage => stageIds(runtime, rootSessionId, stage, observation).filter(sessionId => {
-          try {
-            return env.agents.get(sessionId) !== undefined
-          } catch {
-            return false
-          }
-        })
-        let delivered = 0
-        for (const message of pipe.messages) {
-          if (message.delivered === true) continue
-          const targets = targetsFor(message.to)
-          if (targets.length === 0) continue
-          let injected = 0
-          for (const sessionId of targets) {
-            let agent
-            try {
-              agent = env.agents.get(sessionId)
-            } catch {
-              agent = undefined
-            }
-            if (agent === undefined || typeof agent.inject !== 'function') continue
-            injectionCounter += 1
-            try {
-              // Same message shape the agents provider's own `inject` action uses.
-              agent.inject({
-                id: `pm-pipe-${runtime.now()}-${injectionCounter}`,
-                role: 'user',
-                content: [{ type: 'text', text: message.text }],
-                source: { kind: 'user' },
-              })
-              injected += 1
-            } catch {
-              // One agent refusing injection must not block the rest of the ring.
-            }
-          }
-          if (injected === 0) continue
-          message.delivered = true
-          message.deliveredAt = runtime.now()
-          delivered += 1
-        }
-        const undelivered = pipe.messages.filter(message => message.delivered !== true).length
-        if (delivered > 0) markDirty(runtime)
-        return ok({ delivered, undelivered }, { uri: m.uri })
+        const outcome = deliverPipeMessages(runtime, env, hub, rootSessionId)
+        if (outcome.ok !== true) return fail(outcome.code, outcome.message)
+        return ok({ delivered: outcome.delivered, undelivered: outcome.undelivered }, { uri: m.uri })
       },
     },
   }

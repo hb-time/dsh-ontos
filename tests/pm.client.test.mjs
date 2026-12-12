@@ -764,10 +764,9 @@ function makeLocaleFace(active) {
     await button(overlayOf(), 'Send').props.onClick()
     await flush()
     const provideCalls = calls.slice(callsBeforeProvide)
-    check('K68', provideCalls.length === 2
+    check('K68', provideCalls.length === 1
       && provideCalls[0].body.args.uri === 'pm://dsh/pipe/s-idle' && provideCalls[0].body.args.action === 'send'
-      && JSON.stringify(provideCalls[0].body.args.args) === JSON.stringify({ from: 'EXECUTE', to: 'ORCHESTRATE', text: 'ready for review' })
-      && provideCalls[1].body.args.uri === 'pm://dsh/pipe/s-idle' && provideCalls[1].body.args.action === 'deliver'
+      && JSON.stringify(provideCalls[0].body.args.args) === JSON.stringify({ from: 'EXECUTE', to: 'ORCHESTRATE', text: 'ready for review', deliver: true })
       && overlayOf() === undefined,
       `${JSON.stringify(provideCalls.map(call => [call.body.args.action, call.body.args.args]))} overlay=${overlayOf()?.props['data-pm-provide']}`)
     // Unticking "deliver now" sends the message without a delivery call.
@@ -783,7 +782,7 @@ function makeLocaleFace(active) {
     const lazyCalls = calls.slice(callsBeforeLazy)
     check('K68b', lazyCalls.length === 1 && lazyCalls[0].body.args.action === 'send'
       && JSON.stringify(lazyCalls[0].body.args.args) === JSON.stringify({ from: 'EXECUTE', to: 'HUMAN', text: 'no delivery' }),
-      `${JSON.stringify(lazyCalls.map(call => call.body.args.action))}`)
+      `${JSON.stringify(lazyCalls.map(call => [call.body.args.action, call.body.args.args]))}`)
     findAll(renderTools(), node => node.props?.['data-pm-stage-provide'] === 'VALIDATE')[0].props.onClick()
     await flush()
     const callsBeforeCancel = calls.length

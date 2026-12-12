@@ -739,6 +739,52 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     'status snapshots are lossless JSON')
 }
 
+// ── 9b. send{deliver:true} records and injects in one round-trip ───────────
+
+{
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipeUri = makeUri('pipe', 'root')
+  const pipeMatter = await scenario.hub.get(pipeUri)
+  const auto = await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'auto delivered', deliver: true })
+  check('P97', auto.ok === true && auto.data.delivered === 1 && auto.data.undelivered === 0
+    && auto.data.message.delivered === true && auto.data.message.text === 'auto delivered',
+    JSON.stringify({ delivered: auto.data?.delivered, undelivered: auto.data?.undelivered }))
+  check('P97b', agents.injected.length === 1 && agents.injected[0].sessionId === 'root'
+    && agents.injected[0].message.content[0].text === 'auto delivered',
+    JSON.stringify(agents.injected.map(item => item.sessionId)))
+  // The ring state itself records the delivery.
+  const ring = scenario.pipeProvider.get(scenario.hub, pipeMatter.data.id).status
+  check('P97c', ring.count === 1 && ring.messages[0].delivered === true && ring.undelivered === 0,
+    JSON.stringify({ count: ring.count, undelivered: ring.undelivered }))
+  // A target stage without a live session keeps the message undelivered.
+  const stranded = await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'ORCHESTRATE', to: 'VALIDATE', text: 'no validator', deliver: true })
+  check('P97d', stranded.ok === true && stranded.data.delivered === 0 && stranded.data.undelivered === 1
+    && stranded.data.message.delivered === false,
+    JSON.stringify({ delivered: stranded.data?.delivered, undelivered: stranded.data?.undelivered }))
+  // deliver:false (and the default) records without injecting.
+  await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'manual only', deliver: false })
+  check('P97e', agents.injected.length === 1, `injected=${agents.injected.length}`)
+  const badFlag = await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'bad flag', deliver: 'yes' })
+  check('P97f', badFlag.ok === false && badFlag.code === 'INVALID_ARGUMENT', badFlag.code)
+  // Without an agents service the send still records, with a warning instead of a hard failure.
+  const bare = buildHub(fakeCtx({}), mainSeeds)
+  await bare.hub.sync({}, { force: true })
+  const barePipe = await bare.hub.get(pipeUri)
+  const withoutAgents = await bare.pipeProvider.actions.send(bare.hub, barePipe.data,
+    { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'degraded', deliver: true })
+  check('P97g', withoutAgents.ok === true && withoutAgents.data.delivered === 0
+    && Array.isArray(withoutAgents.warnings) && withoutAgents.warnings.length === 1,
+    JSON.stringify({ ok: withoutAgents.ok, delivered: withoutAgents.data?.delivered, warnings: withoutAgents.warnings }))
+  scenario.dispose()
+  bare.dispose()
+}
+
 // ── 10. persisted runtime state (assignments, pipes, artifacts) ────────────
 
 {

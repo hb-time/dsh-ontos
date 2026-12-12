@@ -83,7 +83,7 @@
 ```
 
 - `from`/`to` 必须是五个阶段的合法值且二者不同（`INVALID_ARGUMENT`）；`text` 非空、≤ 8000 字符。
-- 动作：`send` R1 `{ from, to, text }` 追加消息（`delivered: false`）；`deliver` R1 `{}` 把未投递消息逐条通过 `agents.get(targetSessionIds)` 的 `inject`（不唤醒）注入目标阶段会话，标记已投递并返回 `{ delivered: n }`。目标阶段没有 live 会话则保持未投递（返回 `delivered: 0`，不报错）。
+- 动作：`send` R1 `{ from, to, text, deliver? }` 追加消息（默认 `delivered: false`）；`deliver: true` 时**同一次调用**内把刚追加的消息通过 `agents.get(targetSessionIds)` 的 `inject`（不唤醒）注入目标阶段会话并返回 `{ delivered, undelivered }`（目标阶段无 live 会话时 `delivered:0`、消息保持未投递；agents 服务缺失时消息仍记录并带 warning）。`deliver` R1 `{}` 仍可手动清空整个环。
 - 消息里的 `seq` 从 1 单调递增，环溢出后 `count` 仍为环内条数。
 
 ### 2.3 `pm://dsh/artifact/<rootSessionId>:<artifactId>`
@@ -113,7 +113,7 @@
   - 验证：验证会话卡片，显示放行/打回状态；
   - 人工：待决审批队列（复用现有决策队列）与工件列表（版本/状态）。
 - **管道条**（泳道上方）+ 每条泳道内的收发计数：最近 N 条 `from → to` 消息、未投递数；点击消息聚焦来源/目标会话。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
-- **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：先 `send` 再 `deliver`，取消勾选只记录）。
+- **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
 - **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipe.send` VALIDATE→HUMAN，文本「验证通过」）与「打回」（`pipe.send` VALIDATE→EXECUTE + `pipeline.advance{stage:EXECUTE}`）。
 - **工件表单**：HUMAN 阶段「新建工件」打开标题/内容表单 → `pipeline.draft_artifact`；draft 行的「编辑」回填当前 `title/content` → `artifact.write`；`commit` 仍为 humanOnly。
 - **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
@@ -158,9 +158,9 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `3cc35d63844c`（307605 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 属性。
+- 面板 bundle rev `f6ea49de71b5`（307694 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 属性。
 
-离线测试：`tests/pm.pipeline.test.mjs` 83/83（含 turn budget 闸门 P46–P47c、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 90/90（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
