@@ -44,6 +44,11 @@ export function fsProvider(ctx) {
     return fs.resolve(path, { ...cwd === undefined ? {} : { cwd }, ...opts.signal === undefined ? {} : { signal: opts.signal } })
   }
 
+  // A directory listing plus one stat per entry is too costly to repeat on
+  // every 250ms hub sync; a short per-cwd TTL keeps the projection fresh enough.
+  const FS_TTL_MS = 3_000
+  let listCache = { key: '', at: 0, matters: undefined }
+
   return {
     kind: 'fs',
     title: 'DSH workspace file',
@@ -59,6 +64,10 @@ export function fsProvider(ctx) {
     async list(hub, opts = {}) {
       const cwd = await cwdFor(opts)
       if (cwd === undefined) return []
+      const cacheKey = String(cwd)
+      if (listCache.matters !== undefined && listCache.key === cacheKey && Date.now() - listCache.at < FS_TTL_MS) {
+        return listCache.matters
+      }
       try {
         const target = await fs.resolve(cwd, opts.signal === undefined ? {} : { signal: opts.signal })
         const entries = await fs.listDir(target, opts.signal)
@@ -67,6 +76,7 @@ export function fsProvider(ctx) {
           const info = await fs.stat(entry.target, opts.signal).catch(() => undefined)
           out.push(toMatter(entry.target, info, entry.name, cwd))
         }
+        listCache = { key: cacheKey, at: Date.now(), matters: out }
         return out
       } catch {
         return []

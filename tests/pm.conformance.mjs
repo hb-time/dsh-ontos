@@ -482,6 +482,19 @@ const telemetryHub = await call({ verb: 'get', uri: 'pm://dsh/hub/self', view: '
 check('N01', Array.isArray(telemetryHub.data.status.telemetry?.lines) && telemetryHub.data.status.telemetry.lines.length > 0,
   `telemetry lines=${telemetryHub.data?.status?.telemetry?.lines?.length}`)
 
+// Hub sync profiling: one forced reconcile reports per-provider durations, so
+// action latency can be attributed to a provider instead of guessed at.
+const syncProfile = await call({ verb: 'invoke', uri: 'pm://dsh/hub/self', action: 'sync_profile', args: {} })
+const profileRows = Array.isArray(syncProfile.data?.providers) ? syncProfile.data.providers : []
+const sortedDesc = profileRows.every((row, index) => index === 0 || profileRows[index - 1].ms >= row.ms)
+check('N02', syncProfile.ok && Number.isFinite(syncProfile.data?.totalMs)
+  && profileRows.length > 0 && profileRows.every(row => typeof row.kind === 'string' && Number.isFinite(row.ms))
+  && sortedDesc,
+  `totalMs=${syncProfile.data?.totalMs} providers=${profileRows.length} sorted=${sortedDesc}`)
+const slowest = profileRows[0]?.ms ?? 0
+check('N02b', syncProfile.data?.totalMs <= 5_000 && slowest <= syncProfile.data?.totalMs,
+  `slowest=${slowest}ms total=${syncProfile.data?.totalMs}ms`)
+
 // get honours the requested view
 const briefGet = await call({ verb: 'get', uri: demoUri, view: 'brief' })
 const fullGet = await call({ verb: 'get', uri: demoUri, view: 'full' })

@@ -78,7 +78,7 @@ programmatter/
 |---|---|---|
 | `core.js` | 184 | 结果封装 `ok/fail`、`RESULT_CODES`、`hlc` 时钟、URI 解析/构造、`meta`、`brief`、`projectView`、`stripUndefined` |
 | `store.js` | 241 | Matter 快照存储：version/generation/observedGeneration、字段 diff、事件日志（seq）、watch、freshness、`eventsSince` |
-| `runtime.js` | 791 | `PmHub`：13 个动词 + sync/query/relations/lease/batch saga、幂等缓存、binding 门、租约门、`status()` |
+| `runtime.js` | 818 | `PmHub`：13 个动词 + sync/query/relations/lease/batch saga、幂等缓存、binding 门、租约门、`status()` |
 | `policy.js` | 250 | actor×risk 矩阵、预算、互锁、审批桥、dryRun 短路、R4 拒绝 |
 | `lease.js` | 137 | TTL 租约、优先级抢占、持有者标识（`actor:session`） |
 | `intent.js` | 349 | `plan`/`exec`/`verify`、`$param` 插值、步骤编排 |
@@ -133,6 +133,8 @@ Provider 快照回答「现在是什么状态」，事件桥回答「刚才发�
 - **桥接面（`src/events.js`）**：订阅 29 个精选 Host 事件（agent/session/tools/approval/schedule/goal/workspace/plugin/settings/mcp/subagent/llm/web/compaction/authorization），每条事件投影成一个 `pm://dsh/event/<e-NNNNNN>` 对象（`status{name,seq,at,facts}`），写入有界环形缓冲（默认 200）。事件到达即 `hub.store.upsert`，因此会**立刻**出现在 SSE `/pm/events` 与遥测里，不必等下一次 250ms 快照同步；离开环的对象由 `exact: true` 对账删除。
 - **waterfall 语义**：`tools/execute`、`approval/request`、`user-questions/request`、`compaction/summary-error` 是 waterfall 事件。桥的监听器**必须** `return next()`，否则会把工具结果吞成 `undefined`（会打断整个工具管线）。因此桥对这类事件记录两次：调用前 `phase=start`，`next()` 结算后 `phase=end` 并带 `durationMs`/`ok`/`error`——这不是装饰，而是时间轴瀑布的数据源。
 - **脱敏边界**：只投影身份事实（sessionId/agentId/callId/toolName/kind/status/phase/ns/… 白名单），绝不带 prompt 正文、工具参数、消息内容或凭据；单字段截断 160 字符，单对象最多 10 个事实。
+- **调和诊断**：`dsh/hub/self` 的 R0 `sync_profile` 动作强制一次调和并返回每个 Provider 的耗时（降序）与 totalMs，用于把动作延迟归因到具体 Provider；实测优化前后 sync 1000ms→48ms、`select_model` 2000ms→~90ms。
+
 - **消费面**：`dsh/session/<id>` 的 R0 `events` 动作按会话过滤返回时间线（`{sessionId,count,ring,events[]}`），Console 用 `events <target> [limit=N]` 打印同一份数据；Web 面板的 2s 泳道轮询同时读 `list kind=dsh/event view=status`（读动词、不写执行账本），每张 RUN/APPROVE 卡片据此显示活动带（当前步骤/秒数/最近事件/最近 8 条高低刻线），点卡片在同一张卡片内展开紧凑瀑布。
 - **可观测性**：`dsh/monitor` 的 `metrics.dshEvents` 给出 `{bridged,total,dropped,capacity,size,byName}`；`dropped > 0` 时派生 `PM_HOST_EVENTS_DROPPED` 提示（环形被高频事件冲掉）。
 
@@ -207,7 +209,7 @@ Cordis Loader
 
 ```
 list/get/describe
-  → hub.sync(exec, {force?})        节流 1s；遍历 Provider.list() → store.upsert(raw)
+  → hub.sync(exec, {force?})        节流 250ms；并发拉取 Provider.list()，按 Provider 顺序 store.upsert(raw)；低频 Provider 带 stale-while-revalidate 缓存（subagent 10s / plugin 10s）与 TTL 缓存（session persisted 5s / fs 3s），单次 sync 实测 ~48ms（原 ~1000ms）
   → store 计算 version/generation/observedGeneration 与 diff
   → 只有变化才发事件；未变化不产生噪声
   → projectView(matter, brief|spec|status|full) → ok(envelope)

@@ -41,7 +41,7 @@
 | `pm://dsh/monitor/self` | 可观测对象；聚合 health（live/ready/reasons）、metrics（含 approvals）、派生 alerts 与最近事件；`refresh` | 否（观测） |
 | `pm://dsh/ui/<id>` | 宿主前端控件；`spec` 是期望状态、`status` 是浏览器回报（异步 reconcile）；动作型控件为一次性请求 | 是 |
 
-共 28 类。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
+共 28 类。`pm://dsh/hub/self` 提供 R0 诊断动作 `sync_profile`（强制一次调和并返回每个 Provider 的耗时与 totalMs）。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
 
 ### 动词
 

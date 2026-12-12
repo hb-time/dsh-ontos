@@ -139,3 +139,31 @@ pmctl 'history limit=10'
 ### 观察到的限制（与本审计相关）
 
 - **插件重复激活会留下旧总线实例**：`pm` 工具可能仍绑定旧实例，导致 `pm_calls_total` 等遥测计数与执行记录/HTTP 视图不完全一致（本轮数次重载后观察到工具调用 76 条而 `/pm/metrics` 的 `pm_calls_total` 为空）。彻底修复需要 Host 重启或插件激活的强制 teardown；在那之前，跨重载对比指标时建议以 `/pm/executions` 与 `dsh/monitor` 快照为准。
+
+## 7. 动作延迟归因（模型切换卡顿）
+
+现象：在泳道 dock 切换模型/思考深度时，响应约 2s，期间选择框只能一直 pending。
+
+定位：PM `invoke` 每次成功写都会在动作前后各做一次 `hub.sync`（强制调和所有 Provider），而调和是**串行遍历 28 个 Provider**：
+
+| Provider | 单次耗时 | 原因 |
+|---|---:|---|
+| `dsh/subagent` | 500–950ms | 对 9 个 agent 逐个 `subagents.listDescendants()` 遍历会话树 |
+| `dsh/plugin` | ~160ms | `pluginManager.listBundles()` |
+| `dsh/session` | 100–220ms | 持久化会话目录扫描（2s TTL 过期后）|
+| `dsh/fs` | 40–55ms | 目录 listing + 每项 stat |
+
+一次 `invoke` = 动作前 sync + 强制 sync，所以换模型的 2s 基本全是**调和开销**，动作本身（`sessionController.selectModel`）只占很小一部分——这也解释了为什么 `events` 这类 R0 动作同样要 ~1.5–2s。
+
+修复：
+
+1. `hub.sync` 改为**并发拉取 + 顺序应用**（总耗时 = 最慢 Provider，而不是求和）。
+2. 低频 Provider 增加 **stale-while-revalidate** 缓存：`subagent`（10s）、`plugin`（10s）；TTL 缓存：`session` 持久化列表 5s、`fs` 3s；plugin 在 `set_enabled` 后主动失效。
+3. 新增 R0 诊断动作 `pm://dsh/hub/self` `sync_profile`：强制一次调和并返回每个 Provider 的耗时（降序）+ `totalMs`，便于以后直接归因。
+
+实测（同一 live idle 会话，console 往返）：
+
+| 指标 | 修复前 | 修复后 |
+|---|---:|---:|
+| 单次 sync | ~1000ms | ~48ms |
+| `select_model` 端到端 | ~2000ms（ledger 2107–2227ms） | ~90ms（0.089–0.113s） |

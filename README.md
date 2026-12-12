@@ -6,12 +6,13 @@
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 28 类对象 Provider + 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           17 个离线套件、740 项检查（conformance 76、client 137、控件 70、registry 69、pack 65、console 54、泳道 48、可观测 47、执行记录 37、MCP 27 …）
+tests/           17 个离线套件、742 项检查（conformance 78、client 137、控件 70、registry 69、pack 65、console 54、泳道 48、可观测 47、执行记录 37、MCP 27 …）
 scripts/         一键测试入口
 ```
 
 ## 能力概览
 
+- **低延迟调和**：hub 的 Provider 调和改为**并发拉取 + 顺序应用**（总耗时=最慢 Provider 而非求和），并为低频 Provider 增加短 TTL 缓存（subagent 2s / plugin 3s / fs 1.5s）；`dsh/hub/self` 新增 R0 诊断动作 `sync_profile` 报告每个 Provider 的调和耗时（实测整次 sync 从 ~1000ms 降到 ~48ms，`select_model` 从 ~2s 降到 ~90ms）
 - **对象模型**：28 个 `kind`（hub/tool/skill/job/session/agent/approval/fs/plugin/schedule/goal/cwd/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/execution/monitor/ui/event/model）
 - **动词面**：`list query get describe relations create update delete invoke watch subscribe lease batch plan exec`（对外恒定 13 个 + 编排扩展）
 - **安全层**：actor×risk 矩阵、预算、互锁、审批桥、dryRun、TTL 租约、`real|replay|shadow` 绑定、幂等键、deadline；`humanOnly` 决定只能由人类面（owner 浏览器 / 本地控制台）做出
@@ -60,6 +61,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 17/17 离线套件全绿（15 套共 740 项检查：conformance 76/76、client 137/137、controls 70/70、registry 69/69、pack 65/65、console 54/54、lanes 48/48、observe 51/51、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
+- 17/17 离线套件全绿（15 套共 742 项检查：conformance 78/78、client 137/137、controls 70/70、registry 69/69、pack 65/65、console 54/54、lanes 48/48、observe 51/51、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
 - 线上验证：DSH Web profile 下 25 类对象（含 `dsh/approval`）、17 个控件、agent 泳道实时可用、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

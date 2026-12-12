@@ -18,6 +18,29 @@ function agentOf(ctx, sessionId) {
 /** `dsh/plugin` — installed bundles and their enable state. */
 export function pluginsProvider(ctx) {
   const manager = ctx.get('pluginManager')
+  // `listBundles` is a comparatively expensive manager call; the roster changes
+  // rarely, so a stale snapshot is served immediately and refreshed in the
+  // background (stale-while-revalidate).
+  const BUNDLE_TTL_MS = 10_000
+  const bundleCache = { at: 0, bundles: undefined, refreshing: false }
+  const refreshBundles = async () => {
+    try {
+      bundleCache.bundles = await manager.listBundles()
+      bundleCache.at = Date.now()
+    } catch { /* keep the last good roster */ }
+  }
+  const bundlesOf = async () => {
+    if (manager === undefined) return []
+    if (bundleCache.bundles === undefined) {
+      await refreshBundles()
+      return bundleCache.bundles ?? []
+    }
+    if (Date.now() - bundleCache.at >= BUNDLE_TTL_MS && bundleCache.refreshing === false) {
+      bundleCache.refreshing = true
+      refreshBundles().finally(() => { bundleCache.refreshing = false })
+    }
+    return bundleCache.bundles
+  }
   return {
     kind: 'plugin',
     title: 'DSH plugin bundle',
@@ -28,8 +51,7 @@ export function pluginsProvider(ctx) {
       set_enabled: { risk: 'R2', idempotent: true, allowedIn: ['ready'], returns: 'result' },
     },
     async list() {
-      if (manager === undefined) return []
-      const bundles = await manager.listBundles()
+      const bundles = await bundlesOf()
       return bundles.map(bundle => ({
         uri: makeUri('plugin', bundle.name),
         kind: 'dsh/plugin',
@@ -61,8 +83,7 @@ export function pluginsProvider(ctx) {
       }))
     },
     async get(hub, id) {
-      if (manager === undefined) return undefined
-      const bundles = await manager.listBundles()
+      const bundles = await bundlesOf()
       const bundle = bundles.find(item => item.name === id)
       if (bundle === undefined) return undefined
       return (await this.list()).find(m => m.id === id)
@@ -86,6 +107,11 @@ export function pluginsProvider(ctx) {
       async set_enabled(hub, m, args) {
         if (typeof args?.enabled !== 'boolean') return fail('INVALID_ARGUMENT', 'set_enabled requires enabled:boolean')
         const result = await invokeDshTool(ctx, 'plugin_manager', { action: 'set_bundle', target: m.id, enabled: args.enabled })
+        bundleCache.at = 0
+        if (bundleCache.bundles !== undefined && bundleCache.refreshing === false) {
+          bundleCache.refreshing = true
+          refreshBundles().finally(() => { bundleCache.refreshing = false })
+        }
         if (!result.ok) return result
         return ok(json(result.data), { uri: m.uri, message: result.message })
       },
@@ -859,6 +885,23 @@ export function webProvider(ctx) {
 export function subagentsProvider(ctx) {
   const subagents = ctx.get('subagents')
   const agents = ctx.get('agents')
+  // `listDescendants` walks a session tree for every agent, so it must never sit
+  // on a hub sync's critical path: the cached snapshot is returned immediately
+  // and refreshed in the background once stale (stale-while-revalidate).
+  const DESCENDANTS_TTL_MS = 10_000
+  const cache = { at: 0, matters: undefined, refreshing: false }
+  const refreshDescendants = async () => {
+    const out = []
+    for (const agent of agents?.list() ?? []) {
+      try {
+        const descendants = await subagents?.listDescendants(agent.session.id)
+        for (const entry of descendants ?? []) out.push(toMatter(entry))
+      } catch { /* not a tree root or unsupported provider */ }
+    }
+    const unique = new Map(out.map(m => [m.uri, m]))
+    cache.matters = [...unique.values()]
+    cache.at = Date.now()
+  }
   const toMatter = entry => {
     const sessionId = entry.sessionId ?? entry.id ?? entry.session
     return {
@@ -881,15 +924,17 @@ export function subagentsProvider(ctx) {
     traits: ['Describable'],
     async list() {
       if (subagents === undefined || agents === undefined) return []
-      const out = []
-      for (const agent of agents.list()) {
-        try {
-          const descendants = await subagents.listDescendants(agent.session.id)
-          for (const entry of descendants ?? []) out.push(toMatter(entry))
-        } catch { /* not a tree root or unsupported provider */ }
+      if (cache.matters === undefined) {
+        await refreshDescendants()
+        return cache.matters
       }
-      const unique = new Map(out.map(m => [m.uri, m]))
-      return [...unique.values()]
+      if (Date.now() - cache.at >= DESCENDANTS_TTL_MS && cache.refreshing === false) {
+        cache.refreshing = true
+        refreshDescendants()
+          .catch(() => { /* keep the last good snapshot */ })
+          .finally(() => { cache.refreshing = false })
+      }
+      return cache.matters
     },
     async get(hub, id) {
       const all = await this.list()

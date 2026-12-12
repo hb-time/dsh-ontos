@@ -42,7 +42,7 @@ export function composePromptText(text, mentions) {
 }
 
 /** Persisted session listing is a storage read: cache it across sync polls. */
-const PERSISTED_SESSION_TTL_MS = 2000
+const PERSISTED_SESSION_TTL_MS = 5000
 
 /** The agent's live model selection, when the agent and its model service are present. */
 function modelOf(agent) {

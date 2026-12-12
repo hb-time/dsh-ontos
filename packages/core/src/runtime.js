@@ -85,6 +85,9 @@ export class PmHub {
     this.intents = new IntentLayer(this, this.policy)
     this.revision = 0
     this.lastSync = 0
+    // Per-provider durations of the last full reconcile (observability).
+    this.syncTimings = {}
+    this.syncLastMs = 0
     this.syncErrors = {}
     this._freshness = {}
     this.idempotency = new Map()
@@ -236,27 +239,51 @@ export class PmHub {
       ...exec.signal === undefined ? {} : { signal: exec.signal },
       ...exec.cwd === undefined ? {} : { cwd: exec.cwd },
     }
-    for (const provider of this.providers.values()) {
+    // Fetch every provider concurrently, then apply the snapshots in provider
+    // order: reads dominate a reconcile and are independent, so total sync time
+    // is the slowest provider instead of the sum of all of them.
+    const entries = [...this.providers.values()]
+    const gathered = await Promise.all(entries.map(async provider => {
+      const startedAt = Date.now()
       try {
-        const objects = await provider.list(this, scopeOptions)
-        const seen = new Set()
-        for (const raw of objects ?? []) {
-          seen.add(raw.uri)
-          this.store.upsert(raw)
-        }
-        if (provider.exact === true) {
-          const kind = `dsh/${provider.kind}`
-          for (const existing of this.store.all()) {
-            if (existing.kind !== kind) continue
-            if (!seen.has(existing.uri)) this.store.remove(existing.uri, 'provider-no-longer-reports')
-          }
-        }
-        delete this.syncErrors[provider.kind]
+        return { provider, objects: await provider.list(this, scopeOptions), ms: Date.now() - startedAt }
       } catch (error) {
-        this.syncErrors[provider.kind] = String(error?.message ?? error)
+        return { provider, error, ms: Date.now() - startedAt }
       }
+    }))
+    const timings = {}
+    for (const { provider, objects, error, ms } of gathered) {
+      timings[provider.kind] = ms
+      if (error !== undefined) {
+        this.syncErrors[provider.kind] = String(error?.message ?? error)
+        continue
+      }
+      const seen = new Set()
+      for (const raw of objects ?? []) {
+        seen.add(raw.uri)
+        this.store.upsert(raw)
+      }
+      if (provider.exact === true) {
+        const kind = `dsh/${provider.kind}`
+        for (const existing of this.store.all()) {
+          if (existing.kind !== kind) continue
+          if (!seen.has(existing.uri)) this.store.remove(existing.uri, 'provider-no-longer-reports')
+        }
+      }
+      delete this.syncErrors[provider.kind]
     }
+    this.syncTimings = timings
+    this.syncLastMs = Date.now() - now
     this.store.enforceFreshness(this.freshness, now)
+  }
+
+  /** Force one reconcile and report per-provider durations (observability). */
+  async profileSync(exec = {}) {
+    await this.sync(exec, { force: true })
+    const providers = Object.entries(this.syncTimings)
+      .map(([kind, ms]) => ({ kind, ms }))
+      .sort((left, right) => right.ms - left.ms)
+    return { totalMs: this.syncLastMs, providers }
   }
 
   kinds() {

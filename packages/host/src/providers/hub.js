@@ -20,6 +20,7 @@ const ACTIONS = {
   shadow_apply: { risk: 'R1', returns: 'result', compensate: 'none' },
   telemetry: { risk: 'R0', returns: 'result', compensate: 'none' },
   mcp_tools: { risk: 'R0', returns: 'result', compensate: 'none' },
+  sync_profile: { risk: 'R0', returns: 'result', compensate: 'none' },
 }
 
 export function hubProvider(ctx, hub) {
@@ -72,6 +73,7 @@ export function hubProvider(ctx, hub) {
       shadow_apply: { risk: 'R1', idempotent: false, allowedIn: ['ready'], returns: 'result' },
       telemetry: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
       mcp_tools: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      sync_profile: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
     },
     list() { return [self()] },
     get() { return self() },
@@ -87,11 +89,13 @@ export function hubProvider(ctx, hub) {
           shadow_apply: { risk: 'R1', idempotent: false, allowedIn: ['ready'], args: { uri: { type: 'string', required: true }, patch: { type: 'object', required: true } }, returns: 'result', compensate: 'none' },
           telemetry: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], args: { flush: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           mcp_tools: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
+          sync_profile: { risk: 'R0', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none', description: 'Force one provider reconcile and report per-provider durations, to diagnose action latency' },
         },
         lifecycle: { states: ['ready'] },
         examples: [
           { verb: 'invoke', uri: m.uri, action: 'capture', args: {} },
           { verb: 'invoke', uri: m.uri, action: 'set_binding', args: { mode: 'shadow' } },
+          { verb: 'invoke', uri: m.uri, action: 'sync_profile', args: {} },
         ],
       }
     },
@@ -99,6 +103,10 @@ export function hubProvider(ctx, hub) {
       return { reconcile: 'direct', actions: { ...ACTIONS } }
     },
     actions: {
+      async sync_profile(hub) {
+        const profile = await hub.profileSync({})
+        return ok(profile, { uri: 'pm://dsh/hub/self' })
+      },
       async set_binding(hub, m, args) {
         if (hub.bindings === undefined) return fail('NOT_SUPPORTED', 'binding controller is not mounted')
         return hubAction(() => {
