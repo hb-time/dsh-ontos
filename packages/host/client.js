@@ -5063,8 +5063,11 @@ window.__ModuleLoader__.load({
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 5, padding: '4px 2px', borderBottom: `2px solid ${STAGE_COLORS[stage]}` } }, [
               h('span', { key: 'name', style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', flex: 'none' } }, stageLabel(stage)),
-              h('span', { key: 'count', 'data-pm-stage-state-chip': state, className: 'pmv2-count', style: { ...captionStyle, flex: 'none', color: stageStateColor(state) } },
-                state === 'idle' ? String(count) : `${count} · ${stageStateText(state)}`),
+              h('span', {
+                key: 'count', 'data-pm-stage-state-chip': state, className: 'pmv2-count',
+                title: entries.length === 0 ? undefined : entries.map(entry => entry.title).join(' · '),
+                style: { ...captionStyle, flex: 'none', color: stageStateColor(state) },
+              }, state === 'idle' ? String(count) : `${count} · ${stageStateText(state)}`),
               inbound === 0 && outbound === 0
                 ? null
                 : h('span', { key: 'flows', style: { ...captionStyle, flex: 'none', display: 'inline-flex', gap: 5 } }, [

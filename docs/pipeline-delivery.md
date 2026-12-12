@@ -1,0 +1,42 @@
+# 五阶段信息管道 · 交付对照表（v3）
+
+> 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
+> 最后核验：19 个离线套件、1070 项检查全绿；面板 bundle rev `9f9a71e0139e`（337026 字节，线上与仓库逐字节一致）。
+
+## 1. 设计目标 → 实现
+
+| 用户设计 | 实现 | 证据 |
+| --- | --- | --- |
+| 泳道改为五种类型：编排 / 执行 / 工具 / 验证 / 人工 | `STAGES = ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN`；面板五列固定顺序（无 Tab），`data-pm-stage` | [pipeline-lanes.md](pipeline-lanes.md) §2；`pm.pipeline` P10–P13；`pm.client` K60/K62 |
+| 智能体只能通过泳道信息管道通讯 | `dsh/pipe` 消息环 `send/deliver`（投递走 `agent.inject`，不唤醒）；`stage.provide` 固定 from；HUMAN 终端消息追加即投递 | P97–P97g、P107/P107d、P112/P113c；K102–K105、K68 |
+| 每个智能体只能做三件事 | ① 推进自身：`advance`（queue prompt + 契约注入）；② 提供信息：`provide`/pipe；③ 回答外部提问：`dsh/approval`（humanOnly，R2 判定） | P46–P47、P112f；journey J03/J04；审批套件 `pm.controls`/`pm.concurrency` 等 |
+| 基于 PM 对象总线：pipeline/stage/pipe/artifact 对象与动作 | 四个 Provider：`dsh/pipeline`（生命周期/预算/契约/verdict/pause）、`dsh/stage`（assign/release/advance/set_contract/provide/verdict，委托 pipeline/pipe）、`dsh/pipe`（send/deliver）、`dsh/artifact`（write/commit/discard，commit humanOnly R2） | P02 四 Provider；P112–P113f；journey J01–J10；线上 `pm/status` kinds 32 类、`ls kind:dsh/stage` 50 个对象 |
+| 保留聊天栏（共享 dock）形式 | 无标题行半宽页脚 dock：Focus 卡片浮出、4 行输入、模式/模型/思考深度、▲/▼ 触发器、紧凑发送键五态、mention/命令/IME 原生行为；三件事映射为推进/提供信息/移出 | K20–K59（dock/mention/命令/IME/locale）、K73–K76（抽屉/dock 动作）、K132（dock 阶段 chip） |
+| 泳道管道作为唯一界面 | 主界面即五列管道；执行记录/控制台/概览收进工具栏菜单抽屉覆盖层；无 tab 栏 | K19（tabs→pipeline/drawers）、K73 |
+| 编排：预算与终止 | `budget{maxTurns,maxTokens,onExceeded}`；`advance` 预算闸门；`pause/resume` 软暂停；`terminate` 只读归档 | P46/P105–P110h、P111–P111d；K119–K126 |
+| 验证：独立校验、放行/打回 | VALIDATE 阶段 `verdict{pass|send_back,note?,advance?}`；打回路由 EXECUTE 且可同调用 nudge；判定持久化并显示轮次 | P100–P104e；K79/K80/K97–K101、K128/K152 |
+| 人工：HITL 审批、工件归档、版本化写入 | `dsh/approval` 决定队列；`dsh/artifact` 版本链 + humanOnly commit；HUMAN 汇总/历史/内容预览 | 审批套件；P77/P111；K86/K106–K109/K127–K131/K154–K156 |
+| 阶段契约与活动可观测 | `contracts{input,output,acceptance}` 随 advance 注入；`health`、`lastAdvancedAt`、`lastMessageAt`、in/out 计数 | P49–P99e、P108–P108c、P109–P109d；K90/K91/K112/K113/K119–K122 |
+
+## 2. 验证方式
+
+```bash
+node scripts/run-tests.mjs                  # 19/19 套件，1070 项检查
+node tests/pm.journey.test.mjs              # 纯 PM verb 的端到端旅程（10 项）
+node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（163 项）
+node tests/pm.client.test.mjs               # 面板与共享 dock（291 项）
+```
+
+- 线上 bundle：`/pm/status` → `client.rev = 9f9a71e0139e`，服务端字节与仓库一致。
+- 线上对象：`pm/status` kinds 32 类（含 `dsh/pipeline|stage|pipe|artifact`）；根会话 5 个 stage 对象与 pipeline 快照 state/count 一致；`pipe.undelivered` 与消息标记一致。
+- 已知限制：`tokensUsed` 未计量（仅 turns）；assign 选择器只列 live agent；HUMAN 终端消息不进入未投递计数；live 环境暂无 terminated 管道，只读归档由 P111–P111d 离线覆盖；live 无 MCP server，probe/restart 仅离线覆盖。
+
+## 3. 关键文件
+
+| 路径 | 内容 |
+| --- | --- |
+| `packages/host/src/providers/pipeline.js` | 四 Provider + 共享运行时 + 状态持久化（~2016 行） |
+| `packages/host/client.js` | 唯一主界面：五列管道、管道条、HUMAN 工件/待决、共享 dock、抽屉、i18n |
+| `packages/host/index.js` | Provider 注册、状态文件路径、dispose flush |
+| `tests/pm.pipeline.test.mjs` / `tests/pm.client.test.mjs` / `tests/pm.journey.test.mjs` | 管道、面板、端到端验证 |
+| `docs/pipeline-lanes.md` / `packages/host/ARCHITECTURE.md` §5.5 | 对象契约、界面行为、线上验证 |

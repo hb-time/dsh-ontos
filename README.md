@@ -6,7 +6,7 @@
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 32 类对象 Provider（含五阶段管道）+ 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           19 个离线套件、1068 项检查（conformance 78、client 291、控件 70、registry 69、管道 163、pack 65、console 54、泳道 50、可观测 53、执行记录 37、MCP 27 …）
+tests/           19 个离线套件、1070 项检查（conformance 78、client 293、控件 70、registry 69、管道 163、pack 65、console 54、泳道 50、可观测 53、执行记录 37、MCP 27 …）
 scripts/         一键测试入口
 ```
 
@@ -55,7 +55,8 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 关键文档
 
-- [五阶段信息管道](./docs/pipeline-lanes.md)：五泳道职责、`pipeline/pipe/artifact` 对象契约、面板唯一主界面与验收
+- [五阶段信息管道](./docs/pipeline-lanes.md)：五泳道职责、`pipeline/stage/pipe/artifact` 对象契约、面板唯一主界面与验收
+- [交付对照表](./docs/pipeline-delivery.md)：设计目标 → 实现 → 验证证据，含已知限制与快速验证命令
 - [多智能体泳道（历史）](./docs/multi-agent-lanes.md)：IDLE/RUN/APPROVE 状态机、`dsh/approval` 对象、决定追踪器与人机权限边界（v3 管道重构后仍作为决定追踪器/审批边界的设计记录）
 - [可观测性审计](./docs/observability-audit.md)：规范 §10.3 对照、可观测对象清单、差距
 - [架构说明](./packages/host/ARCHITECTURE.md)：分层、数据流、安全模型、测试矩阵、扩展点、已知限制
@@ -64,6 +65,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 19/19 离线套件全绿：17 套共 1068 项检查（conformance 78/78、client 291/291、controls 70/70、registry 69/69、pipeline 163/163、journey 10/10、pack 65/65、console 54/54、lanes 50/50、observe 53/53、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8）+ 2 个冒烟套件。
+- 19/19 离线套件全绿：17 套共 1070 项检查（conformance 78/78、client 293/293、controls 70/70、registry 69/69、pipeline 163/163、journey 10/10、pack 65/65、console 54/54、lanes 50/50、observe 53/53、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8）+ 2 个冒烟套件。
 - 线上验证：DSH Web profile 下 32 类对象（含 `dsh/pipeline|pipe|artifact|stage`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

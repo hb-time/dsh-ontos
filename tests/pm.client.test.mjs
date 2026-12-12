@@ -1342,6 +1342,28 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // Stage header chips carry a tooltip listing their member titles (assignable
+    // stages only); empty stages have no tooltip.
+    const stageChip = (tree, stage) => findAll(stageColumn(tree, stage) ?? {},
+      node => node.props?.['data-pm-stage-state-chip'] !== undefined)[0]
+    const titledTree = renderTools()
+    check('K157', stageChip(titledTree, 'EXECUTE')?.props.title === 'Running session · Child'
+      && stageChip(titledTree, 'ORCHESTRATE')?.props.title === 'Idle session'
+      && stageChip(titledTree, 'VALIDATE')?.props.title === undefined,
+      `EXECUTE=${JSON.stringify(stageChip(titledTree, 'EXECUTE')?.props.title)} ORCHESTRATE=${JSON.stringify(stageChip(titledTree, 'ORCHESTRATE')?.props.title)}`)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'idle', sessions: [] } } })] })
+    drainTimers()
+    await flush()
+    const emptyTree = renderTools()
+    check('K158', stageChip(emptyTree, 'EXECUTE')?.props.title === undefined
+      && stageChip(emptyTree, 'TOOLS')?.props.title === undefined
+      && stageChip(emptyTree, 'HUMAN')?.props.title === undefined
+      && stageChip(emptyTree, 'ORCHESTRATE')?.props.title === 'Idle session',
+      `EXECUTE=${JSON.stringify(stageChip(emptyTree, 'EXECUTE')?.props.title)} TOOLS=${JSON.stringify(stageChip(emptyTree, 'TOOLS')?.props.title)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Provide overlay from a stage button: target + text → pipe send; the
     // overlay closes on success and a Cancel never invokes anything.
     const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]
