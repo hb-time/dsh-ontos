@@ -860,10 +860,36 @@ function makeLocaleFace(active) {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [] }, failed: false }
     drainTimers()
     await flush()
-    check('K57b', /waiting 2min/.test(textOf(cardOf(renderTools(), 's-wait2'))),
-      textOf(cardOf(renderTools(), 's-wait2')).slice(0, 240))
+    const agedCard = cardOf(renderTools(), 's-wait2')
+    check('K57b', /waiting 2min/.test(textOf(agedCard)), textOf(agedCard).slice(0, 240))
+    check('K57c', findAll(agedCard, node => node.props?.['data-pm-card-activity'] === 'waiting').length === 1
+      && /waiting for your decision/.test(textOf(agedCard)),
+      textOf(agedCard).slice(0, 200))
     for (const entry of aged) delete entry.askedAt
     await closeDock()
+  }
+
+  // ── APPROVE lane header: global decision count + oldest wait ─────────────
+  {
+    const stamp = offsetMin => new Date(Date.now() - offsetMin * 60 * 1000).toISOString()
+    const pending = { id: 'apr-offscreen', kind: 'question', state: 'pending', session: 's-arch', askedAt: stamp(4),
+      questions: [{ id: 'q1', question: 'Only?' }] }
+    const quiet = items.filter(agent => agent.status.pending === undefined)
+    states.tools[0] = { value: { items: quiet, total: quiet.length, events: timelineEvents, approvals: [pending] }, failed: false }
+    drainTimers()
+    await flush()
+    const tree = renderTools()
+    const laneText = textOf(findAll(tree, node => node.props?.['data-pm-lane'] === 'APPROVE')[0])
+    check('K59', /0 · 1 decisions/.test(laneText) && /waiting 4min/.test(laneText)
+      && findAll(tree, node => node.props?.['data-pm-decision'] === 'apr-offscreen').length === 1,
+      laneText.slice(0, 220))
+    // No decision: the hint is the plain lane purpose again.
+    states.tools[0] = { value: { items: quiet, total: quiet.length, events: timelineEvents, approvals: [] }, failed: false }
+    drainTimers()
+    await flush()
+    const idleText = textOf(findAll(renderTools(), node => node.props?.['data-pm-lane'] === 'APPROVE')[0])
+    check('K59b', /waiting for your decision/.test(idleText) && /waiting \d/.test(idleText) === false,
+      idleText.slice(0, 180))
   }
 
   // ── decision blocks: multi-question progress + queue keyboard access ────

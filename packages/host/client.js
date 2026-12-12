@@ -140,6 +140,7 @@ window.__ModuleLoader__.load({
       'tools.questionIndex': '{index}/{total}',
       'tools.questionCount': '{count} questions',
       'tools.remainingQuestions': '{count} left',
+      'tools.cardActivityWaiting': 'waiting for your decision · {age}',
       'tools.clickToAnswer': 'click an option to answer',
       'tools.pickFirst': 'select or type an answer first',
       'tools.cancelConfirm': 'confirm cancel',
@@ -384,6 +385,7 @@ window.__ModuleLoader__.load({
       'tools.questionIndex': '{index}/{total}',
       'tools.questionCount': '{count} 个问题',
       'tools.remainingQuestions': '还剩 {count} 题',
+      'tools.cardActivityWaiting': '等待你的决定 · {age}',
       'tools.clickToAnswer': '点击选项即回答',
       'tools.pickFirst': '请先选择或输入答案',
       'tools.cancelConfirm': '确认取消',
@@ -1711,6 +1713,14 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary);
 }
 .pmv2-history-age { flex: none; font-size: 10px; color: var(--dsw-alias-label-caption); }
+.pmv2-decision-row:hover { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, transparent)); }
+.pmv2-decision-row {
+  transition: background 120ms ease-out;
+}
+.pmv2-approval {
+  transition: border-color 160ms ease-out;
+}
+.pmv2-history-row:hover { color: var(--dsw-alias-label-primary); }
 .pmv2-decision-row:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
@@ -3746,32 +3756,37 @@ window.__ModuleLoader__.load({
          * the latest settled event is named. The ticks are the last events,
          * taller for slower calls — a one-line waterfall on the card itself.
          */
-        function renderActivity(rows) {
+        function renderActivity(rows, waitingAgeText) {
           const running = rows.find(row => row.running === true)
           const last = rows.length === 0 ? undefined : rows[rows.length - 1]
-          if (running === undefined && last === undefined) return null
+          const waiting = typeof waitingAgeText === 'string' && waitingAgeText !== ''
+          if (running === undefined && last === undefined && !waiting) return null
           const ticks = rows.slice(-8)
           const elapsed = running === undefined ? 0 : Math.max(0, Date.now() - Number(running.startedAt ?? Date.now()))
           return h('div', {
             key: 'activity',
-            'data-pm-card-activity': running === undefined ? 'recent' : 'running',
+            'data-pm-card-activity': waiting ? 'waiting' : running === undefined ? 'recent' : 'running',
             title: JSON.stringify(rows.slice(-8).map(row => row.name)),
             style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
           }, [
             h('span', {
               key: 'dot',
-              className: running === undefined ? undefined : 'pmv2-waterfall-live',
+              className: waiting ? 'pmv2-waterfall-live' : running === undefined ? undefined : 'pmv2-waterfall-live',
               style: {
                 width: 5, height: 5, borderRadius: 999, flex: 'none',
-                background: running === undefined ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-brand-primary)',
+                background: waiting
+                  ? 'var(--dsw-alias-state-warn-primary)'
+                  : running === undefined ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-brand-primary)',
               },
             }),
             h('span', {
               key: 'text',
               style: { ...captionStyle, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-            }, running === undefined
-              ? translate('tools.cardActivityLast', { name: eventLabel(last.name) })
-              : translate('tools.cardActivityRunning', { name: eventLabel(running.name), seconds: (elapsed / 1000).toFixed(1) })),
+            }, waiting
+              ? translate('tools.cardActivityWaiting', { age: waitingAgeText })
+              : running === undefined
+                ? translate('tools.cardActivityLast', { name: eventLabel(last.name) })
+                : translate('tools.cardActivityRunning', { name: eventLabel(running.name), seconds: (elapsed / 1000).toFixed(1) })),
             h('span', {
               key: 'ticks',
               style: { display: 'inline-flex', gap: 1, flex: 'none', alignItems: 'flex-end', height: 9 },
@@ -4021,8 +4036,11 @@ window.__ModuleLoader__.load({
           const rows = timelineRows(eventsOfSession(asArray(asRecord(lanes.value).events), id))
           const timelineOpen = timeline !== null && timeline.sessionId === id
           const focusedCard = focused === id
-          // IDLE cards stay quiet; RUN/APPROVE cards surface what is happening now.
-          const activity = lane === 'IDLE' ? null : renderActivity(rows)
+          // IDLE cards stay quiet; RUN/APPROVE cards surface what is happening
+          // now. APPROVE says what it is blocked on instead of the last event.
+          const activity = lane === 'IDLE'
+            ? null
+            : renderActivity(rows, lane === 'APPROVE' && pending.length > 0 ? waitingAge(pending[0].askedAt) : undefined)
 
           return h('article', {
             key: id,
@@ -4103,7 +4121,15 @@ window.__ModuleLoader__.load({
           })
         const visibleLanes = LANES.filter(lane => filters.lanes.includes(lane))
         const loaded = lanes.value !== null
-        const decisions = groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0)
+        // The lane header counts decisions, not agents: the queue sees every
+        // pending decision (even one whose card is filtered out or archived),
+        // so it is the authoritative total; the visible-card sum can never be
+        // larger and guards a failed/slow approvals read.
+        const decisions = Math.max(
+          groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0),
+          approvalRows.length,
+        )
+        const decisionWait = approvalRows.length === 0 ? undefined : waitingAge(approvalRows[0].askedAt)
         const activeFilterCount = (filters.lanes.length === LANES.length ? 0 : 1)
           + (filters.subagents === false ? 1 : 0)
           + (filters.activeOnly === true ? 1 : 0)
@@ -4698,7 +4724,10 @@ window.__ModuleLoader__.load({
               h('span', { key: `n-${groups[lane].length}-${lane === 'APPROVE' ? decisions : 0}`, className: 'pmv2-count', style: captionStyle }, lane === 'APPROVE' && decisions > 0
                 ? `${groups[lane].length} · ${translate('tools.decisions', { count: decisions })}`
                 : String(groups[lane].length)),
-              h('span', { key: 'hint', style: { ...captionStyle, flex: 1, textAlign: 'right' } }, translate(`tools.lane.hint.${lane}`)),
+              h('span', { key: 'hint', style: { ...captionStyle, flex: 1, textAlign: 'right' } },
+                lane === 'APPROVE' && decisionWait !== undefined && decisionWait !== ''
+                  ? `${translate('tools.lane.hint.APPROVE')} · ${translate('tools.waitingFor', { age: decisionWait })}`
+                  : translate(`tools.lane.hint.${lane}`)),
             ]),
             ...(groups[lane].length === 0
               ? [shownAgents.length === 0
