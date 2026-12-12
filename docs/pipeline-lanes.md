@@ -137,6 +137,7 @@
 - **阶段流动计数**：每列头部显示该阶段的 `in N` / `out N`（按管道消息 from/to 统计），无消息的阶段不显示；
 - **编排活动**：ORCHESTRATE 列显示 `last advance {age}`（来自 `status.lastAdvancedAt`，null 不显示）；
 - **面板动作寻址**：阶段作用域的动作全部发往 `pm://dsh/stage/<root>:<STAGE>`——assign/release `{sessionId}`、advance `{}`、set_contract `{input?,output?,acceptance?,clear?}`、provide `{to,text,deliver?}`（from 固定为该 stage）、VALIDATE 的 verdict `{verdict,note?,advance?}`；pipeline URI 只保留 goal/budget/terminate/pause/resume/draft_artifact 等管道级动作。
+- **线上一致性**：根会话 5 个 stage 对象与 pipeline 快照的 state/count 完全一致，pipe undelivered 与消息标记一致（2026-12 实测）；
 - **端到端离线旅程**：`tests/pm.journey.test.mjs` 只用 PM verbs 走完 goal/契约 → stage.assign → stage.advance（契约注入）→ stage.provide（投递）→ send_back+nudge → artifact draft/write/commit(humanVerified) → pass → terminate/只读归档。
 - **工具列动作**：MCP/sandbox server 行带「探测」「重启」按钮，分别调用 `pm://dsh/mcp/<id>` 的 `probe` / `restart`；没有 id 的 server 只读。
 - **只读归档**：terminated 管道进入只读模式——assign/release/set_goal/set_budget/set_contract/draft_artifact/artifact write+commit+discard/pause 全部返回 `CONFLICT`（`read-only archive`），面板里契约 chip 与工件提交按钮也相应禁用；读取与 pipe 审计消息仍可用。
@@ -234,3 +235,50 @@
 ### 6.2 验证判定的持久化
 
 `validation` 与 goal/预算/契约/管道/工件一并写入状态文件；恢复时只接受 `pass`/`send_back`，note 截断到 1000 字符，round 取非负整数。面板的「打回」用 `verdict{send_back, advance:true}` 一次调用完成判定+推进；推进失败（预算/终止）只产生 warning，判定已经记录。
+
+### 6.3 成功路径：一次完整管道调用序列（console DSL）
+
+下面以 `ROOT` 表示根会话 id，`S`/`V` 表示已存在的会话。所有调用都是 PM verb，与面板发送的 URI/参数一致。
+
+```text
+# 0. 观察：管道 + 五阶段对象 + 管道消息
+ls kind:dsh/pipeline
+get pm://dsh/pipeline/ROOT view=status
+ls kind:dsh/stage
+get pm://dsh/pipe/ROOT view=status
+
+# 1. 编排：写目标，分配执行/验证，写执行契约
+call pm://dsh/pipeline/ROOT set_goal text=交付模块A
+call pm://dsh/stage/ROOT:EXECUTE assign sessionId=S
+call pm://dsh/stage/ROOT:EXECUTE set_contract output=模块A acceptance=测试全绿
+call pm://dsh/stage/ROOT:VALIDATE assign sessionId=V
+
+# 2. 执行：推进（queue prompt，契约自动追加）
+call pm://dsh/stage/ROOT:EXECUTE advance
+
+# 3. 提供信息：从执行阶段把消息发给验证阶段并立即注入
+call pm://dsh/stage/ROOT:EXECUTE provide to=VALIDATE text=模块A已完成 deliver=true
+
+# 4. 验证：打回（附带推进）与放行
+call pm://dsh/stage/ROOT:VALIDATE verdict verdict=send_back note=修复模块B advance=true
+call pm://dsh/stage/ROOT:VALIDATE verdict verdict=pass
+
+# 5. 人工：工件草稿/修订/提交（commit 是 humanOnly，需 owner 浏览器或本地 operator console）
+call pm://dsh/pipeline/ROOT draft_artifact title=验收报告 content=模块A通过
+# 上一步返回 art-N；artifact URI 为 pm://dsh/artifact/ROOT:art-N
+call pm://dsh/artifact/ROOT:art-N write content=修订版
+```
+
+HTTP 投影等价写法（owner-only `/pm-rpc`）：
+
+```bash
+curl -s http://127.0.0.1:3080/pm-rpc \
+  -H 'content-type: application/json' \
+  -d '{"verb":"invoke","args":{"uri":"pm://dsh/stage/ROOT:EXECUTE","action":"advance","args":{}}}'
+```
+
+```text
+# 6. 收尾：终止后进入只读归档（变更类动作 CONFLICT，读取/审计保留）
+call pm://dsh/pipeline/ROOT terminate reason=已交付
+get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
+```

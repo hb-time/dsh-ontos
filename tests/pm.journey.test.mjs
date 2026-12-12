@@ -15,6 +15,10 @@ function check(id, condition, detail = '') {
   console.log(`${condition ? 'PASS' : 'FAIL'}  ${id}${detail ? `  — ${detail}` : ''}`)
 }
 
+function asRecordLike(value) {
+  return value !== null && typeof value === 'object' && Array.isArray(value) === false ? value : undefined
+}
+
 function fakeCtx(services = {}) {
   return { services, get(name) { return services[name] } }
 }
@@ -198,6 +202,29 @@ const statusOf = async () => (await hub.get(pipelineUri)).data.status
   check('J09', execute.pipelineTerminated === true && execute.assignable === true
     && stages.data.items.filter(matter => matter.status.rootSessionId === 'root').length === 5,
     JSON.stringify({ terminated: execute.pipelineTerminated, stages: stages.data?.total }))
+}
+
+// J10: the addressable stage objects and the pipeline snapshot never drift:
+// same state for all five stages, same member count for assignable stages.
+{
+  const pipelineStatus = (await hub.get(pipelineUri)).data.status
+  const stageItems = (await hub.list({ kind: 'dsh/stage', view: 'full' })).data.items
+    .filter(matter => matter.status.rootSessionId === 'root')
+  const drift = stageItems.map(matter => {
+    const meta = asRecordLike(pipelineStatus.stages[matter.status.stage])
+    const accept = matter.status.assignable
+    return {
+      stage: matter.status.stage,
+      state: matter.status.state,
+      metaState: meta?.state,
+      count: matter.status.count,
+      metaCount: Array.isArray(meta?.sessions) ? meta.sessions.length : 0,
+      ok: matter.status.state === meta?.state
+        && (accept === false || matter.status.count === (Array.isArray(meta?.sessions) ? meta.sessions.length : 0)),
+    }
+  })
+  check('J10', stageItems.length === 5 && drift.every(entry => entry.ok),
+    JSON.stringify(drift))
 }
 
 created.dispose()
