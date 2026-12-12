@@ -18,7 +18,8 @@
 | `pm://dsh/session/<id>` | 会话（live + 持久化冷会话全量）；status 含 live/标题/模型/队列/上下文压力/goal/归档/workspace；`tail` 读有界事件切片、**`events` 返回该会话的运行时间线**、`select_model` 切换模型、`create` / `prompt` 建会话并发消息 | 是 |
 | `pm://dsh/agent/<id>` | Agent；`inject`（不唤醒）/ `cancel`；`status.lane` = `IDLE`/`RUN`/`APPROVE`，带标题、模型、队列与待决决定 | 是 |
 | `pm://dsh/approval/<id>` | 待决的人机决定（工具审批或 `ask_user_question`）；`approve` / `reject` / `answer` 仅人类可调用 | 是（仅人类） |
-| `pm://dsh/pipeline/<rootSession>` | 五阶段管道：`status.stages.{ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN}` 派生快照；`assign` / `release` / `advance` / `provide` / `set_goal` / `set_budget` / `terminate` / `draft_artifact` | 是 |
+| `pm://dsh/pipeline/<rootSession>` | 五阶段管道：`status.stages.{ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN}` 派生快照；`assign` / `release` / `advance` / `provide` / `set_goal` / `set_budget` / `terminate` / `draft_artifact` / `verdict` / `pause` / `resume` | 是 |
+| `pm://dsh/stage/<rootSession>:<STAGE>` | 单阶段对象：`status.{state,count,sessions,contract,verdict,assignable}`；`assign` / `release` / `advance` / `set_contract`（委托所属管道） | 是 |
 | `pm://dsh/pipe/<rootSession>` | 阶段间信息管道：有界消息环 + `send` / `deliver`（投递到目标阶段会话，`agent.inject` 不唤醒） | 是 |
 | `pm://dsh/artifact/<root>:<art>` | 版本化工件：`write`（draft+1）/ `commit`（humanOnly R2）/ `discard` | 是（commit 仅人类） |
 | `pm://dsh/fs/<path>` | 工作区文件；`read` / `write` / `edit`（后两者走 write/edit 工具） | 是 |
@@ -44,7 +45,7 @@
 | `pm://dsh/monitor/self` | 可观测对象；聚合 health（live/ready/reasons）、metrics（含 approvals）、派生 alerts 与最近事件；`refresh` | 否（观测） |
 | `pm://dsh/ui/<id>` | 宿主前端控件；`spec` 是期望状态、`status` 是浏览器回报（异步 reconcile）；动作型控件为一次性请求 | 是 |
 
-共 31 类（新增 `dsh/pipeline`、`dsh/pipe`、`dsh/artifact`）。`pm://dsh/hub/self` 提供 R0 诊断动作 `sync_profile`（强制一次调和并返回每个 Provider 的耗时与 totalMs）。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
+共 32 类（新增 `dsh/pipeline`、`dsh/pipe`、`dsh/artifact`、`dsh/stage`）。`pm://dsh/hub/self` 提供 R0 诊断动作 `sync_profile`（强制一次调和并返回每个 Provider 的耗时与 totalMs）。`/pm/status` 的 `client` 字段会报告客户端面板是否已被 Host 组装进浏览器图（`composed`、`rev`、实际服务 URL），可用于确认 UI 已接线。
 
 ### 动词
 
@@ -233,7 +234,7 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、计划预检、回环端点与令牌鉴权 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（含 prepend 回归）、humanOnly 策略、provider 生命周期 |
-| `pm.pipeline.test.mjs` | 145/145 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、pause/resume、artifact write/commit/discard、状态持久化与恢复、降级与 dispose |
+| `pm.pipeline.test.mjs` | 157/157 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象、artifact write/commit/discard、状态持久化与恢复、降级与 dispose |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、探针/指标端点、approvals 指标 |

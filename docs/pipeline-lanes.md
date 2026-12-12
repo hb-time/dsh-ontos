@@ -112,6 +112,21 @@
 - 创建：pipeline provider 的 `draft_artifact` R1 `{ title, content? }` → `{ artifact: { id, version } }`。
 - 只读工件（`committed`）再 `write` 返回 `CONFLICT`；已 `discard` 的再操作返回 `NOT_FOUND`。
 
+### 2.4 `pm://dsh/stage/<rootSessionId>:<STAGE>`
+
+单阶段对象（每个管道 × 5 个阶段各一个），让「泳道」本身也是可寻址、可动作的 Matter。`status`：
+
+```json
+{ "rootSessionId": "session-…", "stage": "EXECUTE", "state": "running|idle|waiting|cold|done",
+  "count": 1, "sessions": [ { "sessionId": "…", "title": "…", "state": "running" } ],
+  "assignable": true, "contract": { "output": "模块A", "acceptance": "测试全绿" },
+  "verdict": null, "hint": null, "pipelineHealth": "ok", "pipelineTerminated": false }
+```
+
+- `list` 返回所有管道的 5×N 个阶段；`get` 按 `<root>:<STAGE>` 取；`TOOLS`/`HUMAN` 的 `assignable:false`，`contract:null`；`VALIDATE` 的 `verdict` 是最近判定。
+- 动作（均委托所属 pipeline，阶段由对象固定）：`assign` R1 `{ sessionId }`、`release` R1 `{ sessionId }`、`advance` R2 `{}`、`set_contract` R1 `{ input?, output?, acceptance?, clear? }`；只读归档/暂停/预算等规则与 pipeline 动作一致。
+- URI 中的冒号在 console/HTTP 下按需 URL 编码，与 artifact 的 `<root>:<id>` 约定一致。
+
 ## 3. 客户端界面（唯一主界面）
 
 面板不再有 Tab 栏：主界面即五泳道管道视图。
@@ -185,10 +200,11 @@
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
 - 面板 bundle rev `c3fcf1da3b4e`（334886 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 145/145（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 157/157（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

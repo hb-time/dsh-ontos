@@ -145,8 +145,8 @@ function buildHub(ctx, seeds = [], options = {}) {
   for (const matter of seeds) hub.store.upsert(matter)
   const created = createPipelineProviders(ctx, options)
   for (const provider of created.providers) hub.registerProvider(provider)
-  const [pipelineProvider, pipeProvider, artifactProvider] = created.providers
-  return { hub, pipelineProvider, pipeProvider, artifactProvider, ...created }
+  const [pipelineProvider, pipeProvider, artifactProvider, stageProvider] = created.providers
+  return { hub, pipelineProvider, pipeProvider, artifactProvider, stageProvider, ...created }
 }
 
 const live = (hub, uri) => hub.get(uri).then(result => (result.ok ? result.data : undefined))
@@ -165,8 +165,8 @@ check('P01b', stageOf('EXECUTE') === 'EXECUTE' && stageOf('TOOLS') === 'TOOLS' &
 {
   const ctx = fakeCtx({})
   const created = createPipelineProviders(ctx)
-  check('P02', created.providers.length === 3
-    && created.providers.map(provider => provider.kind).join(',') === 'pipeline,pipe,artifact'
+  check('P02', created.providers.length === 4
+    && created.providers.map(provider => provider.kind).join(',') === 'pipeline,pipe,artifact,stage'
     && created.providers.every(provider => typeof provider.list === 'function' && typeof provider.get === 'function'),
     created.providers.map(provider => provider.kind).join(','))
   check('P02b', typeof created.dispose === 'function', 'dispose is exported')
@@ -897,6 +897,78 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   scenario.dispose()
 }
 
+// ── 6i. dsh/stage: stages are addressable objects with delegated actions ───
+
+{
+  const controller = fakeController()
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+
+  const stages = scenario.stageProvider.list(scenario.hub)
+  check('P112', stages.length === 5 * scenario.pipelineProvider.list(scenario.hub).length
+    && stages.map(matter => matter.id).slice(0, 5).join(',') === [
+      'root:ORCHESTRATE', 'root:EXECUTE', 'root:TOOLS', 'root:VALIDATE', 'root:HUMAN',
+    ].join(',')
+    && stages.every(matter => matter.kind === 'dsh/stage' && matter.uri.startsWith('pm://dsh/stage/')),
+    JSON.stringify(stages.slice(0, 5).map(matter => [matter.id, matter.status.state])))
+
+  const executeUri = makeUri('stage', 'root:EXECUTE')
+  const execute = { data: scenario.stageProvider.get(scenario.hub, 'root:EXECUTE') }
+  check('P112b', execute.data !== undefined && execute.data.status.rootSessionId === 'root'
+    && execute.data.status.stage === 'EXECUTE' && execute.data.status.assignable === true
+    && execute.data.status.count === 1 && execute.data.status.sessions[0].sessionId === 'sub'
+    && execute.data.status.contract === null
+    && execute.data.meta.lifecycle === 'ready',
+    JSON.stringify(execute.data?.status).slice(0, 200))
+
+  const assigned = await scenario.stageProvider.actions.assign(scenario.hub, execute.data, { sessionId: 'sub' })
+  check('P112c', assigned.ok === true && assigned.data.stage === 'EXECUTE'
+    && assigned.data.sessions.includes('sub') && assigned.uri === executeUri,
+    JSON.stringify({ data: assigned.data, uri: assigned.uri }))
+  const liveExecute = { data: scenario.stageProvider.get(scenario.hub, 'root:EXECUTE') }
+  check('P112d', liveExecute.data.status.count === 1
+    && liveExecute.data.status.sessions[0].sessionId === 'sub'
+    && liveExecute.data.status.sessions[0].state === 'running',
+    JSON.stringify(liveExecute.data?.status?.sessions))
+
+  const contract = await scenario.stageProvider.actions.set_contract(scenario.hub, liveExecute.data,
+    { output: 'module A' })
+  check('P112e', contract.ok === true && contract.data.contract.output === 'module A'
+    && contract.data.stage === 'EXECUTE', JSON.stringify(contract.data))
+  const advanced = await scenario.stageProvider.actions.advance(scenario.hub, liveExecute.data, {})
+  check('P112f', advanced.ok === true && advanced.data.stage === 'EXECUTE'
+    && advanced.data.advanced.join(',') === 'sub' && controller.calls.length === 1
+    && controller.calls[0].content[0].text.includes('[stage contract]'),
+    JSON.stringify({ advanced: advanced.data?.advanced, calls: controller.calls.length }))
+  const released = await scenario.stageProvider.actions.release(scenario.hub, liveExecute.data, { sessionId: 'sub' })
+  check('P112g', released.ok === true && released.data.sessions.length === 0,
+    JSON.stringify(released.data))
+
+  // VALIDATE stages expose the recorded verdict; TOOLS/HUMAN are not assignable.
+  const validateAssign = await scenario.pipelineProvider.actions.assign(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', sessionId: 'sub' })
+  const verdictCall = await scenario.pipelineProvider.actions.verdict(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { verdict: 'send_back', note: 'redo' })
+  const validate = { data: scenario.stageProvider.get(scenario.hub, 'root:VALIDATE') }
+  check('P112h', verdictCall.ok === true && validate.data.status.verdict?.verdict === 'send_back'
+    && validate.data.status.verdict?.round === 1 && validate.data.status.count === 1,
+    JSON.stringify({ assign: validateAssign.ok, verdict: verdictCall.code, status: validate.data?.status }))
+  const tools = { data: scenario.stageProvider.get(scenario.hub, 'root:TOOLS') }
+  check('P112i', tools.data.status.assignable === false && tools.data.status.contract === null
+    && tools.data.status.verdict === null, JSON.stringify(tools.data?.status).slice(0, 160))
+  const toolsAssign = await scenario.stageProvider.actions.assign(scenario.hub, tools.data, { sessionId: 'sub' })
+  check('P112j', toolsAssign.ok === false && toolsAssign.code === 'INVALID_ARGUMENT', toolsAssign.code)
+
+  const missing = scenario.stageProvider.get(scenario.hub, 'nobody:EXECUTE')
+  const badKey = scenario.stageProvider.get(scenario.hub, 'root')
+  check('P112k', missing === undefined && badKey === undefined, `${String(missing)}/${String(badKey)}`)
+  const missingAction = await scenario.stageProvider.actions.advance(scenario.hub,
+    { id: 'nobody:EXECUTE', uri: makeUri('stage', 'nobody:EXECUTE') }, {})
+  check('P112l', missingAction.ok === false && missingAction.code === 'NOT_FOUND', missingAction.code)
+  scenario.dispose()
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {
@@ -1087,11 +1159,9 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
 {
   const bare = fakeCtx({})
   const created = createPipelineProviders(bare)
-  check('P80', created.providers.length === 3
+  check('P80', created.providers.length === 4
     && created.providers.every(provider => provider.list().length === 0)
-    && created.providers[0].get(undefined, 'root') === undefined
-    && created.providers[1].get(undefined, 'root') === undefined
-    && created.providers[2].get(undefined, 'root') === undefined,
+    && created.providers.every(provider => provider.get(undefined, 'root') === undefined),
     'a hub-less context degrades to empty lists and undefined gets, never throwing')
 
   const hub = new PmHub(fakeCtx({}))

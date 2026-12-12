@@ -399,8 +399,8 @@ export function createBus(ctx, options = {}) {
   }, 'programmatter.pm.channel')
 
   ctx.effect(() => {
-    // Pipeline lanes: `dsh/pipeline`, `dsh/pipe` and `dsh/artifact` share one
-    // runtime (stage assignments, message rings, artifacts) persisted beside
+    // Pipeline lanes: `dsh/pipeline`, `dsh/pipe`, `dsh/artifact` and `dsh/stage`
+    // share one runtime (stage assignments, message rings, artifacts) persisted beside
     // the registry; `pipelineStateFile: null` keeps it memory-only (tests).
     const pipelines = createPipelineProviders(ctx, {
       stateFile: options.pipelineStateFile === null

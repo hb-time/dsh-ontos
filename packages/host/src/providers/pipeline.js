@@ -69,6 +69,13 @@ const PIPE_ACTION_SPECS = Object.freeze({
   deliver: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
+const STAGE_ACTION_SPECS = Object.freeze({
+  assign: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  release: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  advance: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+})
+
 const ARTIFACT_ACTION_SPECS = Object.freeze({
   write: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   commit: { risk: 'R2', humanOnly: true, idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
@@ -1084,6 +1091,60 @@ function toArtifactMatter(record) {
   }
 }
 
+// ── stage objects: one addressable matter per pipeline × stage ─────────────
+
+function stageKey(rootSessionId, stage) {
+  return `${rootSessionId}:${stage}`
+}
+
+function parseStageKey(key) {
+  const text = typeof key === 'string' ? key : ''
+  const at = text.lastIndexOf(':')
+  if (at <= 0) return undefined
+  const stage = text.slice(at + 1)
+  if (!STAGES.includes(stage)) return undefined
+  return { rootSessionId: text.slice(0, at), stage }
+}
+
+function toStageMatter(runtime, rootSessionId, stage, observation, status) {
+  const pipeline = status ?? pipelineStatus(runtime, rootSessionId, observation)
+  const metaStage = pipeline.stages[stage]
+  const members = metaStage.sessions.map(member => clean({
+    sessionId: member.sessionId,
+    title: member.title,
+    state: member.state,
+  }))
+  const assignable = ASSIGNABLE_STAGES.includes(stage)
+  return {
+    uri: makeUri('stage', stageKey(rootSessionId, stage)),
+    kind: 'dsh/stage',
+    id: stageKey(rootSessionId, stage),
+    label: `${pipeline.title} · ${stage}`,
+    tags: ['dsh', 'stage', stage.toLowerCase(), metaStage.state],
+    traits: ['Describable'],
+    spec: {},
+    status: clean({
+      rootSessionId,
+      stage,
+      state: metaStage.state,
+      count: members.length,
+      sessions: members,
+      assignable,
+      contract: assignable ? (pipeline.contracts?.[stage] ?? null) : null,
+      verdict: stage === 'VALIDATE' ? (pipeline.validation ?? null) : null,
+      hint: metaStage.note ?? null,
+      pipelineHealth: pipeline.health?.state ?? 'ok',
+      pipelineTerminated: pipeline.terminated === true,
+    }),
+    meta: meta('dsh-stage', { version: 1, lifecycle: metaStage.state === 'cold' ? 'retired' : 'ready' }),
+    relations: [
+      { role: 'belongs_to', uri: makeUri('pipeline', rootSessionId) },
+      { role: 'renders', uri: makeUri('session', rootSessionId) },
+      ...members.map(member => ({ role: 'contains', uri: makeUri('session', member.sessionId) })),
+    ],
+  }
+}
+
 // ── provider factories ──────────────────────────────────────────────────────
 
 function rootIdOf(matter) {
@@ -1783,6 +1844,128 @@ function artifactProvider(env) {
   }
 }
 
+/**
+ * `dsh/stage`: one addressable matter per pipeline stage. Actions delegate to
+ * the owning pipeline's actions with the stage forced, so the pipe/stage model
+ * can be driven object-by-object without duplicating the lifecycle rules.
+ */
+function stageProvider(env, pipeline) {
+  const { runtime } = env
+
+  const run = async (hub, m, action, args) => {
+    const parsed = parseStageKey(m?.id)
+    if (parsed === undefined) return fail('INVALID_ARGUMENT', 'stage matter has no valid id')
+    const pipelineMatter = pipeline.get(hub, parsed.rootSessionId)
+    if (pipelineMatter === undefined) return fail('NOT_FOUND', 'the stage pipeline does not exist')
+    const result = await pipeline.actions[action](hub, pipelineMatter, { ...args, stage: parsed.stage })
+    return { ...result, uri: m.uri }
+  }
+
+  return {
+    kind: 'stage',
+    title: 'Pipeline stage',
+    description: 'One stage of a pipeline as an addressable object: state, sessions, contract and (for VALIDATE) the recorded verdict. assign/release/advance/set_contract delegate to the owning pipeline with the stage fixed.',
+    traits: ['Describable'],
+    exact: true,
+    actionSpecs: STAGE_ACTION_SPECS,
+
+    list(hub) {
+      try {
+        if (runtime.disposed === true) return []
+        const observation = observeStore(hub)
+        const stages = []
+        for (const rootSessionId of observation.order) {
+          const status = pipelineStatus(runtime, rootSessionId, observation)
+          for (const stage of STAGES) stages.push(toStageMatter(runtime, rootSessionId, stage, observation, status))
+        }
+        return stages
+      } catch {
+        return []
+      }
+    },
+
+    get(hub, id) {
+      try {
+        if (runtime.disposed === true) return undefined
+        const parsed = parseStageKey(id)
+        if (parsed === undefined) return undefined
+        const observation = observeStore(hub)
+        const exists = observation.records.has(parsed.rootSessionId) || runtime.pipelines.has(parsed.rootSessionId)
+        if (!exists) return undefined
+        return toStageMatter(runtime, parsed.rootSessionId, parsed.stage, observation)
+      } catch {
+        return undefined
+      }
+    },
+
+    async describe(hub, id, matter) {
+      const uri = matter?.uri ?? makeUri('stage', String(id))
+      return {
+        version: '1.0.0',
+        reconcile: 'observe',
+        fields: Object.fromEntries(Object.keys(matter?.status ?? {}).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          assign: {
+            ...STAGE_ACTION_SPECS.assign,
+            args: { sessionId: { type: 'string', required: true } },
+            description: 'Assign a live session to this stage (the stage is implied by the object).',
+          },
+          release: {
+            ...STAGE_ACTION_SPECS.release,
+            args: { sessionId: { type: 'string', required: true } },
+            description: 'Remove a session from this stage.',
+          },
+          advance: {
+            ...STAGE_ACTION_SPECS.advance,
+            args: { text: { type: 'string' } },
+            description: 'Queue an advance prompt into every live session of this stage (stage contract appended).',
+          },
+          set_contract: {
+            ...STAGE_ACTION_SPECS.set_contract,
+            args: { input: { type: 'string' }, output: { type: 'string' }, acceptance: { type: 'string' }, clear: { type: 'bool' } },
+            description: 'Set or clear this stage contract; the stage is implied by the object.',
+          },
+        },
+        lifecycle: { states: ['cold', 'idle', 'running', 'waiting', 'done'] },
+        examples: [
+          { verb: 'invoke', uri, action: 'assign', args: { sessionId: 'session-…' } },
+          { verb: 'invoke', uri, action: 'advance', args: {} },
+        ],
+      }
+    },
+
+    kindDescribe() {
+      return { reconcile: 'observe', actions: kindActionsOf(STAGE_ACTION_SPECS) }
+    },
+
+    actions: {
+      async assign(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        return run(hub, m, 'assign', args)
+      },
+
+      async release(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        return run(hub, m, 'release', args)
+      },
+
+      async advance(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        return run(hub, m, 'advance', args)
+      },
+
+      async set_contract(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        return run(hub, m, 'set_contract', args)
+      },
+    },
+  }
+}
+
 /** Why a provider set runs in degraded read-only mode (missing Host services). */
 function degradationNotes(ctx, services) {
   const notes = []
@@ -1797,7 +1980,7 @@ function degradationNotes(ctx, services) {
 }
 
 /**
- * Create the three pipeline providers over one shared in-memory runtime.
+ * Create the four pipeline providers over one shared in-memory runtime.
  *
  * @param {object} ctx Cordis-like plugin context; a missing/partial context is
  *   tolerated: the providers stay registered, derived reads degrade to empty
@@ -1806,9 +1989,9 @@ function degradationNotes(ctx, services) {
  * @param {{ now?: () => number, pipeCapacity?: number }} [options] test seams
  *   (`now` fixes clocks, `pipeCapacity` lowers the message ring; the ring is
  *   still capped at the contract maximum of 100).
- * @returns {{ providers: object[], dispose: () => void }} exactly three
- *   providers (pipeline, pipe, artifact); `dispose` clears the shared runtime
- *   and makes the providers inert.
+ * @returns {{ providers: object[], dispose: () => void }} exactly four
+ *   providers (pipeline, pipe, artifact, stage); `dispose` clears the shared
+ *   runtime and makes the providers inert.
  */
 export function createPipelineProviders(ctx, options = {}) {
   const agents = serviceOf(ctx, 'agents')
@@ -1817,8 +2000,9 @@ export function createPipelineProviders(ctx, options = {}) {
   const runtime = createRuntime(options)
   runtime.notes = degradationNotes(ctx, { agents, sessions, controller })
   const env = { runtime, agents, controller }
+  const pipeline = pipelineProvider(env)
   return {
-    providers: [pipelineProvider(env), pipeProvider(env), artifactProvider(env)],
+    providers: [pipeline, pipeProvider(env), artifactProvider(env), stageProvider(env, pipeline)],
     /** Absolute state path used by this runtime, or undefined for memory-only. */
     stateFile: runtime.stateFile,
     /** Force one synchronous write (tests, diagnostics, graceful shutdown). */
