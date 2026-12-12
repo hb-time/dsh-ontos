@@ -1260,6 +1260,88 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // Addressable dsh/stage objects are the authoritative lane view when the
+    // loader exposes them: state/count, contract and verdict override the
+    // pipeline snapshot for the matching root.
+    const objectSessions = [
+      { sessionId: 's-run', title: 'Running session', state: 'running', origin: 'root' },
+      { sessionId: 's-sub', title: 'Child', state: 'idle', origin: 'root' },
+    ]
+    const objectPipeline = pipelineOf({
+      stages: {
+        EXECUTE: { state: 'idle', sessions: objectSessions },
+        VALIDATE: { state: 'idle', sessions: [
+          { sessionId: 's-wait2', title: 'Waiting session 2', state: 'idle', origin: 'root' },
+        ] },
+      },
+      contracts: { ORCHESTRATE: { output: 'pipeline orch' } },
+      validation: { verdict: 'send_back', round: 1, at: Date.now() - 2 * 60 * 1000 },
+    })
+    const objectStages = [
+      { rootSessionId: 's-idle', stage: 'EXECUTE', state: 'waiting', count: 5, assignable: true, contract: { output: 'object output', acceptance: 'object acceptance' } },
+      { rootSessionId: 's-idle', stage: 'TOOLS', state: 'running', count: 99, assignable: false },
+      { rootSessionId: 's-idle', stage: 'VALIDATE', state: 'running', count: 1, assignable: true, contract: null, verdict: { verdict: 'pass', at: Date.now() - 60 * 1000, round: 2 } },
+    ]
+    states.tools[0] = laneState({ pipelines: [objectPipeline], stages: objectStages })
+    drainTimers()
+    await flush()
+    const objectTree = renderTools()
+    const objectExec = stageColumn(objectTree, 'EXECUTE')
+    const objectOrch = stageColumn(objectTree, 'ORCHESTRATE')
+    const objectTools = stageColumn(objectTree, 'TOOLS')
+    check('K150', objectExec?.props['data-pm-stage-state'] === 'waiting'
+      && objectExec?.props['data-pm-stage-count'] === '5'
+      && /5 · waiting/.test(textOf(findAll(objectExec ?? {}, node => node.props?.['data-pm-stage-state-chip'] !== undefined)[0]))
+      && objectOrch?.props['data-pm-stage-state'] === 'running' && objectOrch?.props['data-pm-stage-count'] === '1'
+      && objectTools?.props['data-pm-stage-count'] === '2',
+      `exec=${objectExec?.props['data-pm-stage-state']}/${objectExec?.props['data-pm-stage-count']} tools=${objectTools?.props['data-pm-stage-count']}`)
+    const objectChip = findAll(objectTree, node => node.props?.['data-pm-stage-contract-chip'] === 'EXECUTE')[0]
+    const pipelineOrchChip = findAll(objectTree, node => node.props?.['data-pm-stage-contract-chip'] === 'ORCHESTRATE')[0]
+    check('K151', objectChip?.props.title === 'Output: object output · Acceptance: object acceptance'
+      && textOf(objectChip) === 'Output: object output · Acceptance: object acceptance'
+      && pipelineOrchChip !== undefined && textOf(pipelineOrchChip) === 'Output: pipeline orch',
+      `object=${JSON.stringify(textOf(objectChip ?? {}))} pipeline=${JSON.stringify(textOf(pipelineOrchChip ?? {}))}`)
+    objectChip.props.onClick()
+    await flush()
+    check('K151b', contractFormOf()?.props['data-pm-contract-form'] === 'EXECUTE'
+      && contractField('output')?.props.value === 'object output'
+      && contractField('acceptance')?.props.value === 'object acceptance'
+      && contractField('input')?.props.value === '',
+      `form=${contractFormOf()?.props['data-pm-contract-form']} output=${JSON.stringify(contractField('output')?.props.value)}`)
+    button(contractFormOf(), 'Cancel').props.onClick()
+    await flush()
+    const objectValidate = stageColumn(objectTree, 'VALIDATE')
+    const objectVerdict = findAll(objectValidate ?? {}, node => node.props?.['data-pm-stage-verdict'] !== undefined)[0]
+    check('K152', objectVerdict?.props['data-pm-stage-verdict'] === 'pass'
+      && textOf(objectVerdict) === 'Verdict: passed · round 2'
+      && objectValidate?.props['data-pm-stage-state'] === 'running'
+      && objectValidate?.props['data-pm-stage-count'] === '1',
+      `verdict=${JSON.stringify(textOf(objectVerdict ?? {}))}`)
+    // Objects for another root are ignored: the pipeline snapshot renders.
+    states.tools[0] = laneState({
+      pipelines: [objectPipeline],
+      stages: [
+        { rootSessionId: 's-run', stage: 'EXECUTE', state: 'waiting', count: 9, contract: { output: 'wrong output' } },
+        { rootSessionId: 's-run', stage: 'VALIDATE', state: 'running', verdict: { verdict: 'pass', round: 7 } },
+      ],
+    })
+    drainTimers()
+    await flush()
+    const fallbackTree = renderTools()
+    const fallbackExec = stageColumn(fallbackTree, 'EXECUTE')
+    const fallbackValidate = stageColumn(fallbackTree, 'VALIDATE')
+    const fallbackVerdict = findAll(fallbackValidate ?? {}, node => node.props?.['data-pm-stage-verdict'] !== undefined)[0]
+    check('K153', fallbackExec?.props['data-pm-stage-state'] === 'idle'
+      && fallbackExec?.props['data-pm-stage-count'] === '2'
+      && findAll(fallbackTree, node => node.props?.['data-pm-stage-contract-chip'] === 'EXECUTE').length === 0
+      && fallbackVerdict?.props['data-pm-stage-verdict'] === 'send_back'
+      && textOf(fallbackVerdict) === 'Verdict: sent back · round 1'
+      && textOf(findAll(fallbackTree, node => node.props?.['data-pm-stage-contract-chip'] === 'ORCHESTRATE')[0]) === 'Output: pipeline orch',
+      `exec=${fallbackExec?.props['data-pm-stage-state']}/${fallbackExec?.props['data-pm-stage-count']} verdict=${JSON.stringify(textOf(fallbackVerdict ?? {}))}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Provide overlay from a stage button: target + text → pipe send; the
     // overlay closes on success and a Cancel never invokes anything.
     const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]

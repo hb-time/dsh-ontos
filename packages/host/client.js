@@ -2911,13 +2911,14 @@ window.__ModuleLoader__.load({
        * the execution ledger.
        */
       const loadLanes = async () => {
-        const [agentsOutcome, eventsOutcome, approvalsOutcome, pipelinesOutcome, pipesOutcome, artifactsOutcome] = await Promise.all([
+        const [agentsOutcome, eventsOutcome, approvalsOutcome, pipelinesOutcome, pipesOutcome, artifactsOutcome, stagesOutcome] = await Promise.all([
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/agent', view: 'full', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/event', view: 'status', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/approval', view: 'full', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/pipeline', view: 'full', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/pipe', view: 'full', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/artifact', view: 'full', limit: 200 } }),
+          callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/stage', view: 'full', limit: 400 } }),
         ])
         if (!agentsOutcome.ok) return agentsOutcome
         const envelope = asRecord(agentsOutcome.value)
@@ -2936,7 +2937,8 @@ window.__ModuleLoader__.load({
         const pipelines = statusesOf(pipelinesOutcome)
         const pipes = statusesOf(pipesOutcome)
         const artifacts = statusesOf(artifactsOutcome)
-        return { ok: true, value: { ...asRecord(envelope.data), events, approvals, pipelines, pipes, artifacts } }
+        const stages = statusesOf(stagesOutcome)
+        return { ok: true, value: { ...asRecord(envelope.data), events, approvals, pipelines, pipes, artifacts, stages } }
       }
 
       /**
@@ -4979,15 +4981,19 @@ window.__ModuleLoader__.load({
         /** One pipeline stage column. */
         function renderStage(stage) {
           const meta = asRecord(stageStatus[stage])
+          const stageObject = asRecord(stageObjectOf(stage))
           const pipeMessages = asArray(pipeStatus?.messages)
           const inbound = pipeMessages.filter(message => asText(asRecord(message).to) === stage).length
           const outbound = pipeMessages.filter(message => asText(asRecord(message).from) === stage).length
-          const state = asText(meta.state) ?? 'idle'
+          const state = asText(stageObject.state) ?? asText(meta.state) ?? 'idle'
           const derived = stage === 'TOOLS' || stage === 'HUMAN'
           const entries = derived ? [] : stageEntries(stage)
-          const count = stage === 'TOOLS'
-            ? asArray(meta.active).length + asArray(meta.servers).length
-            : stage === 'HUMAN' ? asArray(meta.pending).length + artifactRows.length : entries.length
+          const objectCount = Number(stageObject.count)
+          const count = ASSIGNABLE_STAGES.includes(stage) && Number.isFinite(objectCount)
+            ? objectCount
+            : stage === 'TOOLS'
+              ? asArray(meta.active).length + asArray(meta.servers).length
+              : stage === 'HUMAN' ? asArray(meta.pending).length + artifactRows.length : entries.length
           const actions = []
           if (ASSIGNABLE_STAGES.includes(stage)) {
             actions.push(h('button', {
@@ -5028,7 +5034,7 @@ window.__ModuleLoader__.load({
               key: 'contract', type: 'button', 'data-pm-stage-contract': stage,
               style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
               onClick: () => {
-                const current = asRecord(asRecord(pipeline.contracts)[stage])
+                const current = asRecord(asRecord(stageObjectOf(stage)?.contract ?? asRecord(pipeline.contracts)[stage]))
                 setContractForm({
                   stage,
                   input: asText(current.input) ?? '',
@@ -5065,14 +5071,14 @@ window.__ModuleLoader__.load({
             ]),
             h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
             (() => {
-              const contract = asRecord(asRecord(pipeline.contracts)[stage])
+              const contract = asRecord(stageObject.contract ?? asRecord(pipeline.contracts)[stage])
               const parts = [
                 asText(contract.output) === undefined ? undefined : `${translate('pipeline.contractOutput')}: ${asText(contract.output)}`,
                 asText(contract.acceptance) === undefined ? undefined : `${translate('pipeline.contractAcceptance')}: ${asText(contract.acceptance)}`,
               ].filter(Boolean)
               if (parts.length === 0) return null
               const editContract = () => {
-                const current = asRecord(asRecord(pipeline.contracts)[stage])
+                const current = asRecord(asRecord(stageObjectOf(stage)?.contract ?? asRecord(pipeline.contracts)[stage]))
                 setContractForm({
                   stage,
                   input: asText(current.input) ?? '',
@@ -5108,7 +5114,7 @@ window.__ModuleLoader__.load({
               : null,
             (() => {
               if (stage !== 'VALIDATE') return null
-              const validation = asRecord(pipeline.validation)
+              const validation = asRecord(stageObject.verdict ?? pipeline.validation)
               const verdict = asText(validation.verdict)
               if (verdict === undefined) return null
               const round = Number(validation.round) || 0
@@ -5222,8 +5228,14 @@ window.__ModuleLoader__.load({
           ?? asText(activePipeline?.rootSessionId)
           ?? onScreen
           ?? (asText(asRecord(visibleAgents.find(agent => asRecord(agent.status).origin !== 'subagent') ?? visibleAgents[0]).id) ?? '')
+        // Addressable stage objects (dsh/stage) are the authoritative view of
+        // each lane when the host exposes them; the pipeline snapshot stays the
+        // source for member cards and as a fallback on older hosts.
+        const stageObjectRows = asArray(asRecord(lanes.value).stages)
+          .filter(entry => asText(asRecord(entry).rootSessionId) === pipelineRoot)
+        const stageObjectOf = stage => stageObjectRows.find(entry => asText(asRecord(entry).stage) === stage)
         const pipeStatus = asArray(asRecord(lanes.value).pipes)
-          .find(entry => asText(entry.rootSessionId) === pipelineRoot)
+          .find(entry => asText(asRecord(entry).rootSessionId) === pipelineRoot)
         const artifactRows = asArray(asRecord(lanes.value).artifacts)
           .filter(entry => asText(entry.rootSessionId) === pipelineRoot)
         /** Synthesized stages for a host that does not expose `dsh/pipeline`. */
