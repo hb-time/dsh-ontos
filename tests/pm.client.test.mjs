@@ -893,7 +893,7 @@ const react = {
     const surface = findAll(renderTools(), node => node.props?.['data-pm-dock-surface'] !== undefined)[0]
     check('K45', dockMode() === 'steer' && modelSelect().props.value === 'p::m'
       && findAll(modelSelect(), node => node.props?.value === 'q::n').length === 1
-      && textOf(selectedModel) === 'M * high'
+      && textOf(selectedModel) === 'M'
       && findAll(renderTools(), node => node.props?.['data-pm-dock-preset'] === 'standard').length === 1
       && composer().type === 'textarea' && composer().props.rows === 4
       && title().props.style?.fontWeight === 400 && agentBox() !== undefined

@@ -2809,12 +2809,12 @@ window.__ModuleLoader__.load({
                 key: `provider-${group.provider}`,
                 label: group.label,
                 'data-pm-model-provider': group.provider,
-              }, group.models.map(model => {
-                const selected = model.provider === modelInfo.provider && model.model === modelInfo.model
-                // Only the model name (plus ` * effort` for the selected route).
-                const label = `${model.name ?? model.model}${selected && reasoning !== undefined ? ` * ${reasoning}` : ''}`
-                return h('option', { key: `${model.provider}::${model.model}`, value: `${model.provider}::${model.model}` }, label)
-              })))
+              }, group.models.map(model => h('option', {
+                key: `${model.provider}::${model.model}`,
+                value: `${model.provider}::${model.model}`,
+                // The model box shows the model name only; thinking depth has its
+                // own selector now.
+              }, model.name ?? model.model))))
             })()
           const modeLabel = translate(`tools.mode.${dockMode}`)
           const timelineOpen = timeline !== null && timeline.sessionId === dock.sessionId
