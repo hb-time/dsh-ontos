@@ -157,6 +157,7 @@ export function sessionsProvider(ctx) {
   const query = ctx.get?.('sessionQuery')
   const tokenMeter = ctx.get?.('tokenMeter')
   const goals = ctx.get?.('goals')
+  const commands = ctx.get?.('commands')
   const registry = ctx.get?.('workspaceRegistry')
 
   // A persisted listing is a storage read; the live session list is cheap.
@@ -233,6 +234,8 @@ export function sessionsProvider(ctx) {
       mentions: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
       events: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
       select_model: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
+      commands: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+      execute_command: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
     },
     /** Every session the Host knows: live first, then persisted-only ones. */
     async list() {
@@ -294,6 +297,16 @@ export function sessionsProvider(ctx) {
             args: { provider: { type: 'string', required: true }, model: { type: 'string', required: true }, reasoningEffort: { type: 'string' } },
             description: 'Switch this session to another routed model (see kind dsh/model for the catalog)',
           },
+          commands: {
+            risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none',
+            args: {},
+            description: 'Effective slash-command descriptors for this session (live agent only), including scoped built-ins such as goal/plan/compact',
+          },
+          execute_command: {
+            risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none',
+            args: { line: { type: 'string', required: true } },
+            description: 'Execute one known slash command on this session without sending a prompt',
+          },
         },
         lifecycle: { states: ['ready', 'retired'] },
         examples: [
@@ -314,6 +327,8 @@ export function sessionsProvider(ctx) {
           mentions: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
           events: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
           select_model: { risk: 'R1', idempotent: true, returns: 'result', compensate: 'none' },
+          commands: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
+          execute_command: { risk: 'R1', idempotent: false, returns: 'result', compensate: 'none' },
         },
         }
     },
@@ -361,6 +376,42 @@ export function sessionsProvider(ctx) {
       async mentions(hub, m, args = {}) {
         const text = composePromptText('', args?.mentions)
         return ok({ text, mentions: (Array.isArray(args?.mentions) ? args.mentions : []).length }, { uri: m.uri })
+      },
+      /** Effective slash-command descriptors of this session's live agent. */
+      async commands(hub, m, args = {}) {
+        if (commands === undefined || typeof commands.list !== 'function') {
+          return fail('NOT_SUPPORTED', 'the Host command registry is not mounted')
+        }
+        const id = String(m.id)
+        const agent = agents?.get?.(id)
+        if (agent === undefined) {
+          // Scoped command layers need a live agent; report instead of guessing.
+          return ok({ sessionId: id, live: false, descriptors: [] }, { uri: m.uri })
+        }
+        try {
+          return ok({ sessionId: id, live: true, descriptors: commands.list(agent) }, { uri: m.uri })
+        } catch (error) {
+          return fail('INTERNAL', String(error?.message ?? error), { retryable: true })
+        }
+      },
+      /** Execute one known slash command on this session (never sent to the model). */
+      async execute_command(hub, m, args = {}) {
+        if (commands === undefined || typeof commands.execute !== 'function') {
+          return fail('NOT_SUPPORTED', 'the Host command registry is not mounted')
+        }
+        const line = typeof args?.line === 'string' ? args.line.trim() : ''
+        if (line === '') return fail('INVALID_ARGUMENT', 'execute_command requires a non-empty line')
+        const id = String(m.id)
+        const agent = agents?.get?.(id)
+        if (agent === undefined) return fail('PRECONDITION_FAILED', `session "${id}" has no live agent`)
+        try {
+          const controller = typeof AbortController === 'function' ? new AbortController() : undefined
+          const settled = await commands.execute(agent, line, [], controller?.signal)
+          if (settled === undefined) return fail('NOT_FOUND', `no known command in "${line}"`)
+          return ok({ sessionId: id, ...settled }, { uri: m.uri })
+        } catch (error) {
+          return fail('INTERNAL', String(error?.message ?? error), { retryable: true, hint: 'The command handler rejected; nothing was sent to the model.' })
+        }
       },
       /** Switch this session's routed model through the Host session controller. */
       async select_model(hub, m, args = {}) {

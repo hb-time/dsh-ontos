@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
     /** Resolve one method of a Host remote namespace (dotted service first). */
     // Remote namespaces mounted through `inject` are the supported access path;
     // this table is filled when the services become available.
-    const mentionRemotes = { fileReferences: undefined, sessionReferenceResolver: undefined, skills: undefined, commands: undefined }
+    const mentionRemotes = { fileReferences: undefined, sessionReferenceResolver: undefined, skills: undefined }
 
     function remoteMethod(ctx, namespace, method) {
       const candidates = []
@@ -465,6 +465,35 @@ window.__ModuleLoader__.load({
         } catch { /* try the next shape */ }
       }
       return undefined
+    }
+
+    // Effective slash commands are a per-agent view (scoped built-ins such as
+    // goal/plan/compact only exist on a live Agent), so they come from the PM
+    // session object instead of the session-scoped remote namespace. The small
+    // cache keeps the mention menu from invoking on every keystroke.
+    const SLASH_COMMAND_TTL_MS = 60_000
+    const slashCommandCache = new Map()
+
+    async function sessionCommands(ctx, sessionId) {
+      const cached = slashCommandCache.get(sessionId)
+      if (cached !== undefined && Date.now() - cached.at < SLASH_COMMAND_TTL_MS) return cached
+      try {
+        const outcome = await callHost(ctx, 'pm/verb', {
+          verb: 'invoke',
+          args: { uri: `pm://dsh/session/${encodeURIComponent(sessionId)}`, action: 'commands', args: {} },
+        })
+        const envelope = asRecord(outcome.ok ? outcome.value : {})
+        if (outcome.ok !== true || asRecord(envelope).ok === false) return { ok: false, descriptors: [] }
+        const data = asRecord(asRecord(envelope).data)
+        const value = {
+          at: Date.now(),
+          ok: true,
+          live: data.live !== false,
+          descriptors: asArray(data.descriptors).map(entry => asRecord(entry)),
+        }
+        slashCommandCache.set(sessionId, value)
+        return value
+      } catch { return { ok: false, descriptors: [] } }
     }
 
     /** Call one authenticated Host endpoint. */
@@ -2086,20 +2115,16 @@ window.__ModuleLoader__.load({
           const fileCall = kind === 'reference' ? remoteMethod(ctx, 'fileReferences', 'list') : undefined
           const sessionCall = kind === 'reference' ? remoteMethod(ctx, 'sessionReferenceResolver', 'candidates') : undefined
           const skillCall = kind === 'slash' ? remoteMethod(ctx, 'skills', 'list') : undefined
-          const commandCall = kind === 'slash' ? remoteMethod(ctx, 'commands', 'list') : undefined
+          const commandView = kind === 'slash' ? await sessionCommands(ctx, sessionId) : { ok: false, descriptors: [] }
+          const commandDescriptors = asArray(commandView.descriptors)
+          if (kind === 'slash') {
+            setCommandNames(commandDescriptors.map(descriptor => asText(descriptor.name)).filter(name => name !== undefined))
+          }
           // Nothing mounted at all is different from "no match": say which one.
           const unavailable = kind === 'slash'
-            ? skillCall === undefined && commandCall === undefined
+            ? skillCall === undefined && commandView.ok !== true
             : fileCall === undefined && sessionCall === undefined
-          const askCommands = async () => {
-            if (commandCall === undefined) return []
-            try {
-              const result = await commandCall(sessionId)
-              const descriptors = asArray(result).map(entry => asRecord(entry))
-              setCommandNames(descriptors.map(descriptor => asText(descriptor.name)).filter(name => name !== undefined))
-              return descriptors
-            } catch { return [] }
-          }
+          const askCommands = () => Promise.resolve(commandDescriptors)
           const ask = (call, ...args) => {
             if (call === undefined) return Promise.resolve([])
             try {
@@ -2235,19 +2260,26 @@ window.__ModuleLoader__.load({
           // through the same remote the default composer uses.
           const commandMatch = /^\/([a-z0-9][a-z0-9-]*)(\s|$)/i.exec(text)
           if (commandMatch !== null && commandNames.includes(String(commandMatch[1]).toLowerCase()) === true) {
-            const execute = remoteMethod(ctx, 'commands', 'execute')
+            // Execute through the PM session action: the Host command registry
+            // needs the live Agent, not this root-scoped panel.
             let outcome
-            if (execute !== undefined) {
-              try {
-                const result = await execute(id, text, [])
-                if (result !== undefined && result !== null) {
-                  const value = asRecord(asRecord(result).result)
-                  outcome = asText(value.kind) === 'success'
-                    ? { ok: true }
-                    : { ok: false, error: asText(value.text) ?? 'command failed' }
-                }
-              } catch (error) { outcome = { ok: false, error: String(error?.message ?? error) } }
-            }
+            try {
+              const result = await callHost(ctx, 'pm/verb', {
+                verb: 'invoke',
+                args: { uri: `pm://dsh/session/${enc}`, action: 'execute_command', args: { line: text } },
+              })
+              const envelope = asRecord(result.ok ? result.value : {})
+              if (result.ok !== true || asRecord(envelope).ok === false) {
+                const code = asText(asRecord(envelope).code)
+                outcome = code === 'NOT_FOUND' ? undefined : { ok: false, error: `${code ?? 'error'}: ${asText(asRecord(envelope).message) ?? ''}` }
+              } else {
+                const value = asRecord(asRecord(envelope).data)
+                const settled = asRecord(value.result)
+                outcome = asText(settled.kind) === 'success'
+                  ? { ok: true }
+                  : { ok: false, error: asText(settled.text) ?? 'command failed' }
+              }
+            } catch (error) { outcome = { ok: false, error: String(error?.message ?? error) } }
             if (outcome !== undefined) {
               if (outcome.ok === true) {
                 setDrafts(current => ({ ...current, [id]: '' }))

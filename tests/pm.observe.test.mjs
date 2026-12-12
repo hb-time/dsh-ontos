@@ -501,6 +501,47 @@ async function invoke(provider, id, action, args = {}, exec = {}) {
     JSON.stringify(agentMatter.status.modelInfo))
 }
 
+// ── Session slash commands: list + execute through the live agent ──────────
+{
+  const executed = []
+  const agent = { id: 's-live' }
+  const commands = {
+    list: scopedAgent => (scopedAgent === agent
+      ? [{ name: 'compact', description: 'Compact history' }, { name: 'goal', description: 'Set goal' }, { name: 'permission', description: 'Permission preset' }]
+      : []),
+    execute: async (scopedAgent, line) => {
+      executed.push({ scopedAgent, line })
+      if (!line.startsWith('/compact') && !line.startsWith('/goal')) return undefined
+      return { commandId: 'cmd-1', result: { kind: 'success', text: 'ok' } }
+    },
+  }
+  const sessions = { list: () => [], get: () => undefined }
+  const providers = () => sessionsProvider(fakeCtx({
+    sessions,
+    agents: { get: id => (id === 's-live' ? agent : undefined) },
+    commands,
+  }))
+  const sessionUri = 'pm://dsh/session/s-live'
+  const listed = await providers().actions.commands({}, { id: 's-live', uri: sessionUri }, {})
+  const listedCold = await providers().actions.commands({}, { id: 's-cold', uri: 'pm://dsh/session/s-cold' }, {})
+  const executedOk = await providers().actions.execute_command({}, { id: 's-live', uri: sessionUri }, { line: '/compact' })
+  const executedUnknown = await providers().actions.execute_command({}, { id: 's-live', uri: sessionUri }, { line: '/nope' })
+  const executedCold = await providers().actions.execute_command({}, { id: 's-cold', uri: 'pm://dsh/session/s-cold' }, { line: '/compact' })
+  const invalid = await providers().actions.execute_command({}, { id: 's-live', uri: sessionUri }, { line: '  ' })
+  const noRegistry = await sessionsProvider(fakeCtx({ sessions })).actions.commands({}, { id: 's-live', uri: sessionUri }, {})
+  check('O52', listed.ok === true && listed.data.live === true
+    && listed.data.descriptors.map(entry => entry.name).join(',') === 'compact,goal,permission'
+    && listedCold.ok === true && listedCold.data.live === false && listedCold.data.descriptors.length === 0
+    && noRegistry.ok === false && noRegistry.code === 'NOT_SUPPORTED',
+    `listed=${listed.code} cold=${listedCold.data?.live} noRegistry=${noRegistry.code}`)
+  check('O53', executedOk.ok === true && executedOk.data.commandId === 'cmd-1'
+    && executedOk.data.result.kind === 'success' && executed.length === 2
+    && executedUnknown.ok === false && executedUnknown.code === 'NOT_FOUND'
+    && executedCold.ok === false && executedCold.code === 'PRECONDITION_FAILED'
+    && invalid.ok === false && invalid.code === 'INVALID_ARGUMENT',
+    `${executedOk.code}/${executedUnknown.code}/${executedCold.code}/${invalid.code}`)
+}
+
 // ── Monitor: bridge counters and churn alert ────────────────────────────────
 {
   const hub = {

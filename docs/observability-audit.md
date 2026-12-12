@@ -175,3 +175,11 @@ pmctl 'history limit=10'
 根因：DSH 的引用命名空间并不是 `remote` 服务上的普通属性，而是**逐个命名空间注册的 Cordis 服务** `remote.fileReferences` / `remote.sessionReferenceResolver` / `remote.skills`（`dsh-api-gateway` 的 `createNamespace` → `Service(ctx, remote.<ns>)`）。之前面板只读 `ctx.get('remote').fileReferences`，拿不到服务就静默返回空数组。
 
 修复：客户端改为三级解析——① 可选 `ctx.inject(['remote.<ns>'], scope => …)` 在服务可用时缓存引用；② `ctx.get('remote.<ns>')`；③ `ctx['remote.<ns>']` / `ctx.remote.<ns>` 兜底。并为「服务未挂载」与「无匹配」提供不同提示（`data-pm-mention-unavailable`）。单元测试桩同时覆盖「dotted service」与「remote 属性」两种形态。
+
+## 9. 斜杠菜单看不到 goal / plan / compact
+
+现象：dock 的 `/` 菜单只有技能，没有官方的 goal、plan、compact 等命令。
+
+根因：这些命令是**按 Agent 作用域注册**的（scoped layer），全局 `commands` 目录里只有 permission / export / feedback 三条；而 `remote.commands` 是 **agent-scoped** 命名空间，根级面板没有 session 身份，调用被拒绝/为空。
+
+修复：新增 PM 会话动作 `commands`（R0）与 `execute_command`（R1），在宿主侧用 live Agent 调用 `commands.list(agent)` / `commands.execute(agent, line, [], signal)`；客户端 `/` 菜单与命令执行改为走 PM 通道，并缓存 60s。实测 live idle 会话返回 6 条描述符（compact/export/feedback/goal/permission/plan），`/goal` 执行成功、未知命令返回 NOT_FOUND 并回落为普通文本。

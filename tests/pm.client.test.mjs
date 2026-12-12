@@ -386,6 +386,43 @@ const react = {
   const recordingFetch = async (url, init) => {
     const body = JSON.parse(init.body)
     calls.push({ url, body })
+    if (body.verb === 'invoke' && body.args?.action === 'commands') {
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          value: {
+            ok: true, code: 'OK',
+            data: {
+              sessionId: body.args.uri.split('/').pop(),
+              live: true,
+              descriptors: [
+                { name: 'compact', description: 'Compact older conversation history' },
+                { name: 'goal', description: 'Set or view the goal for a long-running task' },
+                { name: 'permission', description: 'Switch the permission preset' },
+              ],
+            },
+          },
+        }),
+      }
+    }
+    if (body.verb === 'invoke' && body.args?.action === 'execute_command') {
+      commandCalls.push({ sessionId: body.args.uri.split('/').pop(), line: body.args.args.line })
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          value: {
+            ok: true, code: 'OK',
+            data: {
+              sessionId: body.args.uri.split('/').pop(),
+              commandId: 'cmd-1',
+              result: { kind: 'success' },
+            },
+          },
+        }),
+      }
+    }
     if (body.verb === 'list' && body.args?.kind === 'dsh/model') {
       return {
         ok: true,
@@ -1228,12 +1265,13 @@ const react = {
     commandRow.props.onClick()
     await flush()
     check('K51c', input().props.value === '/compact ', JSON.stringify(input().props.value))
-    const promptsBefore = calls.length
+    const promptsBefore = calls.filter(call => call.body?.args?.action === 'prompt').length
     input().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
     await flush()
+    const promptsAfter = calls.filter(call => call.body?.args?.action === 'prompt').length
     check('K51d', commandCalls.length === 1 && commandCalls[0].line === '/compact'
-      && commandCalls[0].sessionId === 's-idle' && calls.length === promptsBefore,
-      `calls=${JSON.stringify(commandCalls)} prompts=${calls.length - promptsBefore}`)
+      && commandCalls[0].sessionId === 's-idle' && promptsAfter === promptsBefore,
+      `calls=${JSON.stringify(commandCalls)} prompts=${promptsAfter - promptsBefore}`)
     drainTimers()
     await flush()
   }
