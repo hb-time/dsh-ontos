@@ -640,6 +640,74 @@ function formatContractText(contract) {
   return lines.length === 0 ? '' : `[stage contract]\n${lines.join('\n')}`
 }
 
+/**
+ * Queue one prompt into every live session of a stage, respecting the global
+ * turn budget and appending the stage contract. Shared by `advance` and by a
+ * `verdict{send_back, advance:true}` nudge. Returns a plain outcome object so
+ * both callers can shape their own envelope/warnings.
+ */
+async function performAdvance(runtime, env, hub, rootSessionId, stage, requestedText) {
+  if (runtime.disposed === true) return { ok: false, code: 'NOT_SUPPORTED', message: 'the pipeline runtime was disposed' }
+  if (stage === undefined) {
+    return { ok: false, code: 'INVALID_ARGUMENT', message: `advance requires stage to be one of ${STAGES.join(', ')}`, details: { available: [...STAGES] } }
+  }
+  const state = ensurePipelineState(runtime, rootSessionId)
+  if (state.terminated === true) {
+    return { ok: false, code: 'CONFLICT', message: 'the pipeline is terminated; advance is closed', details: { terminatedReason: state.terminatedReason ?? null } }
+  }
+  const turnsUsed = Number(state.turnsUsed) || 0
+  const maxTurns = Number(state.budget?.maxTurns) || 0
+  if (maxTurns > 0 && turnsUsed >= maxTurns) {
+    return {
+      ok: false,
+      code: 'CONFLICT',
+      message: `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`,
+      details: { maxTurns, turnsUsed },
+    }
+  }
+  if (env.agents === undefined) return { ok: false, code: 'NOT_SUPPORTED', message: 'the agents service is not mounted; advance is unavailable' }
+  if (env.controller === undefined) return { ok: false, code: 'NOT_SUPPORTED', message: 'the Host session controller is not mounted; advance is unavailable' }
+  const observation = observeStore(hub)
+  const ids = stageIds(runtime, rootSessionId, stage, observation)
+  if (ids.length === 0) return { ok: false, code: 'INVALID_ARGUMENT', message: `stage ${stage} has no sessions`, details: { stage } }
+  const liveIds = ids.filter(id => observation.liveSessions.has(id))
+  if (liveIds.length === 0) {
+    return { ok: true, stage, advanced: [], failures: [], warnings: [`stage ${stage} has no live sessions`] }
+  }
+  const requested = typeof requestedText === 'string' && requestedText.trim().length > 0 ? requestedText : DEFAULT_ADVANCE_TEXT
+  const contractText = formatContractText(state.contracts?.[stage])
+  const text = contractText === '' ? requested : `${requested}\n\n${contractText}`
+  const advanced = []
+  const failures = []
+  for (const sessionId of liveIds) {
+    try {
+      const signal = new AbortController().signal
+      await env.controller.prompt({
+        requestId: randomUUID(),
+        sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text }],
+      }, signal)
+      advanced.push(sessionId)
+    } catch (error) {
+      failures.push({ sessionId, message: String(error?.message ?? error) })
+    }
+  }
+  state.turnsUsed += advanced.length
+  touchPipeline(runtime, state)
+  if (advanced.length === 0) {
+    return { ok: false, code: 'PRECONDITION_FAILED', message: 'no live session accepted the advance prompt', details: { stage, failures } }
+  }
+  return {
+    ok: true,
+    stage,
+    advanced,
+    failures,
+    warnings: failures.map(failure => `${failure.sessionId}: ${failure.message}`),
+    ...failures.length > 0 ? { failed: failures } : {},
+  }
+}
+
 function pipelineStatus(runtime, rootSessionId, observation) {
   const state = ensurePipelineState(runtime, rootSessionId)
   const orchestrateIds = stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation)
@@ -1022,8 +1090,9 @@ function pipelineProvider(env) {
             args: {
               verdict: { type: 'string', enum: ['pass', 'send_back'], required: true },
               note: { type: 'string' },
+              advance: { type: 'bool', description: 'send_back only: also advance EXECUTE (best effort, budget gated).' },
             },
-            description: 'Record the VALIDATE gate result: pass routes VALIDATE→HUMAN, send_back routes VALIDATE→EXECUTE and increments the round.',
+            description: 'Record the VALIDATE gate result: pass routes VALIDATE→HUMAN, send_back routes VALIDATE→EXECUTE and increments the round; advance:true nudges EXECUTE in the same call.',
           },
           set_contract: {
             ...PIPELINE_ACTION_SPECS.set_contract,
@@ -1117,68 +1186,17 @@ function pipelineProvider(env) {
         if (blocked !== undefined) return blocked
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
-        const state = ensurePipelineState(runtime, rootSessionId)
-        if (state.terminated === true) {
-          return fail('CONFLICT', 'the pipeline is terminated; advance is closed', { retryable: false, details: { terminatedReason: state.terminatedReason ?? null } })
-        }
-        // The orchestration stage owns the global budget: once the turn budget
-        // is spent, advancing any stage is refused until the operator raises
-        // maxTurns (0 means unlimited) or terminates the pipeline.
-        const turnsUsed = Number(state.turnsUsed) || 0
-        const maxTurns = Number(state.budget?.maxTurns) || 0
-        if (maxTurns > 0 && turnsUsed >= maxTurns) {
-          return fail('CONFLICT', `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`, {
-            retryable: false,
-            details: { maxTurns, turnsUsed },
+        const result = await performAdvance(runtime, env, hub, rootSessionId, stageOf(args?.stage), args?.text)
+        if (result.ok !== true) {
+          return fail(result.code, result.message, {
+            ...result.code === 'CONFLICT' || result.code === 'PRECONDITION_FAILED' ? { retryable: false } : {},
+            ...result.details === undefined ? {} : { details: result.details },
           })
         }
-        const stage = stageOf(args?.stage)
-        if (stage === undefined) {
-          return fail('INVALID_ARGUMENT', `advance requires stage to be one of ${STAGES.join(', ')}`, { details: { available: [...STAGES] } })
-        }
-        if (env.agents === undefined) return fail('NOT_SUPPORTED', 'the agents service is not mounted; advance is unavailable')
-        if (env.controller === undefined) return fail('NOT_SUPPORTED', 'the Host session controller is not mounted; advance is unavailable')
-        const observation = observeStore(hub)
-        const ids = stageIds(runtime, rootSessionId, stage, observation)
-        if (ids.length === 0) return fail('INVALID_ARGUMENT', `stage ${stage} has no sessions`, { details: { stage } })
-        const liveIds = ids.filter(id => observation.liveSessions.has(id))
-        if (liveIds.length === 0) {
-          return ok({ stage, advanced: [] }, { uri: m.uri, warnings: [`stage ${stage} has no live sessions`] })
-        }
-        const requested = typeof args?.text === 'string' && args.text.trim().length > 0 ? args.text : DEFAULT_ADVANCE_TEXT
-        // The stage contract travels with every advance prompt: the operator
-        // writes input/output/acceptance once and each agent receives it.
-        const contractText = formatContractText(state.contracts?.[stage])
-        const text = contractText === '' ? requested : `${requested}\n\n${contractText}`
-        const advanced = []
-        const failures = []
-        for (const sessionId of liveIds) {
-          try {
-            // The Host controller signature is `prompt(request, signal)`; a fresh
-            // signal keeps this call independent of the caller's turn.
-            const signal = new AbortController().signal
-            await env.controller.prompt({
-              requestId: randomUUID(),
-              sessionId,
-              mode: 'queue',
-              content: [{ type: 'text', text }],
-            }, signal)
-            advanced.push(sessionId)
-          } catch (error) {
-            failures.push({ sessionId, message: String(error?.message ?? error) })
-          }
-        }
-        state.turnsUsed += advanced.length
-        touchPipeline(runtime, state)
-        if (advanced.length === 0) {
-          return fail('PRECONDITION_FAILED', 'no live session accepted the advance prompt', { retryable: true, details: { stage, failures } })
-        }
+        const { stage } = result
         return ok(
-          { stage, advanced, ...failures.length > 0 ? { failed: failures } : {} },
-          {
-            uri: m.uri,
-            ...failures.length > 0 ? { warnings: failures.map(failure => `${failure.sessionId}: ${failure.message}`) } : {},
-          },
+          { stage, advanced: result.advanced, ...result.failed === undefined ? {} : { failed: result.failed } },
+          { uri: m.uri, ...result.warnings.length > 0 ? { warnings: result.warnings } : {} },
         )
       },
 
@@ -1258,6 +1276,9 @@ function pipelineProvider(env) {
         if (verdict === undefined) {
           return fail('INVALID_ARGUMENT', 'verdict must be "pass" or "send_back"', { details: { available: ['pass', 'send_back'] } })
         }
+        if (args?.advance !== undefined && typeof args.advance !== 'boolean') {
+          return fail('INVALID_ARGUMENT', 'advance must be a boolean')
+        }
         if (typeof args?.note === 'string' && args.note.length > MAX_VERDICT_NOTE) {
           return fail('OUT_OF_RANGE', `note exceeds ${MAX_VERDICT_NOTE} characters`, { details: { maxLength: MAX_VERDICT_NOTE } })
         }
@@ -1274,11 +1295,25 @@ function pipelineProvider(env) {
         const round = verdict === 'send_back' ? intOf(state.validation?.round) + 1 : intOf(state.validation?.round)
         state.validation = clean({ verdict, note: note ?? null, at: runtime.now(), round })
         touchPipeline(runtime, state)
-        return ok({
+        const warnings = appended.ok === true ? [] : [appended.envelope.message]
+        const payload = {
           verdict,
           validation: state.validation,
           message: appended.ok === true ? appended.message : null,
-        }, { uri: m.uri, ...appended.ok === true ? {} : { warnings: [appended.envelope.message] } })
+        }
+        // A send-back may nudge the executor in the same call. The verdict is
+        // already recorded, so a budget/termination refusal becomes a warning
+        // instead of losing the gate result.
+        if (verdict === 'send_back' && args?.advance === true) {
+          const nudged = await performAdvance(runtime, env, hub, rootSessionId, 'EXECUTE', note ?? 'validation failed: revise the deliverable')
+          if (nudged.ok === true) {
+            payload.advanced = nudged.advanced
+            if (nudged.warnings.length > 0) warnings.push(...nudged.warnings)
+          } else {
+            warnings.push(`advance skipped: ${nudged.message}`)
+          }
+        }
+        return ok(payload, { uri: m.uri, ...warnings.length > 0 ? { warnings } : {} })
       },
 
       async set_budget(hub, m, args = {}) {

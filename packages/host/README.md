@@ -233,7 +233,7 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、计划预检、回环端点与令牌鉴权 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（含 prepend 回归）、humanOnly 策略、provider 生命周期 |
-| `pm.pipeline.test.mjs` | 111/111 | 五阶段派生、assign/release/advance（含 turn budget 闸门与阶段契约注入）、set_contract、verdict 验证门、pipe send/deliver、artifact write/commit/discard、状态持久化与恢复、降级与 dispose |
+| `pm.pipeline.test.mjs` | 116/116 | 五阶段派生、assign/release/advance（含 turn budget 闸门与阶段契约注入）、set_contract、verdict 验证门、pipe send/deliver、artifact write/commit/discard、状态持久化与恢复、降级与 dispose |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、探针/指标端点、approvals 指标 |

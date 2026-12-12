@@ -4748,8 +4748,9 @@ window.__ModuleLoader__.load({
               disabled: busy !== '' || pipelineTerminated,
               style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
               onClick: async () => {
-                const recorded = await pipelineAction('gate-sendback', 'verdict', { verdict: 'send_back' }, translate('pipeline.verdictSendBack'))
-                if (recorded) await pipelineAction('gate-sendback-advance', 'advance', { stage: 'EXECUTE' }, translate('pipeline.advanced'))
+                // One call records the verdict and nudges EXECUTE; the host keeps
+                // the gate result even if the nudge is budget-blocked.
+                await pipelineAction('gate-sendback', 'verdict', { verdict: 'send_back', advance: true }, translate('pipeline.verdictSendBack'))
               },
             }, translate('pipeline.gateSendBack')))
           }
@@ -5653,10 +5654,22 @@ window.__ModuleLoader__.load({
           !loaded ? null : activeStages.length === 0 ? h('p', {
             key: 'lanes-hidden', 'data-pm-lanes-hidden': '1', role: 'status', style: captionStyle,
           }, translate('tools.filterAllHidden')) : h('div', {
+            key: 'stages-wrap',
+            'data-pm-stages-wrap': '1',
+            // Narrow panels scroll the pipeline horizontally instead of
+            // squeezing five columns into unreadable slivers.
+            style: { overflowX: 'auto', overflowY: 'visible', paddingBottom: 2 },
+          }, [h('div', {
             key: 'stages',
             'data-pm-stages': '1',
-            style: { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(210px, 1fr))', gap: 10, alignItems: 'start' },
-          }, activeStages.map(stage => renderStage(stage))),
+            style: {
+              display: 'grid',
+              gridTemplateColumns: `repeat(${activeStages.length}, minmax(200px, 1fr))`,
+              gap: 10,
+              alignItems: 'start',
+              minWidth: activeStages.length * 200 + Math.max(0, activeStages.length - 1) * 10,
+            },
+          }, activeStages.map(stage => renderStage(stage)))]),
           provide === null ? null : renderProvideOverlay(),
           artifactForm === null ? null : renderArtifactForm(),
           contractForm === null ? null : renderContractForm(),

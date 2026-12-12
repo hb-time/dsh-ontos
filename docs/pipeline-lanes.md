@@ -63,7 +63,7 @@
 | `provide` | R1 | `{ from?, to, text }`：等价的管道消息入口（内部调用 pipe provider 的 `send`），便于「提供信息」单独授权；返回 `{ message }` |
 | `set_goal` | R1 | `{ text }`：设置全局目标文本 |
 | `set_contract` | R1 | `{ stage, input?, output?, acceptance?, clear? }`：设置/清除阶段契约；非空字段会以 `[stage contract]` 追加到该阶段每次 `advance` 的 prompt |
-| `verdict` | R1 | `{ verdict: 'pass' \| 'send_back', note? }`：验证门判定。要求 VALIDATE 阶段有会话；pass 发 `VALIDATE→HUMAN` 管道消息并记录 `status.validation`（round 不变），send_back 发 `VALIDATE→EXECUTE` 并把 round+1；终止后 `CONFLICT` |
+| `verdict` | R1 | `{ verdict: 'pass' \| 'send_back', note?, advance? }`：验证门判定。要求 VALIDATE 阶段有会话；pass 发 `VALIDATE→HUMAN` 管道消息并记录 `status.validation`（round 不变），send_back 发 `VALIDATE→EXECUTE` 并把 round+1；`advance:true` 时 send_back 在同一次调用内尽力推进 EXECUTE（预算闸门拒绝则降级为 warning，判定仍留痕）；终止后 `CONFLICT` |
 | `set_budget` | R1 | `{ maxTurns?, maxTokens? }`：设置预算（≥0 整数） |
 | `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
 
@@ -108,7 +108,7 @@
 面板不再有 Tab 栏：主界面即五泳道管道视图。
 
 - **管道头**：目标、预算（turns/tokens 用量对上限）、终止状态、`终止` 动作。
-- **五列泳道**（固定顺序、每列带颜色与角色说明）：
+- **五列泳道**（固定顺序、每列带颜色与角色说明；窄面板下容器横向滚动而不是把五列压成细条）：
   - 编排：根会话卡片（或分配的编排会话），可直接在 dock 里聊天；
   - 执行：多个执行会话卡片，支持分配/移出；
   - 工具：活动工具调用（session/toolName/phase/age）与 MCP server 列表；
@@ -117,7 +117,7 @@
 - **管道条**（泳道上方）+ 每条泳道内的收发计数：最近 N 条 `from → to` 消息、未投递数；点击消息聚焦来源/目标会话。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
 - **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
 - **阶段契约编辑器**：每个可分配阶段的头部有「阶段契约」按钮（`data-pm-stage-contract`），打开 input/output/acceptance 表单（`data-pm-contract-*`）→ `set_contract`；已设置的契约在阶段头下显示一行摘要（`data-pm-stage-contract-summary`），清除后消失。
-- **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipeline.verdict{verdict:pass}`）与「打回」（`pipeline.verdict{verdict:send_back}` + `pipeline.advance{stage:EXECUTE}`）；已记录的判定显示为「验证结果: 放行 / 已打回 · 第 N 轮」。
+- **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipeline.verdict{verdict:pass}`）与「打回」（单次 `pipeline.verdict{verdict:send_back, advance:true}`）；已记录的判定显示为「验证结果: 放行 / 已打回 · 第 N 轮」。
 - **工件表单**：HUMAN 阶段「新建工件」打开标题/内容表单 → `pipeline.draft_artifact`；draft 行的「编辑」回填当前 `title/content` → `artifact.write`；`commit` 仍为 humanOnly。
 - **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
 - 数据来源：`list kind=dsh/pipeline`、`list kind=dsh/pipe`、`list kind=dsh/artifact`、`list kind=dsh/approval`、`list kind=dsh/agent`、`list kind=dsh/event`，全部为读动词；写动作走 `/pm-rpc` 的 `pm/verb invoke`。
@@ -163,11 +163,11 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `c4c093e91fd0`（315169 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `6205687d7bb0`（315683 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 111/111（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 116/116（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
@@ -184,4 +184,4 @@
 
 ### 6.2 验证判定的持久化
 
-`validation` 与 goal/预算/契约/管道/工件一并写入状态文件；恢复时只接受 `pass`/`send_back`，note 截断到 1000 字符，round 取非负整数。判定不自动推进执行阶段：面板的「打回」会先 `verdict{send_back}` 再 `advance{EXECUTE}`（显式两步，便于预算闸门拒绝第二步时判定仍然留痕）。
+`validation` 与 goal/预算/契约/管道/工件一并写入状态文件；恢复时只接受 `pass`/`send_back`，note 截断到 1000 字符，round 取非负整数。面板的「打回」用 `verdict{send_back, advance:true}` 一次调用完成判定+推进；推进失败（预算/终止）只产生 warning，判定已经记录。

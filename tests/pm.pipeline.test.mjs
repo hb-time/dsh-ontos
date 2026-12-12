@@ -535,6 +535,48 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   rmSync(dir, { recursive: true, force: true })
 }
 
+// ── 6d. verdict{advance:true}: the send-back nudge is best effort ──────────
+
+{
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+
+  const passAdjacent = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
+    { verdict: 'pass', advance: true })
+  check('P104', passAdjacent.ok === true && passAdjacent.data.advanced === undefined
+    && controller.calls.length === 0, JSON.stringify(passAdjacent.data))
+
+  const nudged = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
+    { verdict: 'send_back', advance: true, note: 'redo module B' })
+  check('P104b', nudged.ok === true && controller.calls.length === 1
+    && controller.calls[0].sessionId === 'sub' && controller.calls[0].mode === 'queue'
+    && nudged.data.advanced.join(',') === 'sub'
+    && controller.calls[0].content[0].text.includes('redo module B'),
+    JSON.stringify({ advanced: nudged.data?.advanced, text: controller.calls[0]?.content?.[0]?.text }))
+  const afterNudge = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P104c', afterNudge.budget.turnsUsed === 1 && afterNudge.validation.round === 1,
+    JSON.stringify({ turnsUsed: afterNudge.budget.turnsUsed, round: afterNudge.validation.round }))
+
+  // Budget exhausted: the verdict still lands, the nudge becomes a warning.
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTurns: 1 })
+  const blocked = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
+    { verdict: 'send_back', advance: true, note: 'redo again' })
+  check('P104d', blocked.ok === true && blocked.data.validation.round === 2
+    && blocked.data.advanced === undefined
+    && Array.isArray(blocked.warnings) && blocked.warnings.some(warning => /advance skipped/.test(warning))
+    && controller.calls.length === 1,
+    JSON.stringify({ warnings: blocked.warnings, calls: controller.calls.length }))
+
+  const badFlag = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
+    { verdict: 'pass', advance: 'yes' })
+  check('P104e', badFlag.ok === false && badFlag.code === 'INVALID_ARGUMENT', badFlag.code)
+  scenario.dispose()
+}
+
 // ── 6c. validation verdict: pass ↔ send_back, round accounting ─────────────
 
 {

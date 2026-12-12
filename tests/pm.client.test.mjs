@@ -929,11 +929,9 @@ function makeLocaleFace(active) {
     await findAll(renderTools(), node => node.props?.['data-pm-stage-sendback'] !== undefined)[0].props.onClick()
     await flush()
     const sendBackCalls = calls.slice(callsBeforeSendBack)
-    check('K80', sendBackCalls.length === 2
+    check('K80', sendBackCalls.length === 1
       && sendBackCalls[0].body.args.uri === 'pm://dsh/pipeline/s-idle' && sendBackCalls[0].body.args.action === 'verdict'
-      && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ verdict: 'send_back' })
-      && sendBackCalls[1].body.args.uri === 'pm://dsh/pipeline/s-idle' && sendBackCalls[1].body.args.action === 'advance'
-      && JSON.stringify(sendBackCalls[1].body.args.args) === JSON.stringify({ stage: 'EXECUTE' }),
+      && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ verdict: 'send_back', advance: true }),
       JSON.stringify(sendBackCalls.map(call => [call.body.args.action, call.body.args.args])))
     states.tools[0] = laneState()
     drainTimers()
