@@ -866,6 +866,51 @@ function makeLocaleFace(active) {
     await closeDock()
   }
 
+  // ── decision blocks: multi-question progress + queue keyboard access ────
+  {
+    const stamp = offsetMin => new Date(Date.now() - offsetMin * 60 * 1000).toISOString()
+    const multiPending = {
+      id: 'apr-multi-q', kind: 'question', state: 'pending', session: 's-multi', askedAt: stamp(3),
+      questions: [
+        { id: 'qa', header: 'First', question: 'Pick A', options: [{ label: 'A' }, { label: 'B' }] },
+        { id: 'qb', header: 'Second', question: 'Pick B', options: [{ label: 'C' }, { label: 'D' }] },
+      ],
+    }
+    const multiAgent = { id: 's-multi', status: { lane: 'APPROVE', title: 'Multi session', queue: {}, pending: [multiPending] } }
+    states.tools[0] = { value: { items: [...items, multiAgent], total: items.length + 1, events: timelineEvents, approvals: [multiPending] }, failed: false }
+    drainTimers()
+    await flush()
+    const card = cardOf(renderTools(), 's-multi')
+    const questionNodes = () => findAll(renderTools(), node => node.props?.['data-pm-question'] !== undefined)
+    check('K58', /2 questions/.test(textOf(card)) && /1\/2/.test(textOf(card)) && /2\/2/.test(textOf(card)),
+      textOf(card).slice(0, 200))
+    const firstOption = findAll(questionNodes()[0], node => node.type === 'button')[0]
+    firstOption.props.onClick()
+    await flush()
+    check('K58b', /1 left/.test(textOf(cardOf(renderTools(), 's-multi'))),
+      textOf(cardOf(renderTools(), 's-multi')).slice(0, 220))
+    // The pinned queue is keyboard reachable: Enter on a row focuses/opens it.
+    const keyboardDecision = { id: 'apr-kb', kind: 'question', state: 'pending', session: 's-idle', askedAt: stamp(2),
+      questions: [{ id: 'q1', question: 'First?' }, { id: 'q2', question: 'Second?' }] }
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [keyboardDecision] }, failed: false }
+    drainTimers()
+    await flush()
+    const row = findAll(renderTools(), node => node.props?.['data-pm-decision'] === 'apr-kb')[0]
+    check('K58c', row !== undefined && row.props.role === 'button' && row.props.tabIndex === 0
+      && String(row.props['aria-label']).includes('Idle session'),
+      JSON.stringify({ role: row?.props.role, tab: row?.props.tabIndex, label: row?.props['aria-label'] }))
+    row.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+    await flush()
+    check('K58d', findAll(renderTools(), node => node.props?.['data-pm-dock'] === 's-idle').length === 1,
+      'Enter on a queue row opens the owning card')
+    const count = findAll(renderTools(), node => String(node.props?.className ?? '').includes('pmv2-decision-count'))[0]
+    check('K58e', count !== undefined && count.props['aria-live'] === 'polite', JSON.stringify(count?.props['aria-live']))
+    await closeDock()
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [] }, failed: false }
+    drainTimers()
+    await flush()
+  }
+
   // ── conversation timeline: on-card activity + inline waterfall ────────────
   {
     const bodyClick = () => ({ target: {} })

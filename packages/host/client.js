@@ -137,6 +137,9 @@ window.__ModuleLoader__.load({
       'tools.outcome.cancelled': 'cancelled',
       'tools.outcome.answered': 'answered',
       'tools.outcome.unavailable': 'unavailable',
+      'tools.questionIndex': '{index}/{total}',
+      'tools.questionCount': '{count} questions',
+      'tools.remainingQuestions': '{count} left',
       'tools.clickToAnswer': 'click an option to answer',
       'tools.pickFirst': 'select or type an answer first',
       'tools.cancelConfirm': 'confirm cancel',
@@ -378,6 +381,9 @@ window.__ModuleLoader__.load({
       'tools.outcome.cancelled': '已撤销',
       'tools.outcome.answered': '已回答',
       'tools.outcome.unavailable': '不可用',
+      'tools.questionIndex': '{index}/{total}',
+      'tools.questionCount': '{count} 个问题',
+      'tools.remainingQuestions': '还剩 {count} 题',
       'tools.clickToAnswer': '点击选项即回答',
       'tools.pickFirst': '请先选择或输入答案',
       'tools.cancelConfirm': '确认取消',
@@ -1705,6 +1711,11 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary);
 }
 .pmv2-history-age { flex: none; font-size: 10px; color: var(--dsw-alias-label-caption); }
+.pmv2-decision-row:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+  border-radius: var(--dsw-radius-sm);
+}
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
   .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused, .pmv2-send-spinner,
@@ -3462,7 +3473,7 @@ window.__ModuleLoader__.load({
           setPick(approvalId, question.id, { selected })
         }
 
-        function renderQuestion(sessionId, approval, question) {
+        function renderQuestion(sessionId, approval, question, index = 0, total = 1) {
           const approvalId = asText(approval.id) ?? ''
           const options = asArray(question.options)
           const pick = pickOf(approvalId, question.id)
@@ -3474,6 +3485,7 @@ window.__ModuleLoader__.load({
           const working = busy === approvalId
           return h('div', { key: `${approvalId}:${question.id}`, 'data-pm-question': String(question.id), style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
             h('div', { key: 'q', style: { fontSize: 12 } }, [
+              total > 1 ? h('span', { key: 'i', style: { ...captionStyle, marginRight: 4 } }, translate('tools.questionIndex', { index: index + 1, total })) : null,
               asText(question.header) === undefined ? null : h('strong', { key: 'h' }, `${question.header} — `),
               h('span', { key: 't' }, asText(question.question) ?? ''),
             ]),
@@ -3552,18 +3564,23 @@ window.__ModuleLoader__.load({
           // question (an untouched question is sent as an explicit skip).
           const immediate = questions.length === 1 && asArray(questions[0]?.options).length > 0
             && questions[0]?.multiSelect !== true
-          const answered = questions.some(question => {
+          const answeredQuestions = questions.filter(question => {
             const pick = pickOf(id, question.id)
             return asArray(pick.selected).length > 0 || String(pick.custom ?? '').trim() !== ''
-          })
+          }).length
+          const answered = answeredQuestions > 0
+          const remaining = Math.max(0, questions.length - answeredQuestions)
           const disabled = busy !== '' || !answered
           return h('div', {
             key: id, 'data-pm-approval': id, 'aria-busy': working, className: 'pmv2-approval',
             style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 8px', border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-radius-md)' },
           }, [
-            h('div', { key: 'kind', style: captionStyle }, translate('tools.question'),
-              waitingAge(approval.askedAt) === '' ? '' : ` · ${translate('tools.waitingFor', { age: waitingAge(approval.askedAt) })}`),
-            ...questions.map(question => renderQuestion(sessionId, approval, asRecord(question))),
+            h('div', { key: 'kind', style: captionStyle }, [
+              translate('tools.question'),
+              questions.length > 1 ? ` · ${translate('tools.questionCount', { count: questions.length })}` : '',
+              waitingAge(approval.askedAt) === '' ? '' : ` · ${translate('tools.waitingFor', { age: waitingAge(approval.askedAt) })}`,
+            ].join('')),
+            ...questions.map((question, index) => renderQuestion(sessionId, approval, asRecord(question), index, questions.length)),
             immediate ? null : h('button', {
               key: 'submit', type: 'button', style: withDisabled(primaryButtonStyle, disabled), disabled,
               onClick: () => decide(sessionId, approval, 'answer', {
@@ -3574,6 +3591,8 @@ window.__ModuleLoader__.load({
               }, translate('tools.answered')),
             }, translate('tools.submit')),
             immediate || answered ? null : h('div', { key: 'pickFirst', style: captionStyle }, translate('tools.pickFirst')),
+            immediate || !answered || remaining === 0 ? null : h('div', { key: 'remaining', style: captionStyle },
+              translate('tools.remainingQuestions', { count: remaining })),
             workingNote,
             note,
           ].filter(Boolean))
@@ -3882,7 +3901,7 @@ window.__ModuleLoader__.load({
           }, [
             h('div', { key: 'head', className: 'pmv2-decision-queue-head' }, [
               h('span', { key: 'label' }, translate('tools.decisionQueue')),
-              h('span', { key: 'count', className: 'pmv2-decision-count' }, String(rows.length)),
+              h('span', { key: 'count', className: 'pmv2-decision-count', 'aria-live': 'polite' }, String(rows.length)),
             ]),
             ...rows.map(entry => {
               const id = asText(entry.id) ?? ''
@@ -3922,6 +3941,14 @@ window.__ModuleLoader__.load({
                 'data-pm-decision': id,
                 'data-pm-decision-kind': kind,
                 className: 'pmv2-decision-row',
+                role: 'button',
+                tabIndex: 0,
+                'aria-label': `${translate(kind === 'tool' ? 'tools.decisionTool' : 'tools.decisionQuestion')} · ${titleOf(session)} · ${detail}`,
+                onKeyDown: event => {
+                  if (event?.key !== 'Enter' && event?.key !== ' ') return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  focusOrOpen(session)
+                },
                 onClick: event => {
                   const target = event?.target
                   if (target !== undefined && target !== null && typeof target.closest === 'function'
