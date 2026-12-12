@@ -139,6 +139,13 @@ window.__ModuleLoader__.load({
       'pipeline.stage.state.done': 'done',
       'pipeline.stage.state.cold': 'cold',
       'pipeline.chatHint': 'Chat stays above; each stage only advances, provides info, or answers.',
+      'pipeline.contract': 'Contract',
+      'pipeline.contractHint': 'Appended to every advance prompt as [stage contract].',
+      'pipeline.contractInput': 'Input',
+      'pipeline.contractOutput': 'Output',
+      'pipeline.contractAcceptance': 'Acceptance',
+      'pipeline.contractClear': 'Clear',
+      'pipeline.contractSaved': 'Contract saved',
       'pipeline.artifactNew': 'New artifact',
       'pipeline.artifactTitle': 'Artifact title',
       'pipeline.artifactContent': 'Artifact content',
@@ -452,6 +459,13 @@ window.__ModuleLoader__.load({
       'pipeline.stage.state.done': '完成',
       'pipeline.stage.state.cold': '冷',
       'pipeline.chatHint': '聊天栏保留；每个阶段只推进、提供信息或回答。',
+      'pipeline.contract': '阶段契约',
+      'pipeline.contractHint': '会以 [stage contract] 追加到每次推进的 prompt。',
+      'pipeline.contractInput': '输入',
+      'pipeline.contractOutput': '产出',
+      'pipeline.contractAcceptance': '验收',
+      'pipeline.contractClear': '清除',
+      'pipeline.contractSaved': '契约已保存',
       'pipeline.artifactNew': '新建工件',
       'pipeline.artifactTitle': '工件标题',
       'pipeline.artifactContent': '工件内容',
@@ -3148,6 +3162,8 @@ window.__ModuleLoader__.load({
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
+        // Stage contract form overlay (input/output/acceptance for a stage).
+        const [contractForm, setContractForm] = ReactRef.useState(null)
         const [confirmTerminate, setConfirmTerminate] = ReactRef.useState(false)
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
@@ -4479,6 +4495,72 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        /** Contract form overlay: input/output/acceptance per assignable stage. */
+        function renderContractForm() {
+          if (contractForm === null) return null
+          const form = contractForm
+          const stage = asText(form.stage) ?? 'EXECUTE'
+          const field = (key, labelKey, rows) => h('textarea', {
+            key, value: String(form[key] ?? ''), rows, ['data-pm-contract-' + key]: '1',
+            'aria-label': translate(labelKey), placeholder: translate(labelKey),
+            onChange: event => setContractForm(current => current === null ? current : ({ ...current, [key]: event.target.value })),
+            style: { ...inputStyle, resize: 'vertical', minHeight: rows <= 2 ? 44 : 64, fontFamily: 'inherit' },
+          })
+          return h('div', {
+            key: 'contract-form',
+            'data-pm-contract-form': stage,
+            role: 'dialog',
+            'aria-label': translate('pipeline.contract'),
+            style: {
+              position: 'absolute', inset: 0, zIndex: 72,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              background: 'rgba(0, 0, 0, 0.32)',
+            },
+          }, [h('div', {
+            key: 'panel',
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 7, padding: 12, width: 440, maxWidth: '92%',
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.32)',
+            },
+          }, [
+            h('div', { key: 'title', style: { fontSize: 12, fontWeight: 600 } },
+              `${translate('pipeline.contract')} · ${stageLabel(stage)}`),
+            h('div', { key: 'hint', style: captionStyle }, translate('pipeline.contractHint')),
+            field('input', 'pipeline.contractInput', 2),
+            field('output', 'pipeline.contractOutput', 2),
+            field('acceptance', 'pipeline.contractAcceptance', 2),
+            noteFor(`contract-${stage}`),
+            h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('button', {
+                key: 'clear', type: 'button', 'data-pm-contract-clear': '1', disabled: busy !== '',
+                style: withDisabled({ ...buttonStyle, color: 'var(--dsw-alias-state-warn-primary)' }, busy !== ''),
+                onClick: async () => {
+                  const ok = await pipelineAction(`contract-${stage}`, 'set_contract', { stage, clear: true }, translate('pipeline.contractSaved'))
+                  if (ok) setContractForm(null)
+                },
+              }, translate('pipeline.contractClear')),
+              h('div', { key: 'spacer', style: { flex: 1 } }),
+              h('button', { key: 'cancel', type: 'button', style: buttonStyle, onClick: () => setContractForm(null) },
+                translate('tools.cancel')),
+              h('button', {
+                key: 'save', type: 'button', 'data-pm-contract-save': '1', disabled: busy !== '',
+                style: withDisabled(primaryButtonStyle, busy !== ''),
+                onClick: async () => {
+                  const ok = await pipelineAction(`contract-${stage}`, 'set_contract', {
+                    stage,
+                    input: String(form.input ?? ''),
+                    output: String(form.output ?? ''),
+                    acceptance: String(form.acceptance ?? ''),
+                  }, translate('pipeline.contractSaved'))
+                  if (ok) setContractForm(null)
+                },
+              }, translate('pipeline.save')),
+            ]),
+          ])]) 
+        }
+
         /** Artifact form overlay: create a draft or edit one. */
         function renderArtifactForm() {
           if (artifactForm === null) return null
@@ -4665,6 +4747,21 @@ window.__ModuleLoader__.load({
               },
             }, translate('pipeline.gateSendBack')))
           }
+          if (ASSIGNABLE_STAGES.includes(stage)) {
+            actions.push(h('button', {
+              key: 'contract', type: 'button', 'data-pm-stage-contract': stage,
+              style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
+              onClick: () => {
+                const current = asRecord(asRecord(pipeline.contracts)[stage])
+                setContractForm({
+                  stage,
+                  input: asText(current.input) ?? '',
+                  output: asText(current.output) ?? '',
+                  acceptance: asText(current.acceptance) ?? '',
+                })
+              },
+            }, translate('pipeline.contract')))
+          }
           actions.push(h('button', {
             key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
             style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
@@ -4685,6 +4782,19 @@ window.__ModuleLoader__.load({
                 stageHint(stage, state, meta)),
             ]),
             h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
+            (() => {
+              const contract = asRecord(asRecord(pipeline.contracts)[stage])
+              const parts = [
+                asText(contract.output) === undefined ? undefined : `${translate('pipeline.contractOutput')}: ${asText(contract.output)}`,
+                asText(contract.acceptance) === undefined ? undefined : `${translate('pipeline.contractAcceptance')}: ${asText(contract.acceptance)}`,
+              ].filter(Boolean)
+              if (parts.length === 0) return null
+              return h('div', {
+                key: 'contract-summary', 'data-pm-stage-contract-summary': stage,
+                title: parts.join(' · '),
+                style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+              }, parts.join(' · '))
+            })(),
             renderAssignPicker(stage),
             ...(derived
               ? [stage === 'TOOLS' ? renderToolsStage(meta) : renderHumanStage(meta)]
@@ -5528,6 +5638,7 @@ window.__ModuleLoader__.load({
           }, activeStages.map(stage => renderStage(stage))),
           provide === null ? null : renderProvideOverlay(),
           artifactForm === null ? null : renderArtifactForm(),
+          contractForm === null ? null : renderContractForm(),
           ]),
           renderDock(),
         ].filter(Boolean))

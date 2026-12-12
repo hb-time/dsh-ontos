@@ -33,6 +33,8 @@ export const DEFAULT_PIPE_CAPACITY = 100
 export const MAX_PIPE_TEXT = 8000
 
 const MAX_ACTIVE_TOOLS = 8
+/** Maximum accepted length of one contract field (input/output/acceptance). */
+const MAX_CONTRACT_FIELD = 2000
 /** On-disk state document version; a mismatch means "start fresh". */
 const STATE_VERSION = 1
 /** Debounce for write-through persistence (assignments, pipes, artifacts). */
@@ -54,6 +56,7 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   set_budget: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   terminate: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   draft_artifact: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const PIPE_ACTION_SPECS = Object.freeze({
@@ -213,6 +216,7 @@ function stateSnapshot(runtime) {
       terminatedReason: typeof state.terminatedReason === 'string' ? state.terminatedReason : null,
       createdAt: intOf(state.createdAt),
       updatedAt: intOf(state.updatedAt),
+      contracts: state.contracts ?? {},
       assignments: runtime.assignments.get(root) ?? {},
       messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
       seq: pipe === undefined ? 0 : intOf(pipe.seq),
@@ -270,6 +274,22 @@ function loadRuntimeState(runtime) {
   for (const [root, entry] of Object.entries(pipelines)) {
     if (typeof root !== 'string' || root.length === 0) continue
     if (entry === null || typeof entry !== 'object') continue
+    const contracts = {}
+    if (entry.contracts !== null && typeof entry.contracts === 'object') {
+      for (const stage of ASSIGNABLE_STAGES) {
+        const raw = entry.contracts[stage]
+        if (raw === null || typeof raw !== 'object') continue
+        const contract = {}
+        for (const field of ['input', 'output', 'acceptance']) {
+          if (typeof raw[field] === 'string' && raw[field].trim().length > 0) {
+            contract[field] = raw[field].trim().slice(0, MAX_CONTRACT_FIELD)
+          }
+        }
+        if (Object.keys(contract).length === 0) continue
+        contract.updatedAt = intOf(raw.updatedAt, at)
+        contracts[stage] = contract
+      }
+    }
     runtime.pipelines.set(root, {
       goal: typeof entry.goal === 'string' ? entry.goal : '',
       budget: { maxTurns: intOf(entry.budget?.maxTurns), maxTokens: intOf(entry.budget?.maxTokens) },
@@ -277,6 +297,7 @@ function loadRuntimeState(runtime) {
       tokensUsed: intOf(entry.tokensUsed),
       terminated: entry.terminated === true,
       terminatedReason: typeof entry.terminatedReason === 'string' ? entry.terminatedReason : null,
+      contracts,
       createdAt: intOf(entry.createdAt, at),
       updatedAt: intOf(entry.updatedAt, at),
     })
@@ -358,6 +379,8 @@ function ensurePipelineState(runtime, rootSessionId) {
       tokensUsed: 0,
       terminated: false,
       terminatedReason: null,
+      /** stage → { input, output, acceptance, updatedAt } */
+      contracts: {},
       createdAt: at,
       updatedAt: at,
     }
@@ -586,6 +609,17 @@ function artifactSummaries(runtime, rootSessionId) {
 
 // ── pipeline snapshot ───────────────────────────────────────────────────────
 
+/** Render a stage contract as the prompt suffix `advance` appends. */
+function formatContractText(contract) {
+  if (contract === null || typeof contract !== 'object') return ''
+  const lines = []
+  for (const field of ['input', 'output', 'acceptance']) {
+    const value = contract[field]
+    if (typeof value === 'string' && value.trim().length > 0) lines.push(`${field}: ${value.trim()}`)
+  }
+  return lines.length === 0 ? '' : `[stage contract]\n${lines.join('\n')}`
+}
+
 function pipelineStatus(runtime, rootSessionId, observation) {
   const state = ensurePipelineState(runtime, rootSessionId)
   const orchestrateIds = stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation)
@@ -635,6 +669,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     terminatedReason: state.terminatedReason ?? null,
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
+    contracts: state.contracts ?? {},
     stages,
     note: runtime.notes.length > 0 ? runtime.notes.join('; ') : null,
   })
@@ -961,6 +996,17 @@ function pipelineProvider(env) {
             description: 'Send an information message through the pipe; same payload as pipe send. Returns { message }.',
           },
           set_goal: { ...PIPELINE_ACTION_SPECS.set_goal, args: { text: { type: 'string', required: true } } },
+          set_contract: {
+            ...PIPELINE_ACTION_SPECS.set_contract,
+            args: {
+              stage: { type: 'string', enum: [...ASSIGNABLE_STAGES], required: true },
+              input: { type: 'string' },
+              output: { type: 'string' },
+              acceptance: { type: 'string' },
+              clear: { type: 'bool' },
+            },
+            description: 'Set (or clear) the stage contract; advance appends it to the prompt as [stage contract].',
+          },
           set_budget: {
             ...PIPELINE_ACTION_SPECS.set_budget,
             args: { maxTurns: { type: 'int' }, maxTokens: { type: 'int' } },
@@ -1070,7 +1116,11 @@ function pipelineProvider(env) {
         if (liveIds.length === 0) {
           return ok({ stage, advanced: [] }, { uri: m.uri, warnings: [`stage ${stage} has no live sessions`] })
         }
-        const text = typeof args?.text === 'string' && args.text.trim().length > 0 ? args.text : DEFAULT_ADVANCE_TEXT
+        const requested = typeof args?.text === 'string' && args.text.trim().length > 0 ? args.text : DEFAULT_ADVANCE_TEXT
+        // The stage contract travels with every advance prompt: the operator
+        // writes input/output/acceptance once and each agent receives it.
+        const contractText = formatContractText(state.contracts?.[stage])
+        const text = contractText === '' ? requested : `${requested}\n\n${contractText}`
         const advanced = []
         const failures = []
         for (const sessionId of liveIds) {
@@ -1132,6 +1182,39 @@ function pipelineProvider(env) {
         state.goal = args.text.trim()
         touchPipeline(runtime, state)
         return ok({ goal: state.goal }, { uri: m.uri })
+      },
+
+      async set_contract(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const stage = stageOf(args?.stage)
+        if (stage === undefined || !ASSIGNABLE_SET.has(stage)) {
+          return fail('INVALID_ARGUMENT', `set_contract requires stage to be one of ${ASSIGNABLE_STAGES.join(', ')}`, { details: { available: [...ASSIGNABLE_STAGES] } })
+        }
+        const state = ensurePipelineState(runtime, rootSessionId)
+        if (args?.clear === true) {
+          delete state.contracts[stage]
+          touchPipeline(runtime, state)
+          return ok({ stage, contract: null }, { uri: m.uri })
+        }
+        const patch = {}
+        for (const field of ['input', 'output', 'acceptance']) {
+          if (args?.[field] === undefined) continue
+          if (typeof args[field] !== 'string') return fail('INVALID_ARGUMENT', `${field} must be a string`, { details: { field } })
+          const value = args[field].trim()
+          if (value.length > MAX_CONTRACT_FIELD) {
+            return fail('OUT_OF_RANGE', `${field} exceeds ${MAX_CONTRACT_FIELD} characters`, { details: { field, maxLength: MAX_CONTRACT_FIELD } })
+          }
+          patch[field] = value
+        }
+        if (Object.keys(patch).length === 0) {
+          return fail('INVALID_ARGUMENT', 'set_contract requires input, output, acceptance and/or clear')
+        }
+        state.contracts[stage] = clean({ ...state.contracts[stage] ?? {}, ...patch, updatedAt: runtime.now() })
+        touchPipeline(runtime, state)
+        return ok({ stage, contract: state.contracts[stage] }, { uri: m.uri })
       },
 
       async set_budget(hub, m, args = {}) {

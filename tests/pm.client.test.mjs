@@ -741,6 +741,108 @@ function makeLocaleFace(active) {
       && findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'ORCHESTRATE')[0].props.disabled === false,
       JSON.stringify(bodyOf().args))
 
+    // Stage contract editor: one button on each assignable stage header, a
+    // summary line when the pipeline carries a contract, and a form overlay.
+    const contractButtons = () => findAll(renderTools(), node => node.props?.['data-pm-stage-contract'] !== undefined)
+    check('K87', contractButtons().map(node => node.props['data-pm-stage-contract']).join(',')
+      === 'ORCHESTRATE,EXECUTE,VALIDATE'
+      && contractButtons().every(node => node.type === 'button' && /Contract/.test(textOf(node)))
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-contract-summary'] !== undefined).length === 0,
+      `contract buttons=${contractButtons().map(node => node.props['data-pm-stage-contract']).join(',')}`)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ contracts: {
+      EXECUTE: { output: 'module A', acceptance: 'tests green' },
+      VALIDATE: { input: 'only input' },
+    } })] })
+    drainTimers()
+    await flush()
+    const withContracts = renderTools()
+    const execSummary = findAll(withContracts, node => node.props?.['data-pm-stage-contract-summary'] === 'EXECUTE')[0]
+    check('K88', execSummary !== undefined
+      && textOf(execSummary) === 'Output: module A · Acceptance: tests green'
+      && findAll(withContracts, node => node.props?.['data-pm-stage-contract-summary'] === 'ORCHESTRATE').length === 0
+      && findAll(withContracts, node => node.props?.['data-pm-stage-contract-summary'] === 'VALIDATE').length === 0,
+      `summary=${JSON.stringify(textOf(execSummary ?? {}))}`)
+    const contractFormOf = () => findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    const contractField = key => findAll(contractFormOf() ?? {}, node => node.props?.[`data-pm-contract-${key}`] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-stage-contract'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    check('K89', contractFormOf()?.props['data-pm-contract-form'] === 'EXECUTE'
+      && contractField('input')?.props.value === ''
+      && contractField('output')?.props.value === 'module A'
+      && contractField('acceptance')?.props.value === 'tests green'
+      && /Contract · Execute/.test(textOf(contractFormOf())),
+      `form=${contractFormOf()?.props['data-pm-contract-form']} prefill=${JSON.stringify([contractField('input')?.props.value, contractField('output')?.props.value, contractField('acceptance')?.props.value])}`)
+    contractField('input').props.onChange({ target: { value: 'tasks' } })
+    contractField('output').props.onChange({ target: { value: '  module B  ' } })
+    contractField('acceptance').props.onChange({ target: { value: 'tests green' } })
+    const callsBeforeContractSave = calls.length
+    await findAll(contractFormOf(), node => node.props?.['data-pm-contract-save'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K90', calls.length === callsBeforeContractSave + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_contract'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE', input: 'tasks', output: '  module B  ', acceptance: 'tests green' })
+      && contractFormOf() === undefined,
+      JSON.stringify(bodyOf().args))
+    // Clear removes the stage contract and closes on success.
+    findAll(renderTools(), node => node.props?.['data-pm-stage-contract'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    const callsBeforeClear = calls.length
+    await findAll(contractFormOf(), node => node.props?.['data-pm-contract-clear'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K91', calls.length === callsBeforeClear + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_contract'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE', clear: true })
+      && contractFormOf() === undefined,
+      JSON.stringify(bodyOf().args))
+    // Cancel closes without invoking.
+    findAll(renderTools(), node => node.props?.['data-pm-stage-contract'] === 'VALIDATE')[0].props.onClick()
+    await flush()
+    const callsBeforeContractCancel = calls.length
+    button(contractFormOf(), 'Cancel').props.onClick()
+    await flush()
+    check('K92', calls.length === callsBeforeContractCancel && contractFormOf() === undefined,
+      'Cancel closes the contract form without a request')
+    // A rejected save keeps the form open with the host error inside it.
+    findAll(renderTools(), node => node.props?.['data-pm-stage-contract'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    const savedContractFetch = globalThis.fetch
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'CONFLICT', message: 'contract locked' } }) })
+    await findAll(contractFormOf(), node => node.props?.['data-pm-contract-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const rejectedContract = contractFormOf()
+    const rejectedContractText = textOf(rejectedContract ?? {})
+    globalThis.fetch = savedContractFetch
+    button(rejectedContract, 'Cancel').props.onClick()
+    await flush()
+    check('K93', rejectedContract !== undefined && /CONFLICT: contract locked/.test(rejectedContractText)
+      && contractFormOf() === undefined,
+      rejectedContractText.slice(0, 160))
+    // Re-seeding without contracts drops the summary (the host owns the state).
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    check('K94', findAll(renderTools(), node => node.props?.['data-pm-stage-contract-summary'] !== undefined).length === 0,
+      'no contract summary after the contract is cleared')
+    // An unseeded stage opens an empty form and Save stays available.
+    findAll(renderTools(), node => node.props?.['data-pm-stage-contract'] === 'ORCHESTRATE')[0].props.onClick()
+    await flush()
+    check('K95', contractFormOf()?.props['data-pm-contract-form'] === 'ORCHESTRATE'
+      && contractField('input')?.props.value === '' && contractField('output')?.props.value === ''
+      && contractField('acceptance')?.props.value === ''
+      && findAll(contractFormOf(), node => node.props?.['data-pm-contract-save'] !== undefined)[0]?.props.disabled === false,
+      `form=${contractFormOf()?.props['data-pm-contract-form']}`)
+    button(contractFormOf(), 'Cancel').props.onClick()
+    await flush()
+    // Only output/acceptance populate the summary; an input-only contract is quiet.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ contracts: { VALIDATE: { input: 'only input' } } })] })
+    drainTimers()
+    await flush()
+    check('K96', findAll(renderTools(), node => node.props?.['data-pm-stage-contract-summary'] !== undefined).length === 0,
+      'an input-only contract renders no summary')
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Provide overlay from a stage button: target + text → pipe send; the
     // overlay closes on success and a Cancel never invokes anything.
     const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]

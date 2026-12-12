@@ -469,6 +469,72 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     JSON.stringify({ terminated: after.data?.status?.terminated, lifecycle: after.data?.meta?.lifecycle }))
 }
 
+// ── 6b. stage contracts: validation, prompt injection, persistence ────────
+
+{
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+
+  const set = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', output: 'module A', acceptance: 'tests green' })
+  check('P98', set.ok === true && set.data.stage === 'EXECUTE'
+    && set.data.contract.output === 'module A' && set.data.contract.acceptance === 'tests green',
+    JSON.stringify(set.data))
+  const afterSet = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P98b', afterSet.contracts.EXECUTE.output === 'module A'
+    && afterSet.contracts.ORCHESTRATE === undefined, JSON.stringify(afterSet.contracts))
+
+  const badStage = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'TOOLS', output: 'x' })
+  check('P98c', badStage.ok === false && badStage.code === 'INVALID_ARGUMENT', badStage.code)
+  const badField = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', output: 42 })
+  check('P98d', badField.ok === false && badField.code === 'INVALID_ARGUMENT', badField.code)
+  const empty = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  check('P98e', empty.ok === false && empty.code === 'INVALID_ARGUMENT', empty.code)
+  const tooLong = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', input: 'x'.repeat(2001) })
+  check('P98f', tooLong.ok === false && tooLong.code === 'OUT_OF_RANGE', tooLong.code)
+
+  await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE', text: 'Continue the module.' })
+  const injectedPrompt = controller.calls[0].content[0].text
+  check('P99', injectedPrompt.startsWith('Continue the module.')
+    && injectedPrompt.includes('[stage contract]')
+    && injectedPrompt.includes('output: module A')
+    && injectedPrompt.includes('acceptance: tests green'),
+    injectedPrompt.slice(0, 160))
+  await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'ORCHESTRATE', text: 'Plan next.' })
+  check('P99b', controller.calls[1].content[0].text === 'Plan next.', controller.calls[1].content[0].text)
+
+  const cleared = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', clear: true })
+  check('P99c', cleared.ok === true && cleared.data.contract === null
+    && scenario.pipelineProvider.get(scenario.hub, 'root').status.contracts.EXECUTE === undefined,
+    JSON.stringify(cleared.data))
+  await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE', text: 'After clear.' })
+  check('P99d', controller.calls[2].content[0].text === 'After clear.', controller.calls[2].content[0].text)
+
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-contract-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  const writerMatter = await writer.hub.get(pipelineUri)
+  await writer.pipelineProvider.actions.set_contract(writer.hub, writerMatter.data,
+    { stage: 'VALIDATE', input: 'the module', acceptance: 'no regressions' })
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status
+  check('P99e', restored.contracts.VALIDATE.input === 'the module'
+    && restored.contracts.VALIDATE.acceptance === 'no regressions',
+    JSON.stringify(restored.contracts))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {

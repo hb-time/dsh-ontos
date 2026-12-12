@@ -62,6 +62,7 @@
 | `advance` | R2 | `{ stage, text? }`：推进该阶段的工作——对阶段内每个 live 会话用 Host session controller `prompt`（`mode: 'queue'`）发一条文本；无文本时发默认推进语。返回 `{ advanced: [sessionId…] }`；阶段无会话 → `INVALID_ARGUMENT`；管道已终止 → `CONFLICT` |
 | `provide` | R1 | `{ from?, to, text }`：等价的管道消息入口（内部调用 pipe provider 的 `send`），便于「提供信息」单独授权；返回 `{ message }` |
 | `set_goal` | R1 | `{ text }`：设置全局目标文本 |
+| `set_contract` | R1 | `{ stage, input?, output?, acceptance?, clear? }`：设置/清除阶段契约；非空字段会以 `[stage contract]` 追加到该阶段每次 `advance` 的 prompt |
 | `set_budget` | R1 | `{ maxTurns?, maxTokens? }`：设置预算（≥0 整数） |
 | `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
 
@@ -114,6 +115,7 @@
   - 人工：待决审批队列（复用现有决策队列）与工件列表（版本/状态）。
 - **管道条**（泳道上方）+ 每条泳道内的收发计数：最近 N 条 `from → to` 消息、未投递数；点击消息聚焦来源/目标会话。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
 - **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
+- **阶段契约编辑器**：每个可分配阶段的头部有「阶段契约」按钮（`data-pm-stage-contract`），打开 input/output/acceptance 表单（`data-pm-contract-*`）→ `set_contract`；已设置的契约在阶段头下显示一行摘要（`data-pm-stage-contract-summary`），清除后消失。
 - **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipe.send` VALIDATE→HUMAN，文本「验证通过」）与「打回」（`pipe.send` VALIDATE→EXECUTE + `pipeline.advance{stage:EXECUTE}`）。
 - **工件表单**：HUMAN 阶段「新建工件」打开标题/内容表单 → `pipeline.draft_artifact`；draft 行的「编辑」回填当前 `title/content` → `artifact.write`；`commit` 仍为 humanOnly。
 - **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
@@ -146,6 +148,7 @@
 - **子会话字段**：真实 `dsh/agent.status` 用 `parentSession`（不是 `parentSessionId`）；推导两者都接受，`parentSessionId` 优先。
 - **advance 依赖**：需要 `agents` 与 Host session controller 同时挂载，否则动作返回 `NOT_SUPPORTED`；provider 本身仍注册（便于面板降级）。
 - **预算闸门**：`advance` 在 `maxTurns > 0 && turnsUsed >= maxTurns` 时返回 `CONFLICT`（`details.maxTurns/turnsUsed`，提示先 `set_budget` 或 `terminate`），不产生任何 prompt；`maxTurns = 0` 为无上限。
+- **阶段契约**：`status.contracts[stage] = { input, output, acceptance, updatedAt }`；`advance` 会把非空字段渲染成 `[stage contract]\ninput: …\noutput: …\nacceptance: …` 追加在请求文本后，因此每个拿到推进的智能体都收到明确契约。
 - **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed` 恒 0（当前没有暴露 token 用量服务），上限 `maxTurns`/`maxTokens` 可写。
 - **工件**：`discard` 直接移除工件，后续操作返回 `NOT_FOUND`；`commit` 返回 `committedBy: 'human'` 且为 R2 humanOnly；`draft_artifact` 返回 `{ artifact: { id, rootSessionId, uri, version } }`，工件 URI 的 id 段是 `<root>:<art-N>`（编码后 `%3A`），`status.id` 是裸 `art-N`。
 - **降级字段**：pipeline `status.note` 为 `null` 或降级原因；各阶段统一带 `sessions` 数组；TOOLS 活动条目另带 `callId`。
@@ -158,9 +161,10 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `f6ea49de71b5`（307694 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 属性。
+- 面板 bundle rev `0f19e7763170`（313881 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入。
 
-离线测试：`tests/pm.pipeline.test.mjs` 90/90（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 101/101（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
@@ -170,3 +174,7 @@
 - **读取**：激活时 best-effort 恢复；文件损坏、版本不符（`version !== 1`）、超限（>4MB）或字段非法都直接忽略并回到全新运行时，绝不阻断插件激活；阶段分配与消息会再次校验（未知阶段/非字符串 id/自环消息被丢弃）。
 - **关闭**：`createBus({ registryFile: null })` 或 `pipelineStateFile: null` 时保持内存态（离线测试/临时宿主）；测试可 `flush()` 同步落盘。
 - **线上验证**：`set_goal text=live-persistence-probe` 后完整重载插件，`dsh/pipeline/<root>` 的 `status.goal` 恢复为 `live-persistence-probe`（随后重置为空），文件内可见 11 条管道快照。
+
+### 6.1 阶段契约持久化
+
+`contracts` 与 goal/预算/终止一起写入状态文件（`version 1`），恢复时只接受可分配阶段、只保留字符串字段并截断到 2000 字符；`clear:true` 删除该阶段契约。`advance` 的 prompt 组装发生在运行时，契约变更即刻生效（无需重启会话）。
