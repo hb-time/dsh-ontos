@@ -4724,6 +4724,11 @@ window.__ModuleLoader__.load({
             'data-pm-contract-form': stage,
             role: 'dialog',
             'aria-label': translate('pipeline.contract'),
+            onKeyDown: event => {
+              if (event?.key !== 'Escape') return
+              if (typeof event.stopPropagation === 'function') event.stopPropagation()
+              setContractForm(null)
+            },
             style: {
               position: 'absolute', inset: 0, zIndex: 72,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -5010,10 +5015,27 @@ window.__ModuleLoader__.load({
                 asText(contract.acceptance) === undefined ? undefined : `${translate('pipeline.contractAcceptance')}: ${asText(contract.acceptance)}`,
               ].filter(Boolean)
               if (parts.length === 0) return null
+              const editContract = () => {
+                const current = asRecord(asRecord(pipeline.contracts)[stage])
+                setContractForm({
+                  stage,
+                  input: asText(current.input) ?? '',
+                  output: asText(current.output) ?? '',
+                  acceptance: asText(current.acceptance) ?? '',
+                })
+              }
               return h('div', {
                 key: 'contract-summary', 'data-pm-stage-contract-summary': stage,
+                'data-pm-stage-contract-chip': stage,
+                role: 'button', tabIndex: 0,
                 title: parts.join(' · '),
-                style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' },
+                onClick: editContract,
+                onKeyDown: event => {
+                  if (event?.key !== 'Enter' && event?.key !== ' ') return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  editContract()
+                },
               }, parts.join(' · '))
             })(),
             stage === 'ORCHESTRATE' && pipeline.lastAdvancedAt !== null && pipeline.lastAdvancedAt !== undefined
@@ -5536,6 +5558,14 @@ window.__ModuleLoader__.load({
             setDockMode(mode)
             setDockMenuOpen(false)
           }
+          // Which pipeline stage owns the focused card (null for tool-less or
+          // unassigned sessions); the chip keeps the composer stage-aware.
+          const dockStage = stageOfSession(dock.sessionId)
+          const dockContract = dockStage === undefined ? {} : asRecord(asRecord(pipeline.contracts)[dockStage])
+          const dockContractParts = [
+            asText(dockContract.output) === undefined ? undefined : `${translate('pipeline.contractOutput')}: ${asText(dockContract.output)}`,
+            asText(dockContract.acceptance) === undefined ? undefined : `${translate('pipeline.contractAcceptance')}: ${asText(dockContract.acceptance)}`,
+          ].filter(Boolean)
           const actionButton = (action, label) => h('button', {
             key: action,
             type: 'button',
@@ -5697,6 +5727,14 @@ window.__ModuleLoader__.load({
               style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' },
             }, [
               switchPending === '' ? null : h('span', { key: 'switch-spin', className: 'pmv2-send-spinner', 'aria-hidden': 'true' }),
+              dockStage === undefined
+                ? null
+                : h('span', {
+                  key: 'stage', 'data-pm-dock-stage': dockStage,
+                  'aria-label': dockStage,
+                  title: dockContractParts.join(' · '),
+                  style: { ...captionStyle, flex: 'none', color: STAGE_COLORS[dockStage], fontWeight: 700, letterSpacing: '0.03em' },
+                }, stageLabel(dockStage)),
               h('select', {
                 key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
                 'aria-busy': switchPending !== '',

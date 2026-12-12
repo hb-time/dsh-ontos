@@ -131,6 +131,8 @@
 - **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
 - **阶段契约编辑器**：每个可分配阶段的头部有「阶段契约」按钮（`data-pm-stage-contract`），打开 input/output/acceptance 表单（`data-pm-contract-*`）→ `set_contract`；已设置的契约在阶段头下显示一行摘要（`data-pm-stage-contract-summary`），清除后消失。
 - **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipeline.verdict{verdict:pass}`）与「打回」（单次 `pipeline.verdict{verdict:send_back, advance:true}`）；已记录的判定显示为「验证结果: 放行 / 已打回 · 第 N 轮」。
+- **契约 chip**：阶段契约摘要（output/acceptance）本身可点击/键盘打开契约编辑器，不用先找「契约」按钮。
+- **dock 阶段感知**：聚焦某阶段卡片时，dock 动作行显示该阶段的彩色 chip，title 为该阶段契约摘要。
 - **人工列汇总**：HUMAN 列顶部有 summary（待决数、最近判定与时间、最近更新的工件 vN 与时间），一眼看出人工阶段整体状态。
 - **工件版本历史**：点击工件行展开 `data-pm-artifact-history`（v1…vN 的 state/by/note/时间），再点收起；没有 history 的工件不可展开，行内按钮（编辑/提交）不会触发展开。
 - **管道条交互**：点击消息会把目标阶段的首个会话聚焦到 dock（无会话则 inert）；每条未投递消息带「投递」按钮（`deliver{seq}`），已投递显示 ✓。
@@ -179,7 +181,7 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `5dc4dc654ebf`（329471 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `88d8080af95e`（331616 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 

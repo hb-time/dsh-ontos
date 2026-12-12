@@ -1033,6 +1033,62 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // The contract summary chip is actionable: button semantics, and it opens
+    // the stage contract editor prefilled with the seeded contract.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ contracts: {
+      EXECUTE: { input: 'tasks', output: 'module A', acceptance: 'tests green' },
+    } })] })
+    drainTimers()
+    await flush()
+    const contractChip = findAll(renderTools(), node => node.props?.['data-pm-stage-contract-chip'] !== undefined)[0]
+    const chipStages = findAll(renderTools(), node => node.props?.['data-pm-stage-contract-chip'] !== undefined)
+      .map(node => node.props['data-pm-stage-contract-chip'])
+    check('K133', contractChip !== undefined && chipStages.join(',') === 'EXECUTE'
+      && contractChip.props['data-pm-stage-contract-chip'] === 'EXECUTE'
+      && contractChip.props['data-pm-stage-contract-summary'] === 'EXECUTE'
+      && contractChip.props.role === 'button' && contractChip.props.tabIndex === 0
+      && textOf(contractChip) === 'Output: module A · Acceptance: tests green'
+      && contractChip.props.title === 'Output: module A · Acceptance: tests green'
+      && findAll(stageColumn(renderTools(), 'EXECUTE'), node => node.props?.['data-pm-stage-contract-chip'] !== undefined).length === 1,
+      `chip=${contractChip?.props['data-pm-stage-contract-chip']} role=${contractChip?.props.role} tab=${contractChip?.props.tabIndex}`)
+    contractChip.props.onClick()
+    await flush()
+    const chipForm = contractFormOf()
+    check('K134', chipForm?.props['data-pm-contract-form'] === 'EXECUTE'
+      && contractField('input')?.props.value === 'tasks'
+      && contractField('output')?.props.value === 'module A'
+      && contractField('acceptance')?.props.value === 'tests green',
+      `form=${chipForm?.props['data-pm-contract-form']} output=${JSON.stringify(contractField('output')?.props.value)}`)
+    const callsBeforeChipCancel = calls.length
+    button(chipForm, 'Cancel').props.onClick()
+    await flush()
+    check('K135', calls.length === callsBeforeChipCancel && contractFormOf() === undefined,
+      'Cancel closes the chip-opened contract editor without a request')
+    // The chip is keyboard reachable: Enter and Space both open the editor.
+    contractChip.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+    await flush()
+    const enterOpened = contractFormOf()?.props['data-pm-contract-form']
+    button(contractFormOf(), 'Cancel').props.onClick()
+    await flush()
+    contractChip.props.onKeyDown({ key: ' ', preventDefault() {} })
+    await flush()
+    const spaceOpened = contractFormOf()?.props['data-pm-contract-form']
+    button(contractFormOf(), 'Cancel').props.onClick()
+    await flush()
+    check('K136', enterOpened === 'EXECUTE' && spaceOpened === 'EXECUTE'
+      && contractFormOf() === undefined,
+      `enter=${enterOpened} space=${spaceOpened}`)
+    // Escape closes the contract editor as well.
+    findAll(renderTools(), node => node.props?.['data-pm-stage-contract-chip'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    const escapeForm = findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    escapeForm.props.onKeyDown({ key: 'Escape', stopPropagation() {} })
+    await flush()
+    check('K137', contractFormOf() === undefined, 'Escape closes the contract editor')
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Provide overlay from a stage button: target + text → pipe send; the
     // overlay closes on success and a Cancel never invokes anything.
     const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]
@@ -2328,6 +2384,25 @@ function makeLocaleFace(active) {
       && findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined).length === 0,
       `idle=${idleStageActions.join(',')} run=${runStageActions.join(',')}`)
     await closeDock()
+
+    // The dock actions row labels the focused session's pipeline stage, with the
+    // stage contract summary in its title.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ contracts: {
+      EXECUTE: { input: 'tasks', output: 'module A', acceptance: 'tests green' },
+    } })] })
+    drainTimers()
+    await flush()
+    await focus('s-run')
+    const dockStageChip = findAll(renderTools(), node => node.props?.['data-pm-dock-stage'] !== undefined)[0]
+    check('K132', dockStageChip !== undefined && dockStageChip.props['data-pm-dock-stage'] === 'EXECUTE'
+      && textOf(dockStageChip) === 'Execute'
+      && dockStageChip.props.title === 'Output: module A · Acceptance: tests green'
+      && findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined).length === 1,
+      `stage=${dockStageChip?.props['data-pm-dock-stage']} title=${JSON.stringify(dockStageChip?.props.title)}`)
+    await closeDock()
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
   }
 
   // ── dock send button: five states, success dismisses the dock ─────────────
