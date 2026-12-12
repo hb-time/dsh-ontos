@@ -950,6 +950,65 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // Pipe ring expansion: a 7-message ring shows the last 5 by default with
+    // an "All 7" toggle that swaps in the full ring inside a scrollable list.
+    const ringMessages = Array.from({ length: 7 }, (_, index) => ({
+      seq: index + 1, from: 'EXECUTE', to: 'ORCHESTRATE', kind: 'info', text: `m${index + 1}`,
+      at: timelineNow - (7 - index) * 1000, delivered: true,
+    }))
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 7, undelivered: 0, messages: ringMessages }] })
+    drainTimers()
+    await flush()
+    const pipeList = () => findAll(renderTools(), node => node.props?.['data-pm-pipe-list'] !== undefined)[0]
+    const pipeSeqs = () => findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] !== undefined)
+      .map(node => node.props['data-pm-pipe-message'])
+    const expandToggle = () => findAll(renderTools(), node => node.props?.['data-pm-pipe-expand'] !== undefined)[0]
+    check('K145', pipeList()?.props['data-pm-pipe-list'] === 'recent'
+      && pipeSeqs().join(',') === '3,4,5,6,7'
+      && expandToggle()?.props['data-pm-pipe-expand'] === 'closed'
+      && expandToggle()?.props['aria-expanded'] === false
+      && textOf(expandToggle()) === 'All 7',
+      `list=${pipeList()?.props['data-pm-pipe-list']} seqs=${pipeSeqs().join(',')}`)
+    expandToggle().props.onClick()
+    await flush()
+    check('K146', pipeList()?.props['data-pm-pipe-list'] === 'expanded'
+      && pipeSeqs().join(',') === '1,2,3,4,5,6,7'
+      && expandToggle()?.props['data-pm-pipe-expand'] === 'open'
+      && expandToggle()?.props['aria-expanded'] === true
+      && pipeList().props.style?.maxHeight === 180 && pipeList().props.style?.overflowY === 'auto'
+      && textOf(expandToggle()) === 'Recent',
+      `list=${pipeList()?.props['data-pm-pipe-list']} seqs=${pipeSeqs().join(',')}`)
+    expandToggle().props.onClick()
+    await flush()
+    states.tools[0] = laneState({ pipes: [{
+      rootSessionId: 's-idle', count: 5, undelivered: 0,
+      messages: ringMessages.slice(0, 5),
+    }] })
+    drainTimers()
+    await flush()
+    check('K147', pipeList()?.props['data-pm-pipe-list'] === 'recent' && pipeSeqs().length === 5
+      && expandToggle() === undefined,
+      `collapsed=${pipeSeqs().length} toggle=${expandToggle() !== undefined}`)
+    // Switching to a short ring while expanded falls back to the recent view.
+    states.tools[0] = laneState({
+      pipes: [{ rootSessionId: 's-idle', count: 7, undelivered: 0, messages: ringMessages.slice(0, 7) }],
+    })
+    drainTimers()
+    await flush()
+    expandToggle().props.onClick()
+    await flush()
+    states.tools[0] = laneState({
+      pipes: [{ rootSessionId: 's-idle', count: 2, undelivered: 0, messages: ringMessages.slice(0, 2) }],
+    })
+    drainTimers()
+    await flush()
+    check('K148', pipeList()?.props['data-pm-pipe-list'] === 'recent' && pipeSeqs().length === 2
+      && expandToggle() === undefined,
+      `list=${pipeList()?.props['data-pm-pipe-list']} rows=${pipeSeqs().length} toggle=${expandToggle() !== undefined}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Stage state chips: running/waiting/done (idle shows the bare count), and
     // an unassigned VALIDATE stage keeps its purposeful empty-state copy.
     states.tools[0] = laneState({

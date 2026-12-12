@@ -101,6 +101,8 @@ window.__ModuleLoader__.load({
       'pipeline.health.terminated': 'terminated',
       'pipeline.artifactHistory': 'Version history',
       'pipeline.pipeIn': 'in {count}',
+      'pipeline.pipeExpand': 'All {count}',
+      'pipeline.pipeCollapse': 'Recent',
       'pipeline.pipeOut': 'out {count}',
       'pipeline.lastAdvance': 'last advance {age}',
       'pipeline.terminate': 'Terminate',
@@ -450,6 +452,8 @@ window.__ModuleLoader__.load({
       'pipeline.health.terminated': '已终止',
       'pipeline.artifactHistory': '版本历史',
       'pipeline.pipeIn': '收 {count}',
+      'pipeline.pipeExpand': '全部 {count}',
+      'pipeline.pipeCollapse': '最近',
       'pipeline.pipeOut': '发 {count}',
       'pipeline.lastAdvance': '最近推进 {age}',
       'pipeline.terminate': '终止',
@@ -3224,6 +3228,9 @@ window.__ModuleLoader__.load({
         const [contractForm, setContractForm] = ReactRef.useState(null)
         // Expanded artifact row (version history).
         const [artifactExpanded, setArtifactExpanded] = ReactRef.useState(null)
+        // Pipe strip shows the last five messages by default; expanding reveals
+        // the whole (bounded) ring in a scrollable list.
+        const [pipeExpanded, setPipeExpanded] = ReactRef.useState(false)
         const [confirmTerminate, setConfirmTerminate] = ReactRef.useState(false)
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
@@ -4426,6 +4433,9 @@ window.__ModuleLoader__.load({
         function renderPipeStrip() {
           const messages = asArray(pipeStatus?.messages)
           const undelivered = Number(pipeStatus?.undelivered ?? messages.filter(message => asRecord(message).delivered !== true).length) || 0
+          // Expansion only applies while the ring actually needs it; switching
+          // to a short pipeline always renders the recent view.
+          const expanded = pipeExpanded && messages.length > 5
           return h('section', {
             key: 'pipe',
             'data-pm-pipe': pipelineRoot,
@@ -4446,6 +4456,15 @@ window.__ModuleLoader__.load({
                   translate('pipeline.undelivered', { count: undelivered }))
                 : null,
               h('div', { key: 'spacer', style: { flex: 1 } }),
+              messages.length > 5
+                ? h('button', {
+                  key: 'expand', type: 'button',
+                  'data-pm-pipe-expand': expanded ? 'open' : 'closed',
+                  'aria-expanded': expanded,
+                  style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 },
+                  onClick: () => setPipeExpanded(current => !current),
+                }, translate(expanded ? 'pipeline.pipeCollapse' : 'pipeline.pipeExpand', { count: messages.length }))
+                : null,
               undelivered > 0
                 ? h('button', {
                   key: 'deliver', type: 'button', 'data-pm-pipe-deliver': '1', disabled: busy !== '',
@@ -4456,7 +4475,13 @@ window.__ModuleLoader__.load({
             ].filter(Boolean)),
             messages.length === 0
               ? h('span', { key: 'empty', style: captionStyle }, translate('pipeline.pipeEmpty'))
-              : messages.slice(-5).map(message => {
+              : h('div', {
+                key: 'list',
+                'data-pm-pipe-list': expanded ? 'expanded' : 'recent',
+                style: expanded
+                  ? { display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 180, overflowY: 'auto', paddingRight: 2 }
+                  : { display: 'flex', flexDirection: 'column', gap: 3 },
+              }, (expanded ? messages : messages.slice(-5)).map(message => {
                 const seq = asRecord(message).seq
                 const to = asText(asRecord(message).to) ?? ''
                 const target = stageSessions(to)[0]
@@ -4492,7 +4517,7 @@ window.__ModuleLoader__.load({
                       onClick: () => pipeAction(`pipe-deliver-${String(seq ?? '')}`, 'deliver', { seq }, translate('pipeline.provided')),
                     }, translate('pipeline.deliver')),
                 ].filter(Boolean))
-              })
+              }))
           ])
         }
 
