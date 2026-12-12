@@ -473,6 +473,7 @@ window.__ModuleLoader__.load({
     // cache keeps the mention menu from invoking on every keystroke.
     const SLASH_COMMAND_TTL_MS = 60_000
     const slashCommandCache = new Map()
+    const skillNameCache = { at: 0, names: [] }
 
     async function sessionCommands(ctx, sessionId) {
       const cached = slashCommandCache.get(sessionId)
@@ -1287,6 +1288,7 @@ window.__ModuleLoader__.load({
 .pmv2-waterfall-live:hover { animation-play-state: paused; }
 .pmv2-popover { animation: pmv2-popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 /* The shared dock floats up from the bottom while a card is focused. */
+.pmv2-dock textarea::placeholder { color: var(--dsw-alias-label-caption); opacity: 1; }
 .pmv2-dock[data-pm-dock-state="open"] { animation: pmv2-dock-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .pmv2-dock[data-pm-dock-state="closed"] { animation: pmv2-dock-out 200ms cubic-bezier(0.4, 0, 0.6, 1) both; }
 /* Focused card: a steady ring plus a slow breathing pulse so it is obvious
@@ -1406,6 +1408,106 @@ window.__ModuleLoader__.load({
       if (path === undefined) return undefined
       if (asRecord(candidate).kind === 'directory') return /\s/u.test(path) ? `@"${path}/` : `@${path}/`
       return /\s/u.test(path) ? `@"${path}"` : `@${path}`
+    }
+
+    /**
+     * Split composer text into plain runs and the reference tokens the DSH
+     * composer renders as inline chips. The grammar mirrors the host user-text
+     * rules (session mention, quoted/unquoted file or folder, slash command or
+     * skill), so the same spelling is sent and the same span gets a chip.
+     */
+    function mentionSegments(text, known = {}) {
+      const source = String(text ?? '')
+      const commands = known.commands instanceof Set ? known.commands : new Set()
+      const skills = known.skills instanceof Set ? known.skills : new Set()
+      const candidates = []
+      const collect = (regex, build) => {
+        regex.lastIndex = 0
+        for (let match = regex.exec(source); match !== null; match = regex.exec(source)) {
+          if (match[0].length === 0) { regex.lastIndex += 1; continue }
+          const built = build(match)
+          if (built === undefined || built.raw === undefined) continue
+          candidates.push({ start: match.index, end: match.index + built.raw.length, ...built })
+        }
+      }
+      collect(/@\[([^\]\n]*)\]\(dsh-session:[A-Za-z0-9_-]+\)/gu, match => ({
+        kind: 'session', raw: match[0], label: (match[1] ?? '').trim() || 'session',
+      }))
+      collect(/(?<!\S)@"[^"\n]+"|(?<!\S)@[^\s]+/gu, match => {
+        const token = match[0]
+        const quoted = token.startsWith('@"')
+        const raw = quoted ? token : token.replace(/[.,;:!?，。；：！？]+$/u, '')
+        if (raw.length <= 1) return undefined
+        const path = raw.slice(1).replace(/^"|"$/gu, '')
+        const folder = path.endsWith('/')
+        const stem = folder ? path.slice(0, -1) : path
+        const label = stem.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
+        return { kind: folder ? 'folder' : 'file', raw, label }
+      })
+      collect(/(?<!\S)\/([\w-]+)(?!\S)/gu, match => {
+        const name = String(match[1] ?? '').toLowerCase()
+        if (commands.has(name)) return { kind: 'command', raw: match[0], label: `/${match[1]}` }
+        if (skills.has(name)) return { kind: 'skill', raw: match[0], label: `/${match[1]}` }
+        return undefined
+      })
+      candidates.sort((left, right) => left.start - right.start || right.end - left.end)
+      const segments = []
+      let cursor = 0
+      for (const candidate of candidates) {
+        if (candidate.start < cursor) continue
+        if (candidate.start > cursor) segments.push({ type: 'text', text: source.slice(cursor, candidate.start) })
+        segments.push({ type: 'ref', kind: candidate.kind, raw: candidate.raw, label: candidate.label })
+        cursor = candidate.end
+      }
+      if (cursor < source.length) segments.push({ type: 'text', text: source.slice(cursor) })
+      return segments
+    }
+
+    /** Small inline icon for one reference chip kind (matches the native chip scale). */
+    function refChipIcon(kind) {
+      const paths = {
+        file: ['M4 2.5 H9 L12 5.5 V13.5 H4 Z', 'M8.8 2.6 V5.4 H11.6'],
+        folder: ['M2.5 4.5 H6 L7.4 6 H13.5 V12.5 H2.5 Z'],
+        session: ['M3 3.5 H13 V11 H8 L5 13 V11 H3 Z'],
+        command: ['M5.2 5.8 L3 8 L5.2 10.2', 'M10.8 5.8 L13 8 L10.8 10.2'],
+        skill: ['M8 2.6 L9.7 6.3 L13.4 6.7 L10.6 9.2 L11.4 13 L8 11 L4.6 13 L5.4 9.2 L2.6 6.7 L6.3 6.3 Z'],
+      }
+      const shape = paths[kind] ?? paths.file
+      return h('svg', {
+        key: 'icon', width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false',
+        style: { flex: 'none' },
+      }, shape.map((d, index) => h('path', {
+        key: index, d, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round',
+      })))
+    }
+
+    /**
+     * Render one chip over the transparent composer text. The hidden raw token
+     * reserves exactly the original text width, so the caret and wrapping stay
+     * aligned with the native textarea underneath.
+     */
+    function renderRefChip(key, segment) {
+      return h('span', {
+        key,
+        // An inline (not inline-block) wrapper keeps the hidden raw token in the
+        // normal line-breaking flow, exactly like the transparent textarea text,
+        // so the caret never drifts even for very long session mentions.
+        style: { position: 'relative', verticalAlign: 'baseline' },
+      }, [
+        h('span', { key: 'raw', 'aria-hidden': 'true', style: { visibility: 'hidden', whiteSpace: 'pre-wrap' } }, segment.raw),
+        h('span', {
+          key: 'chip', 'data-pm-ref-chip': segment.kind, className: 'pmv2-ref-chip', title: segment.raw,
+          style: {
+            position: 'absolute', left: 0, top: 0, height: '1.5em',
+            display: 'inline-flex', alignItems: 'center', gap: 4,
+            overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: '100%',
+            color: 'var(--dsw-alias-state-business-primary)', fontWeight: 500,
+            fontFamily: segment.kind === 'skill' || segment.kind === 'command'
+              ? 'var(--dsw-font-markdown-code-font-family)'
+              : 'inherit',
+          },
+        }, [refChipIcon(segment.kind), h('span', { key: 'label', style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, segment.label)]),
+      ])
     }
 
     /** Triangle trigger for the dock action popover: up (closed) / down (open). */
@@ -1995,6 +2097,8 @@ window.__ModuleLoader__.load({
         const [sendPhase, setSendPhase] = ReactRef.useState('idle')
         const [switchPending, setSwitchPending] = ReactRef.useState('')
         const [commandNames, setCommandNames] = ReactRef.useState([])
+        const [skillNames, setSkillNames] = ReactRef.useState([])
+        const composerLayerRef = ReactRef.useRef(null)
         let sendTimer
         const dockInputRef = ReactRef.useRef(null)
         let dockTimer
@@ -2206,6 +2310,21 @@ window.__ModuleLoader__.load({
             }))
         }
 
+        /** Learn the session's skill names so `/name` tokens can render as chips. */
+        const loadSkillNames = async (sessionId) => {
+          if (Date.now() - skillNameCache.at < 60_000) { setSkillNames(skillNameCache.names); return }
+          const call = remoteMethod(ctx, 'skills', 'list')
+          if (call === undefined) return
+          try {
+            const result = await call({ sessionId }, undefined)
+            const skills = result && result.ok === true ? asArray(asRecord(result.value).skills) : []
+            const names = skills.map(skill => asText(asRecord(skill).name)).filter(name => name !== undefined)
+            skillNameCache.at = Date.now()
+            skillNameCache.names = names
+            setSkillNames(names)
+          } catch { /* skills are optional: chips simply stay plain text */ }
+        }
+
         /** Load the Host model catalog once (read verb, no ledger writes). */
         const loadCatalog = async () => {
           if (catalog.requested === true) return
@@ -2233,6 +2352,7 @@ window.__ModuleLoader__.load({
           setTimeline(null)
           setDockMode(laneOf(agent) === 'RUN' ? 'steer' : 'queue')
           loadCatalog()
+          loadSkillNames(id)
         }
 
         /** Slide the shared dock down and forget the focus. */
@@ -3082,10 +3202,25 @@ window.__ModuleLoader__.load({
                 boxShadow: '0 -8px 26px rgba(0, 0, 0, 0.18)',
               },
             }, [
-            // Row 1: agent on the left, model selector on the right.
-            // Row 2: four-row multiline composer.
+            // The composer is a native-style editor: plain text stays in the
+            // textarea (invisible), and an aligned layer above it renders the
+            // same text with reference tokens as DSH reference chips.
             canChat
-              ? h('div', { key: 'composer', style: { display: 'flex' } }, [
+              ? h('div', { key: 'composer', style: { display: 'flex', position: 'relative' } }, [
+                h('div', {
+                  key: 'layer', 'aria-hidden': 'true', 'data-pm-dock-layer': '1',
+                  ref: node => { composerLayerRef.current = node },
+                  style: {
+                    position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none',
+                    whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word',
+                    fontSize: 12, lineHeight: 1.5, color: 'inherit',
+                  },
+                }, mentionSegments(draft, {
+                  commands: new Set(commandNames),
+                  skills: new Set(skillNames),
+                }).map((segment, index) => (segment.type === 'text'
+                  ? h('span', { key: `text-${index}` }, segment.text)
+                  : renderRefChip(`ref-${index}`, segment)))),
                 h('textarea', {
                   key: 'in', 'data-pm-dock-input': dock.sessionId,
                   value: draft, rows: 4,
@@ -3124,11 +3259,21 @@ window.__ModuleLoader__.load({
                       sendDock(agent)
                     }
                   },
+                  onScroll: event => {
+                    const layer = composerLayerRef.current
+                    if (layer === null) return
+                    layer.scrollTop = event.target.scrollTop
+                    layer.scrollLeft = event.target.scrollLeft
+                  },
                   style: {
                     flex: 1, width: '100%', minHeight: 88, maxHeight: 220, resize: 'none',
-                    font: 'inherit', fontSize: 12, lineHeight: 1.5, color: 'inherit',
+                    font: 'inherit', fontSize: 12, lineHeight: 1.5,
+                    // The visible glyphs come from the chip layer, so the native
+                    // text is transparent while the caret stays theme-coloured.
+                    color: 'transparent', caretColor: 'var(--dsw-alias-state-business-primary)',
                     background: 'transparent', border: 'none', outline: 'none',
                     padding: 0, margin: 0, display: 'block',
+                    position: 'relative', zIndex: 1,
                   },
                 }),
               ])
@@ -3531,6 +3676,7 @@ window.__ModuleLoader__.load({
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, flipCards, motionAllowed,
         archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail, eventsOfSession,
+        mentionSegments, refChipIcon, renderRefChip,
       },
     }
   },

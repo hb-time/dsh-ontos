@@ -1276,6 +1276,61 @@ const react = {
     await flush()
   }
 
+  // ── mention expression: native-style chips over the composer text ────────
+  {
+    const { mentionSegments } = module.__test
+    const segments = mentionSegments(
+      'see @src/main.js and @docs/ plus @"my notes.md" and @[Other run](dsh-session:InNlc3Npb24tb3RoZXIi) /compact /dsh-doc /usr/bin end',
+      { commands: new Set(['compact']), skills: new Set(['dsh-doc']) },
+    )
+    const refs = segments.filter(segment => segment.type === 'ref')
+    check('K52', refs.map(ref => `${ref.kind}:${ref.label}`).join(',') ===
+      'file:main.js,folder:docs,file:my notes.md,session:Other run,command:/compact,skill:/dsh-doc'
+      && refs.map(ref => ref.raw).join('|') === '@src/main.js|@docs/|@"my notes.md"|@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)|/compact|/dsh-doc'
+      && segments.filter(segment => segment.type === 'text').map(segment => segment.text).join('').includes('/usr/bin')
+      && mentionSegments('mail a@b.c and/or /usr/bin', { commands: new Set(), skills: new Set() })
+        .every(segment => segment.type === 'text'),
+      `refs=${refs.map(ref => ref.kind).join(',')}`)
+
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+    await flush()
+    const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    // Load the slash command vocabulary first (goal/compact/... come from PM).
+    input().props.onChange({ target: { value: '/', selectionStart: 1 } })
+    await flush()
+    input().props.onChange({ target: { value: '', selectionStart: 0 } })
+    await flush()
+    const raw = 'hi @docs/ @[Other run](dsh-session:InNlc3Npb24tb3RoZXIi) /compact /dsh-doc done'
+    input().props.onChange({ target: { value: raw, selectionStart: raw.length } })
+    await flush()
+    const render = renderTools()
+    const chips = findAll(render, node => node.props?.['data-pm-ref-chip'] !== undefined)
+      .map(node => node.props['data-pm-ref-chip'])
+    const layer = findAll(render, node => node.props?.['data-pm-dock-layer'] !== undefined)[0]
+    const composer = findAll(render, node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    check('K52b', chips.join(',') === 'folder,session,command,skill'
+      && layer !== undefined && layer.props['aria-hidden'] === 'true'
+      && composer.props.value === raw
+      && composer.props.style?.color === 'transparent'
+      && String(composer.props.style?.caretColor).includes('business-primary'),
+      `chips=${chips.join(',')} valueKept=${composer.props.value === raw}`)
+    // The chip layer carries the raw spelling as a title (same as native chips).
+    const chipNode = findAll(layer, node => node.props?.['data-pm-ref-chip'] === 'session')[0]
+    check('K52c', chipNode?.props.title === '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)',
+      `title=${chipNode?.props.title}`)
+    // Clearing the draft removes every chip again.
+    input().props.onChange({ target: { value: '', selectionStart: 0 } })
+    await flush()
+    check('K52d', findAll(renderTools(), node => node.props?.['data-pm-ref-chip'] !== undefined).length === 0,
+      'empty composer has no chips')
+    await closeDock()
+    drainTimers()
+    await flush()
+  }
+
   // ── dock: thinking depth (model reasoning effort) ────────────────────────
   {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }

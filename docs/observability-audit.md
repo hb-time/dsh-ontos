@@ -183,3 +183,9 @@ pmctl 'history limit=10'
 根因：这些命令是**按 Agent 作用域注册**的（scoped layer），全局 `commands` 目录里只有 permission / export / feedback 三条；而 `remote.commands` 是 **agent-scoped** 命名空间，根级面板没有 session 身份，调用被拒绝/为空。
 
 修复：新增 PM 会话动作 `commands`（R0）与 `execute_command`（R1），在宿主侧用 live Agent 调用 `commands.list(agent)` / `commands.execute(agent, line, [], signal)`；客户端 `/` 菜单与命令执行改为走 PM 通道，并缓存 60s。实测 live idle 会话返回 6 条描述符（compact/export/feedback/goal/permission/plan），`/goal` 执行成功、未知命令返回 NOT_FOUND 并回落为普通文本。
+
+## 10. 聊天框内 mention 表达与 DSH 原生对齐
+
+调研：DSH 的 composer 是 Lexical 富文本编辑器，引用通过 `uiConversation.userText` 规则转成内联 chip；chip 组件 `ReferenceChip` 样式为 `display:inline; margin:0 2px; color: var(--dsw-alias-state-business-primary); font-weight:500`，图标 `1em` + `margin-right:4px`，技能/命令 chip 额外使用 `--dsw-font-markdown-code-font-family` 等宽字体，`title` 为原始拼写。规范文本仍原样发送（`@path`、带引号路径、`@[标题](dsh-session:<base64>)`、`/name`）。
+
+实现：dock 的 composer 保持 textarea 作为唯一输入/发送源；新增绝对定位对齐层，用与宿主相同的 user-text 规则把草稿分词，引用 token 渲染成上述样式的内联 chip，原始 token 隐藏但保留精确宽度（换行/caret 对齐），textarea 文本透明、caret 用主题色，滚动同步。纯函数 `mentionSegments()` 覆盖文件/目录/带引号路径/会话 mention/命令/技能，并把 `/usr/bin`、`a@b.c` 保持为普通文本。
