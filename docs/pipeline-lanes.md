@@ -124,7 +124,8 @@
 ```
 
 - `list` 返回所有管道的 5×N 个阶段；`get` 按 `<root>:<STAGE>` 取；`TOOLS`/`HUMAN` 的 `assignable:false`，`contract:null`；`VALIDATE` 的 `verdict` 是最近判定。
-- 动作（均委托所属 pipeline，阶段由对象固定）：`assign` R1 `{ sessionId }`、`release` R1 `{ sessionId }`、`advance` R2 `{}`、`set_contract` R1 `{ input?, output?, acceptance?, clear? }`；只读归档/暂停/预算等规则与 pipeline 动作一致。
+- 动作：`assign` R1 `{ sessionId }`、`release` R1 `{ sessionId }`、`advance` R2 `{}`、`set_contract` R1 `{ input?, output?, acceptance?, clear? }`（委托 pipeline，阶段由对象固定）；`provide` R1 `{ to, text, deliver? }`（委托 pipe.send，**from 固定为本对象阶段**，deliver:true 立即注入目标阶段）；`verdict` R1 `{ verdict, note?, advance? }` 仅 VALIDATE 对象可用，其余阶段返回 `INVALID_ARGUMENT`。只读归档/暂停/预算等规则与 pipeline 动作一致。
+- 三件事的 stage 映射：推进工作 = `advance`；向其他阶段提供信息 = `provide`（pipe 消息）；回答外部提问 = `dsh/approval`（humanOnly），因此「智能体只能做三件事」在对象层面闭合。
 - URI 中的冒号在 console/HTTP 下按需 URL 编码，与 artifact 的 `<root>:<id>` 约定一致。
 
 ## 3. 客户端界面（唯一主界面）
@@ -204,7 +205,7 @@
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 157/157（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 163/163（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

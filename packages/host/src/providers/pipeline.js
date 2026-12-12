@@ -74,6 +74,8 @@ const STAGE_ACTION_SPECS = Object.freeze({
   release: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   advance: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  provide: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  verdict: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const ARTIFACT_ACTION_SPECS = Object.freeze({
@@ -1849,7 +1851,7 @@ function artifactProvider(env) {
  * the owning pipeline's actions with the stage forced, so the pipe/stage model
  * can be driven object-by-object without duplicating the lifecycle rules.
  */
-function stageProvider(env, pipeline) {
+function stageProvider(env, pipeline, pipe) {
   const { runtime } = env
 
   const run = async (hub, m, action, args) => {
@@ -1864,7 +1866,7 @@ function stageProvider(env, pipeline) {
   return {
     kind: 'stage',
     title: 'Pipeline stage',
-    description: 'One stage of a pipeline as an addressable object: state, sessions, contract and (for VALIDATE) the recorded verdict. assign/release/advance/set_contract delegate to the owning pipeline with the stage fixed.',
+    description: 'One stage of a pipeline as an addressable object: state, sessions, contract and (for VALIDATE) the recorded verdict. assign/release/advance/set_contract/provide/verdict delegate to the owning pipeline with the stage fixed.',
     traits: ['Describable'],
     exact: true,
     actionSpecs: STAGE_ACTION_SPECS,
@@ -1925,6 +1927,16 @@ function stageProvider(env, pipeline) {
             args: { input: { type: 'string' }, output: { type: 'string' }, acceptance: { type: 'string' }, clear: { type: 'bool' } },
             description: 'Set or clear this stage contract; the stage is implied by the object.',
           },
+          provide: {
+            ...STAGE_ACTION_SPECS.provide,
+            args: { to: { type: 'string', enum: [...STAGES], required: true }, text: { type: 'string', required: true }, deliver: { type: 'bool' } },
+            description: 'Send an information message from this stage to another stage (from is implied by the object).',
+          },
+          verdict: {
+            ...STAGE_ACTION_SPECS.verdict,
+            args: { verdict: { type: 'string', enum: ['pass', 'send_back'], required: true }, note: { type: 'string' }, advance: { type: 'bool' } },
+            description: 'VALIDATE only: record the gate verdict (pass routes to HUMAN, send_back routes to EXECUTE); other stages return INVALID_ARGUMENT.',
+          },
         },
         lifecycle: { states: ['cold', 'idle', 'running', 'waiting', 'done'] },
         examples: [
@@ -1961,6 +1973,36 @@ function stageProvider(env, pipeline) {
         const blocked = ensureRuntimeUsable(runtime)
         if (blocked !== undefined) return blocked
         return run(hub, m, 'set_contract', args)
+      },
+
+      async provide(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const parsed = parseStageKey(m?.id)
+        if (parsed === undefined) return fail('INVALID_ARGUMENT', 'stage matter has no valid id')
+        const pipeMatter = pipe.get(hub, parsed.rootSessionId)
+        if (pipeMatter === undefined) return fail('NOT_FOUND', 'the stage pipeline does not exist')
+        // The sending stage is the object itself: agents can only "provide
+        // information", never impersonate another stage. deliver:true injects
+        // it into the target stage immediately (same as pipe.send).
+        const result = await pipe.actions.send(hub, pipeMatter, {
+          from: parsed.stage,
+          to: args?.to,
+          text: args?.text,
+          ...args?.deliver === true ? { deliver: true } : {},
+        })
+        return { ...result, uri: m.uri }
+      },
+
+      async verdict(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const parsed = parseStageKey(m?.id)
+        if (parsed === undefined) return fail('INVALID_ARGUMENT', 'stage matter has no valid id')
+        if (parsed.stage !== 'VALIDATE') {
+          return fail('INVALID_ARGUMENT', 'only the VALIDATE stage can record a verdict', { details: { stage: parsed.stage } })
+        }
+        return run(hub, m, 'verdict', args)
       },
     },
   }
@@ -2001,8 +2043,9 @@ export function createPipelineProviders(ctx, options = {}) {
   runtime.notes = degradationNotes(ctx, { agents, sessions, controller })
   const env = { runtime, agents, controller }
   const pipeline = pipelineProvider(env)
+  const pipe = pipeProvider(env)
   return {
-    providers: [pipeline, pipeProvider(env), artifactProvider(env), stageProvider(env, pipeline)],
+    providers: [pipeline, pipe, artifactProvider(env), stageProvider(env, pipeline, pipe)],
     /** Absolute state path used by this runtime, or undefined for memory-only. */
     stateFile: runtime.stateFile,
     /** Force one synchronous write (tests, diagnostics, graceful shutdown). */

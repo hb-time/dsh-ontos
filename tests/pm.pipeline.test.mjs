@@ -969,6 +969,56 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   scenario.dispose()
 }
 
+// ── 6j. stage objects can provide information and record the gate verdict ───
+
+{
+  const controller = fakeController()
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const stageOf = id => scenario.stageProvider.get(scenario.hub, `root:${id}`)
+  const execute = stageOf('EXECUTE')
+
+  const provided = await scenario.stageProvider.actions.provide(scenario.hub, execute,
+    { to: 'ORCHESTRATE', text: 'module A is ready' })
+  check('P113', provided.ok === true && provided.data.message.from === 'EXECUTE'
+    && provided.data.message.to === 'ORCHESTRATE'
+    && provided.data.message.text === 'module A is ready'
+    && provided.data.message.delivered === false
+    && provided.uri === execute.uri,
+    JSON.stringify({ data: provided.data, uri: provided.uri }))
+  const delivered = await scenario.stageProvider.actions.provide(scenario.hub, execute,
+    { to: 'ORCHESTRATE', text: 'module A delivered', deliver: true })
+  check('P113b', delivered.ok === true && delivered.data.message.delivered === true
+    && /module A delivered/.test(agents.injected.at(-1)?.message?.content?.[0]?.text ?? ''),
+    JSON.stringify({ delivered: delivered.data?.message?.delivered, injected: agents.injected.length }))
+  const badTo = await scenario.stageProvider.actions.provide(scenario.hub, execute, { to: 'NOPE', text: 'x' })
+  const selfSend = await scenario.stageProvider.actions.provide(scenario.hub, execute, { to: 'EXECUTE', text: 'x' })
+  check('P113c', badTo.ok === false && badTo.code === 'INVALID_ARGUMENT'
+    && selfSend.ok === false && selfSend.code === 'INVALID_ARGUMENT',
+    `${badTo.code}/${selfSend.code}`)
+
+  // Verdict is reserved for the VALIDATE object.
+  const nonValidate = await scenario.stageProvider.actions.verdict(scenario.hub, execute, { verdict: 'pass' })
+  check('P113d', nonValidate.ok === false && nonValidate.code === 'INVALID_ARGUMENT', nonValidate.code)
+  await scenario.pipelineProvider.actions.assign(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', sessionId: 'sub' })
+  const validate = stageOf('VALIDATE')
+  const passed = await scenario.stageProvider.actions.verdict(scenario.hub, validate, { verdict: 'pass' })
+  check('P113e', passed.ok === true && passed.data.validation.verdict === 'pass'
+    && passed.data.message.from === 'VALIDATE' && passed.data.message.to === 'HUMAN'
+    && passed.data.message.delivered === true,
+    JSON.stringify(passed.data?.validation))
+  const sentBack = await scenario.stageProvider.actions.verdict(scenario.hub, stageOf('VALIDATE'),
+    { verdict: 'send_back', note: 'fix module B', advance: true })
+  check('P113f', sentBack.ok === true && sentBack.data.validation.verdict === 'send_back'
+    && sentBack.data.validation.round === 1
+    && sentBack.data.advanced.join(',') === 'sub'
+    && controller.calls.length >= 1,
+    JSON.stringify({ validation: sentBack.data?.validation, advanced: sentBack.data?.advanced }))
+  scenario.dispose()
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {

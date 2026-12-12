@@ -27,7 +27,7 @@ programmatter/
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 18 个离线套件（1043 项检查，含 pm.pipeline.test.mjs 157 项）
+├─ tests/                    # 18 个离线套件（1049 项检查，含 pm.pipeline.test.mjs 163 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -115,7 +115,7 @@ programmatter/
 | `sessions.js` | `dsh/session`（tail / **events** 时间线 / **create** / **prompt** / **mentions**；status 覆盖 live+persisted 全量会话：标题、模型、队列、上下文压力、goal、归档/pin、workspace 归属） | 458 |
 | `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 170 |
 | `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 101 |
-| `pipeline.js` | `dsh/pipeline`（五阶段派生 + assign/release/advance/provide/set_goal/set_budget/terminate/draft_artifact）、`dsh/pipe`（send/deliver 信息管道环）、`dsh/artifact`（write/commit/discard 版本化工件）、`dsh/stage`（每管道×阶段一个可寻址对象，assign/release/advance/set_contract 委托 pipeline） | ~2016 |
+| `pipeline.js` | `dsh/pipeline`（五阶段派生 + assign/release/advance/provide/set_goal/set_budget/terminate/draft_artifact）、`dsh/pipe`（send/deliver 信息管道环）、`dsh/artifact`（write/commit/discard 版本化工件）、`dsh/stage`（每管道×阶段一个可寻址对象，assign/release/advance/set_contract/provide/verdict 委托 pipeline/pipe） | ~2016 |
 | `fs.js` | `dsh/fs`（read/write/edit） | 148 |
 | `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/cwd`、**`dsh/model`（Host 模型目录，35 条路由实测）**、**`dsh/workspace`（Host Workspace 注册表：行对象 + `registry` 板；rename/delete/reorder/move_session/archive/pin 等，归档/删除/create 为 humanOnly）**、`dsh/permission`、`dsh/web`、`dsh/subagent` | 822 |
 | `settings.js` | `dsh/setting`、`dsh/command` | 165 |
@@ -381,7 +381,7 @@ factory(require)
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除/`next()` 被远端 answerer 吞掉时的 prepend 回归）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
-| `pm.pipeline.test.mjs` | 157/157 | 五阶段常量与 `stageOf`、pipeline 派生（根/子代理/assign/release/状态推导/TOOLS 活动/MCP/HUMAN pending）、`advance`（含 turn budget 闸门与阶段契约注入）/`set_goal`/`set_budget`（含 onExceeded 策略）/`set_contract`/`verdict`/`terminate`、活动时钟、pipe `send/deliver`（环上限/幂等/注入/auto-deliver/seq 单条）、`dsh/stage` 对象（list/get/委托动作）、artifact `draft/write/commit(humanOnly)/discard`、状态持久化、降级与 dispose |
+| `pm.pipeline.test.mjs` | 163/163 | 五阶段常量与 `stageOf`、pipeline 派生（根/子代理/assign/release/状态推导/TOOLS 活动/MCP/HUMAN pending）、`advance`（含 turn budget 闸门与阶段契约注入）/`set_goal`/`set_budget`（含 onExceeded 策略）/`set_contract`/`verdict`/`terminate`、活动时钟、pipe `send/deliver`（环上限/幂等/注入/auto-deliver/seq 单条）、`dsh/stage` 对象（list/get/委托动作、provide/verdict 阶段限制）、artifact `draft/write/commit(humanOnly)/discard`、状态持久化、降级与 dispose |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、**预期拒绝与意外失败的分类**、探针/指标端点、关联 id、approvals 指标 |
 | `pm.observe.test.mjs` | 53/53 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |
