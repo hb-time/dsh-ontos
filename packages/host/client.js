@@ -89,6 +89,11 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} turns',
       'pipeline.budgetUnlimited': 'unlimited',
       'pipeline.budgetTerminate': 'terminate on excess',
+      'pipeline.healthLabel': 'Health',
+      'pipeline.health.ok': 'ok',
+      'pipeline.health.blocked': 'blocked',
+      'pipeline.health.attention': 'attention',
+      'pipeline.health.terminated': 'terminated',
       'pipeline.artifactHistory': 'Version history',
       'pipeline.pipeIn': 'in {count}',
       'pipeline.pipeOut': 'out {count}',
@@ -422,6 +427,11 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} 回合',
       'pipeline.budgetUnlimited': '无上限',
       'pipeline.budgetTerminate': '超限终止',
+      'pipeline.healthLabel': '健康',
+      'pipeline.health.ok': '正常',
+      'pipeline.health.blocked': '阻塞',
+      'pipeline.health.attention': '注意',
+      'pipeline.health.terminated': '已终止',
       'pipeline.artifactHistory': '版本历史',
       'pipeline.pipeIn': '收 {count}',
       'pipeline.pipeOut': '发 {count}',
@@ -4332,6 +4342,25 @@ window.__ModuleLoader__.load({
               }, '✎'),
             h('span', { key: 'budget', 'data-pm-pipeline-budget': `${turnsUsed}/${maxTurns}`, style: captionStyle },
               `${translate('pipeline.budget')} · ${budgetText}`),
+            (() => {
+              const health = asRecord(pipeline.health)
+              const state = asText(health.state)
+              if (state === undefined) return null
+              const reasons = asArray(health.reasons).map(String)
+              const color = state === 'ok'
+                ? 'var(--dsw-alias-state-success-primary)'
+                : state === 'attention' ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-state-warn-primary)'
+              return h('span', {
+                key: 'health', 'data-pm-pipeline-health': state,
+                title: reasons.join(' · '),
+                style: { ...captionStyle, flex: 'none', color, fontWeight: 600 },
+              }, `${translate('pipeline.healthLabel')}: ${(() => {
+                const key = `pipeline.health.${state}`
+                const copy = translate(key)
+                // An unknown host state must never paint an i18n key.
+                return copy === key ? state : copy
+              })()}`)
+            })(),
             pipelineTerminated
               ? h('span', {
                 key: 'terminated', 'data-pm-pipeline-terminated-badge': '1',

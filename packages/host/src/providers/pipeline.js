@@ -769,10 +769,24 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       note: null,
     },
   }
+  // One glanceable health verdict for the pipeline header: terminated, a
+  // blocking human decision, an exhausted budget, a stage waiting, or ok.
+  const budgetExhausted = Number(state.budget?.maxTurns) > 0 && Number(state.turnsUsed) >= Number(state.budget.maxTurns)
+  const waitingStages = STAGES.filter(stage => stages[stage].state === 'waiting')
+  const health = terminated
+    ? { state: 'terminated', reasons: [state.terminatedReason ?? 'terminated'] }
+    : pending.length > 0
+      ? { state: 'blocked', reasons: [`${pending.length} pending decision(s)`] }
+      : budgetExhausted
+        ? { state: 'blocked', reasons: [`turn budget exhausted (${state.turnsUsed}/${state.budget.maxTurns})`] }
+        : waitingStages.length > 0
+          ? { state: 'attention', reasons: waitingStages.map(stage => `${stage} waiting`) }
+          : { state: 'ok', reasons: [] }
   return clean({
     rootSessionId,
     title: root.title ?? rootSessionId,
     goal: state.goal,
+    health,
     budget: {
       maxTurns: state.budget.maxTurns,
       maxTokens: state.budget.maxTokens,

@@ -497,6 +497,41 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   scenario.dispose()
 }
 
+// ── 6f. pipeline health verdict ─────────────────────────────────────────────
+
+{
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+  check('P109', matter.data.status.health.state === 'ok' && matter.data.status.health.reasons.length === 0,
+    JSON.stringify(matter.data.status.health))
+
+  // A pending decision blocks the pipeline.
+  const withApproval = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }),
+    [...mainSeeds, approvalMatter('apr-health', 'root')])
+  await withApproval.hub.sync({}, { force: true })
+  const blocked = withApproval.pipelineProvider.get(withApproval.hub, 'root').status.health
+  check('P109b', blocked.state === 'blocked' && blocked.reasons[0].includes('pending decision'),
+    JSON.stringify(blocked))
+  withApproval.dispose()
+
+  // An exhausted turn budget blocks with a budget reason (before termination).
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTurns: 1, onExceeded: 'block' })
+  await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  const overBudget = scenario.pipelineProvider.get(scenario.hub, 'root').status.health
+  check('P109c', overBudget.state === 'blocked' && /turn budget exhausted/.test(overBudget.reasons[0]),
+    JSON.stringify(overBudget))
+
+  // Termination wins over everything else.
+  await scenario.pipelineProvider.actions.terminate(scenario.hub, matter.data, { reason: 'done' })
+  const terminatedHealth = scenario.pipelineProvider.get(scenario.hub, 'root').status.health
+  check('P109d', terminatedHealth.state === 'terminated' && terminatedHealth.reasons[0] === 'done',
+    JSON.stringify(terminatedHealth))
+  scenario.dispose()
+}
+
 // ── 6. set_goal, set_budget and terminate idempotence ──────────────────────
 
 {

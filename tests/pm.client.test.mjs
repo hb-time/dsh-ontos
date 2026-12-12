@@ -665,6 +665,55 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // Pipeline health badge: state text + themed colour, reasons as its title.
+    const healthHeader = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]
+    const healthBadge = () => findAll(renderTools(),
+      node => node.props?.['data-pm-pipeline-health'] !== undefined)[0]
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'ok', reasons: [] } })] })
+    drainTimers()
+    await flush()
+    const okHealth = healthBadge()
+    check('K119', okHealth !== undefined && okHealth.props['data-pm-pipeline-health'] === 'ok'
+      && textOf(okHealth) === 'Health: ok'
+      && okHealth.props.title === ''
+      && String(okHealth.props.style?.color).includes('state-success-primary')
+      && findAll(healthHeader() ?? {}, node => node.props?.['data-pm-pipeline-health'] !== undefined).length === 1,
+      `ok=${JSON.stringify(textOf(okHealth ?? {}))} color=${okHealth?.props.style?.color}`)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      health: { state: 'blocked', reasons: ['2 pending decision(s)', 'budget exhausted'] },
+    })] })
+    drainTimers()
+    await flush()
+    const blockedHealth = healthBadge()
+    check('K120', blockedHealth !== undefined && blockedHealth.props['data-pm-pipeline-health'] === 'blocked'
+      && textOf(blockedHealth) === 'Health: blocked'
+      && blockedHealth.props.title === '2 pending decision(s) · budget exhausted'
+      && String(blockedHealth.props.style?.color).includes('state-warn-primary')
+      && findAll(healthHeader() ?? {}, node => node.props?.['data-pm-pipeline-health'] !== undefined).length === 1,
+      `blocked=${JSON.stringify(textOf(blockedHealth ?? {}))} title=${JSON.stringify(blockedHealth?.props.title)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const absentHealth = findAll(renderTools(), node => node.props?.['data-pm-pipeline-health'] !== undefined)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { reasons: ['reason without state'] } })] })
+    drainTimers()
+    await flush()
+    check('K121', absentHealth.length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-pipeline-health'] !== undefined).length === 0,
+      `absent=${absentHealth.length} stateLess=${findAll(renderTools(), node => node.props?.['data-pm-pipeline-health'] !== undefined).length}`)
+    // A state without a local translation falls back to the raw state name,
+    // never to an i18n key.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'degraded', reasons: ['custom'] } })] })
+    drainTimers()
+    await flush()
+    const unknownHealth = findAll(renderTools(), node => node.props?.['data-pm-pipeline-health'] === 'degraded')[0]
+    check('K122', unknownHealth !== undefined && /Health: degraded$/.test(textOf(unknownHealth))
+      && !/pipeline\.health\./.test(textOf(unknownHealth)),
+      JSON.stringify(textOf(unknownHealth ?? {})))
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Five columns in fixed order with translated labels and seeded counts.
     const columns = stageColumns(tree)
     const labelOf = column => textOf(findAll(column, node => node.type === 'span'
