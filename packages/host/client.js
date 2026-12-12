@@ -327,6 +327,7 @@ window.__ModuleLoader__.load({
       'tools.mentionSessions': '会话',
       'tools.mentionSkill': '技能',
       'tools.mentionEmpty': '没有匹配项',
+      'tools.mentionUnavailable': '此宿主视图未挂载引用服务（@ 文件/会话、/ 技能）',
       'tools.mentionSearching': '搜索中…',
       'tools.mentionHiddenArchived': '{count} 个归档会话不可引用',
       'tools.timeline': '时间轴',
@@ -433,6 +434,36 @@ window.__ModuleLoader__.load({
       const resolved = serviceOf(ctx, 'remote')
       if (resolved !== undefined) return resolved
       try { return ctx === undefined || ctx === null ? undefined : ctx.remote } catch { return undefined }
+    }
+
+    /** Resolve one method of a Host remote namespace (dotted service first). */
+    // Remote namespaces mounted through `inject` are the supported access path;
+    // this table is filled when the services become available.
+    const mentionRemotes = { fileReferences: undefined, sessionReferenceResolver: undefined, skills: undefined }
+
+    function remoteMethod(ctx, namespace, method) {
+      const candidates = []
+      const injected = mentionRemotes[namespace]
+      if (injected !== undefined && injected !== null) candidates.push(injected)
+      const direct = serviceOf(ctx, `remote.${namespace}`)
+      if (direct !== undefined && direct !== null) candidates.push(direct)
+      try {
+        const bracket = ctx === undefined || ctx === null ? undefined : ctx[`remote.${namespace}`]
+        if (bracket !== undefined && bracket !== null) candidates.push(bracket)
+      } catch { /* a guard proxy may refuse the read */ }
+      const parent = remoteOf(ctx)
+      if (parent !== undefined && parent !== null) {
+        try {
+          const nested = parent[namespace]
+          if (nested !== undefined && nested !== null) candidates.push(nested)
+        } catch { /* a guard proxy may refuse the read */ }
+      }
+      for (const target of candidates) {
+        try {
+          if (typeof target[method] === 'function') return target[method].bind(target)
+        } catch { /* try the next shape */ }
+      }
+      return undefined
     }
 
     /** Call one authenticated Host endpoint. */
@@ -2049,26 +2080,30 @@ window.__ModuleLoader__.load({
         const loadMentions = async (sessionId, query, kind = 'reference') => {
           const seq = mentionSeq.current + 1
           mentionSeq.current = seq
-          const remote = serviceOf(ctx, 'remote')
           const signal = typeof AbortController === 'function' ? new AbortController().signal : undefined
-          const ask = (namespace, method) => {
+          const fileCall = kind === 'reference' ? remoteMethod(ctx, 'fileReferences', 'list') : undefined
+          const sessionCall = kind === 'reference' ? remoteMethod(ctx, 'sessionReferenceResolver', 'candidates') : undefined
+          const skillCall = kind === 'skill' ? remoteMethod(ctx, 'skills', 'list') : undefined
+          // Nothing mounted at all is different from "no match": say which one.
+          const unavailable = kind === 'skill' ? skillCall === undefined : fileCall === undefined && sessionCall === undefined
+          const ask = (call, ...args) => {
+            if (call === undefined) return Promise.resolve([])
             try {
-              const target = remote && remote[namespace]
-              if (!target || typeof target[method] !== 'function') return Promise.resolve([])
-              return target[method](sessionId, query, signal).then(result => (result && result.ok === true ? result.value : [])).catch(() => [])
+              return Promise.resolve(call(...args))
+                .then(result => (result && result.ok === true ? result.value : []))
+                .catch(() => [])
             } catch { return Promise.resolve([]) }
           }
           const askSkills = async () => {
+            if (skillCall === undefined) return []
             try {
-              const target = remote && remote.skills
-              if (!target || typeof target.list !== 'function') return []
-              const result = await target.list({ sessionId }, signal)
+              const result = await skillCall({ sessionId }, signal)
               return result && result.ok === true ? asArray(asRecord(result.value).skills) : []
             } catch { return [] }
           }
           const [files, sessions, skills] = await Promise.all([
-            kind === 'reference' ? ask('fileReferences', 'list') : Promise.resolve([]),
-            kind === 'reference' ? ask('sessionReferenceResolver', 'candidates') : Promise.resolve([]),
+            kind === 'reference' ? ask(fileCall, sessionId, query, signal) : Promise.resolve([]),
+            kind === 'reference' ? ask(sessionCall, sessionId, query, signal) : Promise.resolve([]),
             kind === 'skill' ? askSkills() : Promise.resolve([]),
           ])
           if (mentionSeq.current !== seq) return
@@ -2112,7 +2147,7 @@ window.__ModuleLoader__.load({
           setMention(current => (current === null || current.sessionId !== sessionId
             ? current
             : {
-              ...current, kind,
+              ...current, kind, unavailable,
               items: visibleItems,
               hidden: kind === 'skill' ? 0 : asArray(sessions).length - offered.length,
               loading: false,
@@ -2384,7 +2419,9 @@ window.__ModuleLoader__.load({
       const rows = state.loading && state.items.length === 0
         ? [h('span', { key: 'loading', style: captionStyle }, translate('tools.mentionSearching'))]
         : state.items.length === 0
-          ? [h('span', { key: 'empty', style: captionStyle }, translate('tools.mentionEmpty'))]
+          ? [(state.unavailable === true
+            ? h('span', { key: 'unavailable', 'data-pm-mention-unavailable': '1', style: captionStyle }, translate('tools.mentionUnavailable'))
+            : h('span', { key: 'empty', style: captionStyle }, translate('tools.mentionEmpty')))]
           : state.items.map((item, index) => h('button', {
             key: `${item.kind}-${item.mention}`,
             type: 'button',
@@ -3341,6 +3378,23 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         installLocale(ctx)
+        // The Host's reference/skill namespaces are separate Cordis services.
+        // Wait for each one optionally instead of requiring it: a composition
+        // without the reference plugins simply keeps the menu's unavailable hint.
+        try {
+          if (ctx !== undefined && ctx !== null && typeof ctx.inject === 'function') {
+            for (const namespace of Object.keys(mentionRemotes)) {
+              try {
+                ctx.inject([`remote.${namespace}`], scope => {
+                try {
+                  mentionRemotes[namespace] = scope.get(`remote.${namespace}`) ?? scope[`remote.${namespace}`]
+                } catch { mentionRemotes[namespace] = undefined }
+                  return () => { mentionRemotes[namespace] = undefined }
+                })
+              } catch { /* optional namespace: keep the fallbacks */ }
+            }
+          }
+        } catch { /* guarded ctx: fall back to ctx.get at call time */ }
         if (!ctx || !ctx.slots || typeof ctx.slots.inject !== 'function') return
         ctx.slots.inject(DOCK_SLOT, () =>
           ctx.slots.register(

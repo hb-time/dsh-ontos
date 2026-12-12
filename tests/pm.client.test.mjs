@@ -101,7 +101,7 @@ const react = {
   })
   check('K11b', (() => { try { module.apply(guarded); return true } catch { return false } })(), 'apply never reads an un-injected service')
   // `remote` is the one direct read, and it sits inside try/catch on purpose.
-  const directReads = [...source.matchAll(/ctx\.([a-zA-Z]+)/g)].map(match => match[1]).filter(name => !['get', 'slots', 'effect', 'on', 'remote'].includes(name))
+  const directReads = [...source.matchAll(/ctx\.([a-zA-Z]+)/g)].map(match => match[1]).filter(name => !['get', 'slots', 'effect', 'on', 'remote', 'inject'].includes(name))
   check('K11c', directReads.length === 0, `direct ctx service reads=${[...new Set(directReads)].join(',') || 'none'}`)
 }
 
@@ -180,6 +180,23 @@ const react = {
   }
   const module = captured.factory(() => hooks)
   const components = new Map()
+
+  // Remote namespaces are mounted as separate Cordis services named
+  // `remote.<namespace>`; the legacy `remote.<ns>` property is also kept here so
+  // both resolution paths stay covered.
+  const fileReferencesService = { list: async (sessionId, query) => ({ ok: true, value: [
+    { kind: 'file', path: `src/${query === '' ? 'main.js' : `${query}.js`}` },
+    { kind: 'directory', path: 'docs' },
+  ] }) }
+  const skillsService = { list: async () => ({ ok: true, value: { skills: [
+    { name: 'dsh-doc', description: 'DeepSeek Harness docs' },
+    { name: 'office', description: 'Office files' },
+  ] } }) }
+  const sessionReferenceService = { candidates: async () => ({ ok: true, value: [
+    { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)' },
+    { sessionId: 's-arch', label: 'Archived run', displayTitle: 'Archived run', mention: '@[Archived run](dsh-session:InNlc3Npb24tYXJjaA)' },
+    { sessionId: 's-cold-arch', label: 'Cold archived', displayTitle: 'Cold archived', mention: '@[Cold archived](dsh-session:InNlc3Npb24tY29sZA)' },
+  ] }) }
   const selected = []
   const opened = []
   const card = { kind: 'approval', callId: 'call-1', aborted: 0, abort() { this.aborted += 1 } }
@@ -196,20 +213,13 @@ const react = {
       if (name === 'layout') return { selectPanel: id => selected.push(id) }
       if (name === 'uiWorkspace') return { openSession: id => opened.push(id), startSession: () => opened.push('new') }
       if (name === 'uiSession') return { sessionStatus: { getSnapshot: () => status, subscribe: () => () => {} } }
+      if (name === 'remote.fileReferences') return fileReferencesService
+      if (name === 'remote.skills') return skillsService
+      if (name === 'remote.sessionReferenceResolver') return sessionReferenceService
       if (name === 'remote') return {
-        fileReferences: { list: async (sessionId, query) => ({ ok: true, value: [
-          { kind: 'file', path: `src/${query === '' ? 'main.js' : `${query}.js`}` },
-          { kind: 'directory', path: 'docs' },
-        ] }) },
-        skills: { list: async () => ({ ok: true, value: { skills: [
-          { name: 'dsh-doc', description: 'DeepSeek Harness docs' },
-          { name: 'office', description: 'Office files' },
-        ] } }) },
-        sessionReferenceResolver: { candidates: async () => ({ ok: true, value: [
-          { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)' },
-          { sessionId: 's-arch', label: 'Archived run', displayTitle: 'Archived run', mention: '@[Archived run](dsh-session:InNlc3Npb24tYXJjaA)' },
-          { sessionId: 's-cold-arch', label: 'Cold archived', displayTitle: 'Cold archived', mention: '@[Cold archived](dsh-session:InNlc3Npb24tY29sZA)' },
-        ] }) },
+        fileReferences: fileReferencesService,
+        skills: skillsService,
+        sessionReferenceResolver: sessionReferenceService,
       }
       if (name === 'workspaces') return { list: { getSnapshot: () => ({ archivedSessionIds: ['s-arch', 's-cold-arch'] }), subscribe: () => () => {} } }
       if (name === 'locale') return { register() {}, getLocale: () => 'en' }

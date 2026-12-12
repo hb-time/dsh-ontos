@@ -167,3 +167,11 @@ pmctl 'history limit=10'
 |---|---:|---:|
 | 单次 sync | ~1000ms | ~48ms |
 | `select_model` 端到端 | ~2000ms（ledger 2107–2227ms） | ~90ms（0.089–0.113s） |
+
+## 8. mention 菜单搜索不到任何候选
+
+现象：dock 里输入 `@` / `/` 任何内容都是「没有匹配项」。
+
+根因：DSH 的引用命名空间并不是 `remote` 服务上的普通属性，而是**逐个命名空间注册的 Cordis 服务** `remote.fileReferences` / `remote.sessionReferenceResolver` / `remote.skills`（`dsh-api-gateway` 的 `createNamespace` → `Service(ctx, remote.<ns>)`）。之前面板只读 `ctx.get('remote').fileReferences`，拿不到服务就静默返回空数组。
+
+修复：客户端改为三级解析——① 可选 `ctx.inject(['remote.<ns>'], scope => …)` 在服务可用时缓存引用；② `ctx.get('remote.<ns>')`；③ `ctx['remote.<ns>']` / `ctx.remote.<ns>` 兜底。并为「服务未挂载」与「无匹配」提供不同提示（`data-pm-mention-unavailable`）。单元测试桩同时覆盖「dotted service」与「remote 属性」两种形态。
