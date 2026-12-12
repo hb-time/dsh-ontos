@@ -6,9 +6,9 @@
  * artifacts (`dsh/artifact/<rootSessionId>:<artifactId>`). The stage snapshot
  * is derived inside `list(hub)` from objects the Hub already reconciled
  * (`dsh/session`, `dsh/agent`, `dsh/event`, `dsh/mcp`, `dsh/approval`): this
- * provider owns no timers and never polls. All three providers share one
- * in-memory runtime (assignments, pipe rings, artifact store) that
- * `dispose()` clears.
+ * provider owns no timers and never polls. All four providers (pipeline,
+ * stage, pipe, artifact) share one in-memory runtime (assignments, pipe rings,
+ * artifact store) that `dispose()` clears.
  *
  * Every agent only does three things through the pipeline: advance its own
  * work (`advance`), provide information to another stage (`provide` / pipe
@@ -173,7 +173,7 @@ function clean(value) {
   return stripUndefined(value)
 }
 
-// ── runtime (shared by the three providers) ─────────────────────────────────
+// ── runtime (shared by the four providers) ──────────────────────────────────
 
 function createRuntime(options) {
   const now = typeof options.now === 'function' ? options.now : () => Date.now()

@@ -4700,11 +4700,16 @@ window.__ModuleLoader__.load({
                 }, translate('pipeline.commit')),
               ].filter(Boolean)))
               if (expanded) {
+                const preview = (asText(artifact.content) ?? asText(artifact.preview) ?? '').trim()
                 blocks.push(h('div', {
                   key: `a-${artifactId}-history`,
                   'data-pm-artifact-history': artifactId,
                   style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 5px', fontSize: 10, color: 'var(--dsw-alias-label-secondary)' },
                 }, [
+                  preview === '' ? null : h('div', {
+                    key: 'preview', 'data-pm-artifact-preview': artifactId,
+                    style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 64, overflow: 'hidden', opacity: 0.9 },
+                  }, preview.length > 240 ? `${preview.slice(0, 240)}…` : preview),
                   h('div', { key: 'title', style: { fontWeight: 600 } }, translate('pipeline.artifactHistory')),
                   ...history.map((item, index) => {
                     const entry = asRecord(item)

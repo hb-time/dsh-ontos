@@ -18,7 +18,7 @@
 
 ## 2. PM 对象模型
 
-三个新 kind，全部由 Host 侧 `src/providers/pipeline.js` 提供（一个文件内导出三个 provider 工厂）。
+四个新 kind（`dsh/pipeline`、`dsh/stage`、`dsh/pipe`、`dsh/artifact`），全部由 Host 侧 `src/providers/pipeline.js` 提供（一个文件内导出四个 provider 工厂）。
 
 ### 2.1 `pm://dsh/pipeline/<rootSessionId>`
 
@@ -155,7 +155,7 @@
 - **契约 chip**：阶段契约摘要（output/acceptance）本身可点击/键盘打开契约编辑器，不用先找「契约」按钮。
 - **dock 阶段感知**：聚焦某阶段卡片时，dock 动作行显示该阶段的彩色 chip，title 为该阶段契约摘要。
 - **人工列汇总**：HUMAN 列顶部有 summary（待决数、最近判定与时间、最近更新的工件 vN 与时间），一眼看出人工阶段整体状态。
-- **工件版本历史**：点击工件行展开 `data-pm-artifact-history`（v1…vN 的 state/by/note/时间），再点收起；没有 history 的工件不可展开，行内按钮（编辑/提交）不会触发展开。
+- **工件版本历史**：点击工件行展开 `data-pm-artifact-history`（先显示内容预览 `data-pm-artifact-preview`，超长截断；再列 v1…vN 的 state/by/note/时间），再点收起；没有 history 的工件不可展开，行内按钮（编辑/提交）不会触发展开。
 - **管道条展开**：默认只显示最近 5 条；消息超过 5 条时头部出现「全部 N / 最近」切换（`data-pm-pipe-expand`，展开后整环在 180px 高的滚动列表里），便于审计。
 - **管道条交互**：点击消息会把目标阶段的首个会话聚焦到 dock（无会话则 inert）；每条未投递消息带「投递」按钮（`deliver{seq}`），已投递显示 ✓。
 - **工件表单**：HUMAN 阶段「新建工件」打开标题/内容表单 → `pipeline.draft_artifact`；draft 行的「编辑」回填当前 `title/content` → `artifact.write`；`commit` 仍为 humanOnly。
@@ -204,7 +204,7 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `9a375a6c0948`（336444 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `dcd81743fc29`（336889 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。

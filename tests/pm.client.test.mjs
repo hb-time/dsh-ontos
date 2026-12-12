@@ -2027,6 +2027,57 @@ function makeLocaleFace(active) {
       && artifactRow('art-committed').props.tabIndex === undefined,
       'a history-less artifact row exposes no button semantics')
 
+    // Expanded artifact rows preview the trimmed content above the version
+    // history title (collapsed rows never render it).
+    const previewOf = id => findAll(historyBlockOf(id) ?? {}, node => node.props?.['data-pm-artifact-preview'] === id)[0]
+    const collapsedPreview = previewOf('art-draft')
+    artifactRow('art-draft').props.onClick({ target: {} })
+    await flush()
+    const draftHistoryBlock = historyBlockOf('art-draft')
+    const draftPreview = previewOf('art-draft')
+    const historyKids = [...(draftHistoryBlock?.children ?? [])].flat()
+    const previewIndex = historyKids.findIndex(child => child?.props?.['data-pm-artifact-preview'] === 'art-draft')
+    const titleIndex = historyKids.findIndex(child => textOf(child) === 'Version history')
+    artifactRow('art-draft').props.onClick({ target: {} })
+    await flush()
+    check('K154', collapsedPreview === undefined
+      && draftPreview !== undefined && textOf(draftPreview) === 'Original body'
+      && draftPreview.props.style?.maxHeight === 64
+      && draftPreview.props.style?.overflow === 'hidden'
+      && draftPreview.props.style?.whiteSpace === 'pre-wrap'
+      && previewIndex >= 0 && titleIndex >= 0 && previewIndex < titleIndex
+      && previewOf('art-draft') === undefined,
+      `collapsed=${collapsedPreview !== undefined} preview=${JSON.stringify(textOf(draftPreview ?? {}))} order=${previewIndex}<${titleIndex}`)
+    // Empty content falls back to `preview`; long content truncates at 240 + ….
+    const longBody = `line ${'x'.repeat(295)}`
+    states.tools[0] = laneState({ artifacts: [
+      { id: 'art-blank', rootSessionId: 's-idle', title: 'Blank', version: 1, state: 'draft', content: '   ', preview: '', history: [{ version: 1, state: 'draft', at: Date.now() - 60000, by: 'pm' }] },
+      { id: 'art-preview-only', rootSessionId: 's-idle', title: 'Preview only', version: 1, state: 'draft', preview: 'preview fallback text', history: [{ version: 1, state: 'draft', at: Date.now() - 60000, by: 'pm' }] },
+      { id: 'art-long', rootSessionId: 's-idle', title: 'Long', version: 2, state: 'draft', content: longBody, history: [{ version: 2, state: 'draft', at: Date.now() - 60000, by: 'pm' }] },
+    ], pipelines: [humanPipeline] })
+    drainTimers()
+    await flush()
+    artifactRow('art-blank').props.onClick({ target: {} })
+    await flush()
+    const blankBlock = historyBlockOf('art-blank')
+    const blankPreview = previewOf('art-blank')
+    artifactRow('art-preview-only').props.onClick({ target: {} })
+    await flush()
+    const fallbackPreview = previewOf('art-preview-only')
+    check('K155', blankBlock !== undefined && blankPreview === undefined
+      && fallbackPreview !== undefined && textOf(fallbackPreview) === 'preview fallback text',
+      `blank=${blankPreview !== undefined} fallback=${JSON.stringify(textOf(fallbackPreview ?? {}))}`)
+    artifactRow('art-long').props.onClick({ target: {} })
+    await flush()
+    const longPreview = previewOf('art-long')
+    check('K156', longPreview !== undefined
+      && textOf(longPreview) === `${longBody.slice(0, 240)}…`
+      && textOf(longPreview).length === 241 && textOf(longPreview).endsWith('…'),
+      `length=${textOf(longPreview ?? {}).length}`)
+    states.tools[0] = laneState({ approvals: humanApprovals, artifacts: humanArtifacts, pipelines: [humanPipeline] })
+    drainTimers()
+    await flush()
+
     // The HUMAN stage header still reports the waiting state (the request was
     // decided here, but the seeded pipeline metadata still lists it).
     const stillWaiting = stageColumn(renderTools(), 'HUMAN')
