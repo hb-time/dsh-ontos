@@ -1194,6 +1194,20 @@ window.__ModuleLoader__.load({
 .pmv2-body button:hover:not(:disabled), .pmv2-dock button:hover:not(:disabled) { filter: brightness(1.06); }
 .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: translateY(1px); }
 .pmv2-body button:focus-visible, .pmv2-body input:focus-visible,
+.pmv2-dock .pmv2-send {
+  transition: filter 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+.pmv2-dock .pmv2-send:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.24); }
+.pmv2-dock .pmv2-send:active:not(:disabled) { transform: translateY(1px); filter: brightness(0.96); }
+.pmv2-dock .pmv2-dock-trigger {
+  border-radius: 999px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.pmv2-dock .pmv2-dock-trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.pmv2-dock .pmv2-dock-trigger[aria-expanded="true"] { background: var(--dsw-alias-interactive-bg-hover); }
+.pmv2-dock .pmv2-mode-option { transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease; }
+.pmv2-dock .pmv2-mode-option:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .pmv2-dock button:focus-visible, .pmv2-dock input:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
@@ -2793,10 +2807,11 @@ window.__ModuleLoader__.load({
             'data-pm-dock-send-state': phase,
             'aria-live': 'polite',
             disabled: phase !== 'enabled',
+            className: 'pmv2-send',
             style: {
               ...buttonStyle, ...phaseSkin,
-              borderRadius: 999, height: 26, minWidth: 64, padding: '0 14px',
-              fontWeight: 600, border: 'none', flex: 'none',
+              borderRadius: 999, height: 28, minWidth: 68, padding: '0 14px',
+              fontWeight: 600, letterSpacing: '0.01em', border: 'none', flex: 'none',
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
             },
             onClick: () => sendDock(agent),
@@ -2843,11 +2858,13 @@ window.__ModuleLoader__.load({
             role: 'menuitemradio',
             'aria-checked': dockMode === mode,
             'data-pm-dock-mode-option': mode,
+            className: 'pmv2-mode-option',
             style: {
-              ...buttonStyle, padding: '1px 8px', fontSize: 11, flex: 'none',
+              ...buttonStyle, padding: '2px 9px', fontSize: 11, flex: 'none', borderRadius: 999, fontWeight: 500,
+              background: dockMode === mode ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
               ...(dockMode === mode
                 ? { border: '1px solid var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-brand-primary)' }
-                : { border: '1px solid var(--dsw-alias-border-l1)' }),
+                : { border: '1px solid transparent', color: 'var(--dsw-alias-label-secondary)' }),
             },
             onClick: () => pickMode(mode),
           }, translate(`tools.mode.${mode}`))
@@ -2994,6 +3011,7 @@ window.__ModuleLoader__.load({
                     'aria-haspopup': 'menu',
                     'aria-expanded': dockMenuOpen,
                     title: translate('tools.dockMore'),
+                    className: 'pmv2-icon-button pmv2-dock-trigger',
                     style: {
                       ...iconButtonStyle, width: 28, height: 28, flex: 'none',
                       border: '1px solid transparent', background: 'transparent',
@@ -3035,7 +3053,6 @@ window.__ModuleLoader__.load({
               canChat ? sendButton : null,
             ].filter(Boolean)),
             ]),
-            busy === dock.sessionId ? h('div', { key: 'working', role: 'status', style: captionStyle }, translate('tools.working')) : null,
             note,
           ].filter(Boolean))
         }

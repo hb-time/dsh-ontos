@@ -913,7 +913,10 @@ const react = {
       && String(surface.props.style?.border).includes('border-l1')
       && findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined).length === 0
       && String(sendBtn().props.style?.background).includes('label-primary')
-      && String(sendBtn().props.style?.color).includes('bg-base'),
+      && String(sendBtn().props.style?.color).includes('bg-base')
+      && sendBtn().props.style?.height === 28 && sendBtn().props.style?.borderRadius === 999
+      && String(sendBtn().props.className).includes('pmv2-send')
+      && String(trigger().props.className).includes('pmv2-dock-trigger'),
       JSON.stringify({
         mode: dockMode(), model: modelSelect().props.value, qOption: findAll(modelSelect(), n => n.props?.value === 'q::n').length,
         label: textOf(selectedModel), presets: findAll(renderTools(), n => n.props?.['data-pm-dock-preset'] === 'standard').length,
@@ -999,9 +1002,11 @@ const react = {
     globalThis.fetch = () => gate
     const pending = sendNode().props.onClick()
     await flush()
+    const sendingDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
     check('K46c', sendState() === 'sending' && sendNode().props.disabled === true
-      && findAll(sendNode(), node => /pmv2-send-spinner/.test(String(node.props?.className ?? ''))).length === 1,
-      `state=${sendState()}`)
+      && findAll(sendNode(), node => /pmv2-send-spinner/.test(String(node.props?.className ?? ''))).length === 1
+      && /working/i.test(textOf(sendingDock)) === false,
+      `state=${sendState()} workingLine=${/working/i.test(textOf(sendingDock))}`)
     release({ ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK' } }) })
     await pending
     await flush()
