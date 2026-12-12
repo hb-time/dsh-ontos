@@ -1607,8 +1607,8 @@ function makeLocaleFace(active) {
     // Both surfaces subscribe to the locale snapshot, so a language switch
     // re-renders them in place (the translator reads per call either way).
     check('K55g', (source.match(/\n\s+useLocaleRefresh\(ctx\)/g) ?? []).length === 2
-      && /locale\.subscribe\(/.test(source) && /locale\.bind\(/.test(source),
-      'the dock and the global panel follow UI language switches')
+      && /locale\.subscribe\(/.test(source) && /boundTranslate/.test(source) === false,
+      'the dock and the global panel follow UI language switches without a bound-translator dependency')
 
     // Activation order: the locale plugin awaits the native language bridge
     // before it provides the service, so it may arrive after this plugin's
@@ -1633,6 +1633,18 @@ function makeLocaleFace(active) {
     check('K55i', moduleLate.__test.translate('mention.section.add') === '添加'
       && moduleLate.__test.translate('mention.cmd.goal.label') === '目标',
       'the translator binds as soon as the late locale service arrives')
+
+    // Regression: if the Host rejects our namespace registration (a duplicate
+    // or an unsupported face), the surface must still paint its own copy
+    // instead of raw i18n keys.
+    const rejecting = makeLocaleFace('zh')
+    rejecting.register = () => { throw new Error('locale namespace already registered') }
+    const moduleRejected = captured.factory(() => react)
+    moduleRejected.__test.installLocale({ get(name) { return name === 'locale' ? rejecting : undefined } })
+    check('K55j', moduleRejected.__test.translate('mention.section.add') === '添加'
+      && moduleRejected.__test.translate('mention.cmd.goal.label') === '目标'
+      && moduleRejected.__test.translate('tools.mentionHint') === 'tools.mentionHint',
+      'a rejected namespace registration still renders the local dictionary, never raw keys')
   }
   // ── dock: thinking depth (model reasoning effort) ────────────────────────
   {

@@ -4517,21 +4517,30 @@ window.__ModuleLoader__.load({
       return parts.join(' · ')
     }
 
-    let dictionary
-    let boundTranslate
+    let dictionary = en
+    let localeFace
     /** Namespace dictionaries are registered at most once per plugin instance. */
     let localeRegistered = false
     /**
-     * Translate one key through the Host locale face when it exposes a bound
-     * translator (it resolves the ACTIVE UI language per call, fallback chain
-     * included, so a language switch needs no re-registration). The local
-     * dictionaries stay the fallback for stripped compositions.
+     * The local dictionary for the Host's current UI language. This surface
+     * renders its own text, so it reads the locale snapshot directly instead of
+     * borrowing a bound namespace translator: a namespace the Host face did not
+     * register would otherwise paint raw i18n keys into the UI. Only en/zh are
+     * carried; every other UI language falls back to English, like the Host
+     * fallback chain would.
      */
-    function translate(key, params) {
-      if (boundTranslate !== undefined) {
-        try { return boundTranslate(key, params) } catch { /* fall through */ }
+    function localDictionary() {
+      if (localeFace !== undefined && localeFace !== null) {
+        try {
+          const active = activeLocaleOf(localeFace)
+          if (active !== undefined) return active.toLowerCase().startsWith('zh') ? zh : en
+        } catch { /* keep the seeded dictionary */ }
       }
-      const table = dictionary && dictionary[key] !== undefined ? dictionary[key] : (en[key] ?? key)
+      return dictionary ?? en
+    }
+
+    function translate(key, params) {
+      const table = localDictionary()[key] ?? (en[key] ?? key)
       if (params === undefined) return table
       return String(table).replace(/\{([a-z]+)\}/gi, (match, name) => (params[name] === undefined ? match : String(params[name])))
     }
@@ -4559,14 +4568,10 @@ window.__ModuleLoader__.load({
         try { locale.register(LOCALE_NS, { en, zh }) } catch { /* locale is optional */ }
         localeRegistered = true
       }
-      // `bind(namespace)` is the DSH translator: it reads the active locale at
-      // call time (zh/en fallback chain included), which keeps the panel in the
-      // same language as the rest of the UI and follows a later switch.
-      boundTranslate = undefined
-      try {
-        const bound = typeof locale.bind === 'function' ? locale.bind(LOCALE_NS) : undefined
-        if (typeof bound === 'function') boundTranslate = bound
-      } catch { boundTranslate = undefined }
+      // Keep the face itself: translate() re-reads its active language per call,
+      // so a switch needs no re-registration. Registration is best-effort (it
+      // lets the framework seat see our copy) and never gates rendering.
+      localeFace = locale
       try {
         const active = activeLocaleOf(locale)
         dictionary = active !== undefined && active.toLowerCase().startsWith('zh') ? zh : en
