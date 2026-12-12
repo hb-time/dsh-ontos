@@ -3857,6 +3857,14 @@ window.__ModuleLoader__.load({
             const agent = agentOf(sessionId)
             return asText(asRecord(asRecord(agent).status).title) ?? sessionId
           }
+          // A pending decision can outlive the card (an archived or filtered
+          // session); focus the card when it is on screen, otherwise open the
+          // session through the workspace so the queue never dead-ends.
+          const focusOrOpen = (sessionId) => {
+            const owner = visibleAgents.find(candidate => asText(asRecord(candidate).id) === sessionId)
+            if (owner !== undefined) focusAgent(owner)
+            else open(sessionId)
+          }
           const action = (id, key, label, onClick, skin = 'normal') => h('button', {
             key, type: 'button', 'data-pm-decision-action': key, 'data-pm-decision-for': id,
             style: {
@@ -3907,10 +3915,7 @@ window.__ModuleLoader__.load({
                 })
               }
               if (quick.length === 0) {
-                const owner = agentOf(session)
-                quick.push(action(id, 'open', translate('tools.decisionOpen'), () => {
-                  if (owner !== undefined) focusAgent(owner)
-                }))
+                quick.push(action(id, 'open', translate('tools.decisionOpen'), () => focusOrOpen(session)))
               }
               return h('div', {
                 key: id,
@@ -3921,8 +3926,7 @@ window.__ModuleLoader__.load({
                   const target = event?.target
                   if (target !== undefined && target !== null && typeof target.closest === 'function'
                     && target.closest('button') !== null) return
-                  const owner = agentOf(session)
-                  if (owner !== undefined) focusAgent(owner)
+                  focusOrOpen(session)
                 },
               }, [
                 h('span', { key: 'badge', className: 'pmv2-decision-badge' },

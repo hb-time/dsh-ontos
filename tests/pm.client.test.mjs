@@ -802,6 +802,23 @@ function makeLocaleFace(active) {
     await flush()
     check('K56f', findAll(renderTools(), node => node.props?.['data-pm-dock'] === 's-run').length === 1,
       'the Open action focuses the blocked session card')
+    // A decision whose owning card is not on screen (archived session) opens
+    // the session instead of dead-ending on a focus that cannot render.
+    const archivedDecision = { id: 'apr-arch', kind: 'question', state: 'pending', session: 's-arch', askedAt,
+      questions: [{ id: 'q1', question: 'First?' }, { id: 'q2', question: 'Second?' }] }
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [archivedDecision] }, failed: false }
+    drainTimers()
+    await flush()
+    await closeDock()
+    const openedBefore = opened.length
+    const openArchived = findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'open')[0]
+    openArchived.props.onClick({ stopPropagation() {} })
+    await flush()
+    const docked = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)
+      .map(node => node.props['data-pm-dock'])
+    check('K56h', opened.length === openedBefore + 1 && opened.at(-1) === 's-arch'
+      && docked.includes('s-arch') === false,
+      `opened=${opened.at(-1)} docked=${docked.join(',')}`)
     // No pending decisions: the queue disappears entirely.
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [approvalStatuses[3]] }, failed: false }
     drainTimers()
