@@ -113,7 +113,9 @@
   - 验证：验证会话卡片，显示放行/打回状态；
   - 人工：待决审批队列（复用现有决策队列）与工件列表（版本/状态）。
 - **管道条**（泳道上方）+ 每条泳道内的收发计数：最近 N 条 `from → to` 消息、未投递数；点击消息聚焦来源/目标会话。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
-- **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」两个动作；`提供信息` 打开一个目标阶段选择 + 文本输入的小弹层，发送 `pm://dsh/pipe/<root>` 的 `send`。
+- **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：先 `send` 再 `deliver`，取消勾选只记录）。
+- **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipe.send` VALIDATE→HUMAN，文本「验证通过」）与「打回」（`pipe.send` VALIDATE→EXECUTE + `pipeline.advance{stage:EXECUTE}`）。
+- **工件表单**：HUMAN 阶段「新建工件」打开标题/内容表单 → `pipeline.draft_artifact`；draft 行的「编辑」回填当前 `title/content` → `artifact.write`；`commit` 仍为 humanOnly。
 - **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
 - 数据来源：`list kind=dsh/pipeline`、`list kind=dsh/pipe`、`list kind=dsh/artifact`、`list kind=dsh/approval`、`list kind=dsh/agent`、`list kind=dsh/event`，全部为读动词；写动作走 `/pm-rpc` 的 `pm/verb invoke`。
 
@@ -143,6 +145,7 @@
 
 - **子会话字段**：真实 `dsh/agent.status` 用 `parentSession`（不是 `parentSessionId`）；推导两者都接受，`parentSessionId` 优先。
 - **advance 依赖**：需要 `agents` 与 Host session controller 同时挂载，否则动作返回 `NOT_SUPPORTED`；provider 本身仍注册（便于面板降级）。
+- **预算闸门**：`advance` 在 `maxTurns > 0 && turnsUsed >= maxTurns` 时返回 `CONFLICT`（`details.maxTurns/turnsUsed`，提示先 `set_budget` 或 `terminate`），不产生任何 prompt；`maxTurns = 0` 为无上限。
 - **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed` 恒 0（当前没有暴露 token 用量服务），上限 `maxTurns`/`maxTokens` 可写。
 - **工件**：`discard` 直接移除工件，后续操作返回 `NOT_FOUND`；`commit` 返回 `committedBy: 'human'` 且为 R2 humanOnly；`draft_artifact` 返回 `{ artifact: { id, rootSessionId, uri, version } }`，工件 URI 的 id 段是 `<root>:<art-N>`（编码后 `%3A`），`status.id` 是裸 `art-N`。
 - **降级字段**：pipeline `status.note` 为 `null` 或降级原因；各阶段统一带 `sessions` 数组；TOOLS 活动条目另带 `callId`。
@@ -155,6 +158,6 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `e1a8bb42ef0a`（299125 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 属性。
+- 面板 bundle rev `3cc35d63844c`（307605 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 属性。
 
-离线测试：`tests/pm.pipeline.test.mjs` 67/67。
+离线测试：`tests/pm.pipeline.test.mjs` 73/73（含 turn budget 闸门 P46–P47c）。

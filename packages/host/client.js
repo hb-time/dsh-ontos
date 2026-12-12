@@ -139,6 +139,17 @@ window.__ModuleLoader__.load({
       'pipeline.stage.state.done': 'done',
       'pipeline.stage.state.cold': 'cold',
       'pipeline.chatHint': 'Chat stays above; each stage only advances, provides info, or answers.',
+      'pipeline.artifactNew': 'New artifact',
+      'pipeline.artifactTitle': 'Artifact title',
+      'pipeline.artifactContent': 'Artifact content',
+      'pipeline.artifactSaved': 'Artifact saved',
+      'pipeline.edit': 'Edit',
+      'pipeline.save': 'Save',
+      'pipeline.gatePass': 'Approve',
+      'pipeline.gateSendBack': 'Send back',
+      'pipeline.pipePass': 'validation passed',
+      'pipeline.pipeSendBack': 'validation failed: revise the deliverable',
+      'pipeline.provideDeliver': 'deliver now',
       'panel.health': 'Health',
       'panel.ready': 'ready',
       'panel.notReady': 'not ready',
@@ -441,6 +452,17 @@ window.__ModuleLoader__.load({
       'pipeline.stage.state.done': '完成',
       'pipeline.stage.state.cold': '冷',
       'pipeline.chatHint': '聊天栏保留；每个阶段只推进、提供信息或回答。',
+      'pipeline.artifactNew': '新建工件',
+      'pipeline.artifactTitle': '工件标题',
+      'pipeline.artifactContent': '工件内容',
+      'pipeline.artifactSaved': '工件已保存',
+      'pipeline.edit': '编辑',
+      'pipeline.save': '保存',
+      'pipeline.gatePass': '放行',
+      'pipeline.gateSendBack': '打回',
+      'pipeline.pipePass': '验证通过',
+      'pipeline.pipeSendBack': '验证未通过：请修改交付物',
+      'pipeline.provideDeliver': '立即投递',
       'panel.health': '健康',
       'panel.ready': '就绪',
       'panel.notReady': '未就绪',
@@ -3124,6 +3146,8 @@ window.__ModuleLoader__.load({
         const [goalEditing, setGoalEditing] = ReactRef.useState(false)
         const [goalText, setGoalText] = ReactRef.useState('')
         const [provide, setProvide] = ReactRef.useState(null)
+        // Artifact form overlay: create a draft or edit an existing draft.
+        const [artifactForm, setArtifactForm] = ReactRef.useState(null)
         const [confirmTerminate, setConfirmTerminate] = ReactRef.useState(false)
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
@@ -4370,7 +4394,14 @@ window.__ModuleLoader__.load({
               ]))
             }
           }
-          blocks.push(h('div', { key: 'a-title', style: { ...captionStyle, marginTop: 2 } }, translate('pipeline.artifacts')))
+          blocks.push(h('div', { key: 'a-title', style: { ...captionStyle, marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 } }, [
+            h('span', { key: 'label', style: { flex: 1 } }, translate('pipeline.artifacts')),
+            h('button', {
+              key: 'new', type: 'button', 'data-pm-artifact-new': '1', disabled: busy !== '' || pipelineTerminated,
+              style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 }, busy !== '' || pipelineTerminated),
+              onClick: () => setArtifactForm({ mode: 'create', title: '', content: '' }),
+            }, translate('pipeline.artifactNew')),
+          ]))
           if (artifactRows.length === 0) {
             blocks.push(h('div', { key: 'a-none', style: captionStyle }, translate('pipeline.noArtifacts')))
           } else {
@@ -4390,6 +4421,15 @@ window.__ModuleLoader__.load({
                 h('span', { key: 'state', style: captionStyle }, state === 'committed'
                   ? translate('pipeline.artifactCommitted', { version })
                   : translate('pipeline.artifactDraft', { version })),
+                state === 'committed' ? null : h('button', {
+                  key: 'edit', type: 'button', 'data-pm-artifact-edit': artifactId, disabled: busy !== '' || pipelineTerminated,
+                  style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 }, busy !== '' || pipelineTerminated),
+                  onClick: () => setArtifactForm({
+                    mode: 'edit', artifactId,
+                    title: asText(artifact.title) ?? artifactId,
+                    content: asText(artifact.content) ?? '',
+                  }),
+                }, translate('pipeline.edit')),
                 state === 'committed' ? null : h('button', {
                   key: 'commit', type: 'button', 'data-pm-artifact-commit': artifactId, disabled: busy !== '',
                   style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 },
@@ -4439,6 +4479,75 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        /** Artifact form overlay: create a draft or edit one. */
+        function renderArtifactForm() {
+          if (artifactForm === null) return null
+          const form = artifactForm
+          const creating = form.mode === 'create'
+          const title = String(form.title ?? '')
+          const content = String(form.content ?? '')
+          const save = async () => {
+            if (title.trim() === '') return
+            if (creating) {
+              const ok = await pipelineAction('artifact-create', 'draft_artifact',
+                { title: title.trim(), content }, translate('pipeline.artifactSaved'))
+              if (ok) setArtifactForm(null)
+              return
+            }
+            const artifactId = asText(form.artifactId) ?? ''
+            const ok = await invoke(`artifact-write-${artifactId}`,
+              `pm://dsh/artifact/${encodeURIComponent(`${pipelineRoot}:${artifactId}`)}`,
+              'write', { title: title.trim(), content }, translate('pipeline.artifactSaved'))
+            if (ok) setArtifactForm(null)
+          }
+          return h('div', {
+            key: 'artifact-form',
+            'data-pm-artifact-form': creating ? 'create' : `edit:${asText(form.artifactId) ?? ''}`,
+            role: 'dialog',
+            'aria-label': translate(creating ? 'pipeline.artifactNew' : 'pipeline.edit'),
+            style: {
+              position: 'absolute', inset: 0, zIndex: 72,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              background: 'rgba(0, 0, 0, 0.32)',
+            },
+          }, [h('div', {
+            key: 'panel',
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 8, padding: 12, width: 420, maxWidth: '92%',
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.32)',
+            },
+          }, [
+            h('div', { key: 'title-label', style: { fontSize: 12, fontWeight: 600 } },
+              translate(creating ? 'pipeline.artifactNew' : 'pipeline.edit')),
+            h('input', {
+              key: 'title', type: 'text', value: title, 'data-pm-artifact-title': '1',
+              'aria-label': translate('pipeline.artifactTitle'), placeholder: translate('pipeline.artifactTitle'),
+              onChange: event => setArtifactForm(current => current === null ? current : ({ ...current, title: event.target.value })),
+              style: { ...inputStyle, padding: '3px 6px' },
+            }),
+            h('textarea', {
+              key: 'content', value: content, rows: 6, 'data-pm-artifact-content': '1',
+              'aria-label': translate('pipeline.artifactContent'), placeholder: translate('pipeline.artifactContent'),
+              onChange: event => setArtifactForm(current => current === null ? current : ({ ...current, content: event.target.value })),
+              style: { ...inputStyle, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' },
+            }),
+            // A rejected save keeps the form open with the host error inside it.
+            noteFor(creating ? 'artifact-create' : `artifact-write-${asText(form.artifactId) ?? ''}`),
+            h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('div', { key: 'spacer', style: { flex: 1 } }),
+              h('button', { key: 'cancel', type: 'button', style: buttonStyle, onClick: () => setArtifactForm(null) },
+                translate('tools.cancel')),
+              h('button', {
+                key: 'save', type: 'button', disabled: title.trim() === '' || busy !== '',
+                style: withDisabled(primaryButtonStyle, title.trim() === '' || busy !== ''),
+                onClick: save,
+              }, translate('pipeline.save')),
+            ]),
+          ])]) 
+        }
+
         /** Provide-info overlay: stage-to-stage pipe message. */
         function renderProvideOverlay() {
           if (provide === null) return null
@@ -4481,6 +4590,15 @@ window.__ModuleLoader__.load({
               onChange: event => setProvide(current => current === null ? current : ({ ...current, text: event.target.value })),
               style: { ...inputStyle, resize: 'vertical', minHeight: 60, fontFamily: 'inherit' },
             }),
+            h('label', { key: 'deliver', style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 } }, [
+              h('input', {
+                key: 'box', type: 'checkbox', 'data-pm-provide-deliver': '1',
+                checked: provide.deliver !== false,
+                onChange: event => setProvide(current => current === null ? current : ({ ...current, deliver: event.target.checked })),
+              }),
+              translate('pipeline.provideDeliver'),
+            ]),
+            noteFor(`provide-${from}-${to}`),
             h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('div', { key: 'spacer', style: { flex: 1 } }),
               h('button', {
@@ -4492,7 +4610,9 @@ window.__ModuleLoader__.load({
                 style: withDisabled(primaryButtonStyle, text.trim() === '' || busy !== ''),
                 onClick: async () => {
                   const sent = await pipeAction(`provide-${from}-${to}`, 'send', { from, to, text: text.trim() }, translate('pipeline.provided'))
-                  if (sent) setProvide(null)
+                  if (!sent) return
+                  if (provide.deliver !== false) await pipeAction(`deliver-${from}-${to}`, 'deliver', {}, translate('pipeline.provided'))
+                  setProvide(null)
                 },
               }, translate('pipeline.send')),
             ]),
@@ -4522,6 +4642,27 @@ window.__ModuleLoader__.load({
               style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated || entries.length === 0),
               onClick: () => pipelineAction(`advance-${stage}`, 'advance', { stage }, translate('pipeline.advanced')),
             }, translate('pipeline.advance')))
+          }
+          if (stage === 'VALIDATE' && entries.length > 0) {
+            actions.push(h('button', {
+              key: 'pass', type: 'button', 'data-pm-stage-pass': '1',
+              disabled: busy !== '' || pipelineTerminated,
+              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
+              onClick: async () => {
+                await pipeAction('gate-pass', 'send',
+                  { from: 'VALIDATE', to: 'HUMAN', text: translate('pipeline.pipePass') }, translate('pipeline.provided'))
+              },
+            }, translate('pipeline.gatePass')))
+            actions.push(h('button', {
+              key: 'sendback', type: 'button', 'data-pm-stage-sendback': '1',
+              disabled: busy !== '' || pipelineTerminated,
+              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
+              onClick: async () => {
+                const sent = await pipeAction('gate-sendback', 'send',
+                  { from: 'VALIDATE', to: 'EXECUTE', text: translate('pipeline.pipeSendBack') }, translate('pipeline.provided'))
+                if (sent) await pipelineAction('gate-sendback-advance', 'advance', { stage: 'EXECUTE' }, translate('pipeline.advanced'))
+              },
+            }, translate('pipeline.gateSendBack')))
           }
           actions.push(h('button', {
             key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
@@ -5385,6 +5526,7 @@ window.__ModuleLoader__.load({
             style: { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(210px, 1fr))', gap: 10, alignItems: 'start' },
           }, activeStages.map(stage => renderStage(stage))),
           provide === null ? null : renderProvideOverlay(),
+          artifactForm === null ? null : renderArtifactForm(),
           ]),
           renderDock(),
         ].filter(Boolean))

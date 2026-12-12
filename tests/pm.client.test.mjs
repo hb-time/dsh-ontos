@@ -751,17 +751,39 @@ function makeLocaleFace(active) {
       && findAll(overlayOf() ?? {}, node => node.type === 'option').map(node => node.props.value).join(',')
         === 'ORCHESTRATE,TOOLS,VALIDATE,HUMAN',
       `overlay=${overlayOf()?.props['data-pm-provide']}`)
+    // "deliver now" defaults on; unchecking it shortens the send to one call.
+    const deliverBox = findAll(overlayOf() ?? {}, node => node.props?.['data-pm-provide-deliver'] !== undefined)[0]
+    check('K77', deliverBox !== undefined && deliverBox.props.type === 'checkbox'
+      && deliverBox.props.checked === true
+      && /deliver now/.test(textOf(overlayOf())),
+      `checked=${deliverBox?.props.checked}`)
     findAll(overlayOf(), node => node.props?.['data-pm-provide-to'] !== undefined)[0].props.onChange({ target: { value: 'ORCHESTRATE' } })
     findAll(renderTools(), node => node.props?.['data-pm-provide-text'] !== undefined)[0]
       .props.onChange({ target: { value: '  ready for review  ' } })
     const callsBeforeProvide = calls.length
     await button(overlayOf(), 'Send').props.onClick()
     await flush()
-    check('K68', calls.length === callsBeforeProvide + 1 && bodyOf().args.uri === 'pm://dsh/pipe/s-idle'
-      && bodyOf().args.action === 'send'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ from: 'EXECUTE', to: 'ORCHESTRATE', text: 'ready for review' })
+    const provideCalls = calls.slice(callsBeforeProvide)
+    check('K68', provideCalls.length === 2
+      && provideCalls[0].body.args.uri === 'pm://dsh/pipe/s-idle' && provideCalls[0].body.args.action === 'send'
+      && JSON.stringify(provideCalls[0].body.args.args) === JSON.stringify({ from: 'EXECUTE', to: 'ORCHESTRATE', text: 'ready for review' })
+      && provideCalls[1].body.args.uri === 'pm://dsh/pipe/s-idle' && provideCalls[1].body.args.action === 'deliver'
       && overlayOf() === undefined,
-      `${JSON.stringify(bodyOf().args.args)} overlay=${overlayOf()?.props['data-pm-provide']}`)
+      `${JSON.stringify(provideCalls.map(call => [call.body.args.action, call.body.args.args]))} overlay=${overlayOf()?.props['data-pm-provide']}`)
+    // Unticking "deliver now" sends the message without a delivery call.
+    findAll(renderTools(), node => node.props?.['data-pm-stage-provide'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    findAll(overlayOf(), node => node.props?.['data-pm-provide-deliver'] !== undefined)[0]
+      .props.onChange({ target: { checked: false } })
+    findAll(renderTools(), node => node.props?.['data-pm-provide-text'] !== undefined)[0]
+      .props.onChange({ target: { value: 'no delivery' } })
+    const callsBeforeLazy = calls.length
+    await button(overlayOf(), 'Send').props.onClick()
+    await flush()
+    const lazyCalls = calls.slice(callsBeforeLazy)
+    check('K68b', lazyCalls.length === 1 && lazyCalls[0].body.args.action === 'send'
+      && JSON.stringify(lazyCalls[0].body.args.args) === JSON.stringify({ from: 'EXECUTE', to: 'HUMAN', text: 'no delivery' }),
+      `${JSON.stringify(lazyCalls.map(call => call.body.args.action))}`)
     findAll(renderTools(), node => node.props?.['data-pm-stage-provide'] === 'VALIDATE')[0].props.onClick()
     await flush()
     const callsBeforeCancel = calls.length
@@ -769,6 +791,52 @@ function makeLocaleFace(active) {
     await flush()
     check('K69', calls.length === callsBeforeCancel && overlayOf() === undefined,
       'Cancel closes the provide overlay without sending')
+
+    // VALIDATE gates: pass/send-back only exist while a validator is staffed.
+    const staffedValidate = () => laneState({ pipelines: [pipelineOf({ stages: {
+      VALIDATE: { state: 'running', sessions: [
+        { sessionId: 's-wait2', title: 'Waiting session 2', state: 'running', origin: 'root' },
+      ] },
+    } })] })
+    states.tools[0] = staffedValidate()
+    drainTimers()
+    await flush()
+    const gated = renderTools()
+    check('K78', findAll(gated, node => node.props?.['data-pm-stage-pass'] !== undefined).length === 1
+      && findAll(gated, node => node.props?.['data-pm-stage-sendback'] !== undefined).length === 1
+      && /Approve/.test(textOf(stageColumn(gated, 'VALIDATE')))
+      && /Send back/.test(textOf(stageColumn(gated, 'VALIDATE'))),
+      `validate=${textOf(stageColumn(gated, 'VALIDATE') ?? {}).trim().slice(0, 120)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    check('K78b', findAll(renderTools(), node => node.props?.['data-pm-stage-pass'] !== undefined).length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-sendback'] !== undefined).length === 0,
+      'an unstaffed VALIDATE stage offers no gates')
+    states.tools[0] = staffedValidate()
+    drainTimers()
+    await flush()
+    const callsBeforePass = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-pass'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K79', calls.length === callsBeforePass + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'send'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ from: 'VALIDATE', to: 'HUMAN', text: 'validation passed' }),
+      JSON.stringify(bodyOf().args))
+    // Send back posts the failure to EXECUTE, then advances the executor stage.
+    const callsBeforeSendBack = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-sendback'] !== undefined)[0].props.onClick()
+    await flush()
+    const sendBackCalls = calls.slice(callsBeforeSendBack)
+    check('K80', sendBackCalls.length === 2
+      && sendBackCalls[0].body.args.uri === 'pm://dsh/pipe/s-idle' && sendBackCalls[0].body.args.action === 'send'
+      && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ from: 'VALIDATE', to: 'EXECUTE', text: 'validation failed: revise the deliverable' })
+      && sendBackCalls[1].body.args.uri === 'pm://dsh/pipeline/s-idle' && sendBackCalls[1].body.args.action === 'advance'
+      && JSON.stringify(sendBackCalls[1].body.args.args) === JSON.stringify({ stage: 'EXECUTE' }),
+      JSON.stringify(sendBackCalls.map(call => [call.body.args.action, call.body.args.args])))
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
 
     // TOOLS stage: seeded active call + MCP server rows, and the empty variant.
     const toolTree = renderTools()
@@ -1052,8 +1120,8 @@ function makeLocaleFace(active) {
       ] },
     ]
     const humanArtifacts = [
-      { id: 'art-draft', rootSessionId: 's-idle', title: 'Design doc', version: 3, state: 'draft' },
-      { id: 'art-committed', rootSessionId: 's-idle', title: 'Frozen spec', version: 2, state: 'committed' },
+      { id: 'art-draft', rootSessionId: 's-idle', title: 'Design doc', version: 3, state: 'draft', content: 'Original body' },
+      { id: 'art-committed', rootSessionId: 's-idle', title: 'Frozen spec', version: 2, state: 'committed', content: 'Committed body' },
       { id: 'art-elsewhere', rootSessionId: 's-other', title: 'Elsewhere', version: 1, state: 'draft' },
     ]
     const humanPipeline = pipelineOf({
@@ -1107,6 +1175,85 @@ function makeLocaleFace(active) {
       && bodyOf().args.uri === 'pm://dsh/artifact/s-idle%3Aart-draft' && bodyOf().args.action === 'commit'
       && JSON.stringify(bodyOf().args.args) === '{}',
       JSON.stringify(bodyOf().args))
+    // Artifact creation: the header's New button opens a create overlay; a
+    // non-empty title enables Save, which drafts through the pipeline URI.
+    const artifactFormOf = () => findAll(renderTools(), node => node.props?.['data-pm-artifact-form'] !== undefined)[0]
+    const newArtifact = findAll(renderTools(), node => node.props?.['data-pm-artifact-new'] !== undefined)[0]
+    newArtifact.props.onClick()
+    await flush()
+    const createForm = artifactFormOf()
+    const createTitle = findAll(createForm ?? {}, node => node.props?.['data-pm-artifact-title'] !== undefined)[0]
+    const createContent = findAll(createForm ?? {}, node => node.props?.['data-pm-artifact-content'] !== undefined)[0]
+    check('K81', newArtifact !== undefined && /New artifact/.test(textOf(newArtifact))
+      && createForm?.props['data-pm-artifact-form'] === 'create'
+      && createTitle?.props.value === '' && createContent?.props.value === ''
+      && button(createForm, 'Save')?.props.disabled === true
+      && button(createForm, 'Cancel') !== undefined
+      && /New artifact/.test(textOf(createForm)),
+      `form=${createForm?.props['data-pm-artifact-form']} saveDisabled=${button(createForm ?? {}, 'Save')?.props.disabled}`)
+    createTitle.props.onChange({ target: { value: '  Roadmap  ' } })
+    createContent.props.onChange({ target: { value: 'draft body' } })
+    check('K81b', button(artifactFormOf(), 'Save').props.disabled === false,
+      'a non-empty title enables the create Save')
+    const callsBeforeCreate = calls.length
+    await button(artifactFormOf(), 'Save').props.onClick()
+    await flush()
+    check('K82', calls.length === callsBeforeCreate + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'draft_artifact'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ title: 'Roadmap', content: 'draft body' })
+      && artifactFormOf() === undefined,
+      `${JSON.stringify(bodyOf().args)} form=${artifactFormOf()?.props['data-pm-artifact-form']}`)
+    // Cancel closes the create overlay without invoking anything.
+    findAll(renderTools(), node => node.props?.['data-pm-artifact-new'] !== undefined)[0].props.onClick()
+    await flush()
+    const callsBeforeArtifactCancel = calls.length
+    button(artifactFormOf(), 'Cancel').props.onClick()
+    await flush()
+    check('K83', calls.length === callsBeforeArtifactCancel && artifactFormOf() === undefined,
+      'Cancel closes the artifact form without a request')
+    // Draft rows are editable and open a prefilled form; committed rows are not.
+    const editableRows = findAll(renderTools(), node => node.props?.['data-pm-artifact-edit'] !== undefined)
+    check('K84', editableRows.map(node => node.props['data-pm-artifact-edit']).join(',') === 'art-draft'
+      && findAll(renderTools(), node => node.props?.['data-pm-artifact-edit'] === 'art-committed').length === 0,
+      `editable=${editableRows.map(node => node.props['data-pm-artifact-edit']).join(',')}`)
+    editableRows[0].props.onClick()
+    await flush()
+    const editForm = artifactFormOf()
+    const editTitle = findAll(editForm ?? {}, node => node.props?.['data-pm-artifact-title'] !== undefined)[0]
+    const editContent = findAll(editForm ?? {}, node => node.props?.['data-pm-artifact-content'] !== undefined)[0]
+    check('K84b', editForm?.props['data-pm-artifact-form'] === 'edit:art-draft'
+      && editTitle?.props.value === 'Design doc' && editContent?.props.value === 'Original body'
+      && button(editForm, 'Save').props.disabled === false,
+      `form=${editForm?.props['data-pm-artifact-form']} title=${JSON.stringify(editTitle?.props.value)}`)
+    editTitle.props.onChange({ target: { value: 'Design doc v2' } })
+    const callsBeforeWrite = calls.length
+    await button(artifactFormOf(), 'Save').props.onClick()
+    await flush()
+    check('K85', calls.length === callsBeforeWrite + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/artifact/s-idle%3Aart-draft' && bodyOf().args.action === 'write'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ title: 'Design doc v2', content: 'Original body' })
+      && artifactFormOf() === undefined,
+      JSON.stringify(bodyOf().args))
+    // A rejected artifact save keeps the form open and shows the host error.
+    findAll(renderTools(), node => node.props?.['data-pm-artifact-new'] !== undefined)[0].props.onClick()
+    await flush()
+    findAll(artifactFormOf(), node => node.props?.['data-pm-artifact-title'] !== undefined)[0]
+      .props.onChange({ target: { value: 'Rejected' } })
+    const savedFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ ok: true, value: { ok: false, code: 'CONFLICT', message: 'pipeline terminated' } }),
+    })
+    await button(artifactFormOf(), 'Save').props.onClick()
+    await flush()
+    const rejectedForm = artifactFormOf()
+    check('K86', rejectedForm !== undefined && /CONFLICT: pipeline terminated/.test(textOf(rejectedForm)),
+      textOf(rejectedForm ?? {}).slice(0, 200))
+    globalThis.fetch = savedFetch
+    button(rejectedForm, 'Cancel').props.onClick()
+    await flush()
+    check('K86b', artifactFormOf() === undefined, 'Cancel closes the rejected form')
+
     // The HUMAN stage header still reports the waiting state (the request was
     // decided here, but the seeded pipeline metadata still lists it).
     const stillWaiting = stageColumn(renderTools(), 'HUMAN')

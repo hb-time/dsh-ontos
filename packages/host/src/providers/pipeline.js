@@ -829,6 +829,17 @@ function pipelineProvider(env) {
         if (state.terminated === true) {
           return fail('CONFLICT', 'the pipeline is terminated; advance is closed', { retryable: false, details: { terminatedReason: state.terminatedReason ?? null } })
         }
+        // The orchestration stage owns the global budget: once the turn budget
+        // is spent, advancing any stage is refused until the operator raises
+        // maxTurns (0 means unlimited) or terminates the pipeline.
+        const turnsUsed = Number(state.turnsUsed) || 0
+        const maxTurns = Number(state.budget?.maxTurns) || 0
+        if (maxTurns > 0 && turnsUsed >= maxTurns) {
+          return fail('CONFLICT', `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`, {
+            retryable: false,
+            details: { maxTurns, turnsUsed },
+          })
+        }
         const stage = stageOf(args?.stage)
         if (stage === undefined) {
           return fail('INVALID_ARGUMENT', `advance requires stage to be one of ${STAGES.join(', ')}`, { details: { available: [...STAGES] } })

@@ -385,6 +385,39 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     `${conflicted.code}: ${conflicted.message}`)
 }
 
+// ── 5b. the turn budget gates advance once it is spent ─────────────────────
+
+{
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+  const limited = await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTurns: 1 })
+  check('P46', limited.ok === true && limited.data.budget.maxTurns === 1 && limited.data.budget.turnsUsed === 0,
+    JSON.stringify(limited.data))
+  const first = await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  check('P46b', first.ok === true && first.data.advanced.join(',') === 'sub', JSON.stringify(first.data))
+  const afterFirst = scenario.pipelineProvider.get(scenario.hub, 'root')
+  check('P46c', afterFirst.status.budget.turnsUsed === 1 && controller.calls.length === 1,
+    JSON.stringify(afterFirst.status.budget))
+  const spent = await scenario.pipelineProvider.actions.advance(scenario.hub, afterFirst, { stage: 'EXECUTE' })
+  check('P47', spent.ok === false && spent.code === 'CONFLICT'
+    && spent.details?.maxTurns === 1 && spent.details?.turnsUsed === 1
+    && controller.calls.length === 1
+    && /budget is exhausted/.test(spent.message),
+    `${spent.code}/${spent.message}`)
+  // Raising the budget re-opens advance; 0 means unlimited.
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, afterFirst, { maxTurns: 2 })
+  const raised = await scenario.pipelineProvider.actions.advance(scenario.hub, scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'ORCHESTRATE' })
+  check('P47b', raised.ok === true && controller.calls.length === 2 && controller.calls[1].sessionId === 'root',
+    JSON.stringify(raised.data))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, afterFirst, { maxTurns: 0 })
+  const unlimited = await scenario.pipelineProvider.actions.advance(scenario.hub, scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P47c', unlimited.ok === true && controller.calls.length === 3,
+    `${unlimited.ok}/${controller.calls.length}`)
+}
+
 // ── 6. set_goal, set_budget and terminate idempotence ──────────────────────
 
 {
