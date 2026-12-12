@@ -223,7 +223,7 @@ node tests/pm.conformance.mjs         # 单套
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
-| `pm.conformance.mjs` | 76/76 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
+| `pm.conformance.mjs` | 78/78 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
 | `pm.client.test.mjs` | 69/69 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |

@@ -131,11 +131,48 @@ window.__ModuleLoader__.load({
       'tools.offlineReason': 'ProgramMatter bus unreachable: {error}',
       'tools.decidedHere': 'decided here (the conversation card was closed)',
       'tools.hiddenArchived': '{count} archived session(s) hidden',
-      'tools.mentionFiles': 'Files',
-      'tools.mentionSessions': 'Sessions',
-      'tools.mentionEmpty': 'No matches',
-      'tools.mentionSearching': 'Searching…',
-      'tools.mentionHiddenArchived': '{count} archived session(s) not offered',
+      'mention.section.add': 'Add',
+      'mention.section.commands': 'Commands',
+      'mention.section.files': 'Files & folders',
+      'mention.section.subagents': 'Subagents',
+      'mention.section.sessions': 'Sessions',
+      'mention.group.command': 'Commands',
+      'mention.group.skill': 'Skills',
+      'mention.userOnly': 'user-only',
+      'mention.noCwd': '(no cwd)',
+      'mention.loading': 'Loading…',
+      'mention.listAria': 'Trigger suggestions',
+      'mention.crumbRoot': 'Workspace',
+      'mention.crumbsAria': 'Folder navigation',
+      'mention.drillHint': 'Browse folder',
+      'mention.drillKey': 'Tab',
+      'mention.drillAria': 'Browse folder',
+      'mention.time.now': 'now',
+      'mention.time.minutes': '{n}min',
+      'mention.time.hours': '{n}h',
+      'mention.time.days': '{n}d',
+      'mention.time.months': '{n}mo',
+      'mention.time.years': '{n}y',
+      'mention.cmd.goal.label': 'Goal',
+      'mention.cmd.goal.description': 'Set or view the goal for a long-running task',
+      'mention.cmd.goal.token': 'goal',
+      'mention.cmd.plan.label': 'Plan',
+      'mention.cmd.plan.description': 'Enter or leave plan mode',
+      'mention.cmd.plan.token': 'plan',
+      'mention.cmd.feedback.label': 'Feedback',
+      'mention.cmd.feedback.description': 'Record feedback about this session',
+      'mention.cmd.feedback.token': 'feedback',
+      'mention.cmd.compact.label': 'Compact',
+      'mention.cmd.compact.description': 'Compact older conversation history',
+      'mention.cmd.compact.token': 'compact',
+      'mention.cmd.permission.label': 'Permission',
+      'mention.cmd.permission.description': 'Switch the permission preset (sandbox mode + approval policy)',
+      'mention.cmd.permission.token': 'permission',
+      'mention.cmd.export.label': 'Export',
+      'mention.cmd.export.description': 'Download this Session log as a ZIP archive',
+      'mention.cmd.export.token': 'export',
+      'mention.hint.goal': 'describe the objective for a long-running task',
+      'mention.hint.plan': 'describe your task to generate plan',
       'tools.timeline': 'Timeline',
       'tools.openTimeline': 'Timeline',
       'tools.timelineTitle': '{title} · run timeline',
@@ -208,7 +245,7 @@ window.__ModuleLoader__.load({
       'event.web': 'web providers',
       'event.compaction': 'compaction error',
       'event.authorization': 'authorization',
-      'tools.mentionHint': 'type @ to mention a file or session',
+
       'tools.decisions': '{count} decisions',
       'panel.openTools': 'Tools',
       'panel.noLayout': 'the panel layout service is unavailable',
@@ -323,14 +360,48 @@ window.__ModuleLoader__.load({
       'tools.offlineReason': 'ProgramMatter 总线不可达：{error}',
       'tools.decidedHere': '已在此决定（会话卡片已关闭）',
       'tools.hiddenArchived': '已隐藏 {count} 个归档会话',
-      'tools.mentionFiles': '文件',
-      'tools.mentionSessions': '会话',
-      'tools.mentionSkill': '技能',
-      'tools.mentionCommand': '命令',
-      'tools.mentionEmpty': '没有匹配项',
-      'tools.mentionUnavailable': '此宿主视图未挂载引用服务（@ 文件/会话、/ 技能）',
-      'tools.mentionSearching': '搜索中…',
-      'tools.mentionHiddenArchived': '{count} 个归档会话不可引用',
+      'mention.section.add': '添加',
+      'mention.section.commands': '指令',
+      'mention.section.files': '文件与文件夹',
+      'mention.section.subagents': '子智能体',
+      'mention.section.sessions': '对话',
+      'mention.group.command': '指令',
+      'mention.group.skill': '技能',
+      'mention.userOnly': '仅用户',
+      'mention.noCwd': '（无工作目录）',
+      'mention.loading': '正在加载…',
+      'mention.listAria': '触发候选建议',
+      'mention.crumbRoot': '工作区',
+      'mention.crumbsAria': '目录导航',
+      'mention.drillHint': '进入目录',
+      'mention.drillKey': 'Tab',
+      'mention.drillAria': '进入目录',
+      'mention.time.now': '刚刚',
+      'mention.time.minutes': '{n}分钟',
+      'mention.time.hours': '{n}小时',
+      'mention.time.days': '{n}天',
+      'mention.time.months': '{n}个月',
+      'mention.time.years': '{n}年',
+      'mention.cmd.goal.label': '目标',
+      'mention.cmd.goal.description': '设置或查看长期任务目标',
+      'mention.cmd.goal.token': '目标',
+      'mention.cmd.plan.label': '计划',
+      'mention.cmd.plan.description': '进入或退出计划模式',
+      'mention.cmd.plan.token': '计划',
+      'mention.cmd.feedback.label': '反馈',
+      'mention.cmd.feedback.description': '发送关于当前会话的反馈',
+      'mention.cmd.feedback.token': '反馈',
+      'mention.cmd.compact.label': '压缩',
+      'mention.cmd.compact.description': '压缩以上对话内容',
+      'mention.cmd.compact.token': '压缩',
+      'mention.cmd.permission.label': '权限',
+      'mention.cmd.permission.description': '切换权限预设（沙箱模式与审批策略）',
+      'mention.cmd.permission.token': '权限',
+      'mention.cmd.export.label': '下载日志',
+      'mention.cmd.export.description': '将当前会话内容导出为 ZIP',
+      'mention.cmd.export.token': '导出',
+      'mention.hint.goal': '输入目标，智能体将持续执行',
+      'mention.hint.plan': '描述你的任务以生成计划',
       'tools.timeline': '时间轴',
       'tools.openTimeline': '时间轴',
       'tools.timelineTitle': '{title} · 运行时间轴',
@@ -403,7 +474,7 @@ window.__ModuleLoader__.load({
       'event.web': '网络提供方',
       'event.compaction': '压缩错误',
       'event.authorization': '授权',
-      'tools.mentionHint': '输入 @ 可引用文件或会话',
+
       'tools.decisions': '{count} 个待决',
       'panel.openTools': '工具',
       'panel.noLayout': '面板布局服务不可用',
@@ -1336,10 +1407,176 @@ window.__ModuleLoader__.load({
   0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); }
 }
+/* ── Mention overlay: the Host's own candidate menu (ui-input-trigger MenuView) ── */
+.pmv2-mention-menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-height: min(400px, calc(100dvh - 220px));
+  overflow: hidden;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2));
+  backdrop-filter: var(--dsw-menu-backdrop-filter, none);
+  /* The Host rebinds the elevation stroke to border-l1 on its menu surface;
+     the per-element elevation token then resolves with that stroke. */
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+  /* Elevated-surface scrollbar: the l2 thumb pair and the menu's quiet rail. */
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  --dsh-scrollbar-width: 6px;
+  --dsh-scrollbar-thumb-border: 2px;
+  --dsh-scrollbar-track-margin: 12px;
+  box-shadow: var(--dsw-elevation-prominent);
+  color: var(--dsw-alias-label-primary);
+  animation: pmv2-menu-in 60ms ease-out both;
+}
+.pmv2-mention-rows { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.pmv2-mention-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  text-align: left;
+}
+.pmv2-mention-item-active { background: var(--dsw-alias-interactive-bg-hover); }
+.pmv2-mention-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-menu-icon);
+}
+.pmv2-mention-icon svg { width: 14px; height: 14px; }
+.pmv2-mention-name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmv2-mention-alias {
+  flex: none;
+  max-width: 20%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.pmv2-mention-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.pmv2-mention-section {
+  flex: none;
+  min-height: 23px;
+  padding: 5px 8px 2px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.pmv2-mention-section:not(:first-child) { margin-top: 3px; }
+.pmv2-mention-group { padding: 6px 8px; font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-tertiary); }
+.pmv2-mention-trailing { flex: none; display: inline-flex; align-items: center; gap: 3px; margin-left: auto; }
+.pmv2-mention-drill-hint {
+  display: none;
+  color: var(--dsw-alias-label-caption);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.pmv2-mention-drill-key {
+  display: none;
+  padding: 0 4px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-caption);
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 16px;
+}
+.pmv2-mention-item-active .pmv2-mention-drill-hint,
+.pmv2-mention-item-active .pmv2-mention-drill-key { display: inline-flex; }
+.pmv2-mention-drill {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--dsw-radius-xs);
+  color: var(--dsw-alias-menu-icon);
+}
+.pmv2-mention-skeleton-row { display: flex; align-items: center; box-sizing: border-box; min-height: 34px; padding: 6px 8px; }
+.pmv2-mention-skeleton-bar {
+  height: 18px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-skeleton);
+  animation: pmv2-skeleton 2s cubic-bezier(0.36, 0, 0.64, 1) infinite;
+}
+.pmv2-mention-crumbs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px 3px 5px;
+  margin-bottom: 2px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+}
+.pmv2-mention-crumb {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  padding: 2px 5px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pmv2-mention-crumb-current { color: var(--dsw-alias-label-primary); cursor: default; }
+.pmv2-mention-crumb-sep { flex: none; display: inline-flex; color: var(--dsw-alias-menu-icon); }
+@media (hover: hover) {
+  .pmv2-mention-crumb:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+  .pmv2-mention-drill:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+}
+/* Chips over the composer text: typed command/skill spellings carry the
+   reference ink alone; file, folder, and session chips carry the 14px glyph. */
+.pmv2-ref-chip { user-select: none; }
+@keyframes pmv2-menu-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pmv2-skeleton { 0% { opacity: 1; } 40% { opacity: 0.6; } 80%, 100% { opacity: 1; } }
+
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
-  .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused, .pmv2-send-spinner { animation: none; }
-  .pmv2-dock { transition: none !important; }
+  .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused, .pmv2-send-spinner,
+  .pmv2-mention-menu, .pmv2-mention-skeleton-bar { animation: none; }
   .pmv2-icon-button:hover:not(:disabled), .pmv2-menu-item:hover:not(:disabled) { background: none !important; }
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
   .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
@@ -1384,37 +1621,215 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    /** Locate the `@query` token the caret sits in, or null. */
+
+    // ── DSH-native mention vocabulary ────────────────────────────────────────
+    // The composer's mention surface mirrors the Host's own client packages:
+    // built-in commands carry a localized title, description, and claim
+    // spelling (dsh-commands `builtinCommandTokens` + ui-commands
+    // presentation), `@` groups files and sessions, and every chip uses the
+    // native reference treatment (ui-conversation ReferenceChip/CommandChip).
+    const BUILTIN_COMMAND_DEFINITIONS = {
+      '@deepseek-ai/dsh-command-goal': 'goal',
+      '@deepseek-ai/dsh-plan-mode': 'plan',
+      '@deepseek-ai/dsh-command-feedback': 'feedback',
+      '@deepseek-ai/dsh-command-compact': 'compact',
+      '@deepseek-ai/dsh-permission-presets': 'permission',
+      '@deepseek-ai/dsh-session-log-export': 'export',
+    }
+    const BUILTIN_COMMAND_ICONS = {
+      goal: 'goal', plan: 'plan', feedback: 'paperPlane',
+      compact: 'compact', permission: 'permission', export: 'download',
+    }
+    // Empty-query row order, mirroring ui-commands SECTION_ROWS. The client-only
+    // `file` and `model` rows are contributions, not Host commands, so this
+    // surface has no Host command to offer for them.
+    const MENTION_ADD_ROWS = ['goal', 'plan', 'feedback']
+    const MENTION_COMMAND_ROWS = ['compact', 'permission', 'export']
+
+    const NATIVE_ICONS = {
+      goal: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M14.5001 8C14.5 9.28552 14.1188 10.5422 13.4045 11.611C12.6903 12.6799 11.6752 13.5129 10.4875 14.0049C9.29982 14.4968 7.99295 14.6255 6.73212 14.3747C5.4713 14.124 4.31314 13.505 3.4041 12.596C2.49514 11.687 1.87614 10.5288 1.62537 9.26798C1.37459 8.00716 1.50331 6.70028 1.99525 5.51261C2.48719 4.32494 3.32025 3.30981 4.3891 2.59557C5.45795 1.88134 6.71458 1.50008 8.0001 1.5", stroke: "currentColor" },
+        { d: "M11.5 8C11.5001 8.69227 11.2948 9.36901 10.9102 9.94463C10.5257 10.5202 9.97901 10.9689 9.33944 11.2338C8.69986 11.4987 7.99609 11.5681 7.31712 11.433C6.63816 11.2979 6.01449 10.9645 5.52501 10.475C5.03548 9.98552 4.70209 9.36185 4.56702 8.68289C4.43195 8.00392 4.50127 7.30015 4.76619 6.66057C5.03112 6.021 5.47976 5.47436 6.05538 5.08978C6.631 4.70519 7.30774 4.49995 8.00001 4.5", stroke: "currentColor" },
+        { d: "M8.00024 7.99976L11.2 4.80005", stroke: "currentColor" },
+        { d: "M12.4719 5.62245C12.4246 5.66972 12.3569 5.69025 12.2913 5.67715L10.7814 5.37555C10.7022 5.35972 10.6402 5.29781 10.6244 5.2186L10.3228 3.70866C10.3097 3.6431 10.3302 3.57533 10.3775 3.52806L12.1826 1.723C12.2863 1.61929 12.4627 1.65879 12.5122 1.79684L12.9271 2.95225C12.9472 3.00847 12.9915 3.05272 13.0477 3.07291L14.2031 3.48774C14.3412 3.5373 14.3807 3.71368 14.277 3.81739L12.4719 5.62245Z", stroke: "currentColor" },
+        ],
+      },
+      plan: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M4.9375 5.90295H11.0625", stroke: "currentColor" },
+        { d: "M4.9375 9.02991H8.27841", stroke: "currentColor" },
+        { d: "M12.5 1.32617C13.3039 1.32617 14 1.95171 14 2.77637V7.61328L13 8.68164V2.77637C13 2.55186 12.8007 2.32617 12.5 2.32617H3.5C3.1993 2.32617 3 2.55186 3 2.77637V13.2246C3.00044 13.4489 3.19963 13.6738 3.5 13.6738H8.32812L7.39258 14.6738H3.5C2.69637 14.6738 2.00042 14.0489 2 13.2246V2.77637C2 1.95171 2.69613 1.32617 3.5 1.32617H12.5Z", fill: "currentColor" },
+        { d: "M8.97212 14.3693C9.17511 14.5723 9.37811 14.7753 9.5811 14.9783C9.67012 14.8953 9.75914 14.8123 9.84815 14.7293C11.4505 13.2352 13.0528 11.7411 14.6551 10.247C14.7441 10.164 14.8331 10.081 14.9221 9.99803C14.5989 9.6748 14.2756 9.35157 13.9524 9.02834C13.8694 9.11736 13.7864 9.20637 13.7034 9.29539C12.2093 10.8977 10.7152 12.5 9.22113 14.1023C9.13813 14.1913 9.05513 14.2803 8.97212 14.3693Z", fill: "currentColor" },
+        { d: "M11.6323 13.7841C11.6323 14.0395 11.6323 14.295 11.6323 14.5504C11.6812 14.5523 11.7301 14.5543 11.779 14.5562C12.659 14.5913 13.539 14.6263 14.419 14.6614C14.4679 14.6633 14.5168 14.6653 14.5657 14.6672C14.5657 14.3339 14.5657 14.0006 14.5657 13.6672C14.5168 13.6692 14.4679 13.6711 14.419 13.6731C13.539 13.7081 12.659 13.7432 11.779 13.7783C11.7301 13.7802 11.6812 13.7821 11.6323 13.7841Z", fill: "currentColor" },
+        ],
+      },
+      paperPlane: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M4.74024 9.11029L1.82882 7.79865C1.75022 7.76323 1.75026 7.65161 1.82889 7.61626L12.9665 2.60943C13.0354 2.57846 13.1125 2.63213 13.1073 2.70749L12.3914 13.1388C12.3864 13.2117 12.3073 13.2548 12.2433 13.2194L6.12677 9.83657", stroke: "currentColor" },
+        { d: "M8.44336 11.0825L6.2832 13.2843C6.22048 13.3482 6.11182 13.3038 6.11182 13.2143V9.86772C6.11182 9.84165 6.122 9.8166 6.1402 9.79793L12.972 2.78748", stroke: "currentColor" },
+        ],
+      },
+      compact: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M8 14.5C11.5899 14.5 14.5 11.5899 14.5 8C14.5 4.41015 11.5899 1.5 8 1.5C4.41015 1.5 1.5 4.41015 1.5 8C1.5 11.5899 4.41015 14.5 8 14.5Z", stroke: "currentColor", opacity: "0.35" },
+        { d: "M8 1.5C8.85359 1.5 9.69883 1.66813 10.4874 1.99478C11.2761 2.32144 11.9926 2.80022 12.5962 3.40381C13.1998 4.00739 13.6786 4.72394 14.0052 5.51256C14.3319 6.30117 14.5 7.14641 14.5 8", stroke: "currentColor" },
+        ],
+      },
+      download: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M8 1.95317V10.0469", stroke: "currentColor" },
+        { d: "M4.25 6.29688L8 10.0469L11.75 6.29688", stroke: "currentColor" },
+        { d: "M1.5 10.0469V13.158C1.5 13.3937 1.60536 13.6198 1.79289 13.7865C1.98043 13.9532 2.23478 14.0469 2.5 14.0469H13.5C13.7652 14.0469 14.0196 13.9532 14.2071 13.7865C14.3946 13.6198 14.5 13.3937 14.5 13.158V10.0469", stroke: "currentColor" },
+        ],
+      },
+      skill: {
+        viewBox: "0 0 17 17",
+        paths: [
+        { d: "M4.57788 5.77124H10.7029", stroke: "currentColor" },
+        { d: "M4.57788 8.89819H7.91879", stroke: "currentColor" },
+        { d: "M12.1404 1.19446C12.9442 1.19446 13.6404 1.81999 13.6404 2.64465V8.89856H12.6404V2.64465C12.6404 2.42015 12.4411 2.19446 12.1404 2.19446H3.14038C2.83968 2.19446 2.64038 2.42015 2.64038 2.64465V13.0929C2.64082 13.3172 2.84001 13.5421 3.14038 13.5421H8.88159V14.5421H3.14038C2.33675 14.5421 1.6408 13.9172 1.64038 13.0929V2.64465C1.64038 1.81999 2.33651 1.19446 3.14038 1.19446H12.1404Z", fill: "currentColor" },
+        { d: "M12.0051 15.1056C12.0051 13.6395 10.8166 12.451 9.35059 12.451C10.8166 12.451 12.0051 11.2626 12.0051 9.79651C12.0051 11.2626 13.1936 12.451 14.6597 12.451C13.1936 12.451 12.0051 13.6395 12.0051 15.1056Z", stroke: "currentColor" },
+        ],
+      },
+      file: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M4.9375 5.90295H11.0625", stroke: "currentColor" },
+        { d: "M4.9375 9.02991H8.27841", stroke: "currentColor" },
+        { d: "M12.5 1.32617C13.3039 1.32617 14 1.95171 14 2.77637V13.2246C13.9996 14.0489 13.3036 14.6738 12.5 14.6738H3.5C2.69637 14.6738 2.00042 14.0489 2 13.2246V2.77637C2 1.95171 2.69613 1.32617 3.5 1.32617H12.5ZM3.5 2.32617C3.1993 2.32617 3 2.55186 3 2.77637V13.2246C3.00044 13.4489 3.19963 13.6738 3.5 13.6738H12.5C12.8004 13.6738 12.9996 13.4489 13 13.2246V2.77637C13 2.55186 12.8007 2.32617 12.5 2.32617H3.5Z", fill: "currentColor" },
+        ],
+      },
+      folder: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M1.50439 3.11059C1.50439 2.55831 1.95211 2.1106 2.50439 2.1106H5.43389C5.67773 2.1106 5.91318 2.19969 6.09593 2.36113L7.71649 3.79265C7.89924 3.95409 8.1347 4.04319 8.3785 4.04319H13.4958C14.0481 4.04319 14.4958 4.4909 14.4958 5.04319V12.8894C14.4958 13.4417 14.0481 13.8894 13.4958 13.8894H2.50439C1.95211 13.8894 1.50439 13.4417 1.50439 12.8894V4.04319V3.11059Z", stroke: "currentColor" },
+        { d: "M3.63501 7.66614H12.3647", stroke: "currentColor" },
+        ],
+      },
+      session: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M5 6.75H11", stroke: "currentColor" },
+        { d: "M5 9H8", stroke: "currentColor" },
+        { d: "M2.37067 11.2497C1.5872 9.89252 1.32042 8.29798 1.61945 6.7597C1.91847 5.22141 2.76317 3.84293 3.99801 2.87809C5.23285 1.91325 6.7747 1.427 8.33964 1.50888C9.90458 1.59076 11.3873 2.23526 12.5147 3.32369C13.6422 4.41232 14.3384 5.8717 14.4751 7.43304C14.6118 8.99438 14.1797 10.5525 13.2585 11.8205C12.3372 13.0885 10.9889 13.9809 9.4617 14.3334C8.18666 14.6277 6.8587 14.529 5.64964 14.0601C5.17095 13.8745 4.76937 13.4929 4.26509 13.3963C3.67389 13.2832 2.95232 13.5595 2.0377 14.3334", stroke: "currentColor" },
+        ],
+      },
+      permission: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M6.59624 2.14853C7.50155 1.80917 8.49914 1.80919 9.40444 2.14859L13.9245 3.84317V7.11961C13.9245 11.6089 10.5565 13.5975 8.00035 14.5779C5.44423 13.5975 2.07544 11.6089 2.07544 7.11961V3.84317L6.59624 2.14853Z", stroke: "currentColor", join: "round" },
+        { d: "M8 4.39209V9.89209", stroke: "currentColor" },
+        { d: "M8 10.8081V11.8081", stroke: "currentColor" },
+        ],
+      },
+      chevronRight: {
+        viewBox: "0 0 16 16",
+        paths: [
+        { d: "M6 12L9.29289 8.70711C9.68342 8.31658 9.68342 7.68342 9.29289 7.29289L6 4", stroke: "currentColor" },
+        ],
+      },
+    }
+
+    /**
+     * Render one native outline glyph at the menu/chip scale. The Host ships
+     * its icon set as an SVG sprite; the path data is inlined here so the
+     * surface keeps the exact glyphs without depending on the sprite ids.
+     */
+    function svgIcon(name, size = 16) {
+      const def = NATIVE_ICONS[name]
+      if (def === undefined) return null
+      return h('svg', {
+        key: `glyph-${name}`, width: size, height: size, viewBox: def.viewBox,
+        fill: 'none', strokeWidth: 1, 'aria-hidden': 'true', focusable: 'false',
+      }, def.paths.map((path, index) => h('path', {
+        key: index,
+        d: path.d,
+        ...(path.fill === undefined ? { stroke: path.stroke ?? 'currentColor' } : { fill: path.fill }),
+        ...(path.cap === undefined ? {} : { strokeLinecap: path.cap }),
+        ...(path.join === undefined ? {} : { strokeLinejoin: path.join }),
+        ...(path.opacity === undefined ? {} : { opacity: Number(path.opacity) }),
+      })))
+    }
+
+    const WORD_CHAR_RE = /[\p{L}\p{N}_]/u
+    const WHITESPACE_RE = /\s/u
+
+    /**
+     * Trigger word boundary (Host input-trigger core): a trigger opens at the
+     * draft start, after whitespace, or after punctuation. Two URL carve-outs
+     * keep `/` dead inside a URL.
+     */
+    function triggerBoundaryOk(draft, index, char) {
+      if (index === 0) return true
+      const prev = draft.charAt(index - 1)
+      if (WHITESPACE_RE.test(prev)) return true
+      if (WORD_CHAR_RE.test(prev)) return false
+      if (char === '/') {
+        if (prev === '/') return false
+        if (prev === ':' && index >= 2 && WHITESPACE_RE.test(draft.charAt(index - 2)) === false) return false
+      }
+      return true
+    }
+
+    /**
+     * Locate the live mention token at the caret, exactly as the Host's input
+     * core detects it: `@` follows the shared file-reference grammar (quoted
+     * paths included), `/` scans back to the first whitespace with the URL
+     * carve-outs.
+     */
     function mentionToken(text, caret) {
       const whole = String(text ?? '')
-      const before = whole.slice(0, caret === undefined ? whole.length : caret)
-      const reference = /(^|[ \t\n])@([^\s@]*)$/u.exec(before)
-      if (reference !== null) {
-        const query = reference[2] ?? ''
-        return { kind: 'reference', query, start: before.length - query.length - 1 }
+      const at = caret === undefined ? whole.length : Math.max(0, Math.min(Number(caret) || 0, whole.length))
+      const before = whole.slice(0, at)
+      const quoted = /(?:^|\s)(@"([^"]*))$/u.exec(before)
+      if (quoted !== null) {
+        const query = quoted[2] ?? ''
+        return { kind: 'reference', query, quoted: true, start: at - query.length - 2 }
       }
-      // `/token` at a token boundary — slash commands and skill references.
-      const slash = /(^|[ \t\n])\/([\w-]*)$/u.exec(before)
-      if (slash !== null) {
-        const query = slash[2] ?? ''
-        return { kind: 'slash', query, start: before.length - query.length - 1 }
+      const plain = /(?:^|\s)(@([^\s]*))$/u.exec(before)
+      if (plain !== null) {
+        const query = plain[2] ?? ''
+        return { kind: 'reference', query, quoted: false, start: at - query.length - 1 }
+      }
+      for (let index = at - 1; index >= 0; index -= 1) {
+        const ch = whole.charAt(index)
+        if (WHITESPACE_RE.test(ch)) return null
+        if (ch !== '/') continue
+        if (triggerBoundaryOk(whole, index, ch) === false) continue
+        return { kind: 'slash', query: whole.slice(index + 1, at), quoted: false, start: index }
       }
       return null
     }
 
-    /** File candidate → the text the host's own `@file` grammar recognizes. */
-    function fileMention(candidate) {
-      const path = asText(asRecord(candidate).path)
+    /**
+     * Format one picked file or directory the way the Host's shared grammar
+     * does: whitespace uses the quoted form, a quoted directory keeps its
+     * quote open after the trailing slash so completion can descend.
+     */
+    function fileMention(candidate, preserveQuote = false) {
+      const record = asRecord(candidate)
+      const path = asText(record.path)
       if (path === undefined) return undefined
-      if (asRecord(candidate).kind === 'directory') return /\s/u.test(path) ? `@"${path}/` : `@${path}/`
-      return /\s/u.test(path) ? `@"${path}"` : `@${path}`
+      const directory = record.kind === 'directory'
+      const suffix = directory ? `${path}/` : path
+      if (/[\u0000-\u001f\u007f-\u009f"]/u.test(suffix)) return undefined
+      const quoted = preserveQuote === true || /\s/u.test(suffix)
+      if (quoted === false) return `@${suffix}`
+      return directory ? `@"${suffix}` : `@"${suffix}"`
     }
 
     /**
-     * Split composer text into plain runs and the reference tokens the DSH
-     * composer renders as inline chips. The grammar mirrors the host user-text
-     * rules (session mention, quoted/unquoted file or folder, slash command or
-     * skill), so the same spelling is sent and the same span gets a chip.
+     * Split composer text into plain runs and the tokens the DSH composer
+     * expresses as references: wire session mentions, file/folder mentions,
+     * and known `/command` or `/skill` spellings. The grammar mirrors the
+     * Host's user-text rules, so the same spelling is sent and the same span
+     * gets the native chip.
      */
     function mentionSegments(text, known = {}) {
       const source = String(text ?? '')
@@ -1430,24 +1845,42 @@ window.__ModuleLoader__.load({
           candidates.push({ start: match.index, end: match.index + built.raw.length, ...built })
         }
       }
-      collect(/@\[([^\]\n]*)\]\(dsh-session:[A-Za-z0-9_-]+\)/gu, match => ({
-        kind: 'session', raw: match[0], label: (match[1] ?? '').trim() || 'session',
+      // Wire session mentions; the label escapes `]` and `\` like the Host.
+      collect(/@\[((?:\\.|[^\\\]\n])*)\]\(dsh-session:[A-Za-z0-9_-]+\)/gu, match => ({
+        kind: 'session',
+        raw: match[0],
+        label: (match[1] ?? '').replace(/\\(.)/gu, '$1') || 'session',
       }))
-      collect(/(?<!\S)@"[^"\n]+"|(?<!\S)@[^\s]+/gu, match => {
+      // `@path`, `@"quoted path"`, and the open quoted directory a drill leaves.
+      collect(/(?<!\S)(@"[^"\n]*"?|@[^\s]+)/gu, match => {
         const token = match[0]
-        const quoted = token.startsWith('@"')
-        const raw = quoted ? token : token.replace(/[.,;:!?，。；：！？]+$/u, '')
+        if (token.startsWith('@"')) {
+          const inner = token.slice(2)
+          const closed = inner.endsWith('"')
+          const path = closed ? inner.slice(0, -1) : inner
+          const folder = path.endsWith('/')
+          // An open quote without a trailing slash is a path still being typed.
+          if (closed === false && folder === false) return undefined
+          if (path === '') return undefined
+          const stem = folder ? path.slice(0, -1) : path
+          const name = stem.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
+          return { kind: folder ? 'folder' : 'file', raw: token, label: folder ? `${name}/` : name }
+        }
+        const raw = token.replace(/[.,;:!?，。；：！？]+$/u, '')
         if (raw.length <= 1) return undefined
-        const path = raw.slice(1).replace(/^"|"$/gu, '')
+        const path = raw.slice(1)
         const folder = path.endsWith('/')
         const stem = folder ? path.slice(0, -1) : path
-        const label = stem.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
-        return { kind: folder ? 'folder' : 'file', raw, label }
+        const name = stem.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
+        return { kind: folder ? 'folder' : 'file', raw, label: folder ? `${name}/` : name }
       })
-      collect(/(?<!\S)\/([\w-]+)(?!\S)/gu, match => {
-        const name = String(match[1] ?? '').toLowerCase()
-        if (commands.has(name)) return { kind: 'command', raw: match[0], label: `/${match[1]}` }
-        if (skills.has(name)) return { kind: 'skill', raw: match[0], label: `/${match[1]}` }
+      // `/name` tokens claim the reference treatment only when they name a
+      // known command spelling or skill; prose slashes stay plain text.
+      collect(/(?<!\S)\/([^\s/]+)(?=\s|$)/gu, match => {
+        const token = String(match[1] ?? '')
+        const lower = token.toLowerCase()
+        if (commands.has(token) || commands.has(lower)) return { kind: 'command', raw: match[0], label: match[0] }
+        if (skills.has(token) || skills.has(lower)) return { kind: 'skill', raw: match[0], label: match[0] }
         return undefined
       })
       candidates.sort((left, right) => left.start - right.start || right.end - left.end)
@@ -1463,30 +1896,15 @@ window.__ModuleLoader__.load({
       return segments
     }
 
-    /** Small inline icon for one reference chip kind (matches the native chip scale). */
-    function refChipIcon(kind) {
-      const paths = {
-        file: ['M4 2.5 H9 L12 5.5 V13.5 H4 Z', 'M8.8 2.6 V5.4 H11.6'],
-        folder: ['M2.5 4.5 H6 L7.4 6 H13.5 V12.5 H2.5 Z'],
-        session: ['M3 3.5 H13 V11 H8 L5 13 V11 H3 Z'],
-        command: ['M5.2 5.8 L3 8 L5.2 10.2', 'M10.8 5.8 L13 8 L10.8 10.2'],
-        skill: ['M8 2.6 L9.7 6.3 L13.4 6.7 L10.6 9.2 L11.4 13 L8 11 L4.6 13 L5.4 9.2 L2.6 6.7 L6.3 6.3 Z'],
-      }
-      const shape = paths[kind] ?? paths.file
-      return h('svg', {
-        key: 'icon', width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false',
-        style: { flex: 'none' },
-      }, shape.map((d, index) => h('path', {
-        key: index, d, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round',
-      })))
-    }
-
     /**
      * Render one chip over the transparent composer text. The hidden raw token
-     * reserves exactly the original text width, so the caret and wrapping stay
-     * aligned with the native textarea underneath.
+     * reserves exactly the original spelling's width, so caret and wrapping stay
+     * aligned with the native textarea underneath; the visible chip keeps the
+     * native treatment (business ink, 14px reference glyph, truncating label).
      */
     function renderRefChip(key, segment) {
+      const reference = segment.kind === 'file' || segment.kind === 'folder' || segment.kind === 'session'
+      const glyph = segment.kind === 'folder' ? 'folder' : segment.kind === 'session' ? 'session' : 'file'
       return h('span', {
         key,
         // An inline (not inline-block) wrapper keeps the hidden raw token in the
@@ -1496,18 +1914,305 @@ window.__ModuleLoader__.load({
       }, [
         h('span', { key: 'raw', 'aria-hidden': 'true', style: { visibility: 'hidden', whiteSpace: 'pre-wrap' } }, segment.raw),
         h('span', {
-          key: 'chip', 'data-pm-ref-chip': segment.kind, className: 'pmv2-ref-chip', title: segment.raw,
+          key: 'chip',
+          'data-pm-ref-chip': segment.kind,
+          'data-pm-ref-token': reference ? undefined : '1',
+          className: 'pmv2-ref-chip',
+          title: segment.label,
           style: {
-            position: 'absolute', left: 0, top: 0, height: '1.5em',
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: '100%',
-            color: 'var(--dsw-alias-state-business-primary)', fontWeight: 500,
-            fontFamily: segment.kind === 'skill' || segment.kind === 'command'
-              ? 'var(--dsw-font-markdown-code-font-family)'
-              : 'inherit',
+            position: 'absolute', left: 0, top: 0,
+            display: 'inline-flex', alignItems: 'baseline', gap: 3,
+            maxWidth: '100%', overflow: 'hidden',
+            color: 'var(--dsw-alias-state-business-primary)',
+            lineHeight: 'inherit', fontSize: 'inherit', verticalAlign: 'baseline',
           },
-        }, [refChipIcon(segment.kind), h('span', { key: 'label', style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, segment.label)]),
+        }, [
+          reference
+            ? h('span', { key: 'icon', style: { display: 'inline-flex', flex: 'none', alignSelf: 'center' } }, svgIcon(glyph, 14))
+            : null,
+          h('span', {
+            key: 'label',
+            style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+          }, segment.label),
+        ].filter(Boolean)),
       ])
+    }
+
+    /** Boundary weight of the shared `/` menu ranking (ui-primitives). */
+    function boundaryBonus(name, index) {
+      return index === 0 || name.charAt(index - 1) === '-' || name.charAt(index - 1) === '_' ? 8 : 0
+    }
+
+    /** Strongest ordered-subsequence alignment score; undefined when the query does not match. */
+    function alignmentScore(name, query) {
+      if (query.length > name.length) return undefined
+      const noMatch = Number.NEGATIVE_INFINITY
+      let previous = Array(name.length).fill(noMatch)
+      for (let index = 0; index < name.length; index += 1) {
+        if (name.charAt(index) === query.charAt(0)) previous[index] = 1 + boundaryBonus(name, index) - index
+      }
+      for (let queryIndex = 1; queryIndex < query.length; queryIndex += 1) {
+        const current = Array(name.length).fill(noMatch)
+        let left = noMatch
+        let leftLeft = noMatch
+        let bestGapped = noMatch
+        for (const [index, prior] of previous.entries()) {
+          if (leftLeft !== noMatch) bestGapped = Math.max(bestGapped, leftLeft + index - 2)
+          if (name.charAt(index) === query.charAt(queryIndex)) {
+            const bonus = 1 + boundaryBonus(name, index)
+            let score = noMatch
+            if (left !== noMatch) score = left + bonus + 4
+            if (bestGapped !== noMatch) score = Math.max(score, bestGapped + bonus + 1 - index)
+            current[index] = score
+          }
+          leftLeft = left
+          left = prior
+        }
+        previous = current
+      }
+      let best = noMatch
+      for (const score of previous) best = Math.max(best, score)
+      return best === noMatch ? undefined : best
+    }
+
+    /**
+     * Rank named rows the way the Host's `/` menu does: case-insensitive
+     * ordered subsequence over name and label, prefix hits first.
+     */
+    function rankByName(items, rawQuery) {
+      const query = String(rawQuery ?? '').toLowerCase()
+      if (query === '') return items.slice()
+      const ranked = []
+      items.forEach((item, index) => {
+        const keys = item.label === undefined ? [item.name] : [item.name, item.label]
+        let prefix = false
+        let score
+        for (const key of keys) {
+          const lower = String(key).toLowerCase()
+          const keyScore = alignmentScore(lower, query)
+          if (keyScore === undefined) continue
+          prefix = prefix || lower.startsWith(query)
+          score = score === undefined ? keyScore : Math.max(score, keyScore)
+        }
+        if (score !== undefined) ranked.push({ item, index, prefix, score })
+      })
+      ranked.sort((left, right) => Number(right.prefix) - Number(left.prefix) || right.score - left.score || left.index - right.index)
+      return ranked.map(match => match.item)
+    }
+
+    /** Compact relative age bucket, localized through this plugin's dictionary. */
+    function relativeAge(at, now = Date.now()) {
+      const stamp = asNumber(at)
+      if (stamp === undefined) return ''
+      const MINUTE = 60000
+      const HOUR = 3600000
+      const DAY = 86400000
+      const diff = Math.max(0, now - stamp)
+      if (diff < MINUTE) return translate('mention.time.now')
+      if (diff < HOUR) return translate('mention.time.minutes', { n: Math.floor(diff / MINUTE) })
+      if (diff < DAY) return translate('mention.time.hours', { n: Math.floor(diff / HOUR) })
+      if (diff < 30 * DAY) return translate('mention.time.days', { n: Math.floor(diff / DAY) })
+      if (diff < 365 * DAY) return translate('mention.time.months', { n: Math.floor(diff / (30 * DAY)) })
+      return translate('mention.time.years', { n: Math.floor(diff / (365 * DAY)) })
+    }
+
+    /** The built-in capability a Host command descriptor describes, if any. */
+    function builtinCommandName(descriptor) {
+      const definitionId = asText(asRecord(descriptor).definitionId)
+      if (definitionId === undefined) return undefined
+      return BUILTIN_COMMAND_DEFINITIONS[definitionId]
+    }
+
+    /** One `/` menu row from a Host command descriptor (native face when built-in). */
+    function commandRowOf(descriptor) {
+      const record = asRecord(descriptor)
+      const name = asText(record.name)
+      if (name === undefined) return undefined
+      const builtin = builtinCommandName(record)
+      const hint = asText(asRecord(record.input).hint)
+      const label = builtin === undefined ? name : translate(`mention.cmd.${builtin}.label`)
+      const description = builtin === undefined
+        ? asText(record.description)
+        : translate(`mention.cmd.${builtin}.description`)
+      const token = builtin === undefined ? name : translate(`mention.cmd.${builtin}.token`)
+      return {
+        kind: 'command',
+        name,
+        builtin,
+        label,
+        alias: label.toLowerCase() === name.toLowerCase() ? undefined : name,
+        description,
+        token,
+        icon: builtin === undefined ? undefined : BUILTIN_COMMAND_ICONS[builtin],
+        mention: `/${token}`,
+        canonical: name,
+        claim: hint !== undefined,
+        inputHint: hint,
+      }
+    }
+
+    /**
+     * `/` menu rows: the two native sections for an empty query (Add, then
+     * Commands in usage order, then every other catalog row), or the shared
+     * rank for a typed query. A claim command is only offered leading.
+     */
+    function slashMenuRows(descriptors, query, position) {
+      const rows = asArray(descriptors).map(commandRowOf).filter(row => row !== undefined)
+      const visible = position === 'inline' ? rows.filter(row => row.claim !== true) : rows
+      if (String(query ?? '') !== '') return rankByName(visible, query).map(row => ({ ...row, group: 'command' }))
+      const byName = new Map(visible.map(row => [row.name, row]))
+      const pick = names => names.map(name => byName.get(name)).filter(row => row !== undefined)
+      const listed = new Set([...MENTION_ADD_ROWS, ...MENTION_COMMAND_ROWS])
+      const add = pick(MENTION_ADD_ROWS).map(row => ({ ...row, group: 'command', section: translate('mention.section.add') }))
+      const commands = [...pick(MENTION_COMMAND_ROWS), ...visible.filter(row => listed.has(row.name) === false)]
+        .map(row => ({ ...row, group: 'command', section: translate('mention.section.commands') }))
+      return [...add, ...commands]
+    }
+
+    /** `/` skill group rows: the same ranking, with the user-only marker in front. */
+    function skillMenuRows(skills, query) {
+      const rows = asArray(skills).map(skill => {
+        const record = asRecord(skill)
+        const name = asText(record.name)
+        if (name === undefined) return undefined
+        const description = asText(record.description) ?? ''
+        const userOnly = record.modelInvocable === false
+        return {
+          kind: 'skill',
+          name,
+          label: name,
+          description: userOnly ? `${translate('mention.userOnly')} · ${description}` : description,
+          mention: `/${name}`,
+          canonical: name,
+          group: 'skill',
+        }
+      }).filter(row => row !== undefined)
+      return rankByName(rows, query)
+    }
+
+    /** Token index over the Host command catalog, used by chips and send-time claims. */
+    function commandCatalogOf(descriptors) {
+      const rows = asArray(descriptors).map(commandRowOf).filter(row => row !== undefined)
+      const tokens = new Set()
+      const byToken = new Map()
+      for (const row of rows) {
+        for (const spelling of [row.name, row.token]) {
+          const text = asText(spelling)
+          if (text === undefined) continue
+          tokens.add(text)
+          tokens.add(text.toLowerCase())
+          if (byToken.has(text) === false) byToken.set(text, row)
+          const lower = text.toLowerCase()
+          if (byToken.has(lower) === false) byToken.set(lower, row)
+        }
+      }
+      return { rows, tokens, byToken }
+    }
+
+    /** The command row one typed or claimed spelling names (canonical or localized). */
+    function findCommandRow(rows, token) {
+      const text = asText(token)
+      if (text === undefined) return undefined
+      const lower = text.toLowerCase()
+      return asArray(rows).find(row => row.name === text || row.name === lower
+        || row.token === text || String(row.token ?? '').toLowerCase() === lower)
+    }
+
+    /** The live claim a draft spells: the token, its separator, and no arguments after it. */
+    function claimedCommandHint(draft, catalog) {
+      const rows = catalog !== null && catalog !== undefined ? asArray(catalog.rows) : []
+      // The Host enters the claimed phase on the token's argument separator,
+      // so the hint starts after the first composing space and clears once
+      // arguments follow.
+      const match = /^\s*\/([^\s/]+)\s+$/u.exec(String(draft ?? ''))
+      if (match === null) return undefined
+      const token = String(match[1] ?? '')
+      if (token === '') return undefined
+      const lower = token.toLowerCase()
+      const row = rows.find(candidate => candidate.claim === true
+        && (candidate.name === token || candidate.name === lower || candidate.token === token))
+      if (row === undefined) return undefined
+      const key = `mention.hint.${row.name}`
+      const translated = translate(key)
+      return translated === key ? row.inputHint : translated
+    }
+
+    /** Latest client Session list snapshot (the `sessions` service), or null when that surface is absent. */
+    function sessionsSnapshot(ctx) {
+      const sessions = serviceOf(ctx, 'sessions')
+      if (sessions === undefined || sessions === null) return null
+      try {
+        const list = sessions.list
+        return list !== undefined && typeof list.getSnapshot === 'function' ? list.getSnapshot() : null
+      } catch { return null }
+    }
+
+    /**
+     * `@` menu rows, in the Host's native order: files and folders, then this
+     * session's subagents, then the other sessions. Rows mirror the native
+     * shape — a name, a trailing detail (parent folder, location · age), a
+     * reference glyph, and a section heading.
+     */
+    function referenceMenuRows(input) {
+      const options = asRecord(input)
+      const quoted = options.quoted === true
+      const drilled = options.drilled === true
+      const sessionId = asText(options.sessionId)
+      const archived = options.archived instanceof Set ? options.archived : new Set()
+      const snapshot = options.snapshot
+      const byId = snapshot !== null && typeof snapshot === 'object' ? asRecord(asRecord(snapshot).byId) : {}
+      const files = []
+      for (const candidate of asArray(options.files)) {
+        const record = asRecord(candidate)
+        const path = asText(record.path)
+        if (path === undefined) continue
+        const mention = fileMention(record, quoted)
+        if (mention === undefined) continue
+        const directory = record.kind === 'directory'
+        const slash = path.lastIndexOf('/')
+        const name = slash < 0 ? path : path.slice(slash + 1)
+        const parent = slash < 0 ? '' : path.slice(0, slash)
+        files.push({
+          kind: directory ? 'folder' : 'file',
+          name: `${name}${directory ? '/' : ''}`,
+          label: `${name}${directory ? '/' : ''}`,
+          description: drilled === true || parent === '' ? undefined : parent,
+          icon: directory ? 'folder' : 'file',
+          mention,
+          path,
+          drill: directory,
+          group: 'reference',
+          section: translate('mention.section.files'),
+        })
+      }
+      const child = []
+      const normal = []
+      const now = Date.now()
+      for (const candidate of asArray(options.sessions)) {
+        const record = asRecord(candidate)
+        const id = asText(record.sessionId)
+        const mention = asText(record.mention)
+        if (id === undefined || mention === undefined || archived.has(id)) continue
+        const summary = asRecord(byId[id])
+        const isChild = asText(summary.origin) === 'subagent' && asText(summary.parentSessionId) === sessionId
+        const label = asText(record.displayTitle) ?? asText(record.label) ?? id
+        const cwd = asText(record.cwd)
+        const location = record.sameWorkspace === true ? undefined : (cwd ?? translate('mention.noCwd'))
+        const age = relativeAge(asNumber(summary.updatedAt) ?? asNumber(record.createdAt), now)
+        const row = {
+          kind: 'session',
+          name: label,
+          label,
+          mention,
+          description: [location, age].filter(part => part !== undefined && part !== '').join(' · '),
+          icon: 'session',
+          group: 'reference',
+          section: translate(isChild ? 'mention.section.subagents' : 'mention.section.sessions'),
+        }
+        if (isChild) child.push(row)
+        else normal.push(row)
+      }
+      return [...files, ...child, ...normal]
     }
 
     /** Triangle trigger for the dock action popover: up (closed) / down (open). */
@@ -2096,7 +2801,7 @@ window.__ModuleLoader__.load({
         const [dockMenuOpen, setDockMenuOpen] = ReactRef.useState(false)
         const [sendPhase, setSendPhase] = ReactRef.useState('idle')
         const [switchPending, setSwitchPending] = ReactRef.useState('')
-        const [commandNames, setCommandNames] = ReactRef.useState([])
+        const [commandCatalog, setCommandCatalog] = ReactRef.useState({ rows: [], tokens: new Set(), byToken: new Map() })
         const [skillNames, setSkillNames] = ReactRef.useState([])
         const composerLayerRef = ReactRef.useRef(null)
         let sendTimer
@@ -2209,26 +2914,30 @@ window.__ModuleLoader__.load({
           }
         }
         /**
-         * Ask the host's own discovery seams for file and session candidates.
-         * Both namespaces are optional; a missing service simply yields no rows.
+         * Ask the Host's own discovery seams for mention candidates and build
+         * the native menu groups: `/` splits into the Host command sections and
+         * the skill group, `@` carries the file/folder and session sections.
          */
-        const loadMentions = async (sessionId, query, kind = 'reference') => {
+        const loadMentions = async (sessionId, query, kind = 'reference', options = {}) => {
           const seq = mentionSeq.current + 1
           mentionSeq.current = seq
           const signal = typeof AbortController === 'function' ? new AbortController().signal : undefined
+          const position = asRecord(options).position === 'inline' ? 'inline' : 'leading'
+          const quoted = asRecord(options).quoted === true
+          const drilled = asRecord(options).drilled === true
+          // The Host suppresses both sources for a subagent session: a subagent
+          // is fed by its parent, so it has no composer command catalog.
+          const subagent = isSubagentSession(sessionId)
           const fileCall = kind === 'reference' ? remoteMethod(ctx, 'fileReferences', 'list') : undefined
-          const sessionCall = kind === 'reference' ? remoteMethod(ctx, 'sessionReferenceResolver', 'candidates') : undefined
-          const skillCall = kind === 'slash' ? remoteMethod(ctx, 'skills', 'list') : undefined
-          const commandView = kind === 'slash' ? await sessionCommands(ctx, sessionId) : { ok: false, descriptors: [] }
+          const sessionCall = kind === 'reference' && quoted === false
+            ? remoteMethod(ctx, 'sessionReferenceResolver', 'candidates')
+            : undefined
+          const skillCall = kind === 'slash' && subagent === false ? remoteMethod(ctx, 'skills', 'list') : undefined
+          const commandView = kind === 'slash' && subagent === false
+            ? await sessionCommands(ctx, sessionId)
+            : { ok: false, descriptors: [] }
           const commandDescriptors = asArray(commandView.descriptors)
-          if (kind === 'slash') {
-            setCommandNames(commandDescriptors.map(descriptor => asText(descriptor.name)).filter(name => name !== undefined))
-          }
-          // Nothing mounted at all is different from "no match": say which one.
-          const unavailable = kind === 'slash'
-            ? skillCall === undefined && commandView.ok !== true
-            : fileCall === undefined && sessionCall === undefined
-          const askCommands = () => Promise.resolve(commandDescriptors)
+          if (kind === 'slash') setCommandCatalog(commandCatalogOf(commandDescriptors))
           const ask = (call, ...args) => {
             if (call === undefined) return Promise.resolve([])
             try {
@@ -2244,72 +2953,63 @@ window.__ModuleLoader__.load({
               return result && result.ok === true ? asArray(asRecord(result.value).skills) : []
             } catch { return [] }
           }
-          const [files, sessions, skills, commands] = await Promise.all([
+          const [files, sessions, skills] = await Promise.all([
             kind === 'reference' ? ask(fileCall, sessionId, query, signal) : Promise.resolve([]),
             kind === 'reference' ? ask(sessionCall, sessionId, query, signal) : Promise.resolve([]),
             kind === 'slash' ? askSkills() : Promise.resolve([]),
-            kind === 'slash' ? askCommands() : Promise.resolve([]),
           ])
           if (mentionSeq.current !== seq) return
-          // Archived sessions are hidden from the lanes, so they must not be
-          // offerable as mention targets either: the reference resolver lists
-          // every persisted session, including archived ones.
-          const archived = archivedSessionIdsOf(ctx)
-          for (const agent of asArray(asRecord(lanes.value).items)) {
-            if (archivedOf(agent)) archived.add(String(asRecord(agent).id ?? ''))
+          if (kind === 'slash') {
+            setSkillNames(asArray(skills).map(skill => asText(asRecord(skill).name)).filter(name => name !== undefined))
           }
-          const offered = asArray(sessions).filter(candidate => archived.has(String(asRecord(candidate).sessionId)) === false)
-          const items = kind === 'slash'
-            ? [
-              ...asArray(commands).map(command => {
-                const name = asText(asRecord(command).name)
-                return {
-                  kind: 'command',
-                  label: name === undefined ? '' : `/${name}`,
-                  description: asText(asRecord(command).description),
-                  mention: name === undefined ? undefined : `/${name}`,
-                }
-              }),
-              ...asArray(skills).slice(0, 8).map(skill => {
-                const name = asText(asRecord(skill).name)
-                return {
-                  kind: 'skill',
-                  label: name === undefined ? '' : `/${name}`,
-                  description: asText(asRecord(skill).description),
-                  mention: name === undefined ? undefined : `/${name}`,
-                }
-              }),
+          let groups
+          if (kind === 'slash') {
+            const commandRows = slashMenuRows(commandDescriptors, query, position)
+            const skillRows = skillMenuRows(skills, query)
+            groups = [
+              {
+                source: 'command',
+                title: translate('mention.group.command'),
+                showGroupTitle: commandRows.some(row => row.section !== undefined) === false,
+                items: commandRows,
+              },
+              {
+                source: 'skill',
+                title: translate('mention.group.skill'),
+                showGroupTitle: true,
+                items: skillRows,
+              },
             ]
-            : [
-              ...asArray(files).slice(0, 6).map(candidate => ({
-                kind: 'file',
-                label: (asText(asRecord(candidate).path) ?? '').split('/').pop() || asText(asRecord(candidate).path),
-                description: asText(asRecord(candidate).path),
-                mention: fileMention(candidate),
-              })),
-              ...offered.slice(0, 4).map(candidate => ({
-                kind: 'session',
-                label: asText(asRecord(candidate).displayTitle) ?? asText(asRecord(candidate).label) ?? asText(asRecord(candidate).sessionId),
-                description: asText(asRecord(candidate).cwd),
-                mention: asText(asRecord(candidate).mention),
-              })),
-            ]
-          const filtered = items.filter(item => item.mention !== undefined)
-          const needle = query.toLowerCase()
-          const visibleItems = kind === 'slash' && needle !== ''
-            ? filtered.filter(item => item.label.toLowerCase().includes(needle))
-            : filtered
+          } else {
+            // Archived sessions stay out of every grouping surface, lanes
+            // included, so they are not offerable as mention targets either.
+            const archived = archivedSessionIdsOf(ctx)
+            for (const agent of asArray(asRecord(lanes.value).items)) {
+              if (archivedOf(agent)) archived.add(String(asRecord(agent).id ?? ''))
+            }
+            groups = [{
+              source: 'reference',
+              showGroupTitle: false,
+              items: referenceMenuRows({
+                files, sessions, sessionId, quoted, drilled, archived,
+                snapshot: sessionsSnapshot(ctx),
+              }),
+            }]
+          }
+          const items = groups.flatMap(group => group.items)
+          // The Host auto-closes a menu whose every ready group is empty, so
+          // typing into no match simply dismisses the overlay.
+          if (items.length === 0) {
+            setMention(current => (current === null || current.sessionId !== sessionId ? current : null))
+            return
+          }
           setMention(current => (current === null || current.sessionId !== sessionId
             ? current
             : {
-              ...current, kind, unavailable,
-              items: visibleItems,
-              hidden: kind === 'skill' ? 0 : asArray(sessions).length - offered.length,
-              loading: false,
-              index: 0,
+              ...current, kind, groups, items,
+              loading: false, unavailable: false, index: 0,
             }))
         }
-
         /** Learn the session's skill names so `/name` tokens can render as chips. */
         const loadSkillNames = async (sessionId) => {
           if (Date.now() - skillNameCache.at < 60_000) { setSkillNames(skillNameCache.names); return }
@@ -2323,6 +3023,12 @@ window.__ModuleLoader__.load({
             skillNameCache.names = names
             setSkillNames(names)
           } catch { /* skills are optional: chips simply stay plain text */ }
+        }
+
+        /** Learn the session's Host command spellings so typed `/token`s chip natively. */
+        const loadCommandCatalog = async (sessionId) => {
+          const view = await sessionCommands(ctx, sessionId)
+          setCommandCatalog(commandCatalogOf(view.descriptors))
         }
 
         /** Load the Host model catalog once (read verb, no ledger writes). */
@@ -2353,6 +3059,7 @@ window.__ModuleLoader__.load({
           setDockMode(laneOf(agent) === 'RUN' ? 'steer' : 'queue')
           loadCatalog()
           loadSkillNames(id)
+          loadCommandCatalog(id)
         }
 
         /** Slide the shared dock down and forget the focus. */
@@ -2376,73 +3083,25 @@ window.__ModuleLoader__.load({
           if (text === '' || busy !== '' || sendPhase === 'sending') return
           setSendPhase('sending')
           const enc = encodeURIComponent(id)
-          // A leading /token is a Host slash command, not a prompt: execute it
-          // through the same remote the default composer uses.
-          const commandMatch = /^\/([a-z0-9][a-z0-9-]*)(\s|$)/i.exec(text)
-          if (commandMatch !== null && commandNames.includes(String(commandMatch[1]).toLowerCase()) === true) {
-            // Execute through the PM session action: the Host command registry
-            // needs the live Agent, not this root-scoped panel.
-            let outcome
-            try {
-              const result = await callHost(ctx, 'pm/verb', {
-                verb: 'invoke',
-                args: { uri: `pm://dsh/session/${enc}`, action: 'execute_command', args: { line: text } },
-              })
-              const envelope = asRecord(result.ok ? result.value : {})
-              if (result.ok !== true || asRecord(envelope).ok === false) {
-                const code = asText(asRecord(envelope).code)
-                outcome = code === 'NOT_FOUND' ? undefined : { ok: false, error: `${code ?? 'error'}: ${asText(asRecord(envelope).message) ?? ''}` }
-              } else {
-                const value = asRecord(asRecord(envelope).data)
-                const settled = asRecord(value.result)
-                outcome = asText(settled.kind) === 'success'
-                  ? { ok: true }
-                  : { ok: false, error: asText(settled.text) ?? 'command failed' }
-              }
-            } catch (error) { outcome = { ok: false, error: String(error?.message ?? error) } }
+          // A leading /token that names one of this session's Host commands is a
+          // command, not prose. A localized menu claim spelling resolves to the
+          // canonical name so the executor always parses the line.
+          const leading = /^\/([^\s]+)(?:\s|$)/u.exec(text)
+          const commandRow = leading === null ? undefined : findCommandRow(commandCatalog.rows, String(leading[1] ?? ''))
+          if (commandRow !== undefined) {
+            const line = `/${commandRow.name}${text.slice(1 + String(leading[1]).length)}`
+            const outcome = await executeHostCommand(id, line)
             if (outcome !== undefined) {
-              if (outcome.ok === true) {
-                setDrafts(current => ({ ...current, [id]: '' }))
-                setSendPhase('ok')
-                try {
-                  clearTimeout(sendTimer)
-                  sendTimer = setTimeout(() => { setSendPhase('idle'); blurDock() }, 1000)
-                  sendTimer.unref?.()
-                } catch { /* timers are best effort */ }
-              } else {
-                setSendPhase('error')
-                try {
-                  clearTimeout(sendTimer)
-                  sendTimer = setTimeout(() => setSendPhase('idle'), 1000)
-                  sendTimer.unref?.()
-                } catch { /* timers are best effort */ }
-              }
+              flashSendPhase(outcome, { sessionId: id, clearDraft: true, dismiss: true })
               return
             }
-            // Unknown command (or no command service): fall through to a prompt.
+            // Unknown to the live agent (cold session): fall through to a prompt.
           }
           const ok = dockMode === 'inject'
             ? await invoke(id, `pm://dsh/agent/${enc}`, 'inject', { message: text }, translate('tools.injected'))
             : await invoke(id, `pm://dsh/session/${enc}`, 'prompt', { text, mode: dockMode === 'steer' ? 'steer' : 'queue' },
               dockMode === 'steer' ? translate('tools.steered') : translate('tools.sent'))
-          if (ok) {
-            setDrafts(current => ({ ...current, [id]: '' }))
-            setSendPhase('ok')
-            // Show the success state for one second, then dismiss the dock and
-            // drop the card focus.
-            try {
-              clearTimeout(sendTimer)
-              sendTimer = setTimeout(() => { setSendPhase('idle'); blurDock() }, 1000)
-              sendTimer.unref?.()
-            } catch { /* timers are best effort */ }
-            return
-          }
-          setSendPhase('error')
-          try {
-            clearTimeout(sendTimer)
-            sendTimer = setTimeout(() => setSendPhase('idle'), 1000)
-            sendTimer.unref?.()
-          } catch { /* timers are best effort */ }
+          flashSendPhase(ok === true ? { ok: true } : { ok: false }, { sessionId: id, clearDraft: true, dismiss: true })
         }
 
         /** Switch the focused session's routed model and/or its thinking depth. */
@@ -2469,6 +3128,123 @@ window.__ModuleLoader__.load({
             : { sessionId: id, title: asText(asRecord(asRecord(agent).status).title) ?? id }))
         }
 
+        /** Whether one card's session is a subagent continuation (fed by its parent). */
+        const isSubagentSession = (sessionId) => {
+          for (const item of asArray(asRecord(lanes.value).items)) {
+            if (String(asRecord(item).id ?? '') !== sessionId) continue
+            const status = asRecord(asRecord(item).status)
+            return status.origin === 'subagent' || asText(status.parentSession) !== undefined
+          }
+          return false
+        }
+
+        const focusComposer = () => {
+          const input = dockInputRef.current
+          if (input && typeof input.focus === 'function') input.focus()
+        }
+
+        /** Execute one canonical command line on the Host command registry. */
+        const executeHostCommand = async (sessionId, line) => {
+          try {
+            const result = await callHost(ctx, 'pm/verb', {
+              verb: 'invoke',
+              args: { uri: `pm://dsh/session/${encodeURIComponent(sessionId)}`, action: 'execute_command', args: { line } },
+            })
+            const envelope = asRecord(result.ok ? result.value : {})
+            if (result.ok !== true || asRecord(envelope).ok === false) {
+              const code = asText(asRecord(envelope).code)
+              if (code === 'NOT_FOUND') return undefined
+              return { ok: false, error: `${code ?? 'error'}: ${asText(asRecord(envelope).message) ?? ''}` }
+            }
+            const value = asRecord(asRecord(envelope).data)
+            const settled = asRecord(value.result)
+            return asText(settled.kind) === 'success'
+              ? { ok: true }
+              : { ok: false, error: asText(settled.text) ?? 'command failed' }
+          } catch (error) { return { ok: false, error: String(error?.message ?? error) } }
+        }
+
+        /** Reflect one submission outcome in the send pill (the dock keeps its own feedback). */
+        const flashSendPhase = (outcome, settings = {}) => {
+          const options = asRecord(settings)
+          if (outcome === undefined || outcome.ok === true) {
+            const sessionId = asText(options.sessionId)
+            if (options.clearDraft === true && sessionId !== undefined) {
+              setDrafts(current => ({ ...current, [sessionId]: '' }))
+            }
+            setSendPhase('ok')
+            try {
+              clearTimeout(sendTimer)
+              sendTimer = setTimeout(() => {
+                setSendPhase('idle')
+                if (options.dismiss === true) blurDock()
+              }, 1000)
+              sendTimer.unref?.()
+            } catch { /* timers are best effort */ }
+            return
+          }
+          setSendPhase('error')
+          try {
+            clearTimeout(sendTimer)
+            sendTimer = setTimeout(() => setSendPhase('idle'), 1000)
+            sendTimer.unref?.()
+          } catch { /* timers are best effort */ }
+        }
+
+        /** Replace the live mention token with an insertion, keeping the Host separator rule. */
+        const replaceMentionToken = (state, insertion, mode = 'reference') => {
+          const sessionId = state.sessionId
+          const text = typeof drafts[sessionId] === 'string' ? drafts[sessionId] : ''
+          const tokenLength = (state.quoted === true ? 2 : 1) + String(state.query ?? '').length
+          // A claim chip takes the leading seat: the Host drops the whitespace
+          // prefix so the chip is the draft's first node.
+          const from = mode === 'claim' && text.slice(0, state.start).trim() === '' ? 0 : state.start
+          const end = state.start + tokenLength
+          const tail = text.charAt(end)
+          const separator = tail === ' ' || tail === '\n' ? '' : ' '
+          const next = `${text.slice(0, from)}${insertion}${separator}${text.slice(end)}`
+          setDrafts(current => ({ ...current, [sessionId]: next }))
+          return next
+        }
+
+        /** Consume the live trigger token (a bare command pick leaves the rest of the draft). */
+        const consumeMentionToken = (state) => {
+          const sessionId = state.sessionId
+          const text = typeof drafts[sessionId] === 'string' ? drafts[sessionId] : ''
+          const tokenLength = (state.quoted === true ? 2 : 1) + String(state.query ?? '').length
+          setDrafts(current => ({
+            ...current,
+            [sessionId]: `${text.slice(0, state.start)}${text.slice(state.start + tokenLength)}`,
+          }))
+        }
+
+        /** Descend one directory in the reference menu (drill / breadcrumb pick). */
+        const openReferencePath = (state, path) => {
+          const sessionId = state.sessionId
+          const text = typeof drafts[sessionId] === 'string' ? drafts[sessionId] : ''
+          const nextQuery = path === '' ? '' : `${path}/`
+          const quoted = state.quoted === true || /\s/u.test(path)
+          const prefix = quoted ? '@"' : '@'
+          const tokenLength = (state.quoted === true ? 2 : 1) + String(state.query ?? '').length
+          const next = `${text.slice(0, state.start)}${prefix}${nextQuery}${text.slice(state.start + tokenLength)}`
+          setDrafts(current => ({ ...current, [sessionId]: next }))
+          setMention({
+            sessionId, kind: 'reference', start: state.start, query: nextQuery,
+            quoted, drilled: true, position: 'inline', index: 0, loading: true,
+            groups: [{ source: 'reference', showGroupTitle: false, status: 'pending', items: [] }],
+            items: [],
+          })
+          loadMentions(sessionId, nextQuery, 'reference', { quoted, drilled: true, position: 'inline' })
+          focusComposer()
+        }
+
+        const drillMention = (row) => {
+          if (mention === null) return
+          const path = asText(asRecord(row).path)
+          if (path === undefined || asRecord(row).drill !== true) return
+          openReferencePath(mention, path)
+        }
+
         const onDraftChange = (sessionId, event) => {
           const value = event.target.value
           setDrafts(current => ({ ...current, [sessionId]: value }))
@@ -2478,24 +3254,58 @@ window.__ModuleLoader__.load({
             setMention(current => (current !== null && current.sessionId === sessionId ? null : current))
             return
           }
-          setMention(current => ({
-            sessionId, start: token.start, query: token.query, kind: token.kind, index: 0, loading: true,
-            items: current !== null && current.sessionId === sessionId && current.query === token.query ? current.items : [],
-            hidden: current !== null && current.sessionId === sessionId && current.query === token.query ? current.hidden : 0,
-          }))
-          loadMentions(sessionId, token.query, token.kind)
+          const position = value.slice(0, token.start).trim() === '' ? 'leading' : 'inline'
+          const same = mention !== null && mention.sessionId === sessionId
+          setMention({
+            sessionId, kind: token.kind, start: token.start, query: token.query,
+            quoted: token.quoted === true, drilled: false, position,
+            index: 0, loading: true,
+            groups: same
+              ? mention.groups
+              : (token.kind === 'slash'
+                ? [
+                  { source: 'command', title: translate('mention.group.command'), showGroupTitle: true, status: 'pending', items: [] },
+                  { source: 'skill', title: translate('mention.group.skill'), showGroupTitle: true, status: 'pending', items: [] },
+                ]
+                : [{ source: 'reference', showGroupTitle: false, status: 'pending', items: [] }]),
+            items: same ? mention.items : [],
+          })
+          loadMentions(sessionId, token.query, token.kind, { position, quoted: token.quoted === true })
         }
 
-        const pickMention = (item) => {
-          if (mention === null || item.mention === undefined) return
-          const sessionId = mention.sessionId
-          const text = typeof drafts[sessionId] === 'string' ? drafts[sessionId] : ''
-          const end = mention.start + mention.query.length + 1
-          const next = `${text.slice(0, mention.start)}${item.mention} ${text.slice(end)}`
-          setDrafts(current => ({ ...current, [sessionId]: next }))
+        const pickMention = (row, action = 'pick') => {
+          if (mention === null || row === undefined || row === null) return
+          // The native menu fences picks off while a refined query is still
+          // pending; the rows on screen are the previous query's candidates.
+          if (mention.loading === true) return
+          const state = mention
+          const record = asRecord(row)
+          if (action === 'drill') { drillMention(record); return }
+          if (record.kind === 'command') {
+            setMention(null)
+            const claim = record.claim === true && asText(record.mention) !== undefined
+            if (claim) {
+              // A claim command becomes the leading chip; Enter sends the
+              // canonical line once the arguments are typed.
+              replaceMentionToken(state, String(record.mention), 'claim')
+              focusComposer()
+              return
+            }
+            // A bare command runs detached, exactly like a native menu pick:
+            // the trigger token is consumed and nothing lands in the draft.
+            consumeMentionToken(state)
+            focusComposer()
+            if (sendPhase === 'sending') return
+            setSendPhase('sending')
+            void executeHostCommand(state.sessionId, `/${String(record.canonical ?? record.name)}`)
+              .then(outcome => flashSendPhase(outcome === undefined ? { ok: true } : outcome))
+            return
+          }
+          const insertion = asText(record.mention)
+          if (insertion === undefined) return
+          replaceMentionToken(state, insertion, 'reference')
           setMention(null)
-          const input = dockInputRef.current
-          if (input && typeof input.focus === 'function') input.focus()
+          focusComposer()
         }
 
         const pickOf = (approvalId, questionId) => asRecord(picks[`${approvalId}:${questionId}`])
@@ -2631,59 +3441,139 @@ window.__ModuleLoader__.load({
           else nodes.delete(id)
         }
 
-    function renderMentionMenu(state) {
-      const rows = state.loading && state.items.length === 0
-        ? [h('span', { key: 'loading', style: captionStyle }, translate('tools.mentionSearching'))]
-        : state.items.length === 0
-          ? [(state.unavailable === true
-            ? h('span', { key: 'unavailable', 'data-pm-mention-unavailable': '1', style: captionStyle }, translate('tools.mentionUnavailable'))
-            : h('span', { key: 'empty', style: captionStyle }, translate('tools.mentionEmpty')))]
-          : state.items.map((item, index) => h('button', {
-            key: `${item.kind}-${item.mention}`,
-            type: 'button',
-            role: 'option',
-            'aria-selected': index === state.index,
-            'data-pm-mention': item.mention,
-            onMouseDown: event => event.preventDefault(),
-            onClick: () => pickMention(item),
-            style: {
-              ...buttonStyle,
-              display: 'flex', justifyContent: 'space-between', gap: 8, textAlign: 'left',
-              background: index === state.index ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
-              border: '1px solid transparent', borderRadius: 'var(--dsw-radius-md)',
-            },
+        /**
+         * The mention overlay: the Host's own candidate menu. Groups render in
+         * roster order (command section rows or the skill group for `/`, the
+         * file/subagent/session sections for `@`), each row carrying the native
+         * glyph, title, alias, and right-aligned detail; a drilled `@` listing
+         * gains the breadcrumb header, a pending group its skeleton rows.
+         */
+        function renderMentionMenu(state) {
+          const groups = state.groups instanceof Array ? state.groups : []
+          const selected = state.items[state.index]
+          const crumbs = state.kind === 'reference' && state.drilled === true ? mentionCrumbs(state) : []
+          const rows = []
+          let section
+          for (const group of groups) {
+            const groupRows = asArray(group.items)
+            // A settled empty group renders nothing at all (the reducer drops
+            // the whole menu once every ready group is empty).
+            if (groupRows.length === 0 && group.status !== 'pending') continue
+            if (group.showGroupTitle === true && group.title !== undefined) {
+              rows.push(h('div', {
+                key: `group-${group.source}`, 'data-pm-mention-group': group.source,
+                className: 'pmv2-mention-group', role: 'presentation',
+              }, group.title))
+            }
+            if (group.status === 'pending' && groupRows.length === 0) {
+              rows.push(h('div', {
+                key: `skeleton-${group.source}`, 'data-pm-mention-loading': group.source,
+                className: 'pmv2-mention-skeleton', role: 'status',
+                'aria-label': translate('mention.loading'),
+              }, [
+                h('div', { key: 'a', className: 'pmv2-mention-skeleton-row' },
+                  [h('span', { key: 'bar', className: 'pmv2-mention-skeleton-bar', style: { width: '32%' } })]),
+                h('div', { key: 'b', className: 'pmv2-mention-skeleton-row' },
+                  [h('span', { key: 'bar', className: 'pmv2-mention-skeleton-bar', style: { width: '48%' } })]),
+              ]))
+              continue
+            }
+            for (const row of groupRows) {
+              if (row.section !== undefined && row.section !== section) {
+                section = row.section
+                rows.push(h('div', {
+                  key: `section-${group.source}-${section}`, 'data-pm-mention-section': section,
+                  className: 'pmv2-mention-section', role: 'presentation',
+                }, section))
+              }
+              const index = state.items.indexOf(row)
+              const active = selected !== undefined && selected === row
+              rows.push(h('button', {
+                key: `${group.source}-${row.kind}-${index}-${row.name}`,
+                id: `pm-mention-${state.sessionId}-${index}`,
+                type: 'button',
+                role: 'option',
+                'aria-selected': active,
+                'data-pm-mention': row.mention,
+                'data-pm-mention-row': row.kind,
+                'data-pm-mention-active': active ? '1' : undefined,
+                className: active ? 'pmv2-mention-item pmv2-mention-item-active' : 'pmv2-mention-item',
+                // mousedown, not click: the composer keeps focus (combobox pattern).
+                onMouseDown: event => event.preventDefault(),
+                onMouseMove: active ? undefined : () => setMention(current => (current === null ? current : { ...current, index })),
+                onClick: () => pickMention(row),
+              }, [
+                row.icon === undefined
+                  ? null
+                  : h('span', { key: 'icon', className: 'pmv2-mention-icon', 'aria-hidden': 'true' }, svgIcon(row.icon, 14)),
+                h('span', { key: 'name', className: 'pmv2-mention-name' }, row.label ?? row.name ?? ''),
+                row.alias === undefined || String(row.alias).toLowerCase() === String(row.label ?? '').toLowerCase()
+                  ? null
+                  : h('span', { key: 'alias', className: 'pmv2-mention-alias' }, row.alias),
+                row.description === undefined || row.description === ''
+                  ? null
+                  : h('span', { key: 'desc', className: 'pmv2-mention-desc' }, row.description),
+                row.drill === true
+                  ? h('span', { key: 'trailing', className: 'pmv2-mention-trailing' }, [
+                    active ? h('span', { key: 'hint', className: 'pmv2-mention-drill-hint', 'aria-hidden': 'true' }, translate('mention.drillHint')) : null,
+                    active ? h('kbd', { key: 'key', className: 'pmv2-mention-drill-key', 'aria-hidden': 'true' }, translate('mention.drillKey')) : null,
+                    h('span', {
+                      key: 'drill', role: 'button', 'aria-label': translate('mention.drillAria'),
+                      'data-pm-mention-drill': row.mention, className: 'pmv2-mention-drill',
+                      // mousedown so the composer keeps focus; stopPropagation keeps
+                      // the row's settling pick out of the descent.
+                      onMouseDown: event => { event.preventDefault(); event.stopPropagation(); drillMention(row) },
+                    }, svgIcon('chevronRight', 12)),
+                  ].filter(Boolean))
+                  : null,
+              ].filter(Boolean)))
+            }
+          }
+          return h('div', {
+            key: 'mentions',
+            'data-pm-mention-menu': state.sessionId,
+            'data-pm-mention-kind': state.kind,
+            'data-pm-mention-count': String(state.items.length),
+            className: 'pmv2-mention-menu',
           }, [
-            h('span', { key: 'label', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.label ?? ''),
-            h('span', { key: 'kind', style: { ...captionStyle, flex: 'none' } },
-              item.kind === 'file'
-                ? translate('tools.mentionFiles')
-                : item.kind === 'command' ? translate('tools.mentionCommand')
-                  : item.kind === 'skill' ? translate('tools.mentionSkill') : translate('tools.mentionSessions')),
-          ]))
-      const hidden = Number(state.hidden) > 0
-        ? [h('span', {
-          key: 'hidden',
-          'data-pm-mention-hidden': String(state.hidden),
-          style: { ...captionStyle, opacity: 0.75, padding: '2px 4px' },
-        }, translate('tools.mentionHiddenArchived', { count: Number(state.hidden) }))]
-        : []
-      return h('div', {
-        key: 'mentions',
-        role: 'listbox',
-        'data-pm-mention-menu': state.sessionId,
-        'data-pm-mention-kind': state.kind,
-        style: {
-          // Overlay directly above the chat bar: the same width, a 5px gap and a
-          // bounded height so it can never outgrow the viewport.
-          position: 'absolute', left: 0, right: 0, bottom: 'calc(100% + 5px)', zIndex: 45,
-          display: 'flex', flexDirection: 'column', gap: 1,
-          maxHeight: 'min(320px, 45vh)', overflow: 'auto',
-          border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-          background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
-          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.22)', padding: 2,
-        },
-      }, [...rows, ...hidden])
-    }
+            crumbs.length === 0 ? null : h('nav', {
+              key: 'crumbs', className: 'pmv2-mention-crumbs', 'data-pm-mention-crumbs': '1',
+              'aria-label': translate('mention.crumbsAria'),
+            }, crumbs.flatMap((crumb, index) => [
+              index === 0 ? null : h('span', { key: `sep-${index}`, className: 'pmv2-mention-crumb-sep', 'aria-hidden': 'true' }, svgIcon('chevronRight', 12)),
+              h('button', {
+                key: `crumb-${index}`,
+                type: 'button',
+                className: crumb.current === true ? 'pmv2-mention-crumb pmv2-mention-crumb-current' : 'pmv2-mention-crumb',
+                'data-pm-mention-crumb': crumb.path,
+                'aria-current': crumb.current === true ? 'location' : undefined,
+                disabled: crumb.current === true,
+                onMouseDown: event => { event.preventDefault(); openReferencePath(state, crumb.path) },
+              }, crumb.label),
+            ].filter(Boolean))),
+            h('div', {
+              key: 'rows',
+              className: 'pmv2-mention-rows',
+              role: 'listbox',
+              'aria-label': translate('mention.listAria'),
+              'aria-activedescendant': selected === undefined ? undefined : `pm-mention-${state.sessionId}-${state.items.indexOf(selected)}`,
+            }, rows),
+          ].filter(Boolean))
+        }
+
+        /** Breadcrumb trail of a drilled reference listing (empty when not drilled). */
+        function mentionCrumbs(state) {
+          const query = String(state.query ?? '')
+          const slash = query.lastIndexOf('/')
+          if (slash < 0) return []
+          const segments = query.slice(0, slash).split('/').filter(segment => segment !== '')
+          const crumbs = [{ label: translate('mention.crumbRoot'), path: '' }]
+          for (const [index, segment] of segments.entries()) {
+            crumbs.push({ label: segment, path: segments.slice(0, index + 1).join('/') })
+          }
+          crumbs[crumbs.length - 1].current = true
+          return crumbs
+        }
 
 
         /**
@@ -3023,6 +3913,25 @@ window.__ModuleLoader__.load({
               : null,
           ])
         }
+        /** The chip layer above the transparent textarea: native mention expression plus the claim ghost hint. */
+        const renderComposerLayer = (value) => {
+          const segments = mentionSegments(value, {
+            commands: commandCatalog.tokens,
+            skills: new Set(skillNames),
+          })
+          const nodes = segments.map((segment, index) => (segment.type === 'text'
+            ? h('span', { key: `text-${index}` }, segment.text)
+            : renderRefChip(`ref-${index}`, segment)))
+          const hint = claimedCommandHint(value, commandCatalog)
+          if (hint !== undefined) {
+            nodes.push(h('span', {
+              key: 'claim-hint', 'data-pm-dock-hint': '1',
+              style: { color: 'var(--dsw-alias-label-caption)', whiteSpace: 'pre-wrap' },
+            }, hint))
+          }
+          return nodes
+        }
+
         /**
          * The shared floating dock, pinned above the bottom of the Tools panel
          * while a card is focused. The dock itself is backgroundless: only its
@@ -3215,12 +4124,7 @@ window.__ModuleLoader__.load({
                     whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word',
                     fontSize: 12, lineHeight: 1.5, color: 'inherit',
                   },
-                }, mentionSegments(draft, {
-                  commands: new Set(commandNames),
-                  skills: new Set(skillNames),
-                }).map((segment, index) => (segment.type === 'text'
-                  ? h('span', { key: `text-${index}` }, segment.text)
-                  : renderRefChip(`ref-${index}`, segment)))),
+                }, renderComposerLayer(draft)),
                 h('textarea', {
                   key: 'in', 'data-pm-dock-input': dock.sessionId,
                   value: draft, rows: 4,
@@ -3241,7 +4145,15 @@ window.__ModuleLoader__.load({
                         })
                         return
                       }
-                      if ((event.key === 'Enter' || (event.key === 'Tab' && event.shiftKey !== true)) && picker.items.length > 0) {
+                      if (event.key === 'Tab' && event.shiftKey !== true && picker.items.length > 0) {
+                        // Tab drills the highlighted directory; every other row
+                        // settles like Enter (the native drill-key contract).
+                        event.preventDefault()
+                        const row = picker.items[picker.index] ?? picker.items[0]
+                        pickMention(row, asRecord(row).drill === true ? 'drill' : 'pick')
+                        return
+                      }
+                      if (event.key === 'Enter' && picker.items.length > 0) {
                         event.preventDefault()
                         pickMention(picker.items[picker.index] ?? picker.items[0])
                         return
@@ -3676,7 +4588,9 @@ window.__ModuleLoader__.load({
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, flipCards, motionAllowed,
         archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail, eventsOfSession,
-        mentionSegments, refChipIcon, renderRefChip,
+        mentionSegments, renderRefChip, svgIcon, mentionToken, fileMention, triggerBoundaryOk,
+        rankByName, alignmentScore, relativeAge, commandRowOf, slashMenuRows, skillMenuRows,
+        commandCatalogOf, claimedCommandHint, referenceMenuRows, NATIVE_ICONS,
       },
     }
   },

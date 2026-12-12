@@ -357,11 +357,11 @@ factory(require)
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
-| `pm.conformance.mjs` | **76/76** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17） |
+| `pm.conformance.mjs` | **78/78** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17） |
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 145/145 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、@mention 菜单（含归档候选过滤）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、绝对定位半宽页脚、上滑淡入/下滑淡出不变高度、4 行输入、▲/▼ 触发弹出模式+Timeline/Open/Cancel、发送键五态与成功自动退场、@ mention 与 / 斜杠菜单命令执行）** |
+| `pm.client.test.mjs` | 163/163 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、**原生 mention 表达与候选层**（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 右对齐尾随详情 + 目录 Tab 下钻与面包屑；`/` 添加/指令/技能分组 + 内置命令本地化标题/别名/描述 + 加载骨架；菜单原生表面 token、34px 行高、共享键盘高亮、全空自动关闭；纯函数覆盖触发边界、`rankByName`、相对时间、本地化 token 回译）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、绝对定位半宽页脚、上滑淡入/下滑淡出不变高度、4 行输入、▲/▼ 触发弹出模式+Timeline/Open/Cancel、发送键五态与成功自动退场、claim/bare 命令 pick、chip 原生处理）** |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |

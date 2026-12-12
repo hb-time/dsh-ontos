@@ -184,31 +184,52 @@ const react = {
   // Remote namespaces are mounted as separate Cordis services named
   // `remote.<namespace>`; the legacy `remote.<ns>` property is also kept here so
   // both resolution paths stay covered.
-  const fileReferencesService = { list: async (sessionId, query) => ({ ok: true, value: [
-    { kind: 'file', path: `src/${query === '' ? 'main.js' : `${query}.js`}` },
-    { kind: 'directory', path: 'docs' },
-  ] }) }
+  const fileReferencesService = { list: async (sessionId, query) => {
+    const needle = String(query ?? '')
+    if (needle.startsWith('docs/')) {
+      return { ok: true, value: [{ kind: 'file', path: 'docs/guide.md' }] }
+    }
+    return { ok: true, value: [
+      { kind: 'file', path: needle === '' ? 'src/main.js' : `src/${needle}.js` },
+      { kind: 'directory', path: 'docs' },
+    ] }
+  } }
   const skillsService = { list: async () => ({ ok: true, value: { skills: [
     { name: 'dsh-doc', description: 'DeepSeek Harness docs' },
     { name: 'office', description: 'Office files' },
   ] } }) }
   const commandCalls = []
+  const commandExecutions = []
   const commandsService = {
-    list: async () => [
-      { name: 'compact', description: 'Compact older conversation history' },
-      { name: 'goal', description: 'Set or view the goal for a long-running task' },
-      { name: 'permission', description: 'Switch the permission preset' },
-    ],
+    list: async () => commandDescriptors,
     execute: async (sessionId, line) => {
-      commandCalls.push({ sessionId, line })
+      commandExecutions.push({ sessionId, line })
       // Unknown commands resolve to undefined, like the Host executor.
-      return /^\/(compact|goal|permission)(\s|$)/.test(line) ? { result: { kind: 'success' } } : undefined
+      return /^\/(compact|export|feedback|goal|permission|plan)(\s|$)/.test(line) ? { result: { kind: 'success' } } : undefined
     },
   }
+  const mentionNow = Date.now()
+  const commandDescriptors = [
+    { name: 'compact', description: 'Compact older conversation history', definitionId: '@deepseek-ai/dsh-command-compact' },
+    { name: 'export', description: 'Download this Session log as a ZIP archive', definitionId: '@deepseek-ai/dsh-session-log-export' },
+    { name: 'feedback', description: 'Record feedback about this session', definitionId: '@deepseek-ai/dsh-command-feedback', input: { hint: '<text>' } },
+    { name: 'goal', description: 'Set or view the goal for a long-running task', definitionId: '@deepseek-ai/dsh-command-goal', input: { hint: '[<objective>|clear|edit <objective>|pause|resume]', attachments: true } },
+    { name: 'permission', description: 'Switch the permission preset', definitionId: '@deepseek-ai/dsh-permission-presets', input: { hint: '<preset>' } },
+    { name: 'plan', description: 'Enter or leave plan mode', definitionId: '@deepseek-ai/dsh-plan-mode', input: { hint: '[off|message]', attachments: true } },
+  ]
+  const sessionSummaries = {
+    's-other': { updatedAt: mentionNow - 5 * 60 * 1000, cwd: '/w' },
+    's-arch': { updatedAt: mentionNow - 2 * 60 * 60 * 1000 },
+    's-cold-arch': { updatedAt: mentionNow - 3 * 86400000 },
+    's-child': { origin: 'subagent', parentSessionId: 's-idle', updatedAt: mentionNow - 30 * 1000 },
+    's-far': { updatedAt: mentionNow - 2 * 60 * 60 * 1000 },
+  }
   const sessionReferenceService = { candidates: async () => ({ ok: true, value: [
-    { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)' },
-    { sessionId: 's-arch', label: 'Archived run', displayTitle: 'Archived run', mention: '@[Archived run](dsh-session:InNlc3Npb24tYXJjaA)' },
-    { sessionId: 's-cold-arch', label: 'Cold archived', displayTitle: 'Cold archived', mention: '@[Cold archived](dsh-session:InNlc3Npb24tY29sZA)' },
+    { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)', cwd: '/w', sameWorkspace: true, createdAt: mentionNow - 9 * 60 * 1000 },
+    { sessionId: 's-arch', label: 'Archived run', displayTitle: 'Archived run', mention: '@[Archived run](dsh-session:InNlc3Npb24tYXJjaA)', cwd: '/w', sameWorkspace: true, createdAt: mentionNow - 9 * 60 * 1000 },
+    { sessionId: 's-cold-arch', label: 'Cold archived', displayTitle: 'Cold archived', mention: '@[Cold archived](dsh-session:InNlc3Npb24tY29sZA)', cwd: '/w', sameWorkspace: true, createdAt: mentionNow - 9 * 60 * 1000 },
+    { sessionId: 's-child', label: 'Child run', displayTitle: 'Child run', mention: '@[Child run](dsh-session:InNlc3Npb24tY2hpbGQ)', cwd: '/w', sameWorkspace: true, createdAt: mentionNow - 30 * 1000 },
+    { sessionId: 's-far', label: 'Far run', displayTitle: 'Far run', mention: '@[Far run](dsh-session:InNlc3Npb24tZmFy)', cwd: '/tmp/other', sameWorkspace: false, createdAt: mentionNow - 2 * 60 * 60 * 1000 },
   ] }) }
   const selected = []
   const opened = []
@@ -236,6 +257,7 @@ const react = {
         commands: commandsService,
         sessionReferenceResolver: sessionReferenceService,
       }
+      if (name === 'sessions') return { list: { getSnapshot: () => ({ byId: sessionSummaries }), subscribe: () => () => {} } }
       if (name === 'workspaces') return { list: { getSnapshot: () => ({ archivedSessionIds: ['s-arch', 's-cold-arch'] }), subscribe: () => () => {} } }
       if (name === 'locale') return { register() {}, getLocale: () => 'en' }
       return undefined
@@ -396,11 +418,7 @@ const react = {
             data: {
               sessionId: body.args.uri.split('/').pop(),
               live: true,
-              descriptors: [
-                { name: 'compact', description: 'Compact older conversation history' },
-                { name: 'goal', description: 'Set or view the goal for a long-running task' },
-                { name: 'permission', description: 'Switch the permission preset' },
-              ],
+              descriptors: commandDescriptors,
             },
           },
         }),
@@ -627,8 +645,11 @@ const react = {
   const menu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] === 's-idle')[0]
   const rows = findAll(renderTools(), node => node.props?.['data-pm-mention'] !== undefined)
     .map(node => node.props['data-pm-mention'])
-  check('K37', menu !== undefined && rows.length === 3
-    && rows[0] === '@src/main.js' && rows[1] === '@docs/' && rows[2] === '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)',
+  check('K37', menu !== undefined && rows.length === 5
+    && rows[0] === '@src/main.js' && rows[1] === '@docs/'
+    && rows[2] === '@[Child run](dsh-session:InNlc3Npb24tY2hpbGQ)'
+    && rows[3] === '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)'
+    && rows[4] === '@[Far run](dsh-session:InNlc3Npb24tZmFy)',
     `rows=${rows.join(',')}`)
   // Arrow keys move the highlight; Enter inserts the canonical mention text.
   idleInputNode().props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, nativeEvent: {}, keyCode: 40 })
@@ -662,13 +683,12 @@ const react = {
     const filteredRows = findAll(renderTools(), node => node.props?.['data-pm-mention'] !== undefined)
       .map(node => node.props['data-pm-mention'])
     const mentionNote = findAll(renderTools(), node => node.props?.['data-pm-mention-hidden'] !== undefined)
-      .map(node => node.props['data-pm-mention-hidden'])
-    check('K39', filteredRows.length === 3
+    check('K39', filteredRows.length === 5
       && filteredRows.some(value => value.includes('InNlc3Npb24tb3RoZXIi'))
       && filteredRows.some(value => value.includes('InNlc3Npb24tYXJjaA')) === false
       && filteredRows.some(value => value.includes('InNlc3Npb24tY29sZA')) === false
-      && mentionNote.join(',') === '2',
-      `rows=${filteredRows.join(',')} hidden=${mentionNote.join(',')}`)
+      && mentionNote.length === 0,
+      `rows=${filteredRows.join(',')} hidden=${mentionNote.length}`)
 
     // Without the Workspace projection the lane list's own archived flag still filters.
     const originalGet = ctx.get
@@ -677,13 +697,10 @@ const react = {
     await flush()
     const fallbackRows = findAll(renderTools(), node => node.props?.['data-pm-mention'] !== undefined)
       .map(node => node.props['data-pm-mention'])
-    const fallbackNote = findAll(renderTools(), node => node.props?.['data-pm-mention-hidden'] !== undefined)
-      .map(node => node.props['data-pm-mention-hidden'])
-    check('K39b', fallbackRows.length === 4
+    check('K39b', fallbackRows.length === 6
       && fallbackRows.some(value => value.includes('InNlc3Npb24tYXJjaA')) === false
-      && fallbackRows.some(value => value.includes('InNlc3Npb24tY29sZA'))
-      && fallbackNote.join(',') === '1',
-      `rows=${fallbackRows.join(',')} hidden=${fallbackNote.join(',')}`)
+      && fallbackRows.some(value => value.includes('InNlc3Npb24tY29sZA')),
+      `rows=${fallbackRows.join(',')}`)
     ctx.get = originalGet
   }
 
@@ -1122,54 +1139,89 @@ const react = {
     await flush()
   }
 
-  // ── dock mentions: files/folders, sessions and skills ────────────────────
+  // ── dock mentions: the native grouped slash menu and its pick kinds ───────
   {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
     await flush()
-    const mentionInput = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
-    // `/` opens the skill menu (the host composer's third mention type).
-    mentionInput().props.onChange({ target: { value: '/doc', selectionStart: 4 } })
+    const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    const menuOf = () => findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
+    const menuRows = menu => findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
+    // '/doc' matches only the skill group: no Host command ranks on that query.
+    input().props.onChange({ target: { value: '/doc', selectionStart: 4 } })
     await flush()
-    const skillMenu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
-    const skillRows = findAll(skillMenu, node => node.props?.['data-pm-mention'] !== undefined)
-      .map(node => node.props['data-pm-mention'])
-    check('K47', skillMenu?.props['data-pm-mention-kind'] === 'slash' && skillRows.join(',') === '/dsh-doc',
+    const skillMenu = menuOf()
+    const skillRows = menuRows(skillMenu).map(node => node.props['data-pm-mention'])
+    check('K47', skillMenu?.props['data-pm-mention-kind'] === 'slash' && skillRows.join(',') === '/dsh-doc'
+      && findAll(skillMenu, node => node.props?.['data-pm-mention-group'] === 'skill').length === 1,
       `kind=${skillMenu?.props['data-pm-mention-kind']} rows=${skillRows.join(',')}`)
-    mentionInput().props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {}, nativeEvent: {}, keyCode: 9 })
+    // Tab settles a skill row (only directories drill) and inserts its spelling.
+    input().props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {}, nativeEvent: {}, keyCode: 9 })
     await flush()
-    const skillDraft = findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0].props.value
-    check('K47b', skillDraft === '/dsh-doc ' && findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
-      JSON.stringify(skillDraft))
-    mentionInput().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+    check('K47b', input().props.value === '/dsh-doc ' && menuOf() === undefined,
+      JSON.stringify(input().props.value))
+    input().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
     await flush()
     check('K47c', bodyOf().args.uri === 'pm://dsh/session/s-idle' && bodyOf().args.args.text === '/dsh-doc',
       JSON.stringify(bodyOf().args.args))
-    // A plain sentence containing a slash does not open the skill menu.
+    // A plain sentence containing a slash does not open the menu.
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
     await flush()
-    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
-      .props.onChange({ target: { value: 'and/or ', selectionStart: 7 } })
+    input().props.onChange({ target: { value: 'and/or ', selectionStart: 7 } })
     await flush()
-    check('K47d', findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
-      'a slash inside a word does not trigger the skill menu')
-    // '@' still opens the file/session reference menu.
-    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
-      .props.onChange({ target: { value: '@', selectionStart: 1 } })
+    check('K47d', menuOf() === undefined, 'a slash inside a word does not trigger the menu')
+    // References open the @ menu with the native file/subagent/session rows.
+    input().props.onChange({ target: { value: '@', selectionStart: 1 } })
     await flush()
-    const referenceMenu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
+    const referenceMenu = menuOf()
     check('K47e', referenceMenu?.props['data-pm-mention-kind'] === 'reference'
-      && findAll(referenceMenu, node => node.props?.['data-pm-mention'] !== undefined).length === 3,
-      `kind=${referenceMenu?.props['data-pm-mention-kind']}`)
-    await closeDock()
+      && menuRows(referenceMenu).length === 5,
+      `kind=${referenceMenu?.props['data-pm-mention-kind']} rows=${menuRows(referenceMenu).length}`)
+    // A bare Host command runs detached on pick: the token is consumed and
+    // nothing lands in the draft, exactly like the native menu pick.
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+    await flush()
+    input().props.onChange({ target: { value: '/comp', selectionStart: 5 } })
+    await flush()
+    const compactRow = menuRows(menuOf()).find(node => node.props['data-pm-mention'] === '/compact')
+    const executionsBefore = commandCalls.length
+    compactRow.props.onClick()
+    await flush()
+    check('K47f', compactRow !== undefined && commandCalls.length === executionsBefore + 1
+      && commandCalls.at(-1).line === '/compact' && commandCalls.at(-1).sessionId === 's-idle'
+      && input().props.value === '' && menuOf() === undefined,
+      `calls=${JSON.stringify(commandCalls.slice(executionsBefore))} draft=${JSON.stringify(input().props.value)}`)
+    // A claim command becomes the leading chip plus the Host's ghost hint; the
+    // draft keeps the spelling and Enter sends the canonical line.
+    drainTimers()
+    await flush()
+    input().props.onChange({ target: { value: '/goal', selectionStart: 5 } })
+    await flush()
+    const goalRow = menuRows(menuOf()).find(node => node.props['data-pm-mention'] === '/goal')
+    const goalExecutions = commandCalls.length
+    goalRow.props.onClick()
+    await flush()
+    const hintNode = findAll(renderTools(), node => node.props?.['data-pm-dock-hint'] !== undefined)[0]
+    check('K47g', input().props.value === '/goal ' && commandCalls.length === goalExecutions
+      && hintNode !== undefined && textOf(hintNode) === 'describe the objective for a long-running task',
+      `draft=${JSON.stringify(input().props.value)} hint=${textOf(hintNode)}`)
+    input().props.onChange({ target: { value: '/goal ship it', selectionStart: 13 } })
+    await flush()
+    check('K47h', findAll(renderTools(), node => node.props?.['data-pm-dock-hint'] !== undefined).length === 0,
+      'the hint clears once arguments are typed')
+    input().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+    await flush()
+    check('K47i', commandCalls.at(-1).line === '/goal ship it',
+      JSON.stringify(commandCalls.at(-1)))
     drainTimers()
     await flush()
   }
-
   // ── dock: model/effort switch exposes a pending state ────────────────────
   {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
@@ -1228,7 +1280,7 @@ const react = {
     await flush()
   }
 
-  // ── mention overlay: host commands + anchored-above-the-bar geometry ─────
+  // ── mention overlay: native sections, row anatomy, geometry, skeletons ───
   {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
     drainTimers()
@@ -1236,61 +1288,76 @@ const react = {
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
     await flush()
     const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
-    // '/' without a query lists the Host command descriptors plus skills.
+    const menuOf = () => findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
+    const menuRows = menu => findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
+    // Skeleton rows render while the command catalog and skills are in flight.
     input().props.onChange({ target: { value: '/', selectionStart: 1 } })
+    const pendingMenu = menuOf()
+    check('K51a', pendingMenu !== undefined
+      && findAll(pendingMenu, node => node.props?.['data-pm-mention-loading'] !== undefined).length === 2
+      && pendingMenu.props['data-pm-mention-count'] === '0'
+      && textOf(pendingMenu).includes('Commands') && textOf(pendingMenu).includes('Skills'),
+      `count=${pendingMenu?.props['data-pm-mention-count']}`)
     await flush()
-    const menu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
-    const rows = findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
-      .map(node => node.props['data-pm-mention'])
-    const badges = findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
-      .map(node => textOf(node))
-    check('K51', menu?.props['data-pm-mention-kind'] === 'slash'
-      && rows.includes('/compact') && rows.includes('/goal') && rows.includes('/dsh-doc')
-      && badges.some(text => /Command/.test(text)),
-      `rows=${rows.join(',')}`)
-    // The overlay sits directly above the chat bar with a 5px gap, matches its
-    // width and is height-bounded.
+    const menu = menuOf()
+    const rows = menuRows(menu)
+    const mentions = rows.map(node => node.props['data-pm-mention'])
+    const sections = findAll(menu, node => node.props?.['data-pm-mention-section'] !== undefined)
+      .map(node => node.props['data-pm-mention-section'])
+    check('K51', menu.props['data-pm-mention-kind'] === 'slash'
+      && mentions.join(',') === '/goal,/plan,/feedback,/compact,/permission,/export,/dsh-doc,/office'
+      && sections.join(',') === 'Add,Commands'
+      && findAll(menu, node => node.props?.['data-pm-mention-group'] === 'skill').length === 1,
+      `rows=${mentions.join(',')} sections=${sections.join(',')}`)
+    // Row anatomy: reference-scale glyph, localized title, right-aligned detail.
+    const goalRow = rows[0]
+    check('K51b', goalRow.props['data-pm-mention-row'] === 'command'
+      && textOf(goalRow).includes('Goal')
+      && textOf(goalRow).includes('Set or view the goal for a long-running task')
+      && findAll(goalRow, node => node.type === 'svg').length === 1
+      && String(goalRow.props.className).includes('pmv2-mention-item')
+      && goalRow.props['aria-selected'] === true,
+      `text=${textOf(goalRow)}`)
+    // The overlay is the native menu surface: dock-width, above the bar, themed.
     const dock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
     const surface = findAll(renderTools(), node => node.props?.['data-pm-dock-surface'] !== undefined)[0]
-    check('K51b', menu.props.style?.position === 'absolute'
-      && menu.props.style?.bottom === 'calc(100% + 5px)'
-      && menu.props.style?.left === 0 && menu.props.style?.right === 0
-      && String(menu.props.style?.maxHeight).includes('min(320px, 45vh)')
+    check('K51c', String(menu.props.className).includes('pmv2-mention-menu')
       && findAll(surface, node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0
-      && findAll(dock, node => node.props?.['data-pm-mention-menu'] !== undefined).length === 1,
-      `position=${menu.props.style?.position} bottom=${menu.props.style?.bottom}`)
-    // Picking a command inserts '/name ' and Enter executes it on the Host
-    // command executor instead of sending a prompt.
-    const commandRow = findAll(menu, node => node.props?.['data-pm-mention'] === '/compact')[0]
-    commandRow.props.onClick()
+      && findAll(dock, node => node.props?.['data-pm-mention-menu'] !== undefined).length === 1
+      && ['bottom: calc(100% + 4px)', 'var(--dsw-menu-surface-fill', 'var(--dsw-radius-lg)',
+        'padding: 4px', 'min-height: 34px', 'var(--dsw-alias-label-tertiary)',
+        'var(--dsw-alias-interactive-bg-hover)', 'var(--dsw-alias-menu-icon)'].every(bit => source.includes(bit)),
+      'native menu surface geometry and tokens')
+    // Keyboard: the shared highlight moves across every ready row.
+    input().props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, nativeEvent: {}, keyCode: 40 })
     await flush()
-    check('K51c', input().props.value === '/compact ', JSON.stringify(input().props.value))
-    const promptsBefore = calls.filter(call => call.body?.args?.action === 'prompt').length
-    input().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+    const afterDown = menuRows(menuOf())
+    check('K51d', afterDown[1].props['aria-selected'] === true && afterDown[0].props['aria-selected'] === false,
+      'the shared highlight follows ArrowDown')
+    input().props.onKeyDown({ key: 'Escape', preventDefault() {}, nativeEvent: {}, keyCode: 27 })
     await flush()
-    const promptsAfter = calls.filter(call => call.body?.args?.action === 'prompt').length
-    check('K51d', commandCalls.length === 1 && commandCalls[0].line === '/compact'
-      && commandCalls[0].sessionId === 's-idle' && promptsAfter === promptsBefore,
-      `calls=${JSON.stringify(commandCalls)} prompts=${promptsAfter - promptsBefore}`)
+    check('K51e', menuOf() === undefined && input().props.value === '/', 'Escape dismisses without touching the draft')
     drainTimers()
     await flush()
   }
-
-  // ── mention expression: native-style chips over the composer text ────────
+  // ── mention expression: chips keep the Host's native treatment ───────────
   {
     const { mentionSegments } = module.__test
-    const segments = mentionSegments(
-      'see @src/main.js and @docs/ plus @"my notes.md" and @[Other run](dsh-session:InNlc3Npb24tb3RoZXIi) /compact /dsh-doc /usr/bin end',
-      { commands: new Set(['compact']), skills: new Set(['dsh-doc']) },
-    )
+    const commands = new Set(['goal', 'compact', 'plan', '目标'])
+    const skills = new Set(['dsh-doc'])
+    const raw = 'see @src/main.js and @docs/ plus @"my notes.md" and @[Other run](dsh-session:InNlc3Npb24tb3RoZXIi) /goal /compact /dsh-doc /usr/bin end'
+    const segments = mentionSegments(raw, { commands, skills })
     const refs = segments.filter(segment => segment.type === 'ref')
     check('K52', refs.map(ref => `${ref.kind}:${ref.label}`).join(',') ===
-      'file:main.js,folder:docs,file:my notes.md,session:Other run,command:/compact,skill:/dsh-doc'
-      && refs.map(ref => ref.raw).join('|') === '@src/main.js|@docs/|@"my notes.md"|@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)|/compact|/dsh-doc'
+      'file:main.js,folder:docs/,file:my notes.md,session:Other run,command:/goal,command:/compact,skill:/dsh-doc'
+      && refs.map(ref => ref.raw).join('|') ===
+      '@src/main.js|@docs/|@"my notes.md"|@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)|/goal|/compact|/dsh-doc'
       && segments.filter(segment => segment.type === 'text').map(segment => segment.text).join('').includes('/usr/bin')
       && mentionSegments('mail a@b.c and/or /usr/bin', { commands: new Set(), skills: new Set() })
-        .every(segment => segment.type === 'text'),
-      `refs=${refs.map(ref => ref.kind).join(',')}`)
+        .every(segment => segment.type === 'text')
+      && mentionSegments('/目标 写文档', { commands, skills })
+        .filter(segment => segment.type === 'ref')[0].label === '/目标',
+      `refs=${refs.map(ref => `${ref.kind}:${ref.label}`).join(',')}`)
 
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
     drainTimers()
@@ -1298,39 +1365,191 @@ const react = {
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
     await flush()
     const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
-    // Load the slash command vocabulary first (goal/compact/... come from PM).
+    // Load the command vocabulary through the menu, then render a draft.
     input().props.onChange({ target: { value: '/', selectionStart: 1 } })
     await flush()
     input().props.onChange({ target: { value: '', selectionStart: 0 } })
     await flush()
-    const raw = 'hi @docs/ @[Other run](dsh-session:InNlc3Npb24tb3RoZXIi) /compact /dsh-doc done'
-    input().props.onChange({ target: { value: raw, selectionStart: raw.length } })
+    const rawDraft = 'hi @docs/ @[Other run](dsh-session:InNlc3Npb24tb3RoZXIi) /compact /dsh-doc done'
+    input().props.onChange({ target: { value: rawDraft, selectionStart: rawDraft.length } })
     await flush()
     const render = renderTools()
-    const chips = findAll(render, node => node.props?.['data-pm-ref-chip'] !== undefined)
-      .map(node => node.props['data-pm-ref-chip'])
     const layer = findAll(render, node => node.props?.['data-pm-dock-layer'] !== undefined)[0]
     const composer = findAll(render, node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    const ownNodes = findAll(layer, node => node.props?.['data-pm-ref-chip'] !== undefined)
+    const chips = ownNodes.map(node => node.props['data-pm-ref-chip'])
     check('K52b', chips.join(',') === 'folder,session,command,skill'
-      && layer !== undefined && layer.props['aria-hidden'] === 'true'
-      && composer.props.value === raw
+      && layer.props['aria-hidden'] === 'true'
+      && composer.props.value === rawDraft
       && composer.props.style?.color === 'transparent'
       && String(composer.props.style?.caretColor).includes('business-primary'),
-      `chips=${chips.join(',')} valueKept=${composer.props.value === raw}`)
-    // The chip layer carries the raw spelling as a title (same as native chips).
-    const chipNode = findAll(layer, node => node.props?.['data-pm-ref-chip'] === 'session')[0]
-    check('K52c', chipNode?.props.title === '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)',
-      `title=${chipNode?.props.title}`)
+      `chips=${chips.join(',')} valueKept=${composer.props.value === rawDraft}`)
+    const byKind = kind => findAll(layer, node => node.props?.['data-pm-ref-chip'] === kind)[0]
+    check('K52c', byKind('session').props.title === 'Other run'
+      && byKind('folder').props.title === 'docs/'
+      && byKind('command').props.title === '/compact'
+      && byKind('skill').props.title === '/dsh-doc',
+      'chips title their display label, like the Host chips')
+    // Typed command and skill spellings are ink-only; references carry the glyph.
+    const commandChip = byKind('command')
+    const referenceChip = byKind('folder')
+    const referenceGlyph = findAll(referenceChip, node => node.type === 'svg')[0]
+    check('K52d', commandChip.props['data-pm-ref-token'] === '1'
+      && referenceChip.props['data-pm-ref-token'] === undefined
+      && findAll(commandChip, node => node.type === 'svg').length === 0
+      && referenceGlyph !== undefined && referenceGlyph.props.width === 14
+      && referenceGlyph.props.viewBox === '0 0 16 16'
+      && commandChip.props.style?.fontWeight === undefined
+      && commandChip.props.style?.fontFamily === undefined
+      && String(commandChip.props.style?.color).includes('state-business-primary'),
+      'native chip treatment: ink for tokens, 14px glyph for references')
     // Clearing the draft removes every chip again.
     input().props.onChange({ target: { value: '', selectionStart: 0 } })
     await flush()
-    check('K52d', findAll(renderTools(), node => node.props?.['data-pm-ref-chip'] !== undefined).length === 0,
+    check('K52e', findAll(renderTools(), node => node.props?.['data-pm-ref-chip'] !== undefined).length === 0,
       'empty composer has no chips')
-    await closeDock()
     drainTimers()
     await flush()
   }
 
+  // ── reference menu: native sections, trailing detail, drill + crumbs ─────
+  {
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+    await flush()
+    const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    const menuOf = () => findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
+    const menuRows = menu => findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
+    input().props.onChange({ target: { value: 'compare @', selectionStart: 9 } })
+    await flush()
+    const menu = menuOf()
+    const rows = menuRows(menu)
+    const mentions = rows.map(node => node.props['data-pm-mention'])
+    const sections = findAll(menu, node => node.props?.['data-pm-mention-section'] !== undefined)
+      .map(node => node.props['data-pm-mention-section'])
+    check('K53', mentions.join(',') ===
+      '@src/main.js,@docs/,@[Child run](dsh-session:InNlc3Npb24tY2hpbGQ),@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi),@[Far run](dsh-session:InNlc3Npb24tZmFy)'
+      && sections.join(',') === 'Files & folders,Subagents,Sessions'
+      && mentions.some(value => value.includes('InNlc3Npb24tYXJjaA')) === false
+      && mentions.some(value => value.includes('InNlc3Npb24tY29sZA')) === false,
+      `rows=${mentions.join(',')} sections=${sections.join(',')}`)
+    // Rows: basename + parent folder for files, a drillable folder, and a
+    // session trailing age (or "location · age" for another workspace).
+    const folderDrill = findAll(rows[1], node => node.props?.['data-pm-mention-drill'] !== undefined)[0]
+    check('K53b', textOf(rows[0]).includes('main.js') && textOf(rows[0]).includes('src')
+      && textOf(rows[1]).includes('docs/') && rows[1].props['data-pm-mention-row'] === 'folder'
+      && folderDrill?.props['data-pm-mention-drill'] === '@docs/'
+      && findAll(rows[0], node => node.type === 'svg').length === 1
+      && textOf(rows[3]).includes('Other run') && textOf(rows[3]).includes('5min')
+      && textOf(rows[4]).includes('/tmp/other') && textOf(rows[4]).includes('2h'),
+      `file=${textOf(rows[0])} folder=${textOf(rows[1])} session=${textOf(rows[3])} far=${textOf(rows[4])}`)
+    // ArrowDown to the folder row, Tab drills it: the literal path stays in the
+    // draft and the menu re-scopes with the native breadcrumb header.
+    input().props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, nativeEvent: {}, keyCode: 40 })
+    await flush()
+    input().props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {}, nativeEvent: {}, keyCode: 9 })
+    await flush()
+    const drilled = menuOf()
+    const crumbs = findAll(drilled, node => node.props?.['data-pm-mention-crumb'] !== undefined)
+    check('K53c', input().props.value === 'compare @docs/' && drilled !== undefined
+      && crumbs.map(node => textOf(node)).join(',') === 'Workspace,docs'
+      && crumbs[1].props['aria-current'] === 'location'
+      && menuRows(drilled).some(node => node.props['data-pm-mention'] === '@docs/guide.md'),
+      `draft=${JSON.stringify(input().props.value)} crumbs=${crumbs.map(node => textOf(node)).join(',')} rows=${menuRows(drilled).map(node => node.props['data-pm-mention']).join(',')}`)
+    input().props.onKeyDown({ key: 'Escape', preventDefault() {}, nativeEvent: {}, keyCode: 27 })
+    await flush()
+    check('K53d', menuOf() === undefined, 'Escape closes the drilled listing')
+    drainTimers()
+    await flush()
+  }
+
+  // ── mention helpers: trigger detection, ranking, relative age, rows ──────
+  {
+    const {
+      mentionToken, rankByName, relativeAge, commandRowOf, slashMenuRows,
+      commandCatalogOf, claimedCommandHint,
+    } = module.__test
+    const now = Date.now()
+    check('K54', mentionToken('hi /goal', 8)?.kind === 'slash' && mentionToken('hi /goal', 8).query === 'goal'
+      && mentionToken('x,/goal', 7)?.start === 2
+      && mentionToken('https://x/y', 11) === null
+      && mentionToken('see @', 5)?.kind === 'reference'
+      && mentionToken('say @"my note', 13)?.quoted === true
+      && mentionToken('say @"my note', 13).query === 'my note'
+      && mentionToken('mail a@b.c', 10) === null,
+      'trigger detection mirrors the Host core')
+    check('K54b', rankByName([
+      { name: 'export', label: 'Export' },
+      { name: 'goal', label: 'Goal' },
+      { name: 'feedback', label: 'Feedback' },
+    ], 'go').map(row => row.name).join(',') === 'goal'
+      && rankByName([
+        { name: 'export', label: 'Export' },
+        { name: 'goal', label: 'Goal' },
+      ], 'xp').map(row => row.name)[0] === 'export'
+      && relativeAge(now - 5 * 60000, now) === '5min'
+      && relativeAge(now - 3 * 3600000, now) === '3h'
+      && relativeAge(now - 10 * 1000, now) === 'now',
+      'the shared ranking and the localized age buckets')
+    const goalRow = commandRowOf({ name: 'goal', definitionId: '@deepseek-ai/dsh-command-goal', input: { hint: '[x]' } })
+    const compactRow = commandRowOf({ name: 'compact', definitionId: '@deepseek-ai/dsh-command-compact' })
+    const minimal = [
+      { name: 'goal', definitionId: '@deepseek-ai/dsh-command-goal', input: { hint: '[x]' } },
+      { name: 'plan', definitionId: '@deepseek-ai/dsh-plan-mode', input: { hint: '[off]' } },
+      { name: 'compact', definitionId: '@deepseek-ai/dsh-command-compact' },
+    ]
+    const leading = slashMenuRows(minimal, '', 'leading').map(row => row.name)
+    const inline = slashMenuRows(minimal, '', 'inline').map(row => row.name)
+    check('K54c', goalRow.label === 'Goal' && goalRow.token === 'goal' && goalRow.mention === '/goal'
+      && goalRow.claim === true && goalRow.inputHint === '[x]' && goalRow.icon === 'goal'
+      && goalRow.alias === undefined
+      && compactRow.claim === false
+      && leading.join(',') === 'goal,plan,compact' && inline.join(',') === 'compact',
+      `leading=${leading} inline=${inline}`)
+    const catalog = commandCatalogOf(minimal)
+    check('K54d', catalog.tokens.has('goal') && catalog.tokens.has('compact')
+      && claimedCommandHint('/goal', catalog) === undefined
+      && claimedCommandHint('/goal ', catalog) === 'describe the objective for a long-running task'
+      && claimedCommandHint('/goal ship', catalog) === undefined
+      && claimedCommandHint('/compact ', catalog) === undefined,
+      'claim hints appear only for a bare claim token')
+  }
+
+  // ── dictionaries: identical key sets, localized command faces ────────────
+  {
+    let captured
+    const fakeWindow = { __ModuleLoader__: { load(definition) { captured = definition } } }
+    new Function('window', source)(fakeWindow)
+    const moduleZh = captured.factory(() => react)
+    const registrations = []
+    moduleZh.__test.installLocale({
+      get(name) {
+        if (name === 'locale') {
+          return { register(namespace, dictionaries) { registrations.push(dictionaries) }, getLocale: () => 'zh' }
+        }
+        return undefined
+      },
+    })
+    const dictionaries = registrations[0]
+    check('K55', Object.keys(dictionaries.en).sort().join(',') === Object.keys(dictionaries.zh).sort().join(','),
+      `en=${Object.keys(dictionaries.en).length} zh=${Object.keys(dictionaries.zh).length}`)
+    const goalRow = moduleZh.__test.commandRowOf({
+      name: 'goal', definitionId: '@deepseek-ai/dsh-command-goal', input: { hint: '[<objective>]' },
+    })
+    const exportRow = moduleZh.__test.commandRowOf({ name: 'export', definitionId: '@deepseek-ai/dsh-session-log-export' })
+    check('K55b', goalRow.label === '目标' && goalRow.token === '目标' && goalRow.mention === '/目标'
+      && goalRow.alias === 'goal' && goalRow.claim === true
+      && exportRow.label === '下载日志' && exportRow.mention === '/导出',
+      `goal=${goalRow.label}/${goalRow.mention} export=${exportRow.label}/${exportRow.mention}`)
+    const catalog = moduleZh.__test.commandCatalogOf(commandDescriptors)
+    check('K55c', catalog.tokens.has('目标')
+      && moduleZh.__test.claimedCommandHint('/目标 ', catalog) === '输入目标，智能体将持续执行'
+      && moduleZh.__test.mentionSegments('/目标 写文档', { commands: catalog.tokens, skills: new Set() })
+        .filter(segment => segment.type === 'ref')[0].label === '/目标',
+      'a claim chip spells the localized token while the executor still gets /goal')
+  }
   // ── dock: thinking depth (model reasoning effort) ────────────────────────
   {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }

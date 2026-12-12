@@ -174,7 +174,7 @@ pmctl 'history limit=10'
 
 根因：DSH 的引用命名空间并不是 `remote` 服务上的普通属性，而是**逐个命名空间注册的 Cordis 服务** `remote.fileReferences` / `remote.sessionReferenceResolver` / `remote.skills`（`dsh-api-gateway` 的 `createNamespace` → `Service(ctx, remote.<ns>)`）。之前面板只读 `ctx.get('remote').fileReferences`，拿不到服务就静默返回空数组。
 
-修复：客户端改为三级解析——① 可选 `ctx.inject(['remote.<ns>'], scope => …)` 在服务可用时缓存引用；② `ctx.get('remote.<ns>')`；③ `ctx['remote.<ns>']` / `ctx.remote.<ns>` 兜底。并为「服务未挂载」与「无匹配」提供不同提示（`data-pm-mention-unavailable`）。单元测试桩同时覆盖「dotted service」与「remote 属性」两种形态。
+修复：客户端改为三级解析——① 可选 `ctx.inject(['remote.<ns>'], scope => …)` 在服务可用时缓存引用；② `ctx.get('remote.<ns>')`；③ `ctx['remote.<ns>']` / `ctx.remote.<ns>` 兜底。单元测试桩同时覆盖「dotted service」与「remote 属性」两种形态。（后续按原生行为收口：缺失的服务分组不出现，全部缺失时候选层自动关闭，不再显示「服务未挂载」提示——原生 `MenuView` 对失败的 source 就是静默移除分组。）
 
 ## 9. 斜杠菜单看不到 goal / plan / compact
 
@@ -182,10 +182,27 @@ pmctl 'history limit=10'
 
 根因：这些命令是**按 Agent 作用域注册**的（scoped layer），全局 `commands` 目录里只有 permission / export / feedback 三条；而 `remote.commands` 是 **agent-scoped** 命名空间，根级面板没有 session 身份，调用被拒绝/为空。
 
-修复：新增 PM 会话动作 `commands`（R0）与 `execute_command`（R1），在宿主侧用 live Agent 调用 `commands.list(agent)` / `commands.execute(agent, line, [], signal)`；客户端 `/` 菜单与命令执行改为走 PM 通道，并缓存 60s。实测 live idle 会话返回 6 条描述符（compact/export/feedback/goal/permission/plan），`/goal` 执行成功、未知命令返回 NOT_FOUND 并回落为普通文本。
+修复：新增 PM 会话动作 `commands`（R0）与 `execute_command`（R1），在宿主侧用 live Agent 调用 `commands.list(agent)` / `commands.execute(agent, line, [], signal)`；客户端 `/` 菜单与命令执行改为走 PM 通道，并缓存 60s。实测 live 会话返回 6 条描述符（compact/export/feedback/goal/permission/plan），每条都带 `definitionId`（内置身份）与 `input.hint`（goal/plan/feedback/permission 是 claim 命令），`/goal` 执行成功、未知命令返回 NOT_FOUND 并回落为普通文本。
+
+补充发现（决定 token 回译）：宿主 `parseCommand` 只接受 `/^[a-z][a-z0-9_-]*/`，而原生 composer 的菜单行展示的是**本地化 token**（`/目标`、`/计划`…，来自 `dsh-commands` 的 `builtinCommandTokens`），提交时再换成规范名。实测 `execute_command /目标` 返回 NOT_FOUND、`/goal` 成功，因此面板必须先把本地化 token 映射回目录名再执行。
 
 ## 10. 聊天框内 mention 表达与 DSH 原生对齐
 
-调研：DSH 的 composer 是 Lexical 富文本编辑器，引用通过 `uiConversation.userText` 规则转成内联 chip；chip 组件 `ReferenceChip` 样式为 `display:inline; margin:0 2px; color: var(--dsw-alias-state-business-primary); font-weight:500`，图标 `1em` + `margin-right:4px`，技能/命令 chip 额外使用 `--dsw-font-markdown-code-font-family` 等宽字体，`title` 为原始拼写。规范文本仍原样发送（`@path`、带引号路径、`@[标题](dsh-session:<base64>)`、`/name`）。
+现象（用户反馈）：`/goal` 在 DSH 里显示为「目标」两字的胶囊，面板聊天框里却显示成 `< >` 图标加被截断的 `/g`；且 `@`/`/` 候选层与 DSH 不一致（原生是分组候选，内置项带名称与描述）。
 
-实现：dock 的 composer 保持 textarea 作为唯一输入/发送源；新增绝对定位对齐层，用与宿主相同的 user-text 规则把草稿分词，引用 token 渲染成上述样式的内联 chip，原始 token 隐藏但保留精确宽度（换行/caret 对齐），textarea 文本透明、caret 用主题色，滚动同步。纯函数 `mentionSegments()` 覆盖文件/目录/带引号路径/会话 mention/命令/技能，并把 `/usr/bin`、`a@b.c` 保持为普通文本。
+**调研（读 `@deepseek-ai/dsh-client-ui-conversation` / `ui-commands` / `ui-input-trigger` / `ui-reference` / `ui-skill` 的随包源码与 web bundle）**：
+
+1. composer 是 Lexical 富文本；引用是**原子 decorator 节点**（占自身宽度参与换行），发送的仍是规范文本。
+2. 命令与引用是**两种 chip**：`CommandChip` = `.reference`（`padding:0 4px`、`--dsw-radius-sm`、业务色、透明底）+ `display:inline-flex; align-items:baseline; gap:3px; max-width:240px`，**只有文字、无图标、无加粗、非等宽**；`ReferenceChip`（文件/文件夹/会话）= 上述 `.reference` + `ReferenceIconRegular`（14px，kind=file/folder/session）+ 会 ellipsis 的 label，`title` = **显示名**。早期笔记写的「margin 0 2px / font-weight 500 / 图标 1em / 等宽字体 / title 原始拼写」是错的。
+3. 内置命令的客户端面在 `ui-commands/presentation.ts`：按 `definitionId` 映射本地化标题/描述/token（zh：目标/计划/反馈/压缩/权限/下载日志，token 目标/计划/反馈/压缩/权限/导出），空查询分节「添加」（goal/plan/feedback）与「指令」（compact/permission/model/export + 其余），查询非空时用 `rankByName`（name+label 的大小写不敏感有序子序列，前缀优先）。
+4. `@` 候选来自一个 source（`showGroupTitle:false`），行自带 `section`：文件与文件夹 → 子智能体 → 对话；文件行 = basename（目录带 `/`）+ 父目录描述 + 目录可下钻（Tab/箭头、面包屑），会话行 = 标题 + 「位置 · 相对时间」。
+5. 候选层 `MenuView`：单一表面（`--dsw-menu-surface-fill` + `--dsw-menu-backdrop-filter`、`--dsw-elevation-prominent`、`--dsw-radius-lg`、`padding:4px`、`bottom: calc(100% + 4px)`、`max-height:400px`），行 34px/`6px 8px`/`gap:6px`、14px 图标（`--dsw-alias-menu-icon`）、别名与右对齐描述（`--dsw-alias-label-tertiary`）、共享唯一高亮、11px 分组/分节标题、2 行骨架、空即自动关闭；`Tab` 只在可下钻行下钻。
+
+**实现**：
+
+- 数据面：`/` 的命令面由 `definitionId` 映射内置本地化标题/别名/描述/token 与图标（图标 path 数据直接从宿主 bundle 抄录，含 goal/plan/paperPlane/compact/permission/download），claim 能力由 `input.hint` 决定；`@` 的行按宿主顺序分节，`ctx.get('sessions')` 快照用于子会话判定与 `updatedAt` 相对时间。
+- 展示面：候选层用 `.pmv2-mention-menu` 复刻原生表面与行度量（全部主题 token），分组/分节标题、共享高亮、骨架、面包屑、Tab 下钻与空即关闭；行带 `data-pm-mention-row/group/section/count/loading/drill/crumb(s)` 便于断言。
+- 表达面：聊天框仍是 textarea（透明文本 + 对齐层），命令/技能 token 渲染为**纯文字 chip**（`data-pm-ref-token`，无图标），文件/文件夹/会话渲染为 **14px 图标 + 名称 chip**，`title` = 显示名；claim 命令选中后插入**本地化 token chip** 并显示原生灰色参数提示（`data-pm-dock-hint`），发送前把 token 回译成规范名（`/目标` → `/goal`）；无参数命令选中即执行并消费 token。
+- 已知偏差：textarea 方案下 chip 的可见宽度被原始 token 的字符宽度约束（原生 chip 宽度参与排版），因此长路径/会话 mention 的 chip 与后续文字之间会出现原生没有的空白；命令/技能 token 的宽度与显示完全一致，无此问题。若要做到像素级一致，下一步需要把 composer 换成 contenteditable（原生就是 Lexical）。
+
+验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 17 个离线套件 765 项检查全绿；线上 bundle rev `561c436d07c7`、237407 字节，与仓库逐字节一致。
