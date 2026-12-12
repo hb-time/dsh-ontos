@@ -875,15 +875,20 @@ const react = {
     const sendBtn = () => findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
     const trigger = () => findAll(renderTools(), node => node.props?.['data-pm-dock-more'] !== undefined)[0]
     const selectedModel = findAll(modelSelect(), node => node.type === 'option' && node.props?.value === 'p::m')[0]
+    const surface = findAll(renderTools(), node => node.props?.['data-pm-dock-surface'] !== undefined)[0]
     check('K45', dockMode() === 'steer' && modelSelect().props.value === 'p::m'
       && findAll(modelSelect(), node => node.props?.value === 'q::n').length === 1
       && textOf(selectedModel) === 'M * high'
       && findAll(renderTools(), node => node.props?.['data-pm-dock-preset'] === 'standard').length === 1
       && composer().type === 'textarea' && composer().props.rows === 4
       && title().props.style?.fontWeight === 400 && agentBox() !== undefined
-      && dock().props.style?.position === 'sticky' && dock().props.style?.bottom === 32
+      && agentBox().props.style?.border === undefined
+      && dock().props.style?.position === 'sticky' && dock().props.style?.bottom === 16
       && dock().props.style?.width === '50%' && dock().props.style?.background === 'transparent'
       && dock().props.style?.border === 'none' && dock().props.style?.boxShadow === 'none'
+      && surface !== undefined
+      && String(surface.props.style?.background).includes('bg-layer-2')
+      && String(surface.props.style?.border).includes('border-l1')
       && findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined).length === 0
       && String(sendBtn().props.style?.background).includes('label-primary')
       && String(sendBtn().props.style?.color).includes('bg-base'),

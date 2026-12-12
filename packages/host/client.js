@@ -2740,10 +2740,6 @@ window.__ModuleLoader__.load({
             },
             onClick: () => pickMode(mode),
           }, translate(`tools.mode.${mode}`))
-          const insetBox = {
-            border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-            background: 'var(--dsw-alias-bg-layer-1, transparent)',
-          }
           return h('section', {
             key: 'dock',
             'data-pm-dock': dock.sessionId,
@@ -2752,12 +2748,11 @@ window.__ModuleLoader__.load({
             className: 'pmv2-dock',
             'aria-label': translate('tools.dockAria'),
             style: {
-              // Floating right above the bottom edge (one row of gap) and half
-              // the panel width, centred. The shell is transparent: only the
-              // row controls carry surfaces.
-              position: 'sticky', bottom: 32, zIndex: 40, marginTop: 16,
+              // Half the panel width, centred, one line above the bottom edge.
+              // The shell is transparent; one unified surface wraps the rows.
+              position: 'sticky', bottom: 16, zIndex: 40, marginTop: 16,
               alignSelf: 'center', width: '50%', minWidth: 380, maxWidth: 720,
-              display: 'flex', flexDirection: 'column', gap: 8, padding: 0,
+              display: 'flex', flexDirection: 'column', gap: 6, padding: 0,
               background: 'transparent', border: 'none', boxShadow: 'none',
               color: 'var(--dsw-alias-label-primary)',
               transition: 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease',
@@ -2778,11 +2773,23 @@ window.__ModuleLoader__.load({
                 style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 6px' },
               }, `${translate('tools.mode')}: ${modeLabel}`),
             ]),
-            // Row 1: agent box on the left, model selector on the right.
+            // One unified surface wraps the three rows; the rows themselves
+            // carry no individual capsules.
+            h('div', {
+              key: 'surface', 'data-pm-dock-surface': '1',
+              style: {
+                display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px',
+                background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+                border: '1px solid var(--dsw-alias-border-l1)',
+                borderRadius: 'calc(var(--dsw-radius-md) + 2px)',
+                boxShadow: '0 -8px 26px rgba(0, 0, 0, 0.18)',
+              },
+            }, [
+            // Row 1: agent on the left, model selector on the right.
             h('div', { key: 'row1', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' } }, [
               h('div', {
                 key: 'agent', 'data-pm-dock-agent': dock.sessionId,
-                style: { ...insetBox, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px', flex: '0 1 auto', minWidth: 0, maxWidth: '50%' },
+                style: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: '0 1 auto', minWidth: 0, maxWidth: '50%' },
               }, [
                 h('span', { key: 'dot', style: { width: 7, height: 7, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
                 h('span', { key: 'lane', style: { ...captionStyle, flex: 'none' } }, lane),
@@ -2798,14 +2805,15 @@ window.__ModuleLoader__.load({
                 key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
                 value: currentModel, onChange: event => changeModel(agent, event.target.value),
                 style: {
-                  ...selectStyle(), ...insetBox, flex: '0 1 auto', height: 28, minWidth: 150, maxWidth: '45%',
+                  ...selectStyle(), flex: '0 1 auto', height: 26, minWidth: 150, maxWidth: '45%',
                   padding: '2px 8px', boxSizing: 'border-box',
+                  background: 'transparent', border: '1px solid transparent',
                 },
               }, modelOptions),
             ]),
             // Row 2: four-row multiline composer.
             canChat
-              ? h('div', { key: 'composer', style: { ...insetBox, display: 'flex', padding: '6px 8px' } }, [
+              ? h('div', { key: 'composer', style: { display: 'flex' } }, [
                 h('textarea', {
                   key: 'in', 'data-pm-dock-input': dock.sessionId,
                   value: draft, rows: 4,
@@ -2928,6 +2936,7 @@ window.__ModuleLoader__.load({
                 ])
                 : null,
             ].filter(Boolean)),
+            ]),
             busy === dock.sessionId ? h('div', { key: 'working', role: 'status', style: captionStyle }, translate('tools.working')) : null,
             note,
           ].filter(Boolean))
