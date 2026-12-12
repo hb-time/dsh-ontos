@@ -2748,17 +2748,18 @@ window.__ModuleLoader__.load({
             className: 'pmv2-dock',
             'aria-label': translate('tools.dockAria'),
             style: {
-              // Half the panel width, centred, one line above the bottom edge.
-              // The shell is transparent; one unified surface wraps the rows.
-              position: 'sticky', bottom: 16, zIndex: 40, marginTop: 16,
-              alignSelf: 'center', width: '50%', minWidth: 380, maxWidth: 720,
+              // Pinned to the bottom of the page (not to the lanes column), half
+              // the viewport width and centred. The shell is transparent; one
+              // unified surface wraps the rows.
+              position: 'fixed', bottom: 16, left: '50%', zIndex: 40,
+              width: '50vw', minWidth: 360, maxWidth: 720,
               display: 'flex', flexDirection: 'column', gap: 6, padding: 0,
               background: 'transparent', border: 'none', boxShadow: 'none',
               color: 'var(--dsw-alias-label-primary)',
               transition: 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease',
               ...(dock.closing === true
-                ? { transform: 'translateY(calc(100% + 16px))', opacity: 0, pointerEvents: 'none' }
-                : { transform: 'none', opacity: 1 }),
+                ? { transform: 'translateX(-50%) translateY(calc(100% + 16px))', opacity: 0, pointerEvents: 'none' }
+                : { transform: 'translateX(-50%)', opacity: 1 }),
             },
           }, [
             // Title outside the boxes, above them, regular weight. No close button:
@@ -2853,9 +2854,10 @@ window.__ModuleLoader__.load({
                     }
                   },
                   style: {
-                    flex: 1, width: '100%', minHeight: 96, maxHeight: 220, resize: 'vertical',
+                    flex: 1, width: '100%', minHeight: 88, maxHeight: 220, resize: 'none',
                     font: 'inherit', fontSize: 12, lineHeight: 1.5, color: 'inherit',
-                    background: 'transparent', border: 'none', outline: 'none', padding: 0,
+                    background: 'transparent', border: 'none', outline: 'none',
+                    padding: 0, margin: 0, display: 'block',
                   },
                 }),
               ])
@@ -2946,7 +2948,7 @@ window.__ModuleLoader__.load({
           key: 'tools',
           'data-pm-tools': 'lanes',
           // Bottom padding keeps the last lane row clear of the floating dock.
-          style: { display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 12 },
+          style: { display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 200 },
           // Clicking outside the popover closes it; clicking outside both the
           // dock and any card drops the focus, which slides the dock down.
           onClick: event => {

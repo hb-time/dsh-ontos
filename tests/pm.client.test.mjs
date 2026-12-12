@@ -883,8 +883,11 @@ const react = {
       && composer().type === 'textarea' && composer().props.rows === 4
       && title().props.style?.fontWeight === 400 && agentBox() !== undefined
       && agentBox().props.style?.border === undefined
-      && dock().props.style?.position === 'sticky' && dock().props.style?.bottom === 16
-      && dock().props.style?.width === '50%' && dock().props.style?.background === 'transparent'
+      && dock().props.style?.position === 'fixed' && dock().props.style?.bottom === 16
+      && dock().props.style?.left === '50%' && dock().props.style?.width === '50vw'
+      && String(dock().props.style?.transform).includes('translateX(-50%)')
+      && composer().props.style?.resize === 'none'
+      && dock().props.style?.background === 'transparent'
       && dock().props.style?.border === 'none' && dock().props.style?.boxShadow === 'none'
       && surface !== undefined
       && String(surface.props.style?.background).includes('bg-layer-2')
