@@ -886,7 +886,6 @@ const react = {
     const composer = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
     const dock = () => findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
     const title = () => findAll(renderTools(), node => node.props?.['data-pm-dock-title'] !== undefined)[0]
-    const agentBox = () => findAll(renderTools(), node => node.props?.['data-pm-dock-agent'] !== undefined)[0]
     const sendBtn = () => findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
     const trigger = () => findAll(renderTools(), node => node.props?.['data-pm-dock-more'] !== undefined)[0]
     const selectedModel = findAll(modelSelect(), node => node.type === 'option' && node.props?.value === 'p::m')[0]
@@ -894,10 +893,11 @@ const react = {
     check('K45', dockMode() === 'steer' && modelSelect().props.value === 'p::m'
       && findAll(modelSelect(), node => node.props?.value === 'q::n').length === 1
       && textOf(selectedModel) === 'M'
-      && findAll(renderTools(), node => node.props?.['data-pm-dock-preset'] === 'standard').length === 1
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-preset'] !== undefined).length === 0
       && composer().type === 'textarea' && composer().props.rows === 4
-      && title().props.style?.fontWeight === 400 && agentBox() !== undefined
-      && agentBox().props.style?.border === undefined
+      && title().props.style?.fontWeight === 400
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-status-dot'] === 'RUN').length === 1
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-agent'] !== undefined).length === 0
       && dock().props.style?.position === 'absolute'
       && dock().props.style?.bottom === 12 && dock().props.style?.left === 0 && dock().props.style?.right === 0
       && dock().props.style?.width === '50%'
@@ -1005,8 +1005,10 @@ const react = {
     const sendingDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
     check('K46c', sendState() === 'sending' && sendNode().props.disabled === true
       && findAll(sendNode(), node => /pmv2-send-spinner/.test(String(node.props?.className ?? ''))).length === 1
-      && /working/i.test(textOf(sendingDock)) === false,
-      `state=${sendState()} workingLine=${/working/i.test(textOf(sendingDock))}`)
+      && /working/i.test(textOf(sendingDock)) === false
+      && String(sendNode().props.style?.background).includes('label-primary')
+      && String(sendNode().props.style?.color).includes('bg-base'),
+      `state=${sendState()} bg=${sendNode().props.style?.background}`)
     release({ ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK' } }) })
     await pending
     await flush()
@@ -1087,6 +1089,37 @@ const react = {
     await flush()
   }
 
+  // ── dock: model/effort switch exposes a pending state ────────────────────
+  {
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    const row1 = () => findAll(renderTools(), node => node.props?.['data-pm-dock-switching'] !== undefined)[0]
+    const modelSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    globalThis.fetch = () => gate
+    const pending = modelSelect().props.onChange({ target: { value: 'q::n' } })
+    await flush()
+    const switching = row1()
+    check('K50', switching?.props['data-pm-dock-switching'] === 'model'
+      && modelSelect().props.disabled === true && modelSelect().props['aria-busy'] === true
+      && findAll(switching, node => /pmv2-send-spinner/.test(String(node.props?.className ?? ''))).length === 1,
+      `switching=${switching?.props['data-pm-dock-switching']}`)
+    release({ ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK' } }) })
+    await pending
+    await flush()
+    globalThis.fetch = recordingFetch
+    check('K50b', findAll(renderTools(), node => node.props?.['data-pm-dock-switching'] !== undefined).length === 0
+      && modelSelect().props.disabled === false,
+      'the pending state clears once the switch resolves')
+    await closeDock()
+    drainTimers()
+    await flush()
+  }
+
   // ── dock: provider-grouped models, no bottom status notice ───────────────
   {
     states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
@@ -1152,8 +1185,9 @@ const react = {
     `motion stylesheet chars=${css.length}`)
   check('K32b2', /@keyframes pmv2-dock-in/.test(css) && /translateY\(32px\)/.test(css)
     && /\.pmv2-dock\[data-pm-dock-state="open"\]/.test(css)
+    && /@keyframes pmv2-dock-out/.test(css) && /\.pmv2-dock\[data-pm-dock-state="closed"\]/.test(css)
     && /\.pmv2-send-spinner/.test(css) && /@keyframes pmv2-spin/.test(css),
-    'dock slide-in (y + opacity) and send spinner are in the motion layer')
+    'dock slide-in/slide-out (y + opacity) and send spinner are in the motion layer')
   check('K32b', !/#[0-9a-f]{3,6}\b/i.test(css) && /var\(--dsw-alias-state-warn-primary\)/.test(css)
     && /var\(--dsw-focus-ring-color/.test(css), 'motion CSS uses theme tokens only')
   const bodyContainer = findAll(GlobalPanel({}), node => node.props?.className === 'pmv2-body')[0]

@@ -1227,6 +1227,7 @@ window.__ModuleLoader__.load({
 .pmv2-popover { animation: pmv2-popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 /* The shared dock floats up from the bottom while a card is focused. */
 .pmv2-dock[data-pm-dock-state="open"] { animation: pmv2-dock-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pmv2-dock[data-pm-dock-state="closed"] { animation: pmv2-dock-out 200ms cubic-bezier(0.4, 0, 0.6, 1) both; }
 /* Focused card: a steady ring plus a slow breathing pulse so it is obvious
    which conversation the dock is driving. */
 .pmv2-card-focused {
@@ -1260,6 +1261,7 @@ window.__ModuleLoader__.load({
 @keyframes pmv2-waterfall-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.85; } }
 @keyframes pmv2-popover-in { from { opacity: 0; transform: translateY(-3px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes pmv2-dock-in { from { opacity: 0; transform: translateY(32px); } to { opacity: 1; transform: none; } }
+@keyframes pmv2-dock-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(calc(100% + 32px)); } }
 /* Compact send pill spinner while a prompt is in flight. */
 .pmv2-send-spinner {
   width: 10px; height: 10px; border-radius: 999px; display: inline-block;
@@ -1930,6 +1932,7 @@ window.__ModuleLoader__.load({
         const [catalog, setCatalog] = ReactRef.useState({ models: [], requested: false })
         const [dockMenuOpen, setDockMenuOpen] = ReactRef.useState(false)
         const [sendPhase, setSendPhase] = ReactRef.useState('idle')
+        const [switchPending, setSwitchPending] = ReactRef.useState('')
         let sendTimer
         const dockInputRef = ReactRef.useRef(null)
         let dockTimer
@@ -2139,6 +2142,7 @@ window.__ModuleLoader__.load({
           setFocused(id)
           setDockMenuOpen(false)
           setSendPhase('idle')
+          setSwitchPending('')
           setDock({ sessionId: id, closing: false })
           setTimeline(null)
           setDockMode(laneOf(agent) === 'RUN' ? 'steer' : 'queue')
@@ -2197,8 +2201,13 @@ window.__ModuleLoader__.load({
           if (id === '' || provider === undefined || model === undefined) return
           const args = { provider, model }
           if (typeof effort === 'string' && effort !== '') args.reasoningEffort = effort
-          await invoke(id, `pm://dsh/session/${encodeURIComponent(id)}`, 'select_model', args,
-            effort === undefined ? translate('tools.modelChanged') : translate('tools.effortChanged'))
+          setSwitchPending(effort === undefined ? 'model' : 'effort')
+          try {
+            await invoke(id, `pm://dsh/session/${encodeURIComponent(id)}`, 'select_model', args,
+              effort === undefined ? translate('tools.modelChanged') : translate('tools.effortChanged'))
+          } finally {
+            setSwitchPending('')
+          }
         }
 
         const toggleTimeline = (agent) => {
@@ -2831,7 +2840,7 @@ window.__ModuleLoader__.load({
           const phaseSkin = {
             enabled: { background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-base, white)' },
             disabled: { background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-base, white)', opacity: 0.45, cursor: 'not-allowed' },
-            sending: { background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-label-on-color, white)', cursor: 'progress' },
+            sending: { background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-base, white)', cursor: 'progress' },
             ok: { background: 'var(--dsw-alias-state-success-primary)', color: 'var(--dsw-alias-bg-base, white)' },
             error: { background: 'var(--dsw-alias-state-error-primary)', color: 'var(--dsw-alias-bg-base, white)' },
           }[phase]
@@ -2928,6 +2937,12 @@ window.__ModuleLoader__.load({
             // the dock closes on the same card, an outside click or Escape.
             h('div', { key: 'title', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('span', {
+                key: 'dot', 'data-pm-dock-status-dot': lane,
+                title: lane,
+                className: lane === 'RUN' ? 'pmv2-dot-run' : undefined,
+                style: { width: 7, height: 7, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' },
+              }),
+              h('span', {
                 key: 't', 'data-pm-dock-title': '1',
                 style: { fontSize: 13, fontWeight: 400, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' },
               }, title),
@@ -2949,23 +2964,19 @@ window.__ModuleLoader__.load({
               },
             }, [
             // Row 1: agent on the left, model selector on the right.
-            h('div', { key: 'row1', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' } }, [
-              h('div', {
-                key: 'agent', 'data-pm-dock-agent': dock.sessionId,
-                style: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: '0 1 auto', minWidth: 0, maxWidth: '50%' },
-              }, [
-                h('span', { key: 'dot', style: { width: 7, height: 7, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
-                h('span', { key: 'lane', style: { ...captionStyle, flex: 'none' } }, lane),
-                asText(status.agentPreset) === undefined
-                  ? null
-                  : h('span', {
-                    key: 'preset', 'data-pm-dock-preset': String(status.agentPreset),
-                    style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 5px', overflow: 'hidden', textOverflow: 'ellipsis' },
-                  }, String(status.agentPreset)),
-              ].filter(Boolean)),
+            // Row 1: model + thinking depth on the right (the card title already
+            // carries the lane status dot, so no separate agent capsule).
+            h('div', {
+              key: 'row1',
+              'data-pm-dock-switching': switchPending === '' ? undefined : switchPending,
+              style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', justifyContent: 'flex-end' },
+            }, [
               h('span', { key: 'spacer', style: { flex: 1 } }),
+              switchPending === '' ? null : h('span', { key: 'switch-spin', className: 'pmv2-send-spinner', 'aria-hidden': 'true' }),
               h('select', {
                 key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
+                'aria-busy': switchPending !== '',
+                disabled: switchPending !== '',
                 value: currentModel, onChange: event => changeModel(agent, event.target.value),
                 style: {
                   ...selectStyle(), flex: '0 1 auto', height: 26, minWidth: 130, maxWidth: '40%',
@@ -2978,6 +2989,8 @@ window.__ModuleLoader__.load({
                 : h('select', {
                   key: 'effort', 'data-pm-dock-effort': effortValue, 'aria-label': translate('tools.effort'),
                   title: translate('tools.effort'),
+                  'aria-busy': switchPending !== '',
+                  disabled: switchPending !== '',
                   value: effortValue, onChange: event => changeModel(agent, currentModel, event.target.value),
                   style: {
                     ...selectStyle(), flex: 'none', height: 26, width: 96,
