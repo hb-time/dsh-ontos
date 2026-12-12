@@ -1037,8 +1037,8 @@ function makeLocaleFace(active) {
     check('K66', picker !== undefined && picker.props['data-pm-stage-assign-picker'] === 'EXECUTE'
       && candidates.map(node => node.props['data-pm-assign-session']).join(',') === 's-wait2,s-wait'
       && calls.length === callsBeforeAssign + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'assign'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE', sessionId: 's-wait' })
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'assign'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ sessionId: 's-wait' })
       && findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined).length === 0,
       `candidates=${candidates.map(node => node.props['data-pm-assign-session']).join(',')} ${JSON.stringify(bodyOf().args)}`)
 
@@ -1046,9 +1046,9 @@ function makeLocaleFace(active) {
     const callsBeforeAdvance = calls.length
     await findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'EXECUTE')[0].props.onClick()
     await flush()
-    check('K67', calls.length === callsBeforeAdvance + 1 && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle'
+    check('K67', calls.length === callsBeforeAdvance + 1 && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
       && bodyOf().args.action === 'advance'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE' })
+      && JSON.stringify(bodyOf().args.args) === '{}'
       && findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'VALIDATE')[0].props.disabled === true
       && findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'ORCHESTRATE')[0].props.disabled === false,
       JSON.stringify(bodyOf().args))
@@ -1091,8 +1091,8 @@ function makeLocaleFace(active) {
     await findAll(contractFormOf(), node => node.props?.['data-pm-contract-save'] !== undefined)[0].props.onClick()
     await flush()
     check('K90', calls.length === callsBeforeContractSave + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_contract'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE', input: 'tasks', output: '  module B  ', acceptance: 'tests green' })
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'set_contract'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ input: 'tasks', output: '  module B  ', acceptance: 'tests green' })
       && contractFormOf() === undefined,
       JSON.stringify(bodyOf().args))
     // Clear removes the stage contract and closes on success.
@@ -1102,8 +1102,8 @@ function makeLocaleFace(active) {
     await findAll(contractFormOf(), node => node.props?.['data-pm-contract-clear'] !== undefined)[0].props.onClick()
     await flush()
     check('K91', calls.length === callsBeforeClear + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_contract'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE', clear: true })
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'set_contract'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ clear: true })
       && contractFormOf() === undefined,
       JSON.stringify(bodyOf().args))
     // Cancel closes without invoking.
@@ -1284,8 +1284,8 @@ function makeLocaleFace(active) {
     await flush()
     const provideCalls = calls.slice(callsBeforeProvide)
     check('K68', provideCalls.length === 1
-      && provideCalls[0].body.args.uri === 'pm://dsh/pipe/s-idle' && provideCalls[0].body.args.action === 'send'
-      && JSON.stringify(provideCalls[0].body.args.args) === JSON.stringify({ from: 'EXECUTE', to: 'ORCHESTRATE', text: 'ready for review', deliver: true })
+      && provideCalls[0].body.args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && provideCalls[0].body.args.action === 'provide'
+      && JSON.stringify(provideCalls[0].body.args.args) === JSON.stringify({ to: 'ORCHESTRATE', text: 'ready for review', deliver: true })
       && overlayOf() === undefined,
       `${JSON.stringify(provideCalls.map(call => [call.body.args.action, call.body.args.args]))} overlay=${overlayOf()?.props['data-pm-provide']}`)
     // Unticking "deliver now" sends the message without a delivery call.
@@ -1299,8 +1299,9 @@ function makeLocaleFace(active) {
     await button(overlayOf(), 'Send').props.onClick()
     await flush()
     const lazyCalls = calls.slice(callsBeforeLazy)
-    check('K68b', lazyCalls.length === 1 && lazyCalls[0].body.args.action === 'send'
-      && JSON.stringify(lazyCalls[0].body.args.args) === JSON.stringify({ from: 'EXECUTE', to: 'HUMAN', text: 'no delivery' }),
+    check('K68b', lazyCalls.length === 1 && lazyCalls[0].body.args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
+      && lazyCalls[0].body.args.action === 'provide'
+      && JSON.stringify(lazyCalls[0].body.args.args) === JSON.stringify({ to: 'HUMAN', text: 'no delivery' }),
       `${JSON.stringify(lazyCalls.map(call => [call.body.args.action, call.body.args.args]))}`)
     findAll(renderTools(), node => node.props?.['data-pm-stage-provide'] === 'VALIDATE')[0].props.onClick()
     await flush()
@@ -1338,7 +1339,7 @@ function makeLocaleFace(active) {
     await findAll(renderTools(), node => node.props?.['data-pm-stage-pass'] !== undefined)[0].props.onClick()
     await flush()
     check('K79', calls.length === callsBeforePass + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'verdict'
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AVALIDATE' && bodyOf().args.action === 'verdict'
       && JSON.stringify(bodyOf().args.args) === JSON.stringify({ verdict: 'pass' }),
       JSON.stringify(bodyOf().args))
     // Send back posts the failure to EXECUTE, then advances the executor stage.
@@ -1347,7 +1348,7 @@ function makeLocaleFace(active) {
     await flush()
     const sendBackCalls = calls.slice(callsBeforeSendBack)
     check('K80', sendBackCalls.length === 1
-      && sendBackCalls[0].body.args.uri === 'pm://dsh/pipeline/s-idle' && sendBackCalls[0].body.args.action === 'verdict'
+      && sendBackCalls[0].body.args.uri === 'pm://dsh/stage/s-idle%3AVALIDATE' && sendBackCalls[0].body.args.action === 'verdict'
       && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ verdict: 'send_back', advance: true }),
       JSON.stringify(sendBackCalls.map(call => [call.body.args.action, call.body.args.args])))
     states.tools[0] = laneState()
@@ -2532,9 +2533,18 @@ function makeLocaleFace(active) {
     await flush()
     check('K74', runStageActions.join(',') === 'advance,provide,release'
       && calls.length === callsBeforeDockAdvance + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'advance'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE' }),
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'advance'
+      && JSON.stringify(bodyOf().args.args) === '{}',
       `stageActions=${runStageActions.join(',')} ${JSON.stringify(bodyOf().args)}`)
+    // Release is stage-scoped too: it removes the focused session from EXECUTE.
+    const releaseMenu = await openDockActions()
+    const callsBeforeRelease = calls.length
+    await findAll(releaseMenu, node => node.props?.['data-pm-dock-stage-action'] === 'release')[0].props.onClick()
+    await flush()
+    check('K149', calls.length === callsBeforeRelease + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'release'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ sessionId: 's-run' }),
+      JSON.stringify(bodyOf().args))
     const provideMenu = await openDockActions()
     await findAll(provideMenu, node => node.props?.['data-pm-dock-stage-action'] === 'provide')[0].props.onClick()
     await flush()

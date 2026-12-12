@@ -4279,6 +4279,11 @@ window.__ModuleLoader__.load({
         const pipeUri = () => `pm://dsh/pipe/${encodeURIComponent(pipelineRoot)}`
         const pipelineAction = (key, action, args, okText) => invoke(key, pipelineUri(), action, args, okText)
         const pipeAction = (key, action, args, okText) => invoke(key, pipeUri(), action, args, okText)
+        // Stage objects own the stage-scoped verbs: advance, provide, the
+        // VALIDATE verdict, assignment and contracts are all addressed to
+        // pm://dsh/stage/<root>:<STAGE> so the UI drives the object model.
+        const stageUriOf = stage => `pm://dsh/stage/${encodeURIComponent(`${pipelineRoot}:${stage}`)}`
+        const stageAction = (key, stage, action, args, okText) => invoke(key, stageUriOf(stage), action, args, okText)
         const stageLabel = stage => translate(`pipeline.stage.${stage.toLowerCase()}`)
         const stageStateColor = state => state === 'waiting'
           ? 'var(--dsw-alias-state-warn-primary)'
@@ -4751,7 +4756,7 @@ window.__ModuleLoader__.load({
                   key: id, type: 'button', role: 'menuitem', 'data-pm-assign-session': id,
                   style: { ...buttonStyle, justifyContent: 'flex-start', textAlign: 'left', minHeight: 26, padding: '2px 8px', fontSize: 11 },
                   onClick: async () => {
-                    await pipelineAction(`assign-${stage}-${id}`, 'assign', { stage, sessionId: id }, translate('pipeline.assigned'))
+                    await stageAction(`assign-${stage}-${id}`, stage, 'assign', { sessionId: id }, translate('pipeline.assigned'))
                     setAssignStage(null)
                   },
                 }, `${asText(asRecord(agent.status).title) ?? id} · ${id}`)
@@ -4806,7 +4811,7 @@ window.__ModuleLoader__.load({
                 key: 'clear', type: 'button', 'data-pm-contract-clear': '1', disabled: busy !== '',
                 style: withDisabled({ ...buttonStyle, color: 'var(--dsw-alias-state-warn-primary)' }, busy !== ''),
                 onClick: async () => {
-                  const ok = await pipelineAction(`contract-${stage}`, 'set_contract', { stage, clear: true }, translate('pipeline.contractSaved'))
+                  const ok = await stageAction(`contract-${stage}`, stage, 'set_contract', { clear: true }, translate('pipeline.contractSaved'))
                   if (ok) setContractForm(null)
                 },
               }, translate('pipeline.contractClear')),
@@ -4817,8 +4822,7 @@ window.__ModuleLoader__.load({
                 key: 'save', type: 'button', 'data-pm-contract-save': '1', disabled: busy !== '',
                 style: withDisabled(primaryButtonStyle, busy !== ''),
                 onClick: async () => {
-                  const ok = await pipelineAction(`contract-${stage}`, 'set_contract', {
-                    stage,
+                  const ok = await stageAction(`contract-${stage}`, stage, 'set_contract', {
                     input: String(form.input ?? ''),
                     output: String(form.output ?? ''),
                     acceptance: String(form.acceptance ?? ''),
@@ -4960,10 +4964,11 @@ window.__ModuleLoader__.load({
                 key: 'send', type: 'button', disabled: text.trim() === '' || busy !== '',
                 style: withDisabled(primaryButtonStyle, text.trim() === '' || busy !== ''),
                 onClick: async () => {
-                  // One round-trip for record-and-deliver: the host appends the
-                  // message and injects it into the target stage's live agents.
-                  const args = { from, to, text: text.trim(), ...provide.deliver === false ? {} : { deliver: true } }
-                  const sent = await pipeAction(`provide-${from}-${to}`, 'send', args, translate('pipeline.provided'))
+                  // One round-trip for record-and-deliver: the stage object
+                  // appends the message (from is pinned to it) and injects it
+                  // into the target stage's live agents.
+                  const args = { to, text: text.trim(), ...provide.deliver === false ? {} : { deliver: true } }
+                  const sent = await stageAction(`provide-${from}-${to}`, from, 'provide', args, translate('pipeline.provided'))
                   if (sent) setProvide(null)
                 },
               }, translate('pipeline.send')),
@@ -4995,7 +5000,7 @@ window.__ModuleLoader__.load({
               key: 'advance', type: 'button', 'data-pm-stage-advance': stage,
               disabled: busy !== '' || pipelineTerminated || entries.length === 0,
               style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated || entries.length === 0),
-              onClick: () => pipelineAction(`advance-${stage}`, 'advance', { stage }, translate('pipeline.advanced')),
+              onClick: () => stageAction(`advance-${stage}`, stage, 'advance', {}, translate('pipeline.advanced')),
             }, translate('pipeline.advance')))
           }
           if (stage === 'VALIDATE' && entries.length > 0) {
@@ -5004,7 +5009,7 @@ window.__ModuleLoader__.load({
               disabled: busy !== '' || pipelineTerminated,
               style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
               onClick: async () => {
-                await pipelineAction('gate-pass', 'verdict', { verdict: 'pass' }, translate('pipeline.verdictPass'))
+                await stageAction('gate-pass', 'VALIDATE', 'verdict', { verdict: 'pass' }, translate('pipeline.verdictPass'))
               },
             }, translate('pipeline.gatePass')))
             actions.push(h('button', {
@@ -5014,7 +5019,7 @@ window.__ModuleLoader__.load({
               onClick: async () => {
                 // One call records the verdict and nudges EXECUTE; the host keeps
                 // the gate result even if the nudge is budget-blocked.
-                await pipelineAction('gate-sendback', 'verdict', { verdict: 'send_back', advance: true }, translate('pipeline.verdictSendBack'))
+                await stageAction('gate-sendback', 'VALIDATE', 'verdict', { verdict: 'send_back', advance: true }, translate('pipeline.verdictSendBack'))
               },
             }, translate('pipeline.gateSendBack')))
           }
@@ -5592,7 +5597,7 @@ window.__ModuleLoader__.load({
             if (action === 'open') { open(dock.sessionId); return }
             const stage = stageOfSession(dock.sessionId)
             if (action === 'advance') {
-              if (stage !== undefined) pipelineAction(`advance-${dock.sessionId}`, 'advance', { stage }, translate('pipeline.advanced'))
+              if (stage !== undefined) stageAction(`advance-${dock.sessionId}`, stage, 'advance', {}, translate('pipeline.advanced'))
               return
             }
             if (action === 'provide') {
@@ -5601,7 +5606,7 @@ window.__ModuleLoader__.load({
             }
             if (action === 'release') {
               if (stage !== undefined && ASSIGNABLE_STAGES.includes(stage) && stage !== 'ORCHESTRATE') {
-                pipelineAction(`release-${dock.sessionId}`, 'release', { stage, sessionId: dock.sessionId }, translate('pipeline.released'))
+                stageAction(`release-${dock.sessionId}`, stage, 'release', { sessionId: dock.sessionId }, translate('pipeline.released'))
               }
               return
             }

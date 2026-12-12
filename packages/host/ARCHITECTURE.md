@@ -27,7 +27,7 @@ programmatter/
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 19 个离线套件（1058 项检查，含 pm.pipeline.test.mjs 163 项、pm.journey.test.mjs 端到端 9 项）
+├─ tests/                    # 19 个离线套件（1059 项检查，含 pm.pipeline.test.mjs 163 项、pm.journey.test.mjs 端到端 9 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -277,7 +277,7 @@ dsh/stage/<root>:<STAGE>     ← 阶段对象：state/count/sessions/contract/ve
 
 **降级**：Host 没有 pipeline provider 时，客户端按 live agents 合成阶段（根会话 → ORCHESTRATE，其余 → EXECUTE），面板不空白；provider 侧若缺 `agents`/session controller，`advance` 返回 `NOT_SUPPORTED`，其余投影照常。
 
-**管道自动化（round 1–5 polish）**：`advance` 受全局 turn 预算闸门约束（`maxTurns>0 && turnsUsed>=maxTurns` → `CONFLICT`，`0` 为无上限，`set_budget` 可重开；`onExceeded:"terminate"` 时首次超限即终止管道）；pipe `deliver` 支持 `{seq}` 单条重投；HUMAN 终端的消息追加即已投递；TOOLS 列的 MCP server 行带 probe/restart 动作；工件行展开版本历史；pipe `send` 支持 `deliver:true` 一次调用完成记录+注入；每个可分配阶段可设 `contract{input,output,acceptance}`（`set_contract`），`advance` 把契约以 `[stage contract]` 追加进 prompt；终止后的管道是只读归档（assign/release/goal/budget/契约/工件变更全部 `CONFLICT`，读取与 pipe 审计保留）；生命周期另有软暂停 `pause{reason}`/`resume`（暂停只拒绝 advance，不终止；与状态一起持久化）；状态还带健康判定 `health{state, reasons}`（terminated > 待决决定 blocked > 预算耗尽 blocked > 阶段 waiting attention > ok）与活动时钟 `lastAdvancedAt`（最近成功 advance）与 `lastMessageAt`（由 pipe 环推导）；每列头部显示 in/out 消息计数。验证门用 `verdict{pass|send_back, advance?}` 记录判定并路由管道（pass→HUMAN / send_back→EXECUTE，round 递增；`advance:true` 时 send_back 在同一次调用内尽力推进 EXECUTE，失败降级为 warning）；VALIDATE 阶段有「放行」（`verdict{pass}`）与「打回」（`verdict{send_back, advance:true}`），判定显示「验证结果 · 第 N 轮」；HUMAN 阶段可新建/编辑工件（`draft_artifact` / `artifact.write`），provide 浮层带「立即投递」（`deliver`），失败错误显示在浮层内。
+**管道自动化（round 1–5 polish）**：`advance` 受全局 turn 预算闸门约束（`maxTurns>0 && turnsUsed>=maxTurns` → `CONFLICT`，`0` 为无上限，`set_budget` 可重开；`onExceeded:"terminate"` 时首次超限即终止管道）；pipe `deliver` 支持 `{seq}` 单条重投；HUMAN 终端的消息追加即已投递；TOOLS 列的 MCP server 行带 probe/restart 动作；工件行展开版本历史；pipe `send` 支持 `deliver:true` 一次调用完成记录+注入；每个可分配阶段可设 `contract{input,output,acceptance}`（`set_contract`），`advance` 把契约以 `[stage contract]` 追加进 prompt；终止后的管道是只读归档（assign/release/goal/budget/契约/工件变更全部 `CONFLICT`，读取与 pipe 审计保留）；生命周期另有软暂停 `pause{reason}`/`resume`（暂停只拒绝 advance，不终止；与状态一起持久化）；状态还带健康判定 `health{state, reasons}`（terminated > 待决决定 blocked > 预算耗尽 blocked > 阶段 waiting attention > ok）与活动时钟 `lastAdvancedAt`（最近成功 advance）与 `lastMessageAt`（由 pipe 环推导）；每列头部显示 in/out 消息计数。面板的阶段动作直接寻址 `dsh/stage` 对象（assign/release/advance/set_contract/provide/verdict），pipeline 只留管道级动作；验证门用 `verdict{pass|send_back, advance?}` 记录判定并路由管道（pass→HUMAN / send_back→EXECUTE，round 递增；`advance:true` 时 send_back 在同一次调用内尽力推进 EXECUTE，失败降级为 warning）；VALIDATE 阶段有「放行」（`verdict{pass}`）与「打回」（`verdict{send_back, advance:true}`），判定显示「验证结果 · 第 N 轮」；HUMAN 阶段可新建/编辑工件（`draft_artifact` / `artifact.write`），provide 浮层带「立即投递」（`deliver`），失败错误显示在浮层内。
 
 **线上验证**（2026-12-13，rev 见 README）：live Host 产出 11 条管道；当前根会话 ORCHESTRATE/EXECUTE/TOOLS 均为 running、VALIDATE/HUMAN idle；`pipe.send` 成功返回 `count:1,undelivered:1`；`set_budget{maxTurns:1}` 写回 status.budget；`draft_artifact`→`discard` 生命周期闭环。
 
@@ -376,7 +376,7 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 282/282 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
+| `pm.client.test.mjs` | 283/283 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
