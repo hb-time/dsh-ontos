@@ -326,6 +326,7 @@ window.__ModuleLoader__.load({
       'tools.mentionFiles': '文件',
       'tools.mentionSessions': '会话',
       'tools.mentionSkill': '技能',
+      'tools.mentionCommand': '命令',
       'tools.mentionEmpty': '没有匹配项',
       'tools.mentionUnavailable': '此宿主视图未挂载引用服务（@ 文件/会话、/ 技能）',
       'tools.mentionSearching': '搜索中…',
@@ -439,7 +440,7 @@ window.__ModuleLoader__.load({
     /** Resolve one method of a Host remote namespace (dotted service first). */
     // Remote namespaces mounted through `inject` are the supported access path;
     // this table is filled when the services become available.
-    const mentionRemotes = { fileReferences: undefined, sessionReferenceResolver: undefined, skills: undefined }
+    const mentionRemotes = { fileReferences: undefined, sessionReferenceResolver: undefined, skills: undefined, commands: undefined }
 
     function remoteMethod(ctx, namespace, method) {
       const candidates = []
@@ -1361,11 +1362,11 @@ window.__ModuleLoader__.load({
         const query = reference[2] ?? ''
         return { kind: 'reference', query, start: before.length - query.length - 1 }
       }
-      // `/skill` at a token boundary — the host composer's skill reference rule.
-      const skill = /(^|[ \t\n])\/([\w-]*)$/u.exec(before)
-      if (skill !== null) {
-        const query = skill[2] ?? ''
-        return { kind: 'skill', query, start: before.length - query.length - 1 }
+      // `/token` at a token boundary — slash commands and skill references.
+      const slash = /(^|[ \t\n])\/([\w-]*)$/u.exec(before)
+      if (slash !== null) {
+        const query = slash[2] ?? ''
+        return { kind: 'slash', query, start: before.length - query.length - 1 }
       }
       return null
     }
@@ -1964,6 +1965,7 @@ window.__ModuleLoader__.load({
         const [dockMenuOpen, setDockMenuOpen] = ReactRef.useState(false)
         const [sendPhase, setSendPhase] = ReactRef.useState('idle')
         const [switchPending, setSwitchPending] = ReactRef.useState('')
+        const [commandNames, setCommandNames] = ReactRef.useState([])
         let sendTimer
         const dockInputRef = ReactRef.useRef(null)
         let dockTimer
@@ -2083,9 +2085,21 @@ window.__ModuleLoader__.load({
           const signal = typeof AbortController === 'function' ? new AbortController().signal : undefined
           const fileCall = kind === 'reference' ? remoteMethod(ctx, 'fileReferences', 'list') : undefined
           const sessionCall = kind === 'reference' ? remoteMethod(ctx, 'sessionReferenceResolver', 'candidates') : undefined
-          const skillCall = kind === 'skill' ? remoteMethod(ctx, 'skills', 'list') : undefined
+          const skillCall = kind === 'slash' ? remoteMethod(ctx, 'skills', 'list') : undefined
+          const commandCall = kind === 'slash' ? remoteMethod(ctx, 'commands', 'list') : undefined
           // Nothing mounted at all is different from "no match": say which one.
-          const unavailable = kind === 'skill' ? skillCall === undefined : fileCall === undefined && sessionCall === undefined
+          const unavailable = kind === 'slash'
+            ? skillCall === undefined && commandCall === undefined
+            : fileCall === undefined && sessionCall === undefined
+          const askCommands = async () => {
+            if (commandCall === undefined) return []
+            try {
+              const result = await commandCall(sessionId)
+              const descriptors = asArray(result).map(entry => asRecord(entry))
+              setCommandNames(descriptors.map(descriptor => asText(descriptor.name)).filter(name => name !== undefined))
+              return descriptors
+            } catch { return [] }
+          }
           const ask = (call, ...args) => {
             if (call === undefined) return Promise.resolve([])
             try {
@@ -2101,10 +2115,11 @@ window.__ModuleLoader__.load({
               return result && result.ok === true ? asArray(asRecord(result.value).skills) : []
             } catch { return [] }
           }
-          const [files, sessions, skills] = await Promise.all([
+          const [files, sessions, skills, commands] = await Promise.all([
             kind === 'reference' ? ask(fileCall, sessionId, query, signal) : Promise.resolve([]),
             kind === 'reference' ? ask(sessionCall, sessionId, query, signal) : Promise.resolve([]),
-            kind === 'skill' ? askSkills() : Promise.resolve([]),
+            kind === 'slash' ? askSkills() : Promise.resolve([]),
+            kind === 'slash' ? askCommands() : Promise.resolve([]),
           ])
           if (mentionSeq.current !== seq) return
           // Archived sessions are hidden from the lanes, so they must not be
@@ -2115,16 +2130,27 @@ window.__ModuleLoader__.load({
             if (archivedOf(agent)) archived.add(String(asRecord(agent).id ?? ''))
           }
           const offered = asArray(sessions).filter(candidate => archived.has(String(asRecord(candidate).sessionId)) === false)
-          const items = kind === 'skill'
-            ? asArray(skills).slice(0, 8).map(skill => {
-              const name = asText(asRecord(skill).name)
-              return {
-                kind: 'skill',
-                label: name === undefined ? '' : `/${name}`,
-                description: asText(asRecord(skill).description),
-                mention: name === undefined ? undefined : `/${name}`,
-              }
-            })
+          const items = kind === 'slash'
+            ? [
+              ...asArray(commands).map(command => {
+                const name = asText(asRecord(command).name)
+                return {
+                  kind: 'command',
+                  label: name === undefined ? '' : `/${name}`,
+                  description: asText(asRecord(command).description),
+                  mention: name === undefined ? undefined : `/${name}`,
+                }
+              }),
+              ...asArray(skills).slice(0, 8).map(skill => {
+                const name = asText(asRecord(skill).name)
+                return {
+                  kind: 'skill',
+                  label: name === undefined ? '' : `/${name}`,
+                  description: asText(asRecord(skill).description),
+                  mention: name === undefined ? undefined : `/${name}`,
+                }
+              }),
+            ]
             : [
               ...asArray(files).slice(0, 6).map(candidate => ({
                 kind: 'file',
@@ -2141,7 +2167,7 @@ window.__ModuleLoader__.load({
             ]
           const filtered = items.filter(item => item.mention !== undefined)
           const needle = query.toLowerCase()
-          const visibleItems = kind === 'skill' && needle !== ''
+          const visibleItems = kind === 'slash' && needle !== ''
             ? filtered.filter(item => item.label.toLowerCase().includes(needle))
             : filtered
           setMention(current => (current === null || current.sessionId !== sessionId
@@ -2205,6 +2231,44 @@ window.__ModuleLoader__.load({
           if (text === '' || busy !== '' || sendPhase === 'sending') return
           setSendPhase('sending')
           const enc = encodeURIComponent(id)
+          // A leading /token is a Host slash command, not a prompt: execute it
+          // through the same remote the default composer uses.
+          const commandMatch = /^\/([a-z0-9][a-z0-9-]*)(\s|$)/i.exec(text)
+          if (commandMatch !== null && commandNames.includes(String(commandMatch[1]).toLowerCase()) === true) {
+            const execute = remoteMethod(ctx, 'commands', 'execute')
+            let outcome
+            if (execute !== undefined) {
+              try {
+                const result = await execute(id, text, [])
+                if (result !== undefined && result !== null) {
+                  const value = asRecord(asRecord(result).result)
+                  outcome = asText(value.kind) === 'success'
+                    ? { ok: true }
+                    : { ok: false, error: asText(value.text) ?? 'command failed' }
+                }
+              } catch (error) { outcome = { ok: false, error: String(error?.message ?? error) } }
+            }
+            if (outcome !== undefined) {
+              if (outcome.ok === true) {
+                setDrafts(current => ({ ...current, [id]: '' }))
+                setSendPhase('ok')
+                try {
+                  clearTimeout(sendTimer)
+                  sendTimer = setTimeout(() => { setSendPhase('idle'); blurDock() }, 1000)
+                  sendTimer.unref?.()
+                } catch { /* timers are best effort */ }
+              } else {
+                setSendPhase('error')
+                try {
+                  clearTimeout(sendTimer)
+                  sendTimer = setTimeout(() => setSendPhase('idle'), 1000)
+                  sendTimer.unref?.()
+                } catch { /* timers are best effort */ }
+              }
+              return
+            }
+            // Unknown command (or no command service): fall through to a prompt.
+          }
           const ok = dockMode === 'inject'
             ? await invoke(id, `pm://dsh/agent/${enc}`, 'inject', { message: text }, translate('tools.injected'))
             : await invoke(id, `pm://dsh/session/${enc}`, 'prompt', { text, mode: dockMode === 'steer' ? 'steer' : 'queue' },
@@ -2441,7 +2505,8 @@ window.__ModuleLoader__.load({
             h('span', { key: 'kind', style: { ...captionStyle, flex: 'none' } },
               item.kind === 'file'
                 ? translate('tools.mentionFiles')
-                : item.kind === 'skill' ? translate('tools.mentionSkill') : translate('tools.mentionSessions')),
+                : item.kind === 'command' ? translate('tools.mentionCommand')
+                  : item.kind === 'skill' ? translate('tools.mentionSkill') : translate('tools.mentionSessions')),
           ]))
       const hidden = Number(state.hidden) > 0
         ? [h('span', {
@@ -2456,7 +2521,11 @@ window.__ModuleLoader__.load({
         'data-pm-mention-menu': state.sessionId,
         'data-pm-mention-kind': state.kind,
         style: {
-          display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 190, overflow: 'auto',
+          // Overlay directly above the chat bar: the same width, a 5px gap and a
+          // bounded height so it can never outgrow the viewport.
+          position: 'absolute', left: 0, right: 0, bottom: 'calc(100% + 5px)', zIndex: 45,
+          display: 'flex', flexDirection: 'column', gap: 1,
+          maxHeight: 'min(320px, 45vh)', overflow: 'auto',
           border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
           background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
           boxShadow: '0 8px 22px rgba(0, 0, 0, 0.22)', padding: 2,
@@ -3033,7 +3102,6 @@ window.__ModuleLoader__.load({
               ])
               : h('p', { key: 'hint', style: { ...captionStyle, margin: 0 } },
                 subagent ? translate('tools.subagentHint') : translate('tools.approveHint')),
-            picker === null ? null : renderMentionMenu(picker),
             // Send row: thinking depth + model on the left of the CTA, the
             // actions trigger and the stateful send pill on the right.
             h('div', {
@@ -3124,6 +3192,8 @@ window.__ModuleLoader__.load({
               canChat ? sendButton : null,
             ].filter(Boolean)),
             ]),
+            // The picker floats directly above the chat bar, as wide as it is.
+            picker === null ? null : renderMentionMenu(picker),
           ].filter(Boolean))
         }
 

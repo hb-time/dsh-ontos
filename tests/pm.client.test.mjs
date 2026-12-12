@@ -192,6 +192,19 @@ const react = {
     { name: 'dsh-doc', description: 'DeepSeek Harness docs' },
     { name: 'office', description: 'Office files' },
   ] } }) }
+  const commandCalls = []
+  const commandsService = {
+    list: async () => [
+      { name: 'compact', description: 'Compact older conversation history' },
+      { name: 'goal', description: 'Set or view the goal for a long-running task' },
+      { name: 'permission', description: 'Switch the permission preset' },
+    ],
+    execute: async (sessionId, line) => {
+      commandCalls.push({ sessionId, line })
+      // Unknown commands resolve to undefined, like the Host executor.
+      return /^\/(compact|goal|permission)(\s|$)/.test(line) ? { result: { kind: 'success' } } : undefined
+    },
+  }
   const sessionReferenceService = { candidates: async () => ({ ok: true, value: [
     { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)' },
     { sessionId: 's-arch', label: 'Archived run', displayTitle: 'Archived run', mention: '@[Archived run](dsh-session:InNlc3Npb24tYXJjaA)' },
@@ -215,10 +228,12 @@ const react = {
       if (name === 'uiSession') return { sessionStatus: { getSnapshot: () => status, subscribe: () => () => {} } }
       if (name === 'remote.fileReferences') return fileReferencesService
       if (name === 'remote.skills') return skillsService
+      if (name === 'remote.commands') return commandsService
       if (name === 'remote.sessionReferenceResolver') return sessionReferenceService
       if (name === 'remote') return {
         fileReferences: fileReferencesService,
         skills: skillsService,
+        commands: commandsService,
         sessionReferenceResolver: sessionReferenceService,
       }
       if (name === 'workspaces') return { list: { getSnapshot: () => ({ archivedSessionIds: ['s-arch', 's-cold-arch'] }), subscribe: () => () => {} } }
@@ -1084,7 +1099,7 @@ const react = {
     const skillMenu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
     const skillRows = findAll(skillMenu, node => node.props?.['data-pm-mention'] !== undefined)
       .map(node => node.props['data-pm-mention'])
-    check('K47', skillMenu?.props['data-pm-mention-kind'] === 'skill' && skillRows.join(',') === '/dsh-doc',
+    check('K47', skillMenu?.props['data-pm-mention-kind'] === 'slash' && skillRows.join(',') === '/dsh-doc',
       `kind=${skillMenu?.props['data-pm-mention-kind']} rows=${skillRows.join(',')}`)
     mentionInput().props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {}, nativeEvent: {}, keyCode: 9 })
     await flush()
@@ -1172,6 +1187,53 @@ const react = {
     check('K49b', statusNodes.length === 0 && /Model switched/.test(textOf(dock)) === false,
       `statusNodes=${statusNodes.length}`)
     await closeDock()
+    drainTimers()
+    await flush()
+  }
+
+  // ── mention overlay: host commands + anchored-above-the-bar geometry ─────
+  {
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+    await flush()
+    const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    // '/' without a query lists the Host command descriptors plus skills.
+    input().props.onChange({ target: { value: '/', selectionStart: 1 } })
+    await flush()
+    const menu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
+    const rows = findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
+      .map(node => node.props['data-pm-mention'])
+    const badges = findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
+      .map(node => textOf(node))
+    check('K51', menu?.props['data-pm-mention-kind'] === 'slash'
+      && rows.includes('/compact') && rows.includes('/goal') && rows.includes('/dsh-doc')
+      && badges.some(text => /Command/.test(text)),
+      `rows=${rows.join(',')}`)
+    // The overlay sits directly above the chat bar with a 5px gap, matches its
+    // width and is height-bounded.
+    const dock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+    const surface = findAll(renderTools(), node => node.props?.['data-pm-dock-surface'] !== undefined)[0]
+    check('K51b', menu.props.style?.position === 'absolute'
+      && menu.props.style?.bottom === 'calc(100% + 5px)'
+      && menu.props.style?.left === 0 && menu.props.style?.right === 0
+      && String(menu.props.style?.maxHeight).includes('min(320px, 45vh)')
+      && findAll(surface, node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0
+      && findAll(dock, node => node.props?.['data-pm-mention-menu'] !== undefined).length === 1,
+      `position=${menu.props.style?.position} bottom=${menu.props.style?.bottom}`)
+    // Picking a command inserts '/name ' and Enter executes it on the Host
+    // command executor instead of sending a prompt.
+    const commandRow = findAll(menu, node => node.props?.['data-pm-mention'] === '/compact')[0]
+    commandRow.props.onClick()
+    await flush()
+    check('K51c', input().props.value === '/compact ', JSON.stringify(input().props.value))
+    const promptsBefore = calls.length
+    input().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+    await flush()
+    check('K51d', commandCalls.length === 1 && commandCalls[0].line === '/compact'
+      && commandCalls[0].sessionId === 's-idle' && calls.length === promptsBefore,
+      `calls=${JSON.stringify(commandCalls)} prompts=${calls.length - promptsBefore}`)
     drainTimers()
     await flush()
   }
