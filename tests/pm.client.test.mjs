@@ -1734,6 +1734,68 @@ function makeLocaleFace(active) {
       && /Nothing is waiting on you right now/.test(textOf(quietHuman))
       && /No artifacts/.test(textOf(quietHuman)),
       textOf(quietHuman).slice(0, 180))
+
+    // HUMAN summary strip: pending count, latest verdict, and the artifact with
+    // the greatest updatedAt — each carrying its relative age.
+    const summaryOf = () => findAll(renderTools(), node => node.props?.['data-pm-human-summary'] !== undefined)[0]
+    const summaryPending = () => findAll(summaryOf() ?? {}, node => node.props?.['data-pm-human-pending-count'] !== undefined)[0]
+    const summaryVerdict = () => findAll(summaryOf() ?? {}, node => node.props?.['data-pm-human-last-verdict'] !== undefined)[0]
+    const summaryArtifact = () => findAll(summaryOf() ?? {}, node => node.props?.['data-pm-human-last-artifact'] !== undefined)[0]
+    const summaryApprovals = [
+      { id: 'apr-sum-1', kind: 'tool', state: 'pending', session: 's-run', toolName: 'bash', askedAt: new Date(Date.now() - 60 * 1000).toISOString() },
+      { id: 'apr-sum-2', kind: 'question', state: 'pending', session: 's-idle', questions: [{ id: 'q1', question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] },
+    ]
+    const summaryArtifacts = [
+      { id: 'art-new', rootSessionId: 's-idle', title: 'Fresh spec', version: 4, state: 'draft', content: 'x', updatedAt: Date.now() - 60 * 1000 },
+      { id: 'art-old', rootSessionId: 's-idle', title: 'Stale spec', version: 2, state: 'committed', content: 'y', updatedAt: Date.now() - 5 * 60 * 1000 },
+      { id: 'art-other-root', rootSessionId: 's-other', title: 'Elsewhere', version: 9, state: 'draft', updatedAt: Date.now() - 1000 },
+    ]
+    states.tools[0] = laneState({
+      approvals: summaryApprovals,
+      artifacts: summaryArtifacts,
+      pipelines: [pipelineOf({
+        validation: { verdict: 'send_back', at: Date.now() - 2 * 60 * 1000, round: 1 },
+        stages: { HUMAN: { state: 'waiting', pending: [
+          { id: 'apr-sum-1', session: 's-run' }, { id: 'apr-sum-2', session: 's-idle' },
+        ], artifacts: [] } },
+      })],
+    })
+    drainTimers()
+    await flush()
+    check('K127', summaryOf() !== undefined
+      && summaryPending()?.props['data-pm-human-pending-count'] === '2'
+      && textOf(summaryPending()) === '2 pending',
+      `pending=${JSON.stringify(textOf(summaryPending() ?? {}))}`)
+    check('K128', summaryVerdict()?.props['data-pm-human-last-verdict'] === 'send_back'
+      && textOf(summaryVerdict()) === 'last verdict: sent back · 2min',
+      `verdict=${JSON.stringify(textOf(summaryVerdict() ?? {}))}`)
+    check('K129', summaryArtifact()?.props['data-pm-human-last-artifact'] === 'art-new'
+      && textOf(summaryArtifact()) === 'last artifact: Fresh spec v4 · 1min',
+      `artifact=${JSON.stringify(textOf(summaryArtifact() ?? {}))}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    check('K130', summaryOf() !== undefined
+      && summaryPending()?.props['data-pm-human-pending-count'] === '0'
+      && textOf(summaryPending()) === '0 pending'
+      && summaryVerdict() === undefined && summaryArtifact() === undefined,
+      `pending=${JSON.stringify(textOf(summaryPending() ?? {}))} verdict=${summaryVerdict() !== undefined} artifact=${summaryArtifact() !== undefined}`)
+
+    // A single artifact with a zero/absent updatedAt still counts as the last
+    // artifact instead of being swallowed by the reduce seed.
+    states.tools[0] = laneState({
+      artifacts: [{ id: 'art-zero', rootSessionId: 's-idle', title: 'Zero spec', version: 1, state: 'draft', updatedAt: 0, content: '' }],
+      pipelines: [pipelineOf({ stages: { HUMAN: { pending: [], waiting: [], artifacts: [] } } })],
+    })
+    drainTimers()
+    await flush()
+    const zeroArtifact = findAll(renderTools(), node => node.props?.['data-pm-human-last-artifact'] !== undefined)[0]
+    check('K131', zeroArtifact !== undefined && zeroArtifact.props['data-pm-human-last-artifact'] === 'art-zero'
+      && /Zero spec v1/.test(textOf(zeroArtifact)),
+      JSON.stringify(textOf(zeroArtifact ?? {})))
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
   }
 
   // ── HUMAN decision blocks: multi-question progress ──────────────────────

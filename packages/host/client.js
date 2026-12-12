@@ -144,6 +144,9 @@ window.__ModuleLoader__.load({
       'pipeline.commit': 'Commit',
       'pipeline.committed': 'Committed from the human lane',
       'pipeline.pendingDecisions': 'Pending decisions',
+      'pipeline.pendingCount': '{count} pending',
+      'pipeline.lastVerdict': 'last verdict: {verdict} · {age}',
+      'pipeline.lastArtifact': 'last artifact: {title} v{version} · {age}',
       'pipeline.closeDrawer': 'Close',
       'pipeline.selectSession': 'Choose a session',
       'pipeline.noSession': 'No live session in this stage',
@@ -487,6 +490,9 @@ window.__ModuleLoader__.load({
       'pipeline.commit': '提交',
       'pipeline.committed': '已在人工泳道提交',
       'pipeline.pendingDecisions': '待决事项',
+      'pipeline.pendingCount': '待决 {count}',
+      'pipeline.lastVerdict': '最近判定：{verdict} · {age}',
+      'pipeline.lastArtifact': '最近工件：{title} v{version} · {age}',
       'pipeline.closeDrawer': '关闭',
       'pipeline.selectSession': '选择会话',
       'pipeline.noSession': '该阶段没有在线会话',
@@ -4524,7 +4530,41 @@ window.__ModuleLoader__.load({
         function renderHumanStage(meta) {
           const pendingIds = new Set(asArray(asRecord(meta).pending).map(entry => asText(entry.id)))
           const pending = approvalRows.filter(entry => pendingIds.size === 0 || pendingIds.has(asText(entry.id)))
-          const blocks = [h('div', { key: 'p-title', style: captionStyle }, translate('pipeline.pendingDecisions'))]
+          // Compact HUMAN summary: pending count, latest verdict and the most
+          // recently touched artifact, so the lane reads at a glance.
+          const lastArtifact = artifactRows.reduce((best, current) => {
+            if (best === undefined) return current
+            const bestAt = Number(asRecord(best).updatedAt) || 0
+            const currentAt = Number(asRecord(current).updatedAt) || 0
+            return currentAt > bestAt ? current : best
+          }, undefined)
+          const verdictRecord = asRecord(pipeline.validation)
+          const verdictText = asText(verdictRecord.verdict)
+          const summaryParts = [
+            h('span', { key: 'pending', 'data-pm-human-pending-count': String(pending.length) },
+              translate('pipeline.pendingCount', { count: pending.length })),
+            verdictText === undefined
+              ? null
+              : h('span', { key: 'verdict', 'data-pm-human-last-verdict': verdictText },
+                translate('pipeline.lastVerdict', {
+                  verdict: verdictText === 'pass' ? translate('pipeline.verdictPass') : translate('pipeline.verdictSendBack'),
+                  age: waitingAge(verdictRecord.at),
+                })),
+            lastArtifact === undefined
+              ? null
+              : h('span', { key: 'artifact', 'data-pm-human-last-artifact': asText(lastArtifact.id) ?? '' },
+                translate('pipeline.lastArtifact', {
+                  title: asText(lastArtifact.title) ?? asText(lastArtifact.id) ?? '',
+                  version: Number(lastArtifact.version) || 0,
+                  age: waitingAge(lastArtifact.updatedAt),
+                })),
+          ].filter(Boolean)
+          const blocks = [
+            h('div', {
+              key: 'human-summary', 'data-pm-human-summary': '1',
+              style: { display: 'flex', flexDirection: 'column', gap: 1, ...captionStyle },
+            }, summaryParts),
+          ]
           if (pending.length === 0) {
             blocks.push(h('div', { key: 'p-none', style: captionStyle }, translate('tools.approveEmpty')))
           } else {
