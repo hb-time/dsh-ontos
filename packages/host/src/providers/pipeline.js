@@ -60,6 +60,8 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   draft_artifact: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   verdict: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  pause: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  resume: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const PIPE_ACTION_SPECS = Object.freeze({
@@ -223,6 +225,8 @@ function stateSnapshot(runtime) {
       contracts: state.contracts ?? {},
       validation: state.validation ?? null,
       lastAdvancedAt: Number.isFinite(state.lastAdvancedAt) ? state.lastAdvancedAt : null,
+      paused: state.paused === true,
+      pausedReason: typeof state.pausedReason === 'string' ? state.pausedReason : null,
       assignments: runtime.assignments.get(root) ?? {},
       messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
       seq: pipe === undefined ? 0 : intOf(pipe.seq),
@@ -309,6 +313,8 @@ function loadRuntimeState(runtime) {
       terminatedReason: typeof entry.terminatedReason === 'string' ? entry.terminatedReason : null,
       contracts,
       lastAdvancedAt: Number.isFinite(entry.lastAdvancedAt) ? entry.lastAdvancedAt : null,
+      paused: entry.paused === true,
+      pausedReason: typeof entry.pausedReason === 'string' ? entry.pausedReason : null,
       validation: entry.validation !== null && typeof entry.validation === 'object'
         && (entry.validation.verdict === 'pass' || entry.validation.verdict === 'send_back')
         ? {
@@ -410,6 +416,9 @@ function ensurePipelineState(runtime, rootSessionId) {
       validation: null,
       /** Epoch of the last successful advance (null before the first one). */
       lastAdvancedAt: null,
+      /** Soft hold: advances are refused until resume; nothing is terminated. */
+      paused: false,
+      pausedReason: null,
       createdAt: at,
       updatedAt: at,
     }
@@ -664,6 +673,9 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
   if (state.terminated === true) {
     return { ok: false, code: 'CONFLICT', message: 'the pipeline is terminated; advance is closed', details: { terminatedReason: state.terminatedReason ?? null } }
   }
+  if (state.paused === true) {
+    return { ok: false, code: 'CONFLICT', message: 'the pipeline is paused; resume it before advancing', details: { paused: true, pausedReason: state.pausedReason ?? null } }
+  }
   const turnsUsed = Number(state.turnsUsed) || 0
   const maxTurns = Number(state.budget?.maxTurns) || 0
   if (maxTurns > 0 && turnsUsed >= maxTurns) {
@@ -775,7 +787,9 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   const waitingStages = STAGES.filter(stage => stages[stage].state === 'waiting')
   const health = terminated
     ? { state: 'terminated', reasons: [state.terminatedReason ?? 'terminated'] }
-    : pending.length > 0
+    : state.paused === true
+      ? { state: 'blocked', reasons: [state.pausedReason === null ? 'paused' : `paused: ${state.pausedReason}`] }
+      : pending.length > 0
       ? { state: 'blocked', reasons: [`${pending.length} pending decision(s)`] }
       : budgetExhausted
         ? { state: 'blocked', reasons: [`turn budget exhausted (${state.turnsUsed}/${state.budget.maxTurns})`] }
@@ -796,6 +810,8 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     },
     terminated,
     terminatedReason: state.terminatedReason ?? null,
+    paused: state.paused === true,
+    pausedReason: state.paused ? (state.pausedReason ?? null) : null,
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
     contracts: state.contracts ?? {},
@@ -1166,6 +1182,12 @@ function pipelineProvider(env) {
             description: 'Set non-negative turn/token budgets (meters) of the pipeline and what an exhausted turn budget does: block advance or terminate the pipeline.',
           },
           terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' } } },
+          pause: {
+            ...PIPELINE_ACTION_SPECS.pause,
+            args: { reason: { type: 'string' } },
+            description: 'Soft hold: refuse advance until resume (nothing is terminated).',
+          },
+          resume: { ...PIPELINE_ACTION_SPECS.resume, args: {} },
           draft_artifact: {
             ...PIPELINE_ACTION_SPECS.draft_artifact,
             args: { title: { type: 'string', required: true }, content: { type: 'string' } },
@@ -1420,6 +1442,39 @@ function pipelineProvider(env) {
           touchPipeline(runtime, state)
         }
         return ok({ terminated: true, terminatedReason: state.terminatedReason, alreadyTerminated }, { uri: m.uri })
+      },
+
+      async pause(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        if (state.terminated === true) {
+          return fail('CONFLICT', 'a terminated pipeline cannot be paused', { retryable: false })
+        }
+        const already = state.paused === true
+        if (!already) {
+          state.paused = true
+          state.pausedReason = noteText(args?.reason) ?? null
+          touchPipeline(runtime, state)
+        }
+        return ok({ paused: true, pausedReason: state.pausedReason, alreadyPaused: already }, { uri: m.uri })
+      },
+
+      async resume(hub, m) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        const wasPaused = state.paused === true
+        if (wasPaused) {
+          state.paused = false
+          state.pausedReason = null
+          touchPipeline(runtime, state)
+        }
+        return ok({ paused: false, wasPaused }, { uri: m.uri })
       },
 
       async draft_artifact(hub, m, args = {}, exec = {}) {

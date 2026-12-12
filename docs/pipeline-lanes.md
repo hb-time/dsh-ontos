@@ -35,6 +35,8 @@
   "lastAdvancedAt": 1700000000000,
   "lastMessageAt": 1700000000000,
   "health": { "state": "ok|blocked|attention|terminated", "reasons": [] },
+  "paused": false,
+  "pausedReason": null,
   "createdAt": 1700000000000,
   "updatedAt": 1700000000000,
   "stages": {
@@ -69,6 +71,8 @@
 | `verdict` | R1 | `{ verdict: 'pass' \| 'send_back', note?, advance? }`：验证门判定。要求 VALIDATE 阶段有会话；pass 发 `VALIDATE→HUMAN` 管道消息并记录 `status.validation`（round 不变），send_back 发 `VALIDATE→EXECUTE` 并把 round+1；`advance:true` 时 send_back 在同一次调用内尽力推进 EXECUTE（预算闸门拒绝则降级为 warning，判定仍留痕）；终止后 `CONFLICT` |
 | `set_budget` | R1 | `{ maxTurns?, maxTokens?, onExceeded? }`：设置预算（≥0 整数）与超限策略：`block`（默认，拒绝 advance）或 `terminate`（第一次超限即终止管道，原因记为 turn budget exhausted） |
 | `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
+| `pause` | R1 | `{ reason? }`：软暂停——`advance` 返回 `CONFLICT`（`details.paused:true`），不终止也不丢状态；幂等（`alreadyPaused`）；已终止管道拒绝 |
+| `resume` | R1 | `{}`：解除暂停（`wasPaused` 表示是否真的暂停过） |
 
 `describe`：`reconcile: 'observe'`，字段为 `status.*`，`lifecycle: { states: ['ready','busy'] }`（`terminated` 或任一会话 waiting → `busy`），`meta.lifecycle` 同步。
 
@@ -112,6 +116,7 @@
 
 面板不再有 Tab 栏：主界面即五泳道管道视图。
 
+- **暂停/恢复**：工具栏菜单里有「暂停/恢复」项（`pause {reason:"panel"}` / `resume`）；暂停时管道头显示 `paused` 徽标（title=原因），health 变为 `blocked`，`advance` 被拒绝但状态全部保留。
 - **管道头**：目标、预算（turns/tokens 用量对上限）、**健康徽标**（`health.state`：ok / blocked[待决或预算耗尽] / attention[阶段 waiting] / terminated，reasons 作为 title）、终止状态、`终止` 动作。
 - **阶段流动计数**：每列头部显示该阶段的 `in N` / `out N`（按管道消息 from/to 统计），无消息的阶段不显示；
 - **编排活动**：ORCHESTRATE 列显示 `last advance {age}`（来自 `status.lastAdvancedAt`，null 不显示）；
@@ -173,11 +178,11 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `6039f56505e5`（325819 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `6b0b7afe295d`（327255 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 133/133（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 141/141（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
@@ -187,6 +192,10 @@
 - **读取**：激活时 best-effort 恢复；文件损坏、版本不符（`version !== 1`）、超限（>4MB）或字段非法都直接忽略并回到全新运行时，绝不阻断插件激活；阶段分配与消息会再次校验（未知阶段/非字符串 id/自环消息被丢弃）。
 - **关闭**：`createBus({ registryFile: null })` 或 `pipelineStateFile: null` 时保持内存态（离线测试/临时宿主）；测试可 `flush()` 同步落盘。
 - **线上验证**：`set_goal text=live-persistence-probe` 后完整重载插件，`dsh/pipeline/<root>` 的 `status.goal` 恢复为 `live-persistence-probe`（随后重置为空），文件内可见 11 条管道快照。
+
+### 5.9 暂停状态持久化
+
+`paused` 与 `pausedReason` 与 goal/预算/契约/判定一起写入状态文件；恢复时只接受布尔 paused 与字符串原因。暂停不影响 verdict/provide（人工门仍可操作），只拦截 `advance`（含 send_back 的 nudge，降级为 warning）。
 
 ### 6.0 活动时钟
 

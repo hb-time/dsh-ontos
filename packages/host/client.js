@@ -89,6 +89,11 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} turns',
       'pipeline.budgetUnlimited': 'unlimited',
       'pipeline.budgetTerminate': 'terminate on excess',
+      'pipeline.pause': 'Pause',
+      'pipeline.resume': 'Resume',
+      'pipeline.paused': 'paused',
+      'pipeline.pausedOk': 'Pipeline paused',
+      'pipeline.resumed': 'Pipeline resumed',
       'pipeline.healthLabel': 'Health',
       'pipeline.health.ok': 'ok',
       'pipeline.health.blocked': 'blocked',
@@ -427,6 +432,11 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} 回合',
       'pipeline.budgetUnlimited': '无上限',
       'pipeline.budgetTerminate': '超限终止',
+      'pipeline.pause': '暂停',
+      'pipeline.resume': '恢复',
+      'pipeline.paused': '已暂停',
+      'pipeline.pausedOk': '管道已暂停',
+      'pipeline.resumed': '管道已恢复',
       'pipeline.healthLabel': '健康',
       'pipeline.health.ok': '正常',
       'pipeline.health.blocked': '阻塞',
@@ -4361,6 +4371,16 @@ window.__ModuleLoader__.load({
                 return copy === key ? state : copy
               })()}`)
             })(),
+            pipelinePaused
+              ? h('span', {
+                key: 'paused', 'data-pm-pipeline-paused': '1',
+                title: asText(pipeline.pausedReason) ?? '',
+                style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-state-warn-primary)', fontWeight: 600 },
+              }, translate('pipeline.paused'))
+              : null,
+            // Rejected pause/resume calls surface in the pipeline header.
+            noteFor('pipeline-pause'),
+            noteFor('pipeline-resume'),
             pipelineTerminated
               ? h('span', {
                 key: 'terminated', 'data-pm-pipeline-terminated-badge': '1',
@@ -5135,6 +5155,7 @@ window.__ModuleLoader__.load({
         const assignedSessionIds = new Set()
         for (const stage of ASSIGNABLE_STAGES) for (const entry of stageSessions(stage)) assignedSessionIds.add(entry.sessionId)
         const pipelineTerminated = pipeline.terminated === true
+        const pipelinePaused = pipeline.paused === true
         const budget = asRecord(pipeline.budget)
         const matchesFilters = (agent) => {
           const status = asRecord(agent.status)
@@ -5226,6 +5247,12 @@ window.__ModuleLoader__.load({
             item('drawer-overview', translate('panel.tab.overview'), () => panelStore.set('overview')),
             item('drawer-executions', translate('panel.tab.executions'), () => panelStore.set('executions')),
             item('drawer-console', translate('panel.tab.console'), () => panelStore.set('console')),
+            pipelineTerminated
+              ? null
+              : item(pipelinePaused ? 'resume' : 'pause', pipelinePaused ? translate('pipeline.resume') : translate('pipeline.pause'), () => {
+                const action = pipelinePaused ? 'resume' : 'pause'
+                invoke(`pipeline-${action}`, pipelineUri(), action, action === 'pause' ? { reason: 'panel' } : {}, translate(pipelinePaused ? 'pipeline.resumed' : 'pipeline.pausedOk'))
+              }),
             pipelineTerminated
               ? null
               : item('terminate', confirmTerminate ? translate('pipeline.terminateConfirm') : translate('pipeline.terminate'), () => {

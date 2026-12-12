@@ -1917,7 +1917,7 @@ function makeLocaleFace(active) {
       .map(node => node.props['data-pm-action'])
     const menuRows = findAll(menu ?? {}, node => node.props?.['data-pm-action'] !== undefined)
     check('K43b', menu !== undefined
-      && menuItems.join(',') === 'new-session,refresh,drawer-overview,drawer-executions,drawer-console,terminate'
+      && menuItems.join(',') === 'new-session,refresh,drawer-overview,drawer-executions,drawer-console,pause,terminate'
       && actionsToggle().props['aria-expanded'] === true
       && Number(menu.props.style?.minWidth) >= 220
       && /bg-layer-2|bg-base|#ffffff/.test(String(menu.props.style?.background ?? ''))
@@ -1936,6 +1936,79 @@ function makeLocaleFace(active) {
     await flush()
     check('K43d', findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined).length === 0,
       'an outside click closes the action popover')
+
+    // Pause/resume: the header shows a paused badge with its reason, and the
+    // actions menu swaps pause ↔ resume (neither exists on a terminated run).
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ paused: true, pausedReason: 'budget review' })] })
+    drainTimers()
+    await flush()
+    const pausedBadge = findAll(renderTools(), node => node.props?.['data-pm-pipeline-paused'] !== undefined)[0]
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    check('K123', pausedBadge !== undefined && pausedBadge.props['data-pm-pipeline-paused'] === '1'
+      && textOf(pausedBadge) === 'paused' && pausedBadge.props.title === 'budget review'
+      && String(pausedBadge.props.style?.color).includes('state-warn-primary')
+      && findAll(renderTools(), node => node.props?.['data-pm-pipeline-paused'] !== undefined).length === 0,
+      `paused=${JSON.stringify(textOf(pausedBadge ?? {}))} title=${JSON.stringify(pausedBadge?.props.title)}`)
+    const actionMenu = async () => {
+      actionsToggle().props.onClick()
+      await flush()
+      return findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined)[0]
+    }
+    const actionKeys = menu => findAll(menu, node => node.props?.['data-pm-action'] !== undefined)
+      .map(node => node.props['data-pm-action'])
+    const pauseMenu = await actionMenu()
+    const pauseKeys = actionKeys(pauseMenu)
+    const callsBeforePause = calls.length
+    await findAll(pauseMenu, node => node.props?.['data-pm-action'] === 'pause')[0].props.onClick()
+    await flush()
+    check('K124', pauseKeys.join(',') === 'new-session,refresh,drawer-overview,drawer-executions,drawer-console,pause,terminate'
+      && calls.length === callsBeforePause + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'pause'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ reason: 'panel' })
+      && findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined).length === 0,
+      JSON.stringify(bodyOf().args))
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ paused: true })] })
+    drainTimers()
+    await flush()
+    const resumeMenu = await actionMenu()
+    const resumeKeys = actionKeys(resumeMenu)
+    const callsBeforeResume = calls.length
+    await findAll(resumeMenu, node => node.props?.['data-pm-action'] === 'resume')[0].props.onClick()
+    await flush()
+    const resumeCall = calls.at(-1)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ terminated: true })] })
+    drainTimers()
+    await flush()
+    const stoppedMenu = await actionMenu()
+    const stoppedKeys = actionKeys(stoppedMenu)
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0].props.onClick({ target: { closest: () => null } })
+    await flush()
+    check('K125', resumeKeys.includes('resume') && resumeKeys.includes('pause') === false
+      && calls.length === callsBeforeResume + 1
+      && resumeCall.body.args.uri === 'pm://dsh/pipeline/s-idle' && resumeCall.body.args.action === 'resume'
+      && JSON.stringify(resumeCall.body.args.args) === '{}'
+      && stoppedKeys.includes('pause') === false && stoppedKeys.includes('resume') === false,
+      `resume=${JSON.stringify(resumeCall.body.args)} stopped=${stoppedKeys.join(',')}`)
+    // A rejected pause/resume surfaces the host error in the pipeline header.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const pauseFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ ok: true, value: { ok: false, code: 'CONFLICT', message: 'pause locked' } }),
+    })
+    const failedMenu = await actionMenu()
+    await findAll(failedMenu, node => node.props?.['data-pm-action'] === 'pause')[0].props.onClick()
+    await flush()
+    check('K126', /CONFLICT: pause locked/.test(textOf(findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0] ?? {})),
+      textOf(findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0] ?? {}).slice(0, 200))
+    globalThis.fetch = pauseFetch
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
 
     // Secondary surfaces moved into the toolbar: a drawer overlay opens from
     // the actions menu and closes back to the pipeline main view.

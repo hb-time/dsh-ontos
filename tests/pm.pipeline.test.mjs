@@ -800,6 +800,58 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   scenario.dispose()
 }
 
+// ── 6g. pause / resume: a soft hold that is not a termination ──────────────
+
+{
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+
+  const paused = await scenario.pipelineProvider.actions.pause(scenario.hub, matter.data, { reason: 'waiting for review' })
+  check('P110', paused.ok === true && paused.data.paused === true && paused.data.pausedReason === 'waiting for review',
+    JSON.stringify(paused.data))
+  const pausedStatus = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P110b', pausedStatus.paused === true && pausedStatus.health.state === 'blocked'
+    && /paused/.test(pausedStatus.health.reasons[0]),
+    JSON.stringify({ paused: pausedStatus.paused, health: pausedStatus.health }))
+  const refused = await scenario.pipelineProvider.actions.advance(scenario.hub, pausedStatus === undefined ? matter.data : scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P110c', refused.ok === false && refused.code === 'CONFLICT' && refused.details?.paused === true
+    && controller.calls.length === 0, JSON.stringify({ code: refused.code, details: refused.details }))
+  const again = await scenario.pipelineProvider.actions.pause(scenario.hub, matter.data, {})
+  check('P110d', again.ok === true && again.data.alreadyPaused === true && again.data.pausedReason === 'waiting for review',
+    JSON.stringify(again.data))
+  const resumed = await scenario.pipelineProvider.actions.resume(scenario.hub, matter.data)
+  check('P110e', resumed.ok === true && resumed.data.wasPaused === true && resumed.data.paused === false,
+    JSON.stringify(resumed.data))
+  const advanced = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P110f', advanced.ok === true && advanced.data.advanced.join(',') === 'sub' && controller.calls.length === 1,
+    JSON.stringify({ advanced: advanced.data?.advanced, calls: controller.calls.length }))
+
+  // Termination wins: a terminated pipeline cannot be paused.
+  await scenario.pipelineProvider.actions.terminate(scenario.hub, matter.data, {})
+  const pausedAfterStop = await scenario.pipelineProvider.actions.pause(scenario.hub, matter.data, {})
+  check('P110g', pausedAfterStop.ok === false && pausedAfterStop.code === 'CONFLICT', pausedAfterStop.code)
+
+  // The pause survives a reload.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-pause-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  const writerMatter = await writer.hub.get(pipelineUri)
+  await writer.pipelineProvider.actions.pause(writer.hub, writerMatter.data, { reason: 'maintenance' })
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status
+  check('P110h', restored.paused === true && restored.pausedReason === 'maintenance', JSON.stringify({ paused: restored.paused, reason: restored.pausedReason }))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+  scenario.dispose()
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {
