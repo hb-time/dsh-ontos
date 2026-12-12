@@ -369,7 +369,7 @@ const react = {
           value: {
             ok: true, code: 'OK',
             data: { items: [
-              { uri: 'pm://dsh/model/p::m', kind: 'dsh/model', id: 'p::m', status: { provider: 'p', providerName: 'P', model: 'm', name: 'M' } },
+              { uri: 'pm://dsh/model/p::m', kind: 'dsh/model', id: 'p::m', status: { provider: 'p', providerName: 'P', model: 'm', name: 'M', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }], defaultEffort: 'low' } } },
               { uri: 'pm://dsh/model/q::n', kind: 'dsh/model', id: 'q::n', status: { provider: 'q', providerName: 'Q', model: 'n', name: 'N' } },
             ] },
           },
@@ -1082,6 +1082,35 @@ const react = {
     check('K47e', referenceMenu?.props['data-pm-mention-kind'] === 'reference'
       && findAll(referenceMenu, node => node.props?.['data-pm-mention'] !== undefined).length === 3,
       `kind=${referenceMenu?.props['data-pm-mention-kind']}`)
+    await closeDock()
+    drainTimers()
+    await flush()
+  }
+
+  // ── dock: thinking depth (model reasoning effort) ────────────────────────
+  {
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    const effortSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-effort'] !== undefined)[0]
+    const effortOptions = findAll(effortSelect(), node => node.type === 'option').map(node => node.props.value)
+    check('K48', effortSelect() !== undefined && effortSelect().props['data-pm-dock-effort'] === 'high'
+      && effortSelect().props.value === 'high' && effortOptions.join(',') === 'low,medium,high'
+      && effortSelect().props['aria-label'] === 'Thinking depth',
+      `effort=${effortSelect()?.props['data-pm-dock-effort']} options=${effortOptions.join(',')}`)
+    await effortSelect().props.onChange({ target: { value: 'low' } })
+    await flush()
+    check('K48b', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.action === 'select_model'
+      && bodyOf().args.args.provider === 'p' && bodyOf().args.args.model === 'm'
+      && bodyOf().args.args.reasoningEffort === 'low', JSON.stringify(bodyOf().args))
+    // A route without reasoning metadata shows no effort selector.
+    const modelSelect = findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
+    await modelSelect.props.onChange({ target: { value: 'q::n' } })
+    await flush()
+    check('K48c', bodyOf().args.args.provider === 'q' && bodyOf().args.args.reasoningEffort === undefined,
+      JSON.stringify(bodyOf().args))
     await closeDock()
     drainTimers()
     await flush()

@@ -172,6 +172,8 @@ window.__ModuleLoader__.load({
       'tools.mode.steer': 'Steer',
       'tools.mode.inject': 'Inject',
       'tools.model': 'Model',
+      'tools.effort': 'Thinking depth',
+      'tools.effortChanged': 'Thinking depth switched',
       'tools.modelUnknown': 'No model catalog',
       'tools.modelChanged': 'Model switched',
       'tools.injected': 'Context injected',
@@ -363,6 +365,8 @@ window.__ModuleLoader__.load({
       'tools.mode.steer': '转向',
       'tools.mode.inject': '注入',
       'tools.model': '模型',
+      'tools.effort': '思考深度',
+      'tools.effortChanged': '思考深度已切换',
       'tools.modelUnknown': '暂无模型目录',
       'tools.modelChanged': '模型已切换',
       'tools.injected': '上下文已注入',
@@ -2186,12 +2190,15 @@ window.__ModuleLoader__.load({
           } catch { /* timers are best effort */ }
         }
 
-        /** Switch the focused session's routed model. */
-        const changeModel = async (agent, key) => {
+        /** Switch the focused session's routed model and/or its thinking depth. */
+        const changeModel = async (agent, key, effort) => {
           const id = asText(agent.id) ?? ''
           const [provider, model] = String(key ?? '').split('::')
           if (id === '' || provider === undefined || model === undefined) return
-          await invoke(id, `pm://dsh/session/${encodeURIComponent(id)}`, 'select_model', { provider, model }, translate('tools.modelChanged'))
+          const args = { provider, model }
+          if (typeof effort === 'string' && effort !== '') args.reasoningEffort = effort
+          await invoke(id, `pm://dsh/session/${encodeURIComponent(id)}`, 'select_model', args,
+            effort === undefined ? translate('tools.modelChanged') : translate('tools.effortChanged'))
         }
 
         const toggleTimeline = (agent) => {
@@ -2775,6 +2782,12 @@ window.__ModuleLoader__.load({
             ? `${modelInfo.provider}::${modelInfo.model}`
             : (asText(status.model) ?? '')
           const reasoning = asText(modelInfo.reasoningEffort)
+          const selectedCatalogModel = catalog.models.find(model => `${model.provider}::${model.model}` === currentModel)
+          const reasoningMeta = asRecord(asRecord(selectedCatalogModel).reasoning)
+          const effortChoices = asArray(reasoningMeta.efforts)
+            .map(effort => ({ id: asText(asRecord(effort).id), name: asText(asRecord(effort).name) ?? asText(asRecord(effort).id) }))
+            .filter(effort => effort.id !== undefined)
+          const effortValue = reasoning ?? asText(reasoningMeta.defaultEffort) ?? ''
           const modelOptions = catalog.models.length === 0
             ? [h('option', { key: 'current', value: currentModel }, currentModel === '' ? translate('tools.modelUnknown') : currentModel)]
             : catalog.models.map(model => {
@@ -2936,12 +2949,24 @@ window.__ModuleLoader__.load({
                 key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
                 value: currentModel, onChange: event => changeModel(agent, event.target.value),
                 style: {
-                  ...selectStyle(), flex: '0 1 auto', height: 26, minWidth: 150, maxWidth: '45%',
+                  ...selectStyle(), flex: '0 1 auto', height: 26, minWidth: 130, maxWidth: '40%',
                   padding: '2px 8px', boxSizing: 'border-box',
                   background: 'transparent', border: '1px solid transparent',
                 },
               }, modelOptions),
-            ]),
+              effortChoices.length === 0
+                ? null
+                : h('select', {
+                  key: 'effort', 'data-pm-dock-effort': effortValue, 'aria-label': translate('tools.effort'),
+                  title: translate('tools.effort'),
+                  value: effortValue, onChange: event => changeModel(agent, currentModel, event.target.value),
+                  style: {
+                    ...selectStyle(), flex: 'none', height: 26, width: 96,
+                    padding: '2px 8px', boxSizing: 'border-box',
+                    background: 'transparent', border: '1px solid transparent',
+                  },
+                }, effortChoices.map(effort => h('option', { key: effort.id, value: effort.id }, effort.name))),
+            ].filter(Boolean)),
             // Row 2: four-row multiline composer.
             canChat
               ? h('div', { key: 'composer', style: { display: 'flex' } }, [
