@@ -1180,7 +1180,7 @@ window.__ModuleLoader__.load({
     // cubic-bezier(0.2, 0.8, 0.2, 1)) and honour prefers-reduced-motion.
     const MOTION_CSS = `
 .pmv2-motion { display: none; }
-.pmv2-body { animation: pmv2-enter 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pmv2-body { animation: pmv2-fade 140ms ease both; flex: 1 1 auto; min-height: 0; }
 .pmv2-body button, .pmv2-body input, .pmv2-tabs button,
 .pmv2-dock button, .pmv2-dock input {
   transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease,
@@ -1223,6 +1223,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-tertiary, rgba(127, 127, 127, 0.14))) !important;
 }
 .pmv2-filters { animation: pmv2-enter 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes pmv2-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pmv2-enter { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @keyframes pmv2-card-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pmv2-pop { from { transform: scale(0.72); opacity: 0.4; } to { transform: none; opacity: 1; } }
@@ -2751,15 +2752,16 @@ window.__ModuleLoader__.load({
               // Pinned to the bottom of the page (not to the lanes column), half
               // the viewport width and centred. The shell is transparent; one
               // unified surface wraps the rows.
-              position: 'fixed', bottom: 16, left: '50%', zIndex: 40,
+              position: 'fixed', bottom: 16, left: 0, right: 0, zIndex: 40,
+              marginLeft: 'auto', marginRight: 'auto',
               width: '50vw', minWidth: 360, maxWidth: 720,
               display: 'flex', flexDirection: 'column', gap: 6, padding: 0,
               background: 'transparent', border: 'none', boxShadow: 'none',
               color: 'var(--dsw-alias-label-primary)',
               transition: 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease',
               ...(dock.closing === true
-                ? { transform: 'translateX(-50%) translateY(calc(100% + 16px))', opacity: 0, pointerEvents: 'none' }
-                : { transform: 'translateX(-50%)', opacity: 1 }),
+                ? { transform: 'translateY(calc(100% + 16px))', opacity: 0, pointerEvents: 'none' }
+                : { opacity: 1 }),
             },
           }, [
             // Title outside the boxes, above them, regular weight. No close button:
@@ -3049,7 +3051,7 @@ window.__ModuleLoader__.load({
           'data-pm-tab': tab,
           style: {
             display: 'flex', flexDirection: 'column', gap: 10,
-            padding: '14px 18px', height: '100%', overflow: 'auto',
+            padding: '14px 18px', height: '100%', minHeight: 0, overflow: 'auto',
             fontSize: 13, color: 'var(--dsw-alias-label-primary)',
           },
         }, [
@@ -3079,7 +3081,7 @@ window.__ModuleLoader__.load({
           ]),
           h('div', {
             key: 'body', role: 'tabpanel', className: 'pmv2-body',
-            style: { display: 'flex', flexDirection: 'column', minHeight: 0 },
+            style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' },
           }, [h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS), body]),
         ])
       }

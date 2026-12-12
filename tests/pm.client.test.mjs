@@ -884,8 +884,10 @@ const react = {
       && title().props.style?.fontWeight === 400 && agentBox() !== undefined
       && agentBox().props.style?.border === undefined
       && dock().props.style?.position === 'fixed' && dock().props.style?.bottom === 16
-      && dock().props.style?.left === '50%' && dock().props.style?.width === '50vw'
-      && String(dock().props.style?.transform).includes('translateX(-50%)')
+      && dock().props.style?.left === 0 && dock().props.style?.right === 0
+      && dock().props.style?.marginLeft === 'auto' && dock().props.style?.marginRight === 'auto'
+      && dock().props.style?.width === '50vw'
+      && dock().props.style?.transform === undefined
       && composer().props.style?.resize === 'none'
       && dock().props.style?.background === 'transparent'
       && dock().props.style?.border === 'none' && dock().props.style?.boxShadow === 'none'
@@ -965,8 +967,10 @@ const react = {
   check('K32b', !/#[0-9a-f]{3,6}\b/i.test(css) && /var\(--dsw-alias-state-warn-primary\)/.test(css)
     && /var\(--dsw-focus-ring-color/.test(css), 'motion CSS uses theme tokens only')
   const bodyContainer = findAll(GlobalPanel({}), node => node.props?.className === 'pmv2-body')[0]
-  check('K32c', bodyContainer !== undefined && /animation/.test(String(bodyContainer.props.style?.animation ?? '')) === false,
-    'the animated body keeps its layout style inline (animation comes from CSS)')
+  check('K32c', bodyContainer !== undefined && /animation/.test(String(bodyContainer.props.style?.animation ?? '')) === false
+    && bodyContainer.props.style?.flex === 1 && bodyContainer.props.style?.minHeight === 0
+    && /\.pmv2-body \{ animation: pmv2-fade/.test(css) && /@keyframes pmv2-fade/.test(css),
+    'the body fills the panel and fades without a transform (fixed dock containment)')
   const motionCards = findAll(renderTools(), node => String(node.props?.className ?? '').split(' ').includes('pmv2-card'))
   const delays = motionCards.map(node => node.props?.style?.animationDelay)
   check('K33', motionCards.length === 5 && delays[0] === '0ms' && delays[1] === '24ms'
