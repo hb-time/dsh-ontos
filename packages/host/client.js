@@ -2749,12 +2749,12 @@ window.__ModuleLoader__.load({
             className: 'pmv2-dock',
             'aria-label': translate('tools.dockAria'),
             style: {
-              // Pinned to the bottom of the page (not to the lanes column), half
-              // the viewport width and centred. The shell is transparent; one
-              // unified surface wraps the rows.
-              position: 'fixed', bottom: 16, left: 0, right: 0, zIndex: 40,
-              marginLeft: 'auto', marginRight: 'auto',
-              width: '50vw', minWidth: 360, maxWidth: 720,
+              // Footer of the Tools column: half of the panel body width, centred,
+              // so it follows pmv2-body when the layout changes. The shell is
+              // transparent; one unified surface wraps the rows.
+              position: 'relative', zIndex: 40,
+              alignSelf: 'center', width: '50%', minWidth: 320, maxWidth: 720,
+              marginTop: 4, marginBottom: 12,
               display: 'flex', flexDirection: 'column', gap: 6, padding: 0,
               background: 'transparent', border: 'none', boxShadow: 'none',
               color: 'var(--dsw-alias-label-primary)',
@@ -2949,8 +2949,9 @@ window.__ModuleLoader__.load({
         return h('div', {
           key: 'tools',
           'data-pm-tools': 'lanes',
-          // Bottom padding keeps the last lane row clear of the floating dock.
-          style: { display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 200 },
+          // Full height: the lane list scrolls inside, the dock is a footer that
+          // follows the body width (no viewport-fixed positioning).
+          style: { display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0, height: '100%' },
           // Clicking outside the popover closes it; clicking outside both the
           // dock and any card drops the focus, which slides the dock down.
           onClick: event => {
@@ -2966,6 +2967,10 @@ window.__ModuleLoader__.load({
             }
           },
         }, [
+          h('div', {
+            key: 'scroll', 'data-pm-tools-scroll': '1',
+            style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 8 },
+          }, [
           h('div', { key: 'bar', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' } }, [
             h('div', { key: 'actions', style: { position: 'relative', flex: 'none' } }, [
               h('button', {
@@ -3032,6 +3037,7 @@ window.__ModuleLoader__.load({
                 shownAgents.length === 0 ? translate('tools.filterNoMatch') : translate('tools.empty'))]
               : groups[lane].map((agent, index) => renderCard(agent, index))),
           ]))),
+          ]),
           renderDock(),
         ].filter(Boolean))
       }

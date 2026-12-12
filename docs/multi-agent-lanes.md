@@ -172,7 +172,7 @@ approval/request,user-questions/request
 | 操作成功卡片 | 620ms 绿色光环一次（`.pmv2-card-flash`） | 已发送/已转向这类“没有请求块消失”的动作也有反馈 |
 | 已决定的请求 | 乐观移除：决定成功即刻从泳道消失，不等 2s 轮询；总线不再列出该 id 时清掉记录 | 点了就消失，避免“批了还挂着” |
 | **卡片 Focus** `.pmv2-card-focused` | 2.4s 呼吸光环（box-shadow 1px↔4px，品牌色），聚焦即开始；离开 Focus 立即停止 | 明确“dock 正在驱动哪张卡片”，且不打扰其他卡片 |
-| **共享 dock 浮出/下滑** | 半屏宽、auto-margin 居中，`fixed` 固定在页面最下方（bottom 16px，仅差一行）；`.pmv2-body` 撑满全高且不带动画 transform（避免 fixed 包含块），三行统一在一个带底容器内；打开 220ms 从底部上浮（`pmv2-dock-in`：translateY 18px + 淡入）；关闭 `transform: translateY(calc(100% + 16px))` + 透明度 180ms 过渡后卸载 | “从底部浮出、向下隐藏”的手感，关闭也不闪断 |
+| **共享 dock 浮出/下滑** | 作为 Tools 列页脚（相对 `pmv2-body` 的 50% 宽、居中、距底 12px），宽度自动跟随面板宽度；三行统一在一个带底容器内；打开 220ms 从底部上浮（`pmv2-dock-in`：translateY 18px + 淡入）；关闭 `transform: translateY(calc(100% + 16px))` + 透明度 180ms 过渡后卸载 | “从底部浮出、向下隐藏”的手感，关闭也不闪断 |
 | 按钮 / 输入框 | 背景/边框/颜色/透明度 100–120ms 过渡；hover 亮度 +6%；active 下移 1px；`focus-visible` 主题焦点环 | 操作有即时反馈，键盘可见 |
 | 禁用态 | 透明度过渡 + `opacity 0.55` | 禁用不再“看起来能点” |
 
@@ -223,7 +223,7 @@ approval/request,user-questions/request
 
 ### 3.6 共享聊天浮层（dock）
 
-卡片不再各自带输入框；聊天能力集中在 Tools 面板底部的**共享 dock**，只在有 Focus 卡片时出现。标题在框外，**三行内容由同一个带底容器（`data-pm-dock-surface`：`bg-layer-2` 底 + `border-l1` 边 + 圆角 + 上浮阴影）统一包裹**，不再给每个控件单独的胶囊；`position: fixed; bottom: 16px; left: 0; right: 0; margin: auto; width: 50vw`——**固定在页面最下方**（与底部只差一行、宽度为页面 1/2，左右 auto-margin 居中，不用 `left:50%+translateX` 以免被入场动画覆盖），不再停在泳道内容中间；`.pmv2-body` 设 `flex:1; min-height:0` 且入场只用 opacity（无 transform），否则它会成为 fixed 浮层的包含块、把浮层截在半屏；220ms 从底部浮出、失焦 180ms 下滑隐藏（`data-pm-dock` / `data-pm-dock-state=open|closed`）。Tools 列表底部留 200px padding，保证最后一行可滚动到浮层之上。
+卡片不再各自带输入框；聊天能力集中在 Tools 面板底部的**共享 dock**，只在有 Focus 卡片时出现。标题在框外，**三行内容由同一个带底容器（`data-pm-dock-surface`：`bg-layer-2` 底 + `border-l1` 边 + 圆角 + 上浮阴影）统一包裹**，不再给每个控件单独的胶囊；不再用 viewport fixed：ToolsTab 变成 `height:100%` 的 flex 列——内部 `data-pm-tools-scroll`（`flex:1; min-height:0; overflow:auto`）滚动泳道内容，dock 作为**同列的页脚**（`position:relative`、`width:50%`、`alignSelf:center`、`marginBottom:12`）。宽度百分比相对 `pmv2-body` 计算，因此面板变宽/变窄、侧栏展开收起时会**自动跟随**，与页面宽度无关；`.pmv2-body` 设 `flex:1; min-height:0` 且入场只用 opacity（无 transform）；220ms 从底部浮出、失焦 180ms 下滑隐藏（`data-pm-dock` / `data-pm-dock-state=open|closed`）。Tools 列表底部留 200px padding，保证最后一行可滚动到浮层之上。
 
 内含式三行 + 框外标题（无关闭按钮，点卡片/点外部关闭）：
 
@@ -257,7 +257,7 @@ approval/request,user-questions/request
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `4589321b8f9e`，168003 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-card-focused`、`data-pm-dock`、`data-pm-dock-mode`、`data-pm-dock-model`、`data-pm-dock-input`、`data-pm-dock-send`、`data-pm-dock-surface`、`data-pm-dock-more`、`data-pm-dock-more-state`、`data-pm-dock-action`、`data-pm-dock-mode-option`、`data-pm-dock-title`、`data-pm-mention-menu`、`data-pm-waterfall`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`，即 Focus、共享 dock、模式/模型切换、卡内瀑布、mention 与筛选都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `30c8e4287072`，168334 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-card-focused`、`data-pm-dock`、`data-pm-dock-mode`、`data-pm-dock-model`、`data-pm-dock-input`、`data-pm-dock-send`、`data-pm-dock-surface`、`data-pm-dock-more`、`data-pm-dock-more-state`、`data-pm-dock-action`、`data-pm-dock-mode-option`、`data-pm-dock-title`、`data-pm-mention-menu`、`data-pm-waterfall`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`，即 Focus、共享 dock、模式/模型切换、卡内瀑布、mention 与筛选都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 

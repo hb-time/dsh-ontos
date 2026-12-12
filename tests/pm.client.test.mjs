@@ -883,11 +883,11 @@ const react = {
       && composer().type === 'textarea' && composer().props.rows === 4
       && title().props.style?.fontWeight === 400 && agentBox() !== undefined
       && agentBox().props.style?.border === undefined
-      && dock().props.style?.position === 'fixed' && dock().props.style?.bottom === 16
-      && dock().props.style?.left === 0 && dock().props.style?.right === 0
-      && dock().props.style?.marginLeft === 'auto' && dock().props.style?.marginRight === 'auto'
-      && dock().props.style?.width === '50vw'
-      && dock().props.style?.transform === undefined
+      && dock().props.style?.position === 'relative'
+      && dock().props.style?.width === '50%' && dock().props.style?.alignSelf === 'center'
+      && findAll(renderTools(), node => node.props?.['data-pm-tools-scroll'] !== undefined).length === 1
+      && findAll(findAll(renderTools(), node => node.props?.['data-pm-tools-scroll'] !== undefined)[0],
+        node => node.props?.['data-pm-dock'] !== undefined).length === 0
       && composer().props.style?.resize === 'none'
       && dock().props.style?.background === 'transparent'
       && dock().props.style?.border === 'none' && dock().props.style?.boxShadow === 'none'
