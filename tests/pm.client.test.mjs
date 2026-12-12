@@ -46,6 +46,46 @@ const react = {
   useRef: value => ({ current: value }),
   useCallback: fn => fn,
 }
+/**
+ * The Host locale face (`ctx.get('locale')`): dictionaries, a snapshot object
+ * whose `active` carries the UI language, and `bind(namespace)` resolving the
+ * active language per call. This is the real shape — `getLocale()` returns a
+ * snapshot object, not a string.
+ */
+function makeLocaleFace(active) {
+  const dictionaries = new Map()
+  const normalize = locale => String(locale).toLowerCase()
+  const face = {
+    active,
+    registrations: [],
+    register(namespace, localeOrDicts) {
+      if (typeof localeOrDicts === 'string') return () => {}
+      const table = new Map()
+      for (const [locale, dict] of Object.entries(localeOrDicts)) table.set(normalize(locale), dict)
+      dictionaries.set(namespace, table)
+      face.registrations.push({ namespace, dictionaries: localeOrDicts })
+      return () => {}
+    },
+    getSnapshot() { return { active: face.active, locales: [], revision: 0 } },
+    subscribe() { return () => {} },
+    bind(namespace) {
+      return (key, params) => {
+        const table = dictionaries.get(namespace)
+        let template
+        for (const locale of [normalize(face.active), 'en']) {
+          const value = table?.get(locale)?.[key]
+          if (value !== undefined) { template = value; break }
+        }
+        if (template === undefined) template = key
+        if (params === undefined) return template
+        return template.replace(/\{([a-z]+)\}/gi, (match, name) => (params[name] === undefined ? match : String(params[name])))
+      }
+    },
+    setActive(next) { face.active = next },
+  }
+  return face
+}
+
 {
   let captured
   const fakeWindow = { __ModuleLoader__: { load(definition) { captured = definition } } }
@@ -231,6 +271,7 @@ const react = {
     { sessionId: 's-child', label: 'Child run', displayTitle: 'Child run', mention: '@[Child run](dsh-session:InNlc3Npb24tY2hpbGQ)', cwd: '/w', sameWorkspace: true, createdAt: mentionNow - 30 * 1000 },
     { sessionId: 's-far', label: 'Far run', displayTitle: 'Far run', mention: '@[Far run](dsh-session:InNlc3Npb24tZmFy)', cwd: '/tmp/other', sameWorkspace: false, createdAt: mentionNow - 2 * 60 * 60 * 1000 },
   ] }) }
+  const harnessLocale = makeLocaleFace('en')
   const selected = []
   const opened = []
   const card = { kind: 'approval', callId: 'call-1', aborted: 0, abort() { this.aborted += 1 } }
@@ -259,7 +300,7 @@ const react = {
       }
       if (name === 'sessions') return { list: { getSnapshot: () => ({ byId: sessionSummaries }), subscribe: () => () => {} } }
       if (name === 'workspaces') return { list: { getSnapshot: () => ({ archivedSessionIds: ['s-arch', 's-cold-arch'] }), subscribe: () => () => {} } }
-      if (name === 'locale') return { register() {}, getLocale: () => 'en' }
+      if (name === 'locale') return harnessLocale
       return undefined
     },
   }
@@ -1523,16 +1564,9 @@ const react = {
     const fakeWindow = { __ModuleLoader__: { load(definition) { captured = definition } } }
     new Function('window', source)(fakeWindow)
     const moduleZh = captured.factory(() => react)
-    const registrations = []
-    moduleZh.__test.installLocale({
-      get(name) {
-        if (name === 'locale') {
-          return { register(namespace, dictionaries) { registrations.push(dictionaries) }, getLocale: () => 'zh' }
-        }
-        return undefined
-      },
-    })
-    const dictionaries = registrations[0]
+    const zhLocale = makeLocaleFace('zh')
+    moduleZh.__test.installLocale({ get(name) { return name === 'locale' ? zhLocale : undefined } })
+    const dictionaries = zhLocale.registrations[0].dictionaries
     check('K55', Object.keys(dictionaries.en).sort().join(',') === Object.keys(dictionaries.zh).sort().join(','),
       `en=${Object.keys(dictionaries.en).length} zh=${Object.keys(dictionaries.zh).length}`)
     const goalRow = moduleZh.__test.commandRowOf({
@@ -1549,6 +1583,56 @@ const react = {
       && moduleZh.__test.mentionSegments('/目标 写文档', { commands: catalog.tokens, skills: new Set() })
         .filter(segment => segment.type === 'ref')[0].label === '/目标',
       'a claim chip spells the localized token while the executor still gets /goal')
+    // Regression: the real locale service reports a SNAPSHOT OBJECT, not a
+    // string; reading it as a string silently fell back to English.
+    check('K55d', moduleZh.__test.translate('mention.section.add') === '添加'
+      && moduleZh.__test.translate('mention.cmd.goal.label') === '目标'
+      && moduleZh.__test.translate('mention.cmd.export.label') === '下载日志'
+      && moduleZh.__test.translate('mention.drillKey') === 'Tab',
+      'the bound Host translator resolves the active language per call')
+    // A later language switch follows without re-registration or reload.
+    zhLocale.setActive('en')
+    check('K55e', moduleZh.__test.translate('mention.section.add') === 'Add'
+      && moduleZh.__test.translate('mention.cmd.goal.label') === 'Goal',
+      'a language switch is picked up on the next translate call')
+    zhLocale.setActive('zh')
+
+    // Stripped compositions without bind() still honour a snapshot object.
+    const stripped = { register() {}, getSnapshot() { return { active: 'zh' } } }
+    const moduleBare = captured.factory(() => react)
+    moduleBare.__test.installLocale({ get(name) { return name === 'locale' ? stripped : undefined } })
+    check('K55f', moduleBare.__test.translate('mention.section.add') === '添加'
+      && moduleBare.__test.translate('mention.cmd.goal.label') === '目标',
+      'a locale face without bind() still seeds the zh dictionary from the snapshot')
+    // Both surfaces subscribe to the locale snapshot, so a language switch
+    // re-renders them in place (the translator reads per call either way).
+    check('K55g', (source.match(/\n\s+useLocaleRefresh\(ctx\)/g) ?? []).length === 2
+      && /locale\.subscribe\(/.test(source) && /locale\.bind\(/.test(source),
+      'the dock and the global panel follow UI language switches')
+
+    // Activation order: the locale plugin awaits the native language bridge
+    // before it provides the service, so it may arrive after this plugin's
+    // apply. The optional inject hook binds it as soon as it exists instead of
+    // freezing the fallback language.
+    const injections = []
+    const moduleLate = captured.factory(() => react)
+    const lateCtx = {
+      get() { return undefined },
+      slots: { inject(name, callback) { callback(); }, register() {} },
+      effect() { return () => {} },
+      on() {},
+      inject(namespaces, callback) { injections.push({ namespaces, callback }) },
+    }
+    moduleLate.apply(lateCtx)
+    const localeInject = injections.find(entry => entry.namespaces.includes('locale'))
+    check('K55h', moduleLate.__test.translate('mention.section.add') === 'Add'
+      && localeInject !== undefined,
+      'apply falls back gracefully while the locale service is late')
+    const lateLocale = makeLocaleFace('zh')
+    localeInject.callback({ get(name) { return name === 'locale' ? lateLocale : undefined } })
+    check('K55i', moduleLate.__test.translate('mention.section.add') === '添加'
+      && moduleLate.__test.translate('mention.cmd.goal.label') === '目标',
+      'the translator binds as soon as the late locale service arrives')
   }
   // ── dock: thinking depth (model reasoning effort) ────────────────────────
   {

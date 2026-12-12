@@ -970,6 +970,8 @@ window.__ModuleLoader__.load({
         const [consoleBusy, setConsoleBusy] = ReactRef.useState(false)
         const [consoleHistory, setConsoleHistory] = ReactRef.useState([])
         const [consoleHistoryAt, setConsoleHistoryAt] = ReactRef.useState(-1)
+        // Keep the dock's copy in the same language as the rest of the UI.
+        useLocaleRefresh(ctx)
 
         const input = asRecord(useInputHook(current => current))
         const session = asRecord(useSessionHook(current => current))
@@ -4386,6 +4388,8 @@ window.__ModuleLoader__.load({
         const [tab, setTab] = ReactRef.useState(panelStore.get())
         ReactRef.useEffect(() => panelStore.subscribe(() => setTab(panelStore.get())), [])
         const monitor = useLoader(loadMonitor, 10_000)
+        // The panel, its tabs, and the dock follow a UI language switch.
+        useLocaleRefresh(ctx)
         const pendingCount = Number(asRecord(asRecord(asRecord(monitor.value).metrics).approvals).pending) || 0
         const layout = serviceOf(ctx, 'layout')
         const body = tab === 'tools' ? h(ToolsTab, { key: 'tools' })
@@ -4514,29 +4518,98 @@ window.__ModuleLoader__.load({
     }
 
     let dictionary
+    let boundTranslate
+    /** Namespace dictionaries are registered at most once per plugin instance. */
+    let localeRegistered = false
+    /**
+     * Translate one key through the Host locale face when it exposes a bound
+     * translator (it resolves the ACTIVE UI language per call, fallback chain
+     * included, so a language switch needs no re-registration). The local
+     * dictionaries stay the fallback for stripped compositions.
+     */
     function translate(key, params) {
+      if (boundTranslate !== undefined) {
+        try { return boundTranslate(key, params) } catch { /* fall through */ }
+      }
       const table = dictionary && dictionary[key] !== undefined ? dictionary[key] : (en[key] ?? key)
       if (params === undefined) return table
       return String(table).replace(/\{([a-z]+)\}/gi, (match, name) => (params[name] === undefined ? match : String(params[name])))
+    }
+
+    /** Active UI language id from the Host locale face (snapshot object, or a legacy string getter). */
+    function activeLocaleOf(locale) {
+      try {
+        const snapshot = typeof locale.getSnapshot === 'function' ? locale.getSnapshot() : undefined
+        const fromSnapshot = typeof snapshot === 'string' ? snapshot : asText(asRecord(snapshot).active)
+        if (fromSnapshot !== undefined) return fromSnapshot
+      } catch { /* fall through to the legacy getter */ }
+      try {
+        const raw = typeof locale.getLocale === 'function' ? locale.getLocale() : undefined
+        if (typeof raw === 'string') return raw
+        return asText(asRecord(raw).active)
+      } catch { return undefined }
     }
 
     function installLocale(ctx) {
       // Optional services must go through ctx.get: reading ctx.<name> directly
       // requires an `inject` entry and throws for anything we do not inject.
       const locale = serviceOf(ctx, 'locale')
-      if (!locale || typeof locale.register !== 'function') return
-      try { locale.register(LOCALE_NS, { en, zh }) } catch { /* locale is optional */ }
+      if (!locale) return
+      if (typeof locale.register === 'function' && localeRegistered === false) {
+        try { locale.register(LOCALE_NS, { en, zh }) } catch { /* locale is optional */ }
+        localeRegistered = true
+      }
+      // `bind(namespace)` is the DSH translator: it reads the active locale at
+      // call time (zh/en fallback chain included), which keeps the panel in the
+      // same language as the rest of the UI and follows a later switch.
+      boundTranslate = undefined
       try {
-        const value = typeof locale.getLocale === 'function' ? locale.getLocale() : undefined
-        if (typeof value === 'string') dictionary = value.startsWith('zh') ? zh : en
-        else dictionary = en
+        const bound = typeof locale.bind === 'function' ? locale.bind(LOCALE_NS) : undefined
+        if (typeof bound === 'function') boundTranslate = bound
+      } catch { boundTranslate = undefined }
+      try {
+        const active = activeLocaleOf(locale)
+        dictionary = active !== undefined && active.toLowerCase().startsWith('zh') ? zh : en
       } catch { dictionary = en }
+    }
+
+    /**
+     * Re-render one component tree when the Host UI language changes. The
+     * translator itself reads the active locale at call time, so a render
+     * after the locale snapshot changes updates every label in place.
+     */
+    function useLocaleRefresh(ctx) {
+      const [version, setVersion] = React.useState(0)
+      React.useEffect(() => {
+        // Second chance to bind a locale service that appeared after activate;
+        // then repaint once so the first paint's fallback language is replaced.
+        try { installLocale(ctx) } catch { /* optional locale */ }
+        setVersion(current => current + 1)
+        const locale = serviceOf(ctx, 'locale')
+        if (locale === undefined || locale === null || typeof locale.subscribe !== 'function') return undefined
+        try {
+          return locale.subscribe(() => { setVersion(current => current + 1) })
+        } catch { return undefined }
+      }, [])
+      return version
     }
 
     return {
       inject: ['slots'],
       apply(ctx) {
         installLocale(ctx)
+        // The locale plugin awaits the native language bridge before it
+        // provides the service, so activation order is not guaranteed: wait for
+        // it optionally and bind the translator/dictionaries as soon as it
+        // exists (the mount effect re-checks as a second safety net).
+        try {
+          if (ctx !== undefined && ctx !== null && typeof ctx.inject === 'function') {
+            ctx.inject(['locale'], scope => {
+              try { installLocale(scope) } catch { /* optional locale */ }
+              return () => { /* the last binding stays valid for this closure */ }
+            })
+          }
+        } catch { /* locale is optional */ }
         // The Host's reference/skill namespaces are separate Cordis services.
         // Wait for each one optionally instead of requiring it: a composition
         // without the reference plugins simply keeps the menu's unavailable hint.

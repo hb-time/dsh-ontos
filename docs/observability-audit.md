@@ -205,4 +205,17 @@ pmctl 'history limit=10'
 - 表达面：聊天框仍是 textarea（透明文本 + 对齐层），命令/技能 token 渲染为**纯文字 chip**（`data-pm-ref-token`，无图标），文件/文件夹/会话渲染为 **14px 图标 + 名称 chip**，`title` = 显示名；claim 命令选中后插入**本地化 token chip** 并显示原生灰色参数提示（`data-pm-dock-hint`），发送前把 token 回译成规范名（`/目标` → `/goal`）；无参数命令选中即执行并消费 token。
 - 已知偏差：textarea 方案下 chip 的可见宽度被原始 token 的字符宽度约束（原生 chip 宽度参与排版），因此长路径/会话 mention 的 chip 与后续文字之间会出现原生没有的空白；命令/技能 token 的宽度与显示完全一致，无此问题。若要做到像素级一致，下一步需要把 composer 换成 contenteditable（原生就是 Lexical）。
 
-验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 17 个离线套件 765 项检查全绿；线上 bundle rev `561c436d07c7`、237407 字节，与仓库逐字节一致。
+验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 17 个离线套件 771 项检查全绿；线上 bundle rev `064f28c3cb94`、241049 字节，与仓库逐字节一致。
+
+## 11. 面板文案固定英文，不跟随 DSH 语言
+
+现象（用户反馈）：mention 菜单/chip 的显示已经对齐，但整个面板显示英文，而 DSH 界面是中文。
+
+根因：`dsh-client-locale` 的 `locale.getLocale()` 返回的是 **LocaleSnapshot 对象**（`{ active: 'zh', locales, revision }`），不是字符串。旧代码只接受 `typeof value === 'string'`，否则 `dictionary = en`，于是永远英文。测试桩把 `getLocale` 简化成 `() => 'zh'` / `() => 'en'` 字符串，掩盖了这个真实形状（K10/K13 等一直绿）。
+
+修复：
+1. `installLocale()` 优先使用宿主翻译器 `locale.bind(LOCALE_NS)`——它在**每次调用**时读取当前 active 语言并走 `zh→en` 回退链，因此语言切换后无需重新注册；`translate()` 先走绑定翻译器，仅在没有 locale 面时回退本地字典。
+2. `activeLocaleOf()` 同时接受快照对象 `{ active }` 与旧式字符串 getter，本地字典的选择因此也正确（无 `bind()` 的精简组合由 K55f 覆盖）。
+3. 新增 `useLocaleRefresh(ctx)`：在**状态栏 StatusDock** 与**全局面板 GlobalPanel** 里订阅 locale 快照，切换语言时 bump 一次渲染；翻译器本身按调用读语言，重渲染即可全量更新（mention 菜单下次打开也立即是新语言）。hooks 追加在既有 hook 之后，不改变原有槽位。
+
+验证：K55d 用真实形状的 locale face（快照对象 + `bind`）断言 `mention.section.add === '添加'`、`mention.cmd.goal.label === '目标'`；K55e 在同一个模块里把 active 切到 `en` 后再次 `translate` 立即得到 `Add`/`Goal`（无需重新注册）；K55f 覆盖没有 `bind()` 的精简组合；K55g 断言两个组件都调用 `useLocaleRefresh`；K55h/K55i 覆盖激活时序——apply 时 locale 服务尚未 provide，可选 `ctx.inject(['locale'])` 在服务出现后完成绑定，翻译从英文回退切到中文。client 169/169、17 套件 771 项全绿。
