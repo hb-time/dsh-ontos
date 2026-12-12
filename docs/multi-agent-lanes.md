@@ -149,9 +149,10 @@ approval/request,user-questions/request
 - **子智能体**：不提供输入框（输入由父智能体投递），保留打开/决定操作。
 - **卡片自带实时活动带**：RUN / APPROVE 卡片在状态行下方显示当前步骤（如「运行中 工具调用 · 12.3s」）、最近事件名，以及最近 8 个事件的高低刻线（耗时越慢刻线越高，红色=失败，脉冲=进行中）。数据来自泳道轮询顺带读取的 `dsh/event` 环，没有额外请求。
 - **点卡片看时间线**：点泳道卡片本体会在**同一张卡片内**展开该会话的紧凑**运行时间轴（瀑布）**，再点一次（或卡片内「关闭」/卡片上「时间轴」按钮）收起；卡片内按钮/输入框/审批块的点击仍走各自的语义。展开的卡片有品牌色描边，按钮为 pressed 态。
-- **@mention（文件 / 会话）**：输入框里在行首或空格后输入 `@` 会打开候选菜单——上半是文件（走 `remote.fileReferences.list`），下半是其他会话（走 `remote.sessionReferenceResolver.candidates`）。`↑/↓` 移动、`Enter` 选中、`Esc` 关闭；点击也行。选中后插入宿主自己的 mention 文本：
+- **mention（与 DSH 默认聊天栏同一套类型）**：输入框行首或空格后输入 `@` 打开**文件/文件夹**（`remote.fileReferences.list`）+ **其他会话**（`remote.sessionReferenceResolver.candidates`）候选；输入 `/` 打开**技能**候选（`remote.skills.list({sessionId})`，如 `/office`、`/dsh-doc`）。`↑/↓` 移动、`Enter`/`Tab` 选中、`Esc` 关闭；点击也行。菜单带 `data-pm-mention-kind=reference|skill`，行尾标注 文件/会话/技能。选中后插入宿主自己的 mention 文本：
   - 文件：`@src/a.js`（含空格时 `@"my notes.md"`，目录 `@docs/`）
   - 会话：`@[标题](dsh-session:<base64url(id)>)`——DSH 的 `agent/pre-step` 会把它翻译成只读、不可信的「被引用会话」上下文。
+  - 技能：`/技能名 `（行首或空格后的斜杠 token；词内斜杠如 `and/or` 不会触发）。
   这两个 Remote 命名空间是可选的：没有装对应插件时菜单只会显示另一类候选（或「没有匹配项」）。
   - **归档会话不作为候选**：会话候选来自宿主的 `sessionReferenceResolver`，它列出全部持久化会话（含归档），所以面板再按归档集合过一遍——优先用客户端 Workspace 投影（`ctx.get('workspaces').list.getSnapshot().archivedSessionIds`，由 Host 推送，**冷会话也能覆盖**），缺失时回落到泳道列表里 `status.archived` 的 live agent。被过滤掉多少条会在菜单底部以「N 个归档会话不可引用」标出（`data-pm-mention-hidden`），既不静默丢弃，也不让用户以为候选列表不全。
 - 轮询 2s；只读轮询走 `pm/verb list`，**不写执行记录**（`channel.js` 的 `READ_VERBS` 过滤），写操作照常入库。
@@ -257,7 +258,7 @@ approval/request,user-questions/request
 - `/pm/monitor` → `metrics.approvals = {pending:0,...}`，`providers=25`，`ready=true`；`/pm/healthz` 200、`/pm/readyz` 200。
 - `/pm/objects?kind=dsh/agent` → 9 个 live agent，`lane` 实时派生（8×IDLE、1×RUN），带 `title`（如 `ProgramatterConsole`）、`model`、`queue`、`pending=[]`、`cwd`、`seq`。
 - `/pm/objects?kind=dsh/approval` → 0 条（当前没有阻塞决定）；`/pm/status` 的 `kinds` 为 25，含 `dsh/approval`；`pm describe dsh/approval` 返回三个动作且均带 `humanOnly: true`。
-- 面板客户端 bundle（rev `330825619e8c`，170932 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-card-focused`、`data-pm-dock`、`data-pm-dock-mode`、`data-pm-dock-model`、`data-pm-dock-input`、`data-pm-dock-send`、`data-pm-dock-send-state`、`data-pm-dock-surface`、`data-pm-dock-more`、`data-pm-dock-more-state`、`data-pm-dock-action`、`data-pm-dock-mode-option`、`data-pm-dock-title`、`data-pm-mention-menu`、`data-pm-waterfall`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`，即 Focus、共享 dock、模式/模型切换、卡内瀑布、mention 与筛选都已在页面加载（浏览器需刷新一次以取新 bundle）。
+- 面板客户端 bundle（rev `9bb8e25871a6`，173030 字节，与仓库逐字节一致）已含 `data-pm-lane-card`、`data-pm-card-focused`、`data-pm-dock`、`data-pm-dock-mode`、`data-pm-dock-model`、`data-pm-dock-input`、`data-pm-dock-send`、`data-pm-dock-send-state`、`data-pm-dock-surface`、`data-pm-dock-more`、`data-pm-dock-more-state`、`data-pm-dock-action`、`data-pm-dock-mode-option`、`data-pm-dock-title`、`data-pm-mention-menu`、`data-pm-mention-kind`、`data-pm-waterfall`、`data-pm-actions-toggle`、`data-pm-filter-toggle`、`data-pm-filters`，即 Focus、共享 dock、模式/模型切换、卡内瀑布、mention 与筛选都已在页面加载（浏览器需刷新一次以取新 bundle）。
 - **归档过滤实测**：总线上的 9 个 live agent 里有 6 个 `status.archived=true`（`meta.lifecycle=retired`），面板只渲染剩下 3 个并在标题栏提示「已隐藏 6 个归档会话」；归档对象仍可按 URI 直接读取。
 - **mention 实测**：`pm invoke pm://dsh/session/<id> mentions {mentions:[…]}` 返回 `@"src/my notes.md" @[归档 run](dsh-session:InNlc3Npb24tMGEyMDdhZGMtODFmMS00MjBhLWIxNjYtYWE2MGI3ZTJkYTRmIg)`，即与 UI 完全相同的 mention 文本；`describe dsh/session` 已列出 `mentions` 动作与 `prompt.mentions` 参数。
 

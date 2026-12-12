@@ -201,6 +201,10 @@ const react = {
           { kind: 'file', path: `src/${query === '' ? 'main.js' : `${query}.js`}` },
           { kind: 'directory', path: 'docs' },
         ] }) },
+        skills: { list: async () => ({ ok: true, value: { skills: [
+          { name: 'dsh-doc', description: 'DeepSeek Harness docs' },
+          { name: 'office', description: 'Office files' },
+        ] } }) },
         sessionReferenceResolver: { candidates: async () => ({ ok: true, value: [
           { sessionId: 's-other', label: 'Other run', displayTitle: 'Other run', mention: '@[Other run](dsh-session:InNlc3Npb24tb3RoZXIi)' },
           { sessionId: 's-arch', label: 'Archived run', displayTitle: 'Archived run', mention: '@[Archived run](dsh-session:InNlc3Npb24tYXJjaA)' },
@@ -1025,6 +1029,54 @@ const react = {
     await flush()
     check('K46g', sendState() === 'enabled', `state=${sendState()}`)
     globalThis.fetch = recordingFetch
+    await closeDock()
+    drainTimers()
+    await flush()
+  }
+
+  // ── dock mentions: files/folders, sessions and skills ────────────────────
+  {
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+    await flush()
+    const mentionInput = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    // `/` opens the skill menu (the host composer's third mention type).
+    mentionInput().props.onChange({ target: { value: '/doc', selectionStart: 4 } })
+    await flush()
+    const skillMenu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
+    const skillRows = findAll(skillMenu, node => node.props?.['data-pm-mention'] !== undefined)
+      .map(node => node.props['data-pm-mention'])
+    check('K47', skillMenu?.props['data-pm-mention-kind'] === 'skill' && skillRows.join(',') === '/dsh-doc',
+      `kind=${skillMenu?.props['data-pm-mention-kind']} rows=${skillRows.join(',')}`)
+    mentionInput().props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {}, nativeEvent: {}, keyCode: 9 })
+    await flush()
+    const skillDraft = findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0].props.value
+    check('K47b', skillDraft === '/dsh-doc ' && findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
+      JSON.stringify(skillDraft))
+    mentionInput().props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+    await flush()
+    check('K47c', bodyOf().args.uri === 'pm://dsh/session/s-idle' && bodyOf().args.args.text === '/dsh-doc',
+      JSON.stringify(bodyOf().args.args))
+    // A plain sentence containing a slash does not open the skill menu.
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+      .props.onChange({ target: { value: 'and/or ', selectionStart: 7 } })
+    await flush()
+    check('K47d', findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined).length === 0,
+      'a slash inside a word does not trigger the skill menu')
+    // '@' still opens the file/session reference menu.
+    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+      .props.onChange({ target: { value: '@', selectionStart: 1 } })
+    await flush()
+    const referenceMenu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
+    check('K47e', referenceMenu?.props['data-pm-mention-kind'] === 'reference'
+      && findAll(referenceMenu, node => node.props?.['data-pm-mention'] !== undefined).length === 3,
+      `kind=${referenceMenu?.props['data-pm-mention-kind']}`)
     await closeDock()
     drainTimers()
     await flush()

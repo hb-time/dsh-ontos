@@ -323,6 +323,7 @@ window.__ModuleLoader__.load({
       'tools.hiddenArchived': '已隐藏 {count} 个归档会话',
       'tools.mentionFiles': '文件',
       'tools.mentionSessions': '会话',
+      'tools.mentionSkill': '技能',
       'tools.mentionEmpty': '没有匹配项',
       'tools.mentionSearching': '搜索中…',
       'tools.mentionHiddenArchived': '{count} 个归档会话不可引用',
@@ -1302,11 +1303,20 @@ window.__ModuleLoader__.load({
 
     /** Locate the `@query` token the caret sits in, or null. */
     function mentionToken(text, caret) {
-      const before = String(text ?? '').slice(0, caret === undefined ? String(text ?? '').length : caret)
-      const match = /(^|[ \t\n])@([^\s@]*)$/u.exec(before)
-      if (match === null) return null
-      const query = match[2] ?? ''
-      return { query, start: before.length - query.length - 1 }
+      const whole = String(text ?? '')
+      const before = whole.slice(0, caret === undefined ? whole.length : caret)
+      const reference = /(^|[ \t\n])@([^\s@]*)$/u.exec(before)
+      if (reference !== null) {
+        const query = reference[2] ?? ''
+        return { kind: 'reference', query, start: before.length - query.length - 1 }
+      }
+      // `/skill` at a token boundary — the host composer's skill reference rule.
+      const skill = /(^|[ \t\n])\/([\w-]*)$/u.exec(before)
+      if (skill !== null) {
+        const query = skill[2] ?? ''
+        return { kind: 'skill', query, start: before.length - query.length - 1 }
+      }
+      return null
     }
 
     /** File candidate → the text the host's own `@file` grammar recognizes. */
@@ -2015,7 +2025,7 @@ window.__ModuleLoader__.load({
          * Ask the host's own discovery seams for file and session candidates.
          * Both namespaces are optional; a missing service simply yields no rows.
          */
-        const loadMentions = async (sessionId, query) => {
+        const loadMentions = async (sessionId, query, kind = 'reference') => {
           const seq = mentionSeq.current + 1
           mentionSeq.current = seq
           const remote = serviceOf(ctx, 'remote')
@@ -2027,9 +2037,18 @@ window.__ModuleLoader__.load({
               return target[method](sessionId, query, signal).then(result => (result && result.ok === true ? result.value : [])).catch(() => [])
             } catch { return Promise.resolve([]) }
           }
-          const [files, sessions] = await Promise.all([
-            ask('fileReferences', 'list'),
-            ask('sessionReferenceResolver', 'candidates'),
+          const askSkills = async () => {
+            try {
+              const target = remote && remote.skills
+              if (!target || typeof target.list !== 'function') return []
+              const result = await target.list({ sessionId }, signal)
+              return result && result.ok === true ? asArray(asRecord(result.value).skills) : []
+            } catch { return [] }
+          }
+          const [files, sessions, skills] = await Promise.all([
+            kind === 'reference' ? ask('fileReferences', 'list') : Promise.resolve([]),
+            kind === 'reference' ? ask('sessionReferenceResolver', 'candidates') : Promise.resolve([]),
+            kind === 'skill' ? askSkills() : Promise.resolve([]),
           ])
           if (mentionSeq.current !== seq) return
           // Archived sessions are hidden from the lanes, so they must not be
@@ -2040,23 +2059,44 @@ window.__ModuleLoader__.load({
             if (archivedOf(agent)) archived.add(String(asRecord(agent).id ?? ''))
           }
           const offered = asArray(sessions).filter(candidate => archived.has(String(asRecord(candidate).sessionId)) === false)
-          const items = [
-            ...asArray(files).slice(0, 6).map(candidate => ({
-              kind: 'file',
-              label: (asText(asRecord(candidate).path) ?? '').split('/').pop() || asText(asRecord(candidate).path),
-              description: asText(asRecord(candidate).path),
-              mention: fileMention(candidate),
-            })),
-            ...offered.slice(0, 4).map(candidate => ({
-              kind: 'session',
-              label: asText(asRecord(candidate).displayTitle) ?? asText(asRecord(candidate).label) ?? asText(asRecord(candidate).sessionId),
-              description: asText(asRecord(candidate).cwd),
-              mention: asText(asRecord(candidate).mention),
-            })),
-          ].filter(item => item.mention !== undefined)
+          const items = kind === 'skill'
+            ? asArray(skills).slice(0, 8).map(skill => {
+              const name = asText(asRecord(skill).name)
+              return {
+                kind: 'skill',
+                label: name === undefined ? '' : `/${name}`,
+                description: asText(asRecord(skill).description),
+                mention: name === undefined ? undefined : `/${name}`,
+              }
+            })
+            : [
+              ...asArray(files).slice(0, 6).map(candidate => ({
+                kind: 'file',
+                label: (asText(asRecord(candidate).path) ?? '').split('/').pop() || asText(asRecord(candidate).path),
+                description: asText(asRecord(candidate).path),
+                mention: fileMention(candidate),
+              })),
+              ...offered.slice(0, 4).map(candidate => ({
+                kind: 'session',
+                label: asText(asRecord(candidate).displayTitle) ?? asText(asRecord(candidate).label) ?? asText(asRecord(candidate).sessionId),
+                description: asText(asRecord(candidate).cwd),
+                mention: asText(asRecord(candidate).mention),
+              })),
+            ]
+          const filtered = items.filter(item => item.mention !== undefined)
+          const needle = query.toLowerCase()
+          const visibleItems = kind === 'skill' && needle !== ''
+            ? filtered.filter(item => item.label.toLowerCase().includes(needle))
+            : filtered
           setMention(current => (current === null || current.sessionId !== sessionId
             ? current
-            : { ...current, items, hidden: asArray(sessions).length - offered.length, loading: false, index: 0 }))
+            : {
+              ...current, kind,
+              items: visibleItems,
+              hidden: kind === 'skill' ? 0 : asArray(sessions).length - offered.length,
+              loading: false,
+              index: 0,
+            }))
         }
 
         /** Load the Host model catalog once (read verb, no ledger writes). */
@@ -2158,11 +2198,11 @@ window.__ModuleLoader__.load({
             return
           }
           setMention(current => ({
-            sessionId, start: token.start, query: token.query, index: 0, loading: true,
+            sessionId, start: token.start, query: token.query, kind: token.kind, index: 0, loading: true,
             items: current !== null && current.sessionId === sessionId && current.query === token.query ? current.items : [],
             hidden: current !== null && current.sessionId === sessionId && current.query === token.query ? current.hidden : 0,
           }))
-          loadMentions(sessionId, token.query)
+          loadMentions(sessionId, token.query, token.kind)
         }
 
         const pickMention = (item) => {
@@ -2332,7 +2372,9 @@ window.__ModuleLoader__.load({
           }, [
             h('span', { key: 'label', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.label ?? ''),
             h('span', { key: 'kind', style: { ...captionStyle, flex: 'none' } },
-              item.kind === 'file' ? translate('tools.mentionFiles') : translate('tools.mentionSessions')),
+              item.kind === 'file'
+                ? translate('tools.mentionFiles')
+                : item.kind === 'skill' ? translate('tools.mentionSkill') : translate('tools.mentionSessions')),
           ]))
       const hidden = Number(state.hidden) > 0
         ? [h('span', {
@@ -2345,10 +2387,12 @@ window.__ModuleLoader__.load({
         key: 'mentions',
         role: 'listbox',
         'data-pm-mention-menu': state.sessionId,
+        'data-pm-mention-kind': state.kind,
         style: {
           display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 190, overflow: 'auto',
           border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-          background: 'var(--dsw-alias-bg-secondary, transparent)', padding: 2,
+          background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.22)', padding: 2,
         },
       }, [...rows, ...hidden])
     }
@@ -2904,7 +2948,7 @@ window.__ModuleLoader__.load({
                         })
                         return
                       }
-                      if (event.key === 'Enter' && picker.items.length > 0) {
+                      if ((event.key === 'Enter' || (event.key === 'Tab' && event.shiftKey !== true)) && picker.items.length > 0) {
                         event.preventDefault()
                         pickMention(picker.items[picker.index] ?? picker.items[0])
                         return
