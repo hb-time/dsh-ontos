@@ -146,6 +146,10 @@ window.__ModuleLoader__.load({
       'pipeline.contractAcceptance': 'Acceptance',
       'pipeline.contractClear': 'Clear',
       'pipeline.contractSaved': 'Contract saved',
+      'pipeline.verdictLabel': 'Verdict',
+      'pipeline.verdictPass': 'passed',
+      'pipeline.verdictSendBack': 'sent back',
+      'pipeline.verdictRound': 'round {count}',
       'pipeline.artifactNew': 'New artifact',
       'pipeline.artifactTitle': 'Artifact title',
       'pipeline.artifactContent': 'Artifact content',
@@ -466,6 +470,10 @@ window.__ModuleLoader__.load({
       'pipeline.contractAcceptance': '验收',
       'pipeline.contractClear': '清除',
       'pipeline.contractSaved': '契约已保存',
+      'pipeline.verdictLabel': '验证结果',
+      'pipeline.verdictPass': '放行',
+      'pipeline.verdictSendBack': '已打回',
+      'pipeline.verdictRound': '第 {count} 轮',
       'pipeline.artifactNew': '新建工件',
       'pipeline.artifactTitle': '工件标题',
       'pipeline.artifactContent': '工件内容',
@@ -4732,8 +4740,7 @@ window.__ModuleLoader__.load({
               disabled: busy !== '' || pipelineTerminated,
               style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
               onClick: async () => {
-                await pipeAction('gate-pass', 'send',
-                  { from: 'VALIDATE', to: 'HUMAN', text: translate('pipeline.pipePass') }, translate('pipeline.provided'))
+                await pipelineAction('gate-pass', 'verdict', { verdict: 'pass' }, translate('pipeline.verdictPass'))
               },
             }, translate('pipeline.gatePass')))
             actions.push(h('button', {
@@ -4741,9 +4748,8 @@ window.__ModuleLoader__.load({
               disabled: busy !== '' || pipelineTerminated,
               style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
               onClick: async () => {
-                const sent = await pipeAction('gate-sendback', 'send',
-                  { from: 'VALIDATE', to: 'EXECUTE', text: translate('pipeline.pipeSendBack') }, translate('pipeline.provided'))
-                if (sent) await pipelineAction('gate-sendback-advance', 'advance', { stage: 'EXECUTE' }, translate('pipeline.advanced'))
+                const recorded = await pipelineAction('gate-sendback', 'verdict', { verdict: 'send_back' }, translate('pipeline.verdictSendBack'))
+                if (recorded) await pipelineAction('gate-sendback-advance', 'advance', { stage: 'EXECUTE' }, translate('pipeline.advanced'))
               },
             }, translate('pipeline.gateSendBack')))
           }
@@ -4795,6 +4801,21 @@ window.__ModuleLoader__.load({
                 style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
               }, parts.join(' · '))
             })(),
+            (() => {
+              if (stage !== 'VALIDATE') return null
+              const validation = asRecord(pipeline.validation)
+              const verdict = asText(validation.verdict)
+              if (verdict === undefined) return null
+              const round = Number(validation.round) || 0
+              const label = verdict === 'pass' ? translate('pipeline.verdictPass') : translate('pipeline.verdictSendBack')
+              return h('div', {
+                key: 'verdict', 'data-pm-stage-verdict': verdict,
+                title: asText(validation.note) ?? '',
+                style: { ...captionStyle, color: verdict === 'pass' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' },
+              }, [`${translate('pipeline.verdictLabel')}: ${label}` + (round > 0 ? ` · ${translate('pipeline.verdictRound', { count: round })}` : '')])
+            })(),
+            stage === 'VALIDATE' ? noteFor('gate-pass') : null,
+            stage === 'VALIDATE' ? noteFor('gate-sendback') : null,
             renderAssignPicker(stage),
             ...(derived
               ? [stage === 'TOOLS' ? renderToolsStage(meta) : renderHumanStage(meta)]

@@ -63,6 +63,7 @@
 | `provide` | R1 | `{ from?, to, text }`：等价的管道消息入口（内部调用 pipe provider 的 `send`），便于「提供信息」单独授权；返回 `{ message }` |
 | `set_goal` | R1 | `{ text }`：设置全局目标文本 |
 | `set_contract` | R1 | `{ stage, input?, output?, acceptance?, clear? }`：设置/清除阶段契约；非空字段会以 `[stage contract]` 追加到该阶段每次 `advance` 的 prompt |
+| `verdict` | R1 | `{ verdict: 'pass' \| 'send_back', note? }`：验证门判定。要求 VALIDATE 阶段有会话；pass 发 `VALIDATE→HUMAN` 管道消息并记录 `status.validation`（round 不变），send_back 发 `VALIDATE→EXECUTE` 并把 round+1；终止后 `CONFLICT` |
 | `set_budget` | R1 | `{ maxTurns?, maxTokens? }`：设置预算（≥0 整数） |
 | `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
 
@@ -116,7 +117,7 @@
 - **管道条**（泳道上方）+ 每条泳道内的收发计数：最近 N 条 `from → to` 消息、未投递数；点击消息聚焦来源/目标会话。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
 - **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
 - **阶段契约编辑器**：每个可分配阶段的头部有「阶段契约」按钮（`data-pm-stage-contract`），打开 input/output/acceptance 表单（`data-pm-contract-*`）→ `set_contract`；已设置的契约在阶段头下显示一行摘要（`data-pm-stage-contract-summary`），清除后消失。
-- **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipe.send` VALIDATE→HUMAN，文本「验证通过」）与「打回」（`pipe.send` VALIDATE→EXECUTE + `pipeline.advance{stage:EXECUTE}`）。
+- **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipeline.verdict{verdict:pass}`）与「打回」（`pipeline.verdict{verdict:send_back}` + `pipeline.advance{stage:EXECUTE}`）；已记录的判定显示为「验证结果: 放行 / 已打回 · 第 N 轮」。
 - **工件表单**：HUMAN 阶段「新建工件」打开标题/内容表单 → `pipeline.draft_artifact`；draft 行的「编辑」回填当前 `title/content` → `artifact.write`；`commit` 仍为 humanOnly。
 - **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
 - 数据来源：`list kind=dsh/pipeline`、`list kind=dsh/pipe`、`list kind=dsh/artifact`、`list kind=dsh/approval`、`list kind=dsh/agent`、`list kind=dsh/event`，全部为读动词；写动作走 `/pm-rpc` 的 `pm/verb invoke`。
@@ -148,6 +149,7 @@
 - **子会话字段**：真实 `dsh/agent.status` 用 `parentSession`（不是 `parentSessionId`）；推导两者都接受，`parentSessionId` 优先。
 - **advance 依赖**：需要 `agents` 与 Host session controller 同时挂载，否则动作返回 `NOT_SUPPORTED`；provider 本身仍注册（便于面板降级）。
 - **预算闸门**：`advance` 在 `maxTurns > 0 && turnsUsed >= maxTurns` 时返回 `CONFLICT`（`details.maxTurns/turnsUsed`，提示先 `set_budget` 或 `terminate`），不产生任何 prompt；`maxTurns = 0` 为无上限。
+- **验证判定**：`status.validation = { verdict, note, at, round }`；`verdict` 动作同时把判定作为管道路由（pass→HUMAN / send_back→EXECUTE），面板 VALIDATE 列显示「验证结果: 放行/已打回 · 第 N 轮」。
 - **阶段契约**：`status.contracts[stage] = { input, output, acceptance, updatedAt }`；`advance` 会把非空字段渲染成 `[stage contract]\ninput: …\noutput: …\nacceptance: …` 追加在请求文本后，因此每个拿到推进的智能体都收到明确契约。
 - **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed` 恒 0（当前没有暴露 token 用量服务），上限 `maxTurns`/`maxTokens` 可写。
 - **工件**：`discard` 直接移除工件，后续操作返回 `NOT_FOUND`；`commit` 返回 `committedBy: 'human'` 且为 R2 humanOnly；`draft_artifact` 返回 `{ artifact: { id, rootSessionId, uri, version } }`，工件 URI 的 id 段是 `<root>:<art-N>`（编码后 `%3A`），`status.id` 是裸 `art-N`。
@@ -161,10 +163,11 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `0f19e7763170`（313881 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
-- `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入。
+- 面板 bundle rev `c4c093e91fd0`（315169 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
+- `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 101/101（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 111/111（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
@@ -178,3 +181,7 @@
 ### 6.1 阶段契约持久化
 
 `contracts` 与 goal/预算/终止一起写入状态文件（`version 1`），恢复时只接受可分配阶段、只保留字符串字段并截断到 2000 字符；`clear:true` 删除该阶段契约。`advance` 的 prompt 组装发生在运行时，契约变更即刻生效（无需重启会话）。
+
+### 6.2 验证判定的持久化
+
+`validation` 与 goal/预算/契约/管道/工件一并写入状态文件；恢复时只接受 `pass`/`send_back`，note 截断到 1000 字符，round 取非负整数。判定不自动推进执行阶段：面板的「打回」会先 `verdict{send_back}` 再 `advance{EXECUTE}`（显式两步，便于预算闸门拒绝第二步时判定仍然留痕）。

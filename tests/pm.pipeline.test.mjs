@@ -535,6 +535,76 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   rmSync(dir, { recursive: true, force: true })
 }
 
+// ── 6c. validation verdict: pass ↔ send_back, round accounting ─────────────
+
+{
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const pipeUri = makeUri('pipe', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+
+  const noValidator = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data, { verdict: 'pass' })
+  check('P100', noValidator.ok === false && noValidator.code === 'INVALID_ARGUMENT'
+    && /VALIDATE has no sessions/.test(noValidator.message), noValidator.message)
+
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  const badVerdict = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data, { verdict: 'maybe' })
+  check('P100b', badVerdict.ok === false && badVerdict.code === 'INVALID_ARGUMENT', badVerdict.code)
+  const longNote = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
+    { verdict: 'pass', note: 'x'.repeat(1001) })
+  check('P100c', longNote.ok === false && longNote.code === 'OUT_OF_RANGE', longNote.code)
+
+  const passed = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data, { verdict: 'pass' })
+  check('P101', passed.ok === true && passed.data.verdict === 'pass'
+    && passed.data.validation.verdict === 'pass' && passed.data.validation.round === 0
+    && passed.data.message.from === 'VALIDATE' && passed.data.message.to === 'HUMAN'
+    && passed.data.message.text === 'validation passed',
+    JSON.stringify(passed.data).slice(0, 200))
+  const afterPass = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P101b', afterPass.validation.verdict === 'pass' && afterPass.validation.note === null,
+    JSON.stringify(afterPass.validation))
+
+  const sentBack = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
+    { verdict: 'send_back', note: 'tests fail on module B' })
+  check('P102', sentBack.ok === true && sentBack.data.validation.verdict === 'send_back'
+    && sentBack.data.validation.round === 1
+    && sentBack.data.validation.note === 'tests fail on module B'
+    && sentBack.data.message.from === 'VALIDATE' && sentBack.data.message.to === 'EXECUTE'
+    && sentBack.data.message.text === 'tests fail on module B',
+    JSON.stringify(sentBack.data).slice(0, 220))
+  const ring = scenario.pipeProvider.get(scenario.hub, 'root').status
+  check('P102b', ring.count === 2 && ring.messages[0].from === 'VALIDATE' && ring.messages[1].to === 'EXECUTE',
+    JSON.stringify(ring.messages.map(message => `${message.from}->${message.to}`)))
+  const passedAgain = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data, { verdict: 'pass' })
+  check('P102c', passedAgain.ok === true && passedAgain.data.validation.round === 1,
+    JSON.stringify(passedAgain.data.validation))
+
+  // Terminated pipelines close the gate.
+  await scenario.pipelineProvider.actions.terminate(scenario.hub, matter.data, {})
+  const terminated = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data, { verdict: 'pass' })
+  check('P103', terminated.ok === false && terminated.code === 'CONFLICT', terminated.code)
+
+  // The verdict survives a reload.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-verdict-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  const writerMatter = await writer.hub.get(pipelineUri)
+  await writer.pipelineProvider.actions.assign(writer.hub, writerMatter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  await writer.pipelineProvider.actions.verdict(writer.hub, writerMatter.data,
+    { verdict: 'send_back', note: 'not yet' })
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status
+  check('P103b', restored.validation.verdict === 'send_back' && restored.validation.note === 'not yet'
+    && restored.validation.round === 1, JSON.stringify(restored.validation))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+  scenario.dispose()
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {

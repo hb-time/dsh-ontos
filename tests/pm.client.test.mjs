@@ -921,8 +921,8 @@ function makeLocaleFace(active) {
     await findAll(renderTools(), node => node.props?.['data-pm-stage-pass'] !== undefined)[0].props.onClick()
     await flush()
     check('K79', calls.length === callsBeforePass + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'send'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ from: 'VALIDATE', to: 'HUMAN', text: 'validation passed' }),
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'verdict'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ verdict: 'pass' }),
       JSON.stringify(bodyOf().args))
     // Send back posts the failure to EXECUTE, then advances the executor stage.
     const callsBeforeSendBack = calls.length
@@ -930,11 +930,69 @@ function makeLocaleFace(active) {
     await flush()
     const sendBackCalls = calls.slice(callsBeforeSendBack)
     check('K80', sendBackCalls.length === 2
-      && sendBackCalls[0].body.args.uri === 'pm://dsh/pipe/s-idle' && sendBackCalls[0].body.args.action === 'send'
-      && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ from: 'VALIDATE', to: 'EXECUTE', text: 'validation failed: revise the deliverable' })
+      && sendBackCalls[0].body.args.uri === 'pm://dsh/pipeline/s-idle' && sendBackCalls[0].body.args.action === 'verdict'
+      && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ verdict: 'send_back' })
       && sendBackCalls[1].body.args.uri === 'pm://dsh/pipeline/s-idle' && sendBackCalls[1].body.args.action === 'advance'
       && JSON.stringify(sendBackCalls[1].body.args.args) === JSON.stringify({ stage: 'EXECUTE' }),
       JSON.stringify(sendBackCalls.map(call => [call.body.args.action, call.body.args.args])))
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
+    // Recorded validation verdict: the VALIDATE column reports the host's last
+    // gate outcome (with its round); no other stage ever carries the badge.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ validation: { verdict: 'pass', at: timelineNow - 5000, round: 0 } })] })
+    drainTimers()
+    await flush()
+    const passedTree = renderTools()
+    const passedBadge = findAll(passedTree, node => node.props?.['data-pm-stage-verdict'] !== undefined)
+    check('K97', passedBadge.length === 1 && passedBadge[0].props['data-pm-stage-verdict'] === 'pass'
+      && textOf(passedBadge[0]) === 'Verdict: passed'
+      && /Verdict: passed/.test(textOf(stageColumn(passedTree, 'VALIDATE'))),
+      `badge=${JSON.stringify(textOf(passedBadge[0] ?? {}))}`)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ validation: { verdict: 'send_back', note: 'tests failed', at: timelineNow - 4000, round: 2 } })] })
+    drainTimers()
+    await flush()
+    const sentBackTree = renderTools()
+    const sentBackBadge = findAll(sentBackTree, node => node.props?.['data-pm-stage-verdict'] !== undefined)[0]
+    check('K98', sentBackBadge?.props['data-pm-stage-verdict'] === 'send_back'
+      && textOf(sentBackBadge) === 'Verdict: sent back · round 2'
+      && sentBackBadge.props.title === 'tests failed',
+      JSON.stringify({ text: textOf(sentBackBadge ?? {}), title: sentBackBadge?.props.title }))
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    check('K99', findAll(renderTools(), node => node.props?.['data-pm-stage-verdict'] !== undefined).length === 0,
+      'no verdict badge without a recorded validation')
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ validation: { verdict: 'pass', round: 1 } })] })
+    drainTimers()
+    await flush()
+    const badgeTree = renderTools()
+    const badgeColumns = ['ORCHESTRATE', 'EXECUTE', 'TOOLS', 'HUMAN']
+    check('K100', findAll(badgeTree, node => node.props?.['data-pm-stage-verdict'] !== undefined).length === 1
+      && findAll(stageColumn(badgeTree, 'VALIDATE'), node => node.props['data-pm-stage-verdict'] !== undefined).length === 1
+      && badgeColumns.every(stage => findAll(stageColumn(badgeTree, stage) ?? {},
+        node => node.props?.['data-pm-stage-verdict'] !== undefined).length === 0)
+      && /Verdict: passed · round 1/.test(textOf(stageColumn(badgeTree, 'VALIDATE'))),
+      `verdicts=${findAll(badgeTree, node => node.props?.['data-pm-stage-verdict'] !== undefined).map(node => node.props['data-pm-stage-verdict']).join(',')}`)
+    // A rejected gate verdict keeps the host error visible in the VALIDATE column.
+    states.tools[0] = staffedValidate()
+    drainTimers()
+    await flush()
+    const gateFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ ok: true, value: { ok: false, code: 'CONFLICT', message: 'validation locked' } }),
+    })
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-pass'] !== undefined)[0].props.onClick()
+    await flush()
+    const gateError = textOf(stageColumn(renderTools(), 'VALIDATE') ?? {})
+    check('K101', /CONFLICT: validation locked/.test(gateError), gateError.slice(0, 160))
+    globalThis.fetch = gateFetch
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     states.tools[0] = laneState()
     drainTimers()
     await flush()

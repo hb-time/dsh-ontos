@@ -35,6 +35,8 @@ export const MAX_PIPE_TEXT = 8000
 const MAX_ACTIVE_TOOLS = 8
 /** Maximum accepted length of one contract field (input/output/acceptance). */
 const MAX_CONTRACT_FIELD = 2000
+/** Maximum accepted verdict note length. */
+const MAX_VERDICT_NOTE = 1000
 /** On-disk state document version; a mismatch means "start fresh". */
 const STATE_VERSION = 1
 /** Debounce for write-through persistence (assignments, pipes, artifacts). */
@@ -57,6 +59,7 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   terminate: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   draft_artifact: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  verdict: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const PIPE_ACTION_SPECS = Object.freeze({
@@ -217,6 +220,7 @@ function stateSnapshot(runtime) {
       createdAt: intOf(state.createdAt),
       updatedAt: intOf(state.updatedAt),
       contracts: state.contracts ?? {},
+      validation: state.validation ?? null,
       assignments: runtime.assignments.get(root) ?? {},
       messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
       seq: pipe === undefined ? 0 : intOf(pipe.seq),
@@ -298,6 +302,15 @@ function loadRuntimeState(runtime) {
       terminated: entry.terminated === true,
       terminatedReason: typeof entry.terminatedReason === 'string' ? entry.terminatedReason : null,
       contracts,
+      validation: entry.validation !== null && typeof entry.validation === 'object'
+        && (entry.validation.verdict === 'pass' || entry.validation.verdict === 'send_back')
+        ? {
+          verdict: entry.validation.verdict,
+          note: typeof entry.validation.note === 'string' ? entry.validation.note.slice(0, MAX_VERDICT_NOTE) : null,
+          at: intOf(entry.validation.at, at),
+          round: intOf(entry.validation.round),
+        }
+        : null,
       createdAt: intOf(entry.createdAt, at),
       updatedAt: intOf(entry.updatedAt, at),
     })
@@ -368,6 +381,11 @@ function ensureRuntimeUsable(runtime) {
   return runtime.disposed === true ? fail('NOT_SUPPORTED', 'the pipeline runtime was disposed') : undefined
 }
 
+/** True when the pipeline was explicitly terminated (no state creation). */
+function stateOfTerminated(runtime, rootSessionId) {
+  return runtime.pipelines.get(rootSessionId)?.terminated === true
+}
+
 function ensurePipelineState(runtime, rootSessionId) {
   let state = runtime.pipelines.get(rootSessionId)
   if (state === undefined) {
@@ -381,6 +399,8 @@ function ensurePipelineState(runtime, rootSessionId) {
       terminatedReason: null,
       /** stage → { input, output, acceptance, updatedAt } */
       contracts: {},
+      /** Latest validation verdict: { verdict, note, at, round }. */
+      validation: null,
       createdAt: at,
       updatedAt: at,
     }
@@ -670,6 +690,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
     contracts: state.contracts ?? {},
+    validation: state.validation ?? null,
     stages,
     note: runtime.notes.length > 0 ? runtime.notes.join('; ') : null,
   })
@@ -996,6 +1017,14 @@ function pipelineProvider(env) {
             description: 'Send an information message through the pipe; same payload as pipe send. Returns { message }.',
           },
           set_goal: { ...PIPELINE_ACTION_SPECS.set_goal, args: { text: { type: 'string', required: true } } },
+          verdict: {
+            ...PIPELINE_ACTION_SPECS.verdict,
+            args: {
+              verdict: { type: 'string', enum: ['pass', 'send_back'], required: true },
+              note: { type: 'string' },
+            },
+            description: 'Record the VALIDATE gate result: pass routes VALIDATE→HUMAN, send_back routes VALIDATE→EXECUTE and increments the round.',
+          },
           set_contract: {
             ...PIPELINE_ACTION_SPECS.set_contract,
             args: {
@@ -1215,6 +1244,41 @@ function pipelineProvider(env) {
         state.contracts[stage] = clean({ ...state.contracts[stage] ?? {}, ...patch, updatedAt: runtime.now() })
         touchPipeline(runtime, state)
         return ok({ stage, contract: state.contracts[stage] }, { uri: m.uri })
+      },
+
+      async verdict(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        if (stateOfTerminated(runtime, rootSessionId) === true) {
+          return fail('CONFLICT', 'the pipeline is terminated; verdict is closed', { retryable: false })
+        }
+        const verdict = args?.verdict === 'pass' || args?.verdict === 'send_back' ? args.verdict : undefined
+        if (verdict === undefined) {
+          return fail('INVALID_ARGUMENT', 'verdict must be "pass" or "send_back"', { details: { available: ['pass', 'send_back'] } })
+        }
+        if (typeof args?.note === 'string' && args.note.length > MAX_VERDICT_NOTE) {
+          return fail('OUT_OF_RANGE', `note exceeds ${MAX_VERDICT_NOTE} characters`, { details: { maxLength: MAX_VERDICT_NOTE } })
+        }
+        const note = noteText(args?.note)
+        const observation = observeStore(hub)
+        const validateIds = stageIds(runtime, rootSessionId, 'VALIDATE', observation)
+        if (validateIds.length === 0) {
+          return fail('INVALID_ARGUMENT', 'VALIDATE has no sessions; assign a validator before recording a verdict', { details: { stage: 'VALIDATE' } })
+        }
+        const state = ensurePipelineState(runtime, rootSessionId)
+        const to = verdict === 'pass' ? 'HUMAN' : 'EXECUTE'
+        const text = note ?? (verdict === 'pass' ? 'validation passed' : 'validation failed: revise the deliverable')
+        const appended = appendPipeMessage(runtime, rootSessionId, { from: 'VALIDATE', to, text })
+        const round = verdict === 'send_back' ? intOf(state.validation?.round) + 1 : intOf(state.validation?.round)
+        state.validation = clean({ verdict, note: note ?? null, at: runtime.now(), round })
+        touchPipeline(runtime, state)
+        return ok({
+          verdict,
+          validation: state.validation,
+          message: appended.ok === true ? appended.message : null,
+        }, { uri: m.uri, ...appended.ok === true ? {} : { warnings: [appended.envelope.message] } })
       },
 
       async set_budget(hub, m, args = {}) {
