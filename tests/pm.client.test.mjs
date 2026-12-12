@@ -263,8 +263,16 @@ const react = {
   const createdIntervals = []
   globalThis.setInterval = (fn, ms) => { createdIntervals.push(fn); return createdIntervals.length }
   globalThis.clearInterval = () => {}
-  globalThis.setTimeout = () => 0
-  globalThis.clearTimeout = () => {}
+  const pendingTimeouts = new Map()
+  let timeoutSeq = 0
+  globalThis.setTimeout = fn => { timeoutSeq += 1; pendingTimeouts.set(timeoutSeq, fn); return timeoutSeq }
+  globalThis.clearTimeout = id => { pendingTimeouts.delete(id) }
+  const runPendingTimeouts = () => {
+    const callbacks = [...pendingTimeouts.values()]
+    pendingTimeouts.clear()
+    for (const callback of callbacks) callback()
+  }
+  const drainTimers = () => { for (let round = 0; round < 8; round += 1) { if (pendingTimeouts.size === 0) return; runPendingTimeouts() } }
   let mounted = false
   const renderPanel = () => {
     current = states.panel
@@ -687,6 +695,9 @@ const react = {
     const closingDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
     check('K41c', cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined
       && closingDock?.props['data-pm-dock-state'] === 'closed'
+      && String(closingDock?.props.style?.transform).includes('translateY')
+      && closingDock?.props.style?.opacity === 0
+      && closingDock?.props.style?.position === 'absolute'
       && findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined).length === 0,
       `dock=${closingDock?.props['data-pm-dock-state']}`)
     // An outside click while a card is focused also hides the dock.
@@ -883,8 +894,10 @@ const react = {
       && composer().type === 'textarea' && composer().props.rows === 4
       && title().props.style?.fontWeight === 400 && agentBox() !== undefined
       && agentBox().props.style?.border === undefined
-      && dock().props.style?.position === 'relative'
-      && dock().props.style?.width === '50%' && dock().props.style?.alignSelf === 'center'
+      && dock().props.style?.position === 'absolute'
+      && dock().props.style?.bottom === 12 && dock().props.style?.left === 0 && dock().props.style?.right === 0
+      && dock().props.style?.width === '50%'
+      && dock().props.style?.marginLeft === 'auto' && dock().props.style?.marginRight === 'auto'
       && findAll(renderTools(), node => node.props?.['data-pm-tools-scroll'] !== undefined).length === 1
       && findAll(findAll(renderTools(), node => node.props?.['data-pm-tools-scroll'] !== undefined)[0],
         node => node.props?.['data-pm-dock'] !== undefined).length === 0
@@ -957,6 +970,66 @@ const react = {
     await closeDock()
   }
 
+  // ── dock send button: five states, success dismisses the dock ─────────────
+  {
+    // Drain timers queued by earlier successful sends before this scenario.
+    drainTimers()
+    await flush()
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+    await flush()
+    const sendNode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
+    const sendState = () => sendNode().props['data-pm-dock-send-state']
+    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+      .props.onChange({ target: { value: '' } })
+    await flush()
+    check('K46', sendState() === 'disabled' && sendNode().props.disabled === true,
+      `state=${sendState()}`)
+    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+      .props.onChange({ target: { value: 'ping' } })
+    await flush()
+    check('K46b', sendState() === 'enabled' && sendNode().props.disabled === false, `state=${sendState()}`)
+    // Sending: the request is in flight, the pill shows a spinner + label.
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    globalThis.fetch = () => gate
+    const pending = sendNode().props.onClick()
+    await flush()
+    check('K46c', sendState() === 'sending' && sendNode().props.disabled === true
+      && findAll(sendNode(), node => /pmv2-send-spinner/.test(String(node.props?.className ?? ''))).length === 1,
+      `state=${sendState()}`)
+    release({ ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK' } }) })
+    await pending
+    await flush()
+    globalThis.fetch = recordingFetch
+    check('K46d', sendState() === 'ok' && /Sent/.test(textOf(sendNode())), `state=${sendState()} text=${textOf(sendNode())}`)
+    // One second later: dock slides down, focus cleared, success state resets.
+    runPendingTimeouts()
+    await flush()
+    const closedDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+    check('K46e', (closedDock === undefined || closedDock.props['data-pm-dock-state'] === 'closed')
+      && cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined,
+      `dock=${closedDock?.props['data-pm-dock-state'] ?? 'dismissed'}`)
+    // Failed send: pill reports failure for a second, then returns to idle.
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+      .props.onChange({ target: { value: 'nope' } })
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'INTERNAL', message: 'boom' } }) })
+    await findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0].props.onClick()
+    check('K46f', sendState() === 'error' && /failed/.test(textOf(sendNode())), `state=${sendState()}`)
+    runPendingTimeouts()
+    await flush()
+    check('K46g', sendState() === 'enabled', `state=${sendState()}`)
+    globalThis.fetch = recordingFetch
+    await closeDock()
+    drainTimers()
+    await flush()
+  }
+
   // ── motion layer ─────────────────────────────────────────────────────────
   const styles = findAll(badged, node => node.type === 'style')
   const css = styles.map(node => (node.children ?? []).join('')).join('\n')
@@ -964,6 +1037,10 @@ const react = {
     && /prefers-reduced-motion: reduce/.test(css) && /\.pmv2-card\b/.test(css) && /\.pmv2-approval\b/.test(css)
   && /\.pmv2-tabs button/.test(css),
     `motion stylesheet chars=${css.length}`)
+  check('K32b2', /@keyframes pmv2-dock-in/.test(css) && /translateY\(32px\)/.test(css)
+    && /\.pmv2-dock\[data-pm-dock-state="open"\]/.test(css)
+    && /\.pmv2-send-spinner/.test(css) && /@keyframes pmv2-spin/.test(css),
+    'dock slide-in (y + opacity) and send spinner are in the motion layer')
   check('K32b', !/#[0-9a-f]{3,6}\b/i.test(css) && /var\(--dsw-alias-state-warn-primary\)/.test(css)
     && /var\(--dsw-focus-ring-color/.test(css), 'motion CSS uses theme tokens only')
   const bodyContainer = findAll(GlobalPanel({}), node => node.props?.className === 'pmv2-body')[0]

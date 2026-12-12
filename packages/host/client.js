@@ -113,7 +113,9 @@ window.__ModuleLoader__.load({
       'tools.steering': '{count} steering',
       'tools.approval.tool': 'Tool: {tool}',
       'tools.question': 'Question',
-      'tools.sent': 'sent',
+      'tools.sent': 'Sent',
+      'tools.sending': 'Sending…',
+      'tools.sendFailed': 'Send failed',
       'tools.steered': 'steered',
       'tools.cancelled': 'cancelled',
       'tools.approved': 'approved',
@@ -302,6 +304,8 @@ window.__ModuleLoader__.load({
       'tools.approval.tool': '工具：{tool}',
       'tools.question': '提问',
       'tools.sent': '已发送',
+      'tools.sending': '发送中…',
+      'tools.sendFailed': '发送失败',
       'tools.steered': '已转向',
       'tools.cancelled': '已取消',
       'tools.approved': '已批准',
@@ -1236,14 +1240,21 @@ window.__ModuleLoader__.load({
 @keyframes pmv2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @keyframes pmv2-waterfall-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.85; } }
 @keyframes pmv2-popover-in { from { opacity: 0; transform: translateY(-3px) scale(0.98); } to { opacity: 1; transform: none; } }
-@keyframes pmv2-dock-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes pmv2-dock-in { from { opacity: 0; transform: translateY(32px); } to { opacity: 1; transform: none; } }
+/* Compact send pill spinner while a prompt is in flight. */
+.pmv2-send-spinner {
+  width: 10px; height: 10px; border-radius: 999px; display: inline-block;
+  border: 2px solid currentColor; border-top-color: transparent;
+  animation: pmv2-spin 800ms linear infinite;
+}
+@keyframes pmv2-spin { to { transform: rotate(360deg); } }
 @keyframes pmv2-focus-ring {
   0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
-  .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused { animation: none; }
+  .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused, .pmv2-send-spinner { animation: none; }
   .pmv2-dock { transition: none !important; }
   .pmv2-icon-button:hover:not(:disabled), .pmv2-menu-item:hover:not(:disabled) { background: none !important; }
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
@@ -1890,6 +1901,8 @@ window.__ModuleLoader__.load({
         const [dockMode, setDockMode] = ReactRef.useState('queue')
         const [catalog, setCatalog] = ReactRef.useState({ models: [], requested: false })
         const [dockMenuOpen, setDockMenuOpen] = ReactRef.useState(false)
+        const [sendPhase, setSendPhase] = ReactRef.useState('idle')
+        let sendTimer
         const dockInputRef = ReactRef.useRef(null)
         let dockTimer
         // One toolbar row: a primary-actions popover on the left and a filter
@@ -2067,6 +2080,7 @@ window.__ModuleLoader__.load({
           if (focused === id) { blurDock(); return }
           setFocused(id)
           setDockMenuOpen(false)
+          setSendPhase('idle')
           setDock({ sessionId: id, closing: false })
           setTimeline(null)
           setDockMode(laneOf(agent) === 'RUN' ? 'steer' : 'queue')
@@ -2086,18 +2100,36 @@ window.__ModuleLoader__.load({
           } catch { /* timers are best effort */ }
         }
 
-        /** Send the dock draft with the selected interaction mode. */
+        /** Send the dock draft; the button itself reports disabled/sending/ok/error. */
         const sendDock = async (agent) => {
           const id = asText(agent.id) ?? ''
           if (id === '') return
           const text = String(drafts[id] ?? '').trim()
-          if (text === '') return
+          if (text === '' || busy !== '' || sendPhase === 'sending') return
+          setSendPhase('sending')
           const enc = encodeURIComponent(id)
           const ok = dockMode === 'inject'
             ? await invoke(id, `pm://dsh/agent/${enc}`, 'inject', { message: text }, translate('tools.injected'))
             : await invoke(id, `pm://dsh/session/${enc}`, 'prompt', { text, mode: dockMode === 'steer' ? 'steer' : 'queue' },
               dockMode === 'steer' ? translate('tools.steered') : translate('tools.sent'))
-          if (ok) setDrafts(current => ({ ...current, [id]: '' }))
+          if (ok) {
+            setDrafts(current => ({ ...current, [id]: '' }))
+            setSendPhase('ok')
+            // Show the success state for one second, then dismiss the dock and
+            // drop the card focus.
+            try {
+              clearTimeout(sendTimer)
+              sendTimer = setTimeout(() => { setSendPhase('idle'); blurDock() }, 1000)
+              sendTimer.unref?.()
+            } catch { /* timers are best effort */ }
+            return
+          }
+          setSendPhase('error')
+          try {
+            clearTimeout(sendTimer)
+            sendTimer = setTimeout(() => setSendPhase('idle'), 1000)
+            sendTimer.unref?.()
+          } catch { /* timers are best effort */ }
         }
 
         /** Switch the focused session's routed model. */
@@ -2695,6 +2727,40 @@ window.__ModuleLoader__.load({
             })
           const modeLabel = translate(`tools.mode.${dockMode}`)
           const timelineOpen = timeline !== null && timeline.sessionId === dock.sessionId
+          // The send button is the state machine: disabled (no draft) / enabled /
+          // sending / sent / failed. Sent or failed only last a second.
+          const phase = sendPhase === 'sending' ? 'sending'
+            : sendPhase === 'ok' ? 'ok'
+              : sendPhase === 'error' ? 'error'
+                : sendDisabled ? 'disabled' : 'enabled'
+          const phaseLabel = phase === 'sending' ? translate('tools.sending')
+            : phase === 'ok' ? translate('tools.sent')
+              : phase === 'error' ? translate('tools.sendFailed')
+                : translate('tools.send')
+          const phaseSkin = {
+            enabled: { background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-base, white)' },
+            disabled: { background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-base, white)', opacity: 0.45, cursor: 'not-allowed' },
+            sending: { background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-label-on-color, white)', cursor: 'progress' },
+            ok: { background: 'var(--dsw-alias-state-success-primary)', color: 'var(--dsw-alias-bg-base, white)' },
+            error: { background: 'var(--dsw-alias-state-error-primary)', color: 'var(--dsw-alias-bg-base, white)' },
+          }[phase]
+          const sendButton = h('button', {
+            key: 'send', type: 'button', 'data-pm-dock-send': '1',
+            'data-pm-dock-send-state': phase,
+            'aria-live': 'polite',
+            disabled: phase !== 'enabled',
+            style: {
+              ...buttonStyle, ...phaseSkin,
+              borderRadius: 999, height: 26, minWidth: 64, padding: '0 14px',
+              fontWeight: 600, border: 'none', flex: 'none',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+            },
+            onClick: () => sendDock(agent),
+          }, [
+            phase === 'sending' ? h('span', { key: 'spin', className: 'pmv2-send-spinner', 'aria-hidden': 'true' }) : null,
+            h('span', { key: 'label' }, phaseLabel),
+          ].filter(Boolean))
+
           const note = noteFor(dock.sessionId)
           const runDockAction = action => {
             setDockMenuOpen(false)
@@ -2749,12 +2815,13 @@ window.__ModuleLoader__.load({
             className: 'pmv2-dock',
             'aria-label': translate('tools.dockAria'),
             style: {
-              // Footer of the Tools column: half of the panel body width, centred,
-              // so it follows pmv2-body when the layout changes. The shell is
-              // transparent; one unified surface wraps the rows.
-              position: 'relative', zIndex: 40,
-              alignSelf: 'center', width: '50%', minWidth: 320, maxWidth: 720,
-              marginTop: 4, marginBottom: 12,
+              // Absolutely placed footer of the Tools column: half of the panel
+              // body width, centred, so it follows pmv2-body. Absolute (not in
+              // flow) because the slide-in/out motion must never resize the page
+              // or introduce a scrollbar.
+              position: 'absolute', left: 0, right: 0, bottom: 12, zIndex: 40,
+              marginLeft: 'auto', marginRight: 'auto',
+              width: '50%', minWidth: 320, maxWidth: 720,
               display: 'flex', flexDirection: 'column', gap: 6, padding: 0,
               background: 'transparent', border: 'none', boxShadow: 'none',
               color: 'var(--dsw-alias-label-primary)',
@@ -2866,48 +2933,30 @@ window.__ModuleLoader__.load({
               : h('p', { key: 'hint', style: { ...captionStyle, margin: 0 } },
                 subagent ? translate('tools.subagentHint') : translate('tools.approveHint')),
             picker === null ? null : renderMentionMenu(picker),
-            // Row 3: send group on the right only. The triangle trigger sits
-            // immediately left of Send and opens the action popover above itself.
-            h('div', { key: 'row3', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } }, [
+            // Row 3: the secondary-actions trigger and the compact, stateful
+            // send pill (no separate send icon: the button itself reports
+            // disabled / enabled / sending / sent / failed).
+            h('div', { key: 'row3', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 } }, [
               h('span', { key: 'spacer', style: { flex: 1 } }),
               canChat
                 ? h('div', {
-                  key: 'send-group-wrap',
+                  key: 'trigger-wrap',
                   style: { position: 'relative', display: 'inline-flex', flex: 'none' },
                 }, [
-                  h('div', {
-                    key: 'send-group',
+                  h('button', {
+                    key: 'trigger', type: 'button', 'data-pm-dock-more': '1',
+                    'data-pm-dock-more-state': dockMenuOpen ? 'open' : 'closed',
+                    'aria-label': translate('tools.dockMore'),
+                    'aria-haspopup': 'menu',
+                    'aria-expanded': dockMenuOpen,
+                    title: translate('tools.dockMore'),
                     style: {
-                      display: 'inline-flex', alignItems: 'stretch',
-                      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', overflow: 'hidden',
+                      ...iconButtonStyle, width: 28, height: 28, flex: 'none',
+                      border: '1px solid transparent', background: 'transparent',
+                      color: dockMenuOpen ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
                     },
-                  }, [
-                    h('button', {
-                      key: 'trigger', type: 'button', 'data-pm-dock-more': '1',
-                      'data-pm-dock-more-state': dockMenuOpen ? 'open' : 'closed',
-                      'aria-label': translate('tools.dockMore'),
-                      'aria-haspopup': 'menu',
-                      'aria-expanded': dockMenuOpen,
-                      title: translate('tools.dockMore'),
-                      style: {
-                        ...iconButtonStyle, width: 30, height: 30, flex: 'none', borderRadius: 0,
-                        color: dockMenuOpen ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
-                      },
-                      onClick: () => setDockMenuOpen(current => !current),
-                    }, [dockTriggerIcon(dockMenuOpen)]),
-                    h('button', {
-                      key: 'send', type: 'button', 'data-pm-dock-send': '1',
-                      disabled: sendDisabled,
-                      style: withDisabled({
-                        ...buttonStyle, borderRadius: 0, height: 30, padding: '0 14px', fontWeight: 600,
-                        // Dark surface + light text reads in both themes.
-                        background: 'var(--dsw-alias-label-primary)',
-                        color: 'var(--dsw-alias-bg-base, white)',
-                        border: 'none', borderLeft: '1px solid var(--dsw-alias-border-l1)',
-                      }, sendDisabled),
-                      onClick: () => sendDock(agent),
-                    }, translate('tools.send')),
-                  ]),
+                    onClick: () => setDockMenuOpen(current => !current),
+                  }, [dockTriggerIcon(dockMenuOpen)]),
                   dockMenuOpen
                     ? h('div', {
                       key: 'dock-menu',
@@ -2939,6 +2988,7 @@ window.__ModuleLoader__.load({
                     : null,
                 ])
                 : null,
+              canChat ? sendButton : null,
             ].filter(Boolean)),
             ]),
             busy === dock.sessionId ? h('div', { key: 'working', role: 'status', style: captionStyle }, translate('tools.working')) : null,
@@ -2951,7 +3001,7 @@ window.__ModuleLoader__.load({
           'data-pm-tools': 'lanes',
           // Full height: the lane list scrolls inside, the dock is a footer that
           // follows the body width (no viewport-fixed positioning).
-          style: { display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0, height: '100%' },
+          style: { position: 'relative', display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0, height: '100%' },
           // Clicking outside the popover closes it; clicking outside both the
           // dock and any card drops the focus, which slides the dock down.
           onClick: event => {
