@@ -717,6 +717,48 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   scenario.dispose()
 }
 
+// ── 6e. activity clocks: last advance / last pipe message ──────────────────
+
+{
+  let clock = 1000
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds, { now: () => clock })
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+  check('P108', matter.data.status.lastAdvancedAt === null && matter.data.status.lastMessageAt === null,
+    JSON.stringify({ advance: matter.data.status.lastAdvancedAt, message: matter.data.status.lastMessageAt }))
+
+  clock = 2000
+  await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  clock = 3000
+  const pipeMatter = await scenario.hub.get(makeUri('pipe', 'root'))
+  await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'clock message' })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P108b', status.lastAdvancedAt === 2000 && status.lastMessageAt === 3000,
+    JSON.stringify({ advance: status.lastAdvancedAt, message: status.lastMessageAt }))
+
+  // The advance clock survives a reload; a pipe message clock is derived from
+  // the restored ring, so it must also come back.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-clock-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds,
+    { stateFile: statePath, now: () => 4000 })
+  await writer.hub.sync({}, { force: true })
+  const writerMatter = await writer.hub.get(pipelineUri)
+  await writer.pipelineProvider.actions.advance(writer.hub, writerMatter.data, { stage: 'EXECUTE' })
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds,
+    { stateFile: statePath, now: () => 5000 })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status
+  check('P108c', restored.lastAdvancedAt === 4000, JSON.stringify(restored.lastAdvancedAt))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+  scenario.dispose()
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {

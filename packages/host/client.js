@@ -90,6 +90,9 @@ window.__ModuleLoader__.load({
       'pipeline.budgetUnlimited': 'unlimited',
       'pipeline.budgetTerminate': 'terminate on excess',
       'pipeline.artifactHistory': 'Version history',
+      'pipeline.pipeIn': 'in {count}',
+      'pipeline.pipeOut': 'out {count}',
+      'pipeline.lastAdvance': 'last advance {age}',
       'pipeline.terminate': 'Terminate',
       'pipeline.terminateConfirm': 'Terminate again',
       'pipeline.terminated': 'terminated',
@@ -416,6 +419,9 @@ window.__ModuleLoader__.load({
       'pipeline.budgetUnlimited': '无上限',
       'pipeline.budgetTerminate': '超限终止',
       'pipeline.artifactHistory': '版本历史',
+      'pipeline.pipeIn': '收 {count}',
+      'pipeline.pipeOut': '发 {count}',
+      'pipeline.lastAdvance': '最近推进 {age}',
       'pipeline.terminate': '终止',
       'pipeline.terminateConfirm': '确认终止',
       'pipeline.terminated': '已终止',
@@ -4085,7 +4091,8 @@ window.__ModuleLoader__.load({
          * top of the lanes view, and the APPROVE surface stays reachable.
          */
         function waitingAge(at) {
-          const parsed = Date.parse(String(at ?? ''))
+          // Pipe/tracker times arrive as epoch ms, locale-ish strings as ISO.
+          const parsed = typeof at === 'number' && Number.isFinite(at) ? at : Date.parse(String(at ?? ''))
           return Number.isFinite(parsed) ? relativeAge(parsed) : ''
         }
 
@@ -4789,6 +4796,9 @@ window.__ModuleLoader__.load({
         /** One pipeline stage column. */
         function renderStage(stage) {
           const meta = asRecord(stageStatus[stage])
+          const pipeMessages = asArray(pipeStatus?.messages)
+          const inbound = pipeMessages.filter(message => asText(asRecord(message).to) === stage).length
+          const outbound = pipeMessages.filter(message => asText(asRecord(message).from) === stage).length
           const state = asText(meta.state) ?? 'idle'
           const derived = stage === 'TOOLS' || stage === 'HUMAN'
           const entries = derived ? [] : stageEntries(stage)
@@ -4861,6 +4871,12 @@ window.__ModuleLoader__.load({
               h('span', { key: 'name', style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', flex: 'none' } }, stageLabel(stage)),
               h('span', { key: 'count', 'data-pm-stage-state-chip': state, className: 'pmv2-count', style: { ...captionStyle, flex: 'none', color: stageStateColor(state) } },
                 state === 'idle' ? String(count) : `${count} · ${stageStateText(state)}`),
+              inbound === 0 && outbound === 0
+                ? null
+                : h('span', { key: 'flows', style: { ...captionStyle, flex: 'none', display: 'inline-flex', gap: 5 } }, [
+                  h('span', { key: 'in', 'data-pm-stage-in': String(inbound) }, translate('pipeline.pipeIn', { count: inbound })),
+                  h('span', { key: 'out', 'data-pm-stage-out': String(outbound) }, translate('pipeline.pipeOut', { count: outbound })),
+                ]),
               h('span', { key: 'hint', style: { ...captionStyle, flex: 1, minWidth: 0, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                 stageHint(stage, state, meta)),
             ]),
@@ -4878,6 +4894,13 @@ window.__ModuleLoader__.load({
                 style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
               }, parts.join(' · '))
             })(),
+            stage === 'ORCHESTRATE' && pipeline.lastAdvancedAt !== null && pipeline.lastAdvancedAt !== undefined
+              && Number.isFinite(Number(pipeline.lastAdvancedAt))
+              ? h('div', {
+                key: 'last-advance', 'data-pm-stage-last-advance': String(pipeline.lastAdvancedAt),
+                style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+              }, translate('pipeline.lastAdvance', { age: waitingAge(pipeline.lastAdvancedAt) }))
+              : null,
             (() => {
               if (stage !== 'VALIDATE') return null
               const validation = asRecord(pipeline.validation)

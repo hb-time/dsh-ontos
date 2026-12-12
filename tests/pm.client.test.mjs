@@ -774,6 +774,70 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // Stage pipe-flow counters: columns count the active pipe's messages in
+    // and out; stages with 0/0 render no chips at all.
+    states.tools[0] = laneState({
+      pipes: [{
+        rootSessionId: 's-idle', count: 3, undelivered: 3,
+        messages: [
+          { seq: 1, from: 'EXECUTE', to: 'ORCHESTRATE', kind: 'info', text: 'a', at: timelineNow - 1000, delivered: false },
+          { seq: 2, from: 'EXECUTE', to: 'ORCHESTRATE', kind: 'info', text: 'b', at: timelineNow - 900, delivered: false },
+          { seq: 3, from: 'TOOLS', to: 'EXECUTE', kind: 'info', text: 'c', at: timelineNow - 800, delivered: false },
+        ],
+      }],
+    })
+    drainTimers()
+    await flush()
+    const flowTree = renderTools()
+    const inChip = stage => findAll(stageColumn(flowTree, stage) ?? {}, node => node.props?.['data-pm-stage-in'] !== undefined)[0]
+    const outChip = stage => findAll(stageColumn(flowTree, stage) ?? {}, node => node.props?.['data-pm-stage-out'] !== undefined)[0]
+    check('K112', inChip('EXECUTE')?.props['data-pm-stage-in'] === '1'
+      && outChip('EXECUTE')?.props['data-pm-stage-out'] === '2'
+      && inChip('ORCHESTRATE')?.props['data-pm-stage-in'] === '2'
+      && outChip('ORCHESTRATE')?.props['data-pm-stage-out'] === '0'
+      && textOf(inChip('EXECUTE')).trim() === 'in 1' && textOf(outChip('EXECUTE')).trim() === 'out 2'
+      && inChip('VALIDATE') === undefined && outChip('VALIDATE') === undefined
+      && inChip('HUMAN') === undefined && outChip('HUMAN') === undefined,
+      `EXECUTE=${textOf(inChip('EXECUTE') ?? {})}/${textOf(outChip('EXECUTE') ?? {})} ORCHESTRATE=${textOf(inChip('ORCHESTRATE') ?? {})}/${textOf(outChip('ORCHESTRATE') ?? {})}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
+    // ORCHESTRATE last-advance line: a seeded epoch timestamp renders the
+    // "last advance <age>" line on that column only; pipelines without the
+    // field stay quiet.
+    const advancedAt = Date.now() - 2 * 60 * 1000
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ lastAdvancedAt: advancedAt })] })
+    drainTimers()
+    await flush()
+    const advanceTree = renderTools()
+    const advanceLine = findAll(advanceTree, node => node.props?.['data-pm-stage-last-advance'] !== undefined)
+    const withoutAdvance = laneState()
+    delete withoutAdvance.value.pipelines[0].lastAdvancedAt
+    states.tools[0] = withoutAdvance
+    drainTimers()
+    await flush()
+    check('K113', advanceLine.length === 1
+      && advanceLine[0].props['data-pm-stage-last-advance'] === String(advancedAt)
+      && /^last advance( \d+\w+)?$/.test(textOf(advanceLine[0]).trim())
+      && findAll(stageColumn(advanceTree, 'ORCHESTRATE'), node => node.props?.['data-pm-stage-last-advance'] !== undefined).length === 1
+      && ['EXECUTE', 'TOOLS', 'VALIDATE', 'HUMAN'].every(stage => findAll(stageColumn(advanceTree, stage) ?? {},
+        node => node.props?.['data-pm-stage-last-advance'] !== undefined).length === 0)
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-last-advance'] !== undefined).length === 0,
+      `attr=${advanceLine[0]?.props['data-pm-stage-last-advance']} text=${JSON.stringify(textOf(advanceLine[0] ?? {}))}`)
+    check('K113a', /^last advance \d+\w+$/.test(textOf(advanceLine[0]).trim()),
+      JSON.stringify(textOf(advanceLine[0] ?? {})))
+    const explicitNull = laneState()
+    explicitNull.value.pipelines[0].lastAdvancedAt = null
+    states.tools[0] = explicitNull
+    drainTimers()
+    await flush()
+    check('K113b', findAll(renderTools(), node => node.props?.['data-pm-stage-last-advance'] !== undefined).length === 0,
+      'a null lastAdvancedAt renders no activity line')
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Stage state chips: running/waiting/done (idle shows the bare count), and
     // an unassigned VALIDATE stage keeps its purposeful empty-state copy.
     states.tools[0] = laneState({

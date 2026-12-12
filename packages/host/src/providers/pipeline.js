@@ -222,6 +222,7 @@ function stateSnapshot(runtime) {
       updatedAt: intOf(state.updatedAt),
       contracts: state.contracts ?? {},
       validation: state.validation ?? null,
+      lastAdvancedAt: Number.isFinite(state.lastAdvancedAt) ? state.lastAdvancedAt : null,
       assignments: runtime.assignments.get(root) ?? {},
       messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
       seq: pipe === undefined ? 0 : intOf(pipe.seq),
@@ -307,6 +308,7 @@ function loadRuntimeState(runtime) {
       terminated: entry.terminated === true,
       terminatedReason: typeof entry.terminatedReason === 'string' ? entry.terminatedReason : null,
       contracts,
+      lastAdvancedAt: Number.isFinite(entry.lastAdvancedAt) ? entry.lastAdvancedAt : null,
       validation: entry.validation !== null && typeof entry.validation === 'object'
         && (entry.validation.verdict === 'pass' || entry.validation.verdict === 'send_back')
         ? {
@@ -406,6 +408,8 @@ function ensurePipelineState(runtime, rootSessionId) {
       contracts: {},
       /** Latest validation verdict: { verdict, note, at, round }. */
       validation: null,
+      /** Epoch of the last successful advance (null before the first one). */
+      lastAdvancedAt: null,
       createdAt: at,
       updatedAt: at,
     }
@@ -715,6 +719,7 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
     }
   }
   state.turnsUsed += advanced.length
+  if (advanced.length > 0) state.lastAdvancedAt = runtime.now()
   touchPipeline(runtime, state)
   if (advanced.length === 0) {
     return { ok: false, code: 'PRECONDITION_FAILED', message: 'no live session accepted the advance prompt', details: { stage, failures } }
@@ -781,6 +786,12 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     updatedAt: state.updatedAt,
     contracts: state.contracts ?? {},
     validation: state.validation ?? null,
+    lastAdvancedAt: Number.isFinite(state.lastAdvancedAt) ? state.lastAdvancedAt : null,
+    lastMessageAt: (() => {
+      const pipe = runtime.pipes.get(rootSessionId)
+      const last = pipe?.messages?.at(-1)
+      return last !== undefined && Number.isFinite(last.at) ? last.at : null
+    })(),
     stages,
     note: runtime.notes.length > 0 ? runtime.notes.join('; ') : null,
   })

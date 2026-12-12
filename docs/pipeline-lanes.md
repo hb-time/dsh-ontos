@@ -32,6 +32,8 @@
   "budget": { "maxTurns": 0, "maxTokens": 0, "turnsUsed": 3, "tokensUsed": 0 },
   "terminated": false,
   "terminatedReason": null,
+  "lastAdvancedAt": 1700000000000,
+  "lastMessageAt": 1700000000000,
   "createdAt": 1700000000000,
   "updatedAt": 1700000000000,
   "stages": {
@@ -109,6 +111,8 @@
 面板不再有 Tab 栏：主界面即五泳道管道视图。
 
 - **管道头**：目标、预算（turns/tokens 用量对上限）、终止状态、`终止` 动作。
+- **阶段流动计数**：每列头部显示该阶段的 `in N` / `out N`（按管道消息 from/to 统计），无消息的阶段不显示；
+- **编排活动**：ORCHESTRATE 列显示 `last advance {age}`（来自 `status.lastAdvancedAt`，null 不显示）；
 - **五列泳道**（固定顺序、每列带颜色与角色说明；窄面板下容器横向滚动而不是把五列压成细条）：
   - 编排：根会话卡片（或分配的编排会话），可直接在 dock 里聊天；
   - 执行：多个执行会话卡片，支持分配/移出；
@@ -166,11 +170,11 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `16d75c46ab45`（320583 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `0b37bb174886`（322281 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 125/125（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 128/128（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
@@ -180,6 +184,10 @@
 - **读取**：激活时 best-effort 恢复；文件损坏、版本不符（`version !== 1`）、超限（>4MB）或字段非法都直接忽略并回到全新运行时，绝不阻断插件激活；阶段分配与消息会再次校验（未知阶段/非字符串 id/自环消息被丢弃）。
 - **关闭**：`createBus({ registryFile: null })` 或 `pipelineStateFile: null` 时保持内存态（离线测试/临时宿主）；测试可 `flush()` 同步落盘。
 - **线上验证**：`set_goal text=live-persistence-probe` 后完整重载插件，`dsh/pipeline/<root>` 的 `status.goal` 恢复为 `live-persistence-probe`（随后重置为空），文件内可见 11 条管道快照。
+
+### 6.0 活动时钟
+
+`status.lastAdvancedAt` 记录最近一次成功 advance（仅当至少一个会话接受 prompt 时更新），与预算/契约一起持久化；`status.lastMessageAt` 由恢复后的 pipe 环最后一条消息推导，不单独存储。
 
 ### 6.1 阶段契约持久化
 
