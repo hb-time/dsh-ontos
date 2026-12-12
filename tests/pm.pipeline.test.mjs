@@ -421,6 +421,76 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     `${unlimited.ok}/${controller.calls.length}`)
 }
 
+// ── 5c. budget policy: block vs terminate, and per-message delivery ────────
+
+{
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+  check('P105', matter.data.status.budget.onExceeded === 'block',
+    JSON.stringify(matter.data.status.budget))
+  const badPolicy = await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data,
+    { maxTurns: 1, onExceeded: 'explode' })
+  check('P105b', badPolicy.ok === false && badPolicy.code === 'INVALID_ARGUMENT', badPolicy.code)
+  const terminatePolicy = await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data,
+    { maxTurns: 1, onExceeded: 'terminate' })
+  check('P105c', terminatePolicy.ok === true && terminatePolicy.data.budget.onExceeded === 'terminate',
+    JSON.stringify(terminatePolicy.data.budget))
+  const first = await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  check('P106', first.ok === true && first.data.advanced.join(',') === 'sub', JSON.stringify(first.data))
+  const overBudget = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  const terminatedStatus = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P106b', overBudget.ok === false && overBudget.code === 'CONFLICT'
+    && overBudget.details?.terminated === true
+    && terminatedStatus.terminated === true
+    && /turn budget exhausted/.test(terminatedStatus.terminatedReason ?? '')
+    && controller.calls.length === 1,
+    JSON.stringify({ code: overBudget.code, reason: terminatedStatus.terminatedReason, calls: controller.calls.length }))
+
+  // The policy round-trips through the state file.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-policy-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  const writerMatter = await writer.hub.get(pipelineUri)
+  await writer.pipelineProvider.actions.set_budget(writer.hub, writerMatter.data, { maxTurns: 3, onExceeded: 'terminate' })
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  check('P106c', reader.pipelineProvider.get(reader.hub, 'root').status.budget.onExceeded === 'terminate',
+    JSON.stringify(reader.pipelineProvider.get(reader.hub, 'root').status.budget))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+  scenario.dispose()
+}
+
+{
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipeUri = makeUri('pipe', 'root')
+  const pipeMatter = await scenario.hub.get(pipeUri)
+  const one = await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'first message' })
+  await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'second message' })
+  const partial = await scenario.pipeProvider.actions.deliver(scenario.hub, pipeMatter.data, { seq: one.data.message.seq })
+  check('P107', partial.ok === true && partial.data.delivered === 1 && partial.data.undelivered === 1
+    && partial.data.seq === one.data.message.seq
+    && agents.injected.length === 1 && agents.injected[0].message.content[0].text === 'first message',
+    JSON.stringify({ delivered: partial.data?.delivered, undelivered: partial.data?.undelivered }))
+  const rest = await scenario.pipeProvider.actions.deliver(scenario.hub, pipeMatter.data, {})
+  check('P107b', rest.ok === true && rest.data.delivered === 1 && rest.data.undelivered === 0
+    && agents.injected.length === 2 && agents.injected[1].message.content[0].text === 'second message',
+    JSON.stringify({ delivered: rest.data?.delivered, injected: agents.injected.length }))
+  const badSeq = await scenario.pipeProvider.actions.deliver(scenario.hub, pipeMatter.data, { seq: 'one' })
+  check('P107c', badSeq.ok === false && badSeq.code === 'INVALID_ARGUMENT', badSeq.code)
+  scenario.dispose()
+}
+
 // ── 6. set_goal, set_budget and terminate idempotence ──────────────────────
 
 {

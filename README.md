@@ -6,7 +6,7 @@
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 31 类对象 Provider（含五阶段管道）+ 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           18 个离线套件、950 项检查（conformance 78、client 230、控件 70、registry 69、管道 116、pack 65、console 54、泳道 50、可观测 53、执行记录 37、MCP 27 …）
+tests/           18 个离线套件、972 项检查（conformance 78、client 243、控件 70、registry 69、管道 125、pack 65、console 54、泳道 50、可观测 53、执行记录 37、MCP 27 …）
 scripts/         一键测试入口
 ```
 
@@ -19,7 +19,7 @@ scripts/         一键测试入口
 - **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、Console DSL（`pmctl` + 令牌鉴权的 `/pm-console`）、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
 - **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
 - **五阶段信息管道**：`dsh/pipeline/<root>` 把任务切成 `ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN` 五条泳道；智能体只能通过 `dsh/pipe` 互相提供信息（`send`/`deliver`，投递走 agent `inject` 不唤醒），推进自身工作（`advance` → queue prompt），回答外部提问（`dsh/approval`）；`dsh/artifact` 提供版本化工件，最终 `commit` 是 humanOnly 的 R2 动作。面板以五泳道管道为唯一主界面，共享聊天栏保留为唯一输入形态
-- **五阶段信息管道（v3 唯一主界面）**：`dsh/pipeline/<root>` 把任务分成 `编排 → 执行 → 工具 → 验证 → 人工` 五条泳道（阶段状态从 `dsh/session|agent|event|mcp|approval` 快照派生，不新增状态机；可 assign/release 会话、advance 推进、terminate 终止）；智能体只能做三件事：**推进工作**（`advance` → queue prompt）、**向其他阶段提供信息**（`dsh/pipe` 的 `send`/`deliver`，投递走 `agent.inject` 不唤醒）、**回答外部提问**（`dsh/approval`，humanOnly）。每个可分配阶段有**阶段契约**（input/output/acceptance，随 `advance` 以 `[stage contract]` 注入 prompt）；工件走 `dsh/artifact` 版本化，`commit` 是 humanOnly R2。面板以五列管道为唯一主界面：管道头（目标/预算/终止）+ 信息管道条（最近消息/未投递/投递）+ 五列（会话卡片/工具活动与 MCP servers/人工待决/工件），执行记录、控制台、概览收进工具栏菜单的抽屉覆盖层。**共享聊天 dock 保留**：Focus 卡片后底部浮出无标题行聊天栏（4 行输入；左下模型+思考深度、右下 ▲/▼ 三角触发器与紧凑胶囊发送键，五态样式；绝对定位半宽页脚，上滑淡入/下滑淡出不变高度），dock 更多菜单对应三件事：推进/提供信息/移出阶段；mention、命令、IME、重复提交防护等原生行为保持不变。
+- **五阶段信息管道（v3 唯一主界面）**：`dsh/pipeline/<root>` 把任务分成 `编排 → 执行 → 工具 → 验证 → 人工` 五条泳道（阶段状态从 `dsh/session|agent|event|mcp|approval` 快照派生，不新增状态机；可 assign/release 会话、advance 推进、terminate 终止）；智能体只能做三件事：**推进工作**（`advance` → queue prompt）、**向其他阶段提供信息**（`dsh/pipe` 的 `send`/`deliver`，投递走 `agent.inject` 不唤醒）、**回答外部提问**（`dsh/approval`，humanOnly）。每个可分配阶段有**阶段契约**（input/output/acceptance，随 `advance` 以 `[stage contract]` 注入 prompt）；预算可配 `onExceeded: block|terminate`（超限拒绝或自动终止）；工件走 `dsh/artifact` 版本化（行内展开 v1…vN 版本历史），`commit` 是 humanOnly R2；管道消息可点开目标阶段会话、未投递消息可逐条投递。面板以五列管道为唯一主界面：管道头（目标/预算/终止）+ 信息管道条（最近消息/未投递/投递）+ 五列（会话卡片/工具活动与 MCP servers/人工待决/工件），执行记录、控制台、概览收进工具栏菜单的抽屉覆盖层。**共享聊天 dock 保留**：Focus 卡片后底部浮出无标题行聊天栏（4 行输入；左下模型+思考深度、右下 ▲/▼ 三角触发器与紧凑胶囊发送键，五态样式；绝对定位半宽页脚，上滑淡入/下滑淡出不变高度），dock 更多菜单对应三件事：推进/提供信息/移出阶段；mention、命令、IME、重复提交防护等原生行为保持不变。
 - **工具面板工具栏**：泳道上方只有一行两个**无底色图标按钮**（悬停才出现底色）——左侧三横杠打开不透明弹层（`New Session` / `Refresh`，行高 34px、宽 224px、悬停高亮）；右侧筛选图标（自上而下由长到短、中心对齐的三条横线）打开**无底色筛选行**（无背景/无边框，控件直接落在面板底色上）、图标变为向上箭头；两个图标之间保持留空（不再显示标题与会话计数），筛选生效数与归档提示移入筛选栏。筛选参数含泳道开关、子代理、仅有活动、标题/路径搜索与重置
 - **原生 mention 表达**：聊天栏的 mention 与 DSH 原生 composer 同构——输入 `@` 弹出**分组候选**（文件与文件夹 / 子智能体 / 对话；行 = 14px 引用图标 + 名称 + 右对齐的父目录或「位置 · 相对时间」，目录行带 Tab 下钻箭头与面包屑）；输入 `/` 弹出**分组候选**（添加 / 指令 / 技能；内置命令用宿主本地化标题（如「目标」「计划」「压缩」）、英文别名与描述，技能行带描述）。候选层复刻原生菜单（`--dsw-menu-surface-fill` + 背景模糊、`--dsw-elevation-prominent`、`--dsw-radius-lg`、4px 内边距、34px 行高、11px 分组/分节标题、共享键盘高亮、加载骨架、全部就绪且为空时自动关闭）。聊天框内同样原生：命令/技能是业务色**纯文字 chip**（如 `/目标`），文件/文件夹/会话是 **14px 图标 + 名称 chip**（`title` = 显示名），草稿里保留宿主规范文本；claim 命令（目标/计划/反馈/权限）选中后插入本地化 token chip 并显示原生灰色参数提示，回车时把本地化 token 翻译回宿主可解析的规范名（`/目标` → `/goal`）再执行；无参数命令（压缩/导出）选中即执行并消费 token。宿主 `/` 菜单里的 `file`、`model` 是**客户端 contribution**（不是 Host 命令），本面板不提供这两行——模型/effort 切换已经在 dock 发送行。面板/聊天栏的全部文案都按宿主 locale 快照的 `active` 语言**每次调用**选择本地 en/zh 字典（不再依赖 `bind()` 的命名空间翻译——注册被宿主拒绝时那会直接把 i18n key 画到界面上），并订阅 locale 快照，因此跟随 DSH 语言设置、切换后立即重渲染，也不会出现资源索引。
 - **卡片上的实时活动**：RUN / APPROVE 卡片自带一条活动带——当前步骤、已运行秒数、最近事件名，以及最近 8 个事件的高低刻线（越慢越高）；点卡片（或「时间轴」）在同一张卡片内展开 `dsh/event` 瀑布，工具调用显示为带实测耗时的横条、未完成的显示为「运行中」脉冲。泳道轮询本身就用读动词续读事件环，控制台 `events <target>` 打印同一份时间线
@@ -64,6 +64,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 18/18 离线套件全绿（16 套共 950 项检查：conformance 78/78、client 230/230、controls 70/70、registry 69/69、pipeline 116/116、pack 65/65、console 54/54、lanes 50/50、observe 53/53、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
+- 18/18 离线套件全绿（16 套共 972 项检查：conformance 78/78、client 243/243、controls 70/70、registry 69/69、pipeline 125/125、pack 65/65、console 54/54、lanes 50/50、observe 53/53、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
 - 线上验证：DSH Web profile 下 31 类对象（含 `dsh/pipeline|pipe|artifact`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

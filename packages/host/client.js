@@ -88,6 +88,8 @@ window.__ModuleLoader__.load({
       'pipeline.budget': 'Budget',
       'pipeline.budgetTurns': '{used}/{max} turns',
       'pipeline.budgetUnlimited': 'unlimited',
+      'pipeline.budgetTerminate': 'terminate on excess',
+      'pipeline.artifactHistory': 'Version history',
       'pipeline.terminate': 'Terminate',
       'pipeline.terminateConfirm': 'Terminate again',
       'pipeline.terminated': 'terminated',
@@ -412,6 +414,8 @@ window.__ModuleLoader__.load({
       'pipeline.budget': '预算',
       'pipeline.budgetTurns': '{used}/{max} 回合',
       'pipeline.budgetUnlimited': '无上限',
+      'pipeline.budgetTerminate': '超限终止',
+      'pipeline.artifactHistory': '版本历史',
       'pipeline.terminate': '终止',
       'pipeline.terminateConfirm': '确认终止',
       'pipeline.terminated': '已终止',
@@ -3172,6 +3176,8 @@ window.__ModuleLoader__.load({
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
         // Stage contract form overlay (input/output/acceptance for a stage).
         const [contractForm, setContractForm] = ReactRef.useState(null)
+        // Expanded artifact row (version history).
+        const [artifactExpanded, setArtifactExpanded] = ReactRef.useState(null)
         const [confirmTerminate, setConfirmTerminate] = ReactRef.useState(false)
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
@@ -4244,9 +4250,12 @@ window.__ModuleLoader__.load({
           const goal = asText(pipeline.goal)
           const turnsUsed = Number(asRecord(pipeline.budget).turnsUsed) || 0
           const maxTurns = Number(asRecord(pipeline.budget).maxTurns) || 0
-          const budgetText = maxTurns > 0
+          const policy = asText(asRecord(pipeline.budget).onExceeded) === 'terminate'
+            ? ` · ${translate('pipeline.budgetTerminate')}`
+            : ''
+          const budgetText = (maxTurns > 0
             ? translate('pipeline.budgetTurns', { used: turnsUsed, max: maxTurns })
-            : translate('pipeline.budgetUnlimited')
+            : translate('pipeline.budgetUnlimited')) + policy
           return h('section', {
             key: 'pipeline-head',
             'data-pm-pipeline': pipelineRoot,
@@ -4351,19 +4360,43 @@ window.__ModuleLoader__.load({
             ].filter(Boolean)),
             messages.length === 0
               ? h('span', { key: 'empty', style: captionStyle }, translate('pipeline.pipeEmpty'))
-              : messages.slice(-5).map(message => h('div', {
-                key: `m-${String(asRecord(message).seq ?? '')}`,
-                'data-pm-pipe-message': String(asRecord(message).seq ?? ''),
-                'data-pm-pipe-from': asText(asRecord(message).from) ?? '',
-                'data-pm-pipe-to': asText(asRecord(message).to) ?? '',
-                style: { display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0 },
-              }, [
-                h('span', { key: 'from', style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-brand-primary)' } },
-                  `${stageLabel(asText(asRecord(message).from) ?? 'EXECUTE')} → ${stageLabel(asText(asRecord(message).to) ?? 'ORCHESTRATE')}`),
-                h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                  asText(asRecord(message).text) ?? ''),
-                asRecord(message).delivered === true ? null : h('span', { key: 'pending', style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } }, '•'),
-              ].filter(Boolean)))
+              : messages.slice(-5).map(message => {
+                const seq = asRecord(message).seq
+                const to = asText(asRecord(message).to) ?? ''
+                const target = stageSessions(to)[0]
+                return h('div', {
+                  key: `m-${String(seq ?? '')}`,
+                  'data-pm-pipe-message': String(seq ?? ''),
+                  'data-pm-pipe-from': asText(asRecord(message).from) ?? '',
+                  'data-pm-pipe-to': to,
+                  role: target === undefined ? undefined : 'button',
+                  tabIndex: target === undefined ? undefined : 0,
+                  title: target === undefined ? '' : `${translate('pipeline.to')} ${target.title}`,
+                  style: { display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0, cursor: target === undefined ? 'default' : 'pointer' },
+                  onClick: event => {
+                    if (target === undefined) return
+                    const clicked = event?.target
+                    if (clicked !== undefined && clicked !== null && typeof clicked.closest === 'function'
+                      && clicked.closest('button') !== null) return
+                    if (target.agent !== undefined) focusAgent(target.agent)
+                    else open(target.sessionId)
+                  },
+                }, [
+                  h('span', { key: 'from', style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-brand-primary)' } },
+                    `${stageLabel(asText(asRecord(message).from) ?? 'EXECUTE')} → ${stageLabel(to || 'ORCHESTRATE')}`),
+                  h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    asText(asRecord(message).text) ?? ''),
+                  asRecord(message).delivered === true
+                    ? h('span', { key: 'delivered', style: { ...captionStyle, color: 'var(--dsw-alias-state-success-primary)' } }, '✓')
+                    : h('button', {
+                      key: 'deliver-one', type: 'button',
+                      'data-pm-pipe-message-deliver': String(seq ?? ''), disabled: busy !== '',
+                      title: translate('pipeline.deliver'),
+                      style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
+                      onClick: () => pipeAction(`pipe-deliver-${String(seq ?? '')}`, 'deliver', { seq }, translate('pipeline.provided')),
+                    }, translate('pipeline.deliver')),
+                ].filter(Boolean))
+              })
           ])
         }
 
@@ -4433,12 +4466,31 @@ window.__ModuleLoader__.load({
               const artifactId = asText(artifact.id) ?? ''
               const state = asText(artifact.state) ?? 'draft'
               const version = Number(artifact.version) || 0
+              const expanded = artifactExpanded === artifactId
+              const history = asArray(artifact.history).filter(item => asRecord(item).version !== undefined)
               blocks.push(h('div', {
                 key: `a-${artifactId}`,
                 'data-pm-human-artifact': artifactId,
                 'data-pm-artifact-state': state,
                 'data-pm-artifact-version': String(version),
-                style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)' },
+                'data-pm-artifact-expanded': expanded ? 'true' : undefined,
+                role: history.length > 0 ? 'button' : undefined,
+                tabIndex: history.length > 0 ? 0 : undefined,
+                'aria-expanded': history.length > 0 ? (expanded ? 'true' : 'false') : undefined,
+                style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)', cursor: history.length > 0 ? 'pointer' : 'default' },
+                onKeyDown: event => {
+                  if (history.length === 0) return
+                  if (event?.key !== 'Enter' && event?.key !== ' ') return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  setArtifactExpanded(current => current === artifactId ? null : artifactId)
+                },
+                onClick: event => {
+                  const clicked = event?.target
+                  if (clicked !== undefined && clicked !== null && typeof clicked.closest === 'function'
+                    && clicked.closest('button') !== null) return
+                  if (history.length === 0) return
+                  setArtifactExpanded(current => current === artifactId ? null : artifactId)
+                },
               }, [
                 h('span', { key: 'title', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                   asText(artifact.title) ?? artifactId),
@@ -4460,6 +4512,30 @@ window.__ModuleLoader__.load({
                   onClick: () => invoke(`commit-${artifactId}`, `pm://dsh/artifact/${encodeURIComponent(`${pipelineRoot}:${artifactId}`)}`, 'commit', {}, translate('pipeline.committed')),
                 }, translate('pipeline.commit')),
               ].filter(Boolean)))
+              if (expanded) {
+                blocks.push(h('div', {
+                  key: `a-${artifactId}-history`,
+                  'data-pm-artifact-history': artifactId,
+                  style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 5px', fontSize: 10, color: 'var(--dsw-alias-label-secondary)' },
+                }, [
+                  h('div', { key: 'title', style: { fontWeight: 600 } }, translate('pipeline.artifactHistory')),
+                  ...history.map((item, index) => {
+                    const entry = asRecord(item)
+                    const entryVersion = Number(entry.version) || 0
+                    const entryState = asText(entry.state) ?? 'draft'
+                    return h('div', {
+                      key: `h-${index}`, 'data-pm-artifact-history-entry': String(entryVersion),
+                      style: { display: 'flex', gap: 6, alignItems: 'baseline', minWidth: 0 },
+                    }, [
+                      h('span', { key: 'v', style: { flex: 'none', fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' } }, `v${entryVersion}`),
+                      h('span', { key: 's', style: { flex: 'none' } }, entryState),
+                      h('span', { key: 'by', style: { flex: 'none', opacity: 0.75 } }, asText(entry.by) ?? ''),
+                      h('span', { key: 'at', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                        asText(entry.note) ?? waitingAge(entry.at)),
+                    ])
+                  }),
+                ]))
+              }
             }
           }
           return h('div', { key: 'human-stage', style: { display: 'flex', flexDirection: 'column', gap: 5 } }, blocks)

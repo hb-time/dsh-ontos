@@ -212,6 +212,7 @@ function stateSnapshot(runtime) {
       budget: {
         maxTurns: intOf(state.budget?.maxTurns),
         maxTokens: intOf(state.budget?.maxTokens),
+        onExceeded: state.budget?.onExceeded === 'terminate' ? 'terminate' : 'block',
       },
       turnsUsed: intOf(state.turnsUsed),
       tokensUsed: intOf(state.tokensUsed),
@@ -296,7 +297,11 @@ function loadRuntimeState(runtime) {
     }
     runtime.pipelines.set(root, {
       goal: typeof entry.goal === 'string' ? entry.goal : '',
-      budget: { maxTurns: intOf(entry.budget?.maxTurns), maxTokens: intOf(entry.budget?.maxTokens) },
+      budget: {
+        maxTurns: intOf(entry.budget?.maxTurns),
+        maxTokens: intOf(entry.budget?.maxTokens),
+        onExceeded: entry.budget?.onExceeded === 'terminate' ? 'terminate' : 'block',
+      },
       turnsUsed: intOf(entry.turnsUsed),
       tokensUsed: intOf(entry.tokensUsed),
       terminated: entry.terminated === true,
@@ -392,7 +397,7 @@ function ensurePipelineState(runtime, rootSessionId) {
     const at = runtime.now()
     state = {
       goal: '',
-      budget: { maxTurns: 0, maxTokens: 0 },
+      budget: { maxTurns: 0, maxTokens: 0, onExceeded: 'block' },
       turnsUsed: 0,
       tokensUsed: 0,
       terminated: false,
@@ -658,6 +663,22 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
   const turnsUsed = Number(state.turnsUsed) || 0
   const maxTurns = Number(state.budget?.maxTurns) || 0
   if (maxTurns > 0 && turnsUsed >= maxTurns) {
+    if (state.budget?.onExceeded === 'terminate') {
+      // Policy: an exhausted turn budget terminates the pipeline instead of
+      // leaving it blocked forever. The termination is recorded once and the
+      // advance is refused like any other terminated advance.
+      if (state.terminated !== true) {
+        state.terminated = true
+        state.terminatedReason = `turn budget exhausted (${turnsUsed}/${maxTurns})`
+        touchPipeline(runtime, state)
+      }
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        message: `the pipeline was terminated: turn budget exhausted (${turnsUsed}/${maxTurns})`,
+        details: { maxTurns, turnsUsed, terminated: true, terminatedReason: state.terminatedReason },
+      }
+    }
     return {
       ok: false,
       code: 'CONFLICT',
@@ -750,6 +771,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     budget: {
       maxTurns: state.budget.maxTurns,
       maxTokens: state.budget.maxTokens,
+      onExceeded: state.budget.onExceeded,
       turnsUsed: state.turnsUsed,
       tokensUsed: state.tokensUsed,
     },
@@ -1107,8 +1129,12 @@ function pipelineProvider(env) {
           },
           set_budget: {
             ...PIPELINE_ACTION_SPECS.set_budget,
-            args: { maxTurns: { type: 'int' }, maxTokens: { type: 'int' } },
-            description: 'Set non-negative turn/token budgets (meters) of the pipeline.',
+            args: {
+              maxTurns: { type: 'int' },
+              maxTokens: { type: 'int' },
+              onExceeded: { type: 'string', enum: ['block', 'terminate'] },
+            },
+            description: 'Set non-negative turn/token budgets (meters) of the pipeline and what an exhausted turn budget does: block advance or terminate the pipeline.',
           },
           terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' } } },
           draft_artifact: {
@@ -1331,7 +1357,13 @@ function pipelineProvider(env) {
           if (value < 0) return fail('OUT_OF_RANGE', `${field} must be >= 0`, { details: { field, value } })
           patch[field] = value
         }
-        if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns and/or maxTokens')
+        if (args?.onExceeded !== undefined) {
+          if (args.onExceeded !== 'block' && args.onExceeded !== 'terminate') {
+            return fail('INVALID_ARGUMENT', 'onExceeded must be "block" or "terminate"', { details: { field: 'onExceeded', available: ['block', 'terminate'] } })
+          }
+          patch.onExceeded = args.onExceeded
+        }
+        if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns, maxTokens and/or onExceeded')
         const state = ensurePipelineState(runtime, rootSessionId)
         Object.assign(state.budget, patch)
         touchPipeline(runtime, state)
@@ -1339,6 +1371,7 @@ function pipelineProvider(env) {
           budget: {
             maxTurns: state.budget.maxTurns,
             maxTokens: state.budget.maxTokens,
+            onExceeded: state.budget.onExceeded,
             turnsUsed: state.turnsUsed,
             tokensUsed: state.tokensUsed,
           },
@@ -1432,8 +1465,8 @@ function pipeProvider(env) {
           },
           deliver: {
             ...PIPE_ACTION_SPECS.deliver,
-            args: {},
-            description: 'Inject every undelivered message into the live sessions of its target stage; messages with no live target stay undelivered.',
+            args: { seq: { type: 'int', description: 'Deliver only this ring sequence (default: every undelivered message).' } },
+            description: 'Inject undelivered messages into the live sessions of their target stage; messages with no live target stay undelivered. seq narrows it to one message.',
           },
         },
         lifecycle: { states: ['ready', 'busy'] },
@@ -1483,14 +1516,21 @@ function pipeProvider(env) {
         return ok(result, { uri: m.uri, ...warnings.length > 0 ? { warnings } : {} })
       },
 
-      async deliver(hub, m) {
+      async deliver(hub, m, args = {}) {
         const blocked = ensureRuntimeUsable(runtime)
         if (blocked !== undefined) return blocked
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipe matter has no id')
-        const outcome = deliverPipeMessages(runtime, env, hub, rootSessionId)
+        let onlySeq
+        if (args?.seq !== undefined) {
+          if (typeof args.seq !== 'number' || !Number.isInteger(args.seq) || args.seq <= 0) {
+            return fail('INVALID_ARGUMENT', 'seq must be a positive integer', { details: { seq: args.seq } })
+          }
+          onlySeq = args.seq
+        }
+        const outcome = deliverPipeMessages(runtime, env, hub, rootSessionId, onlySeq)
         if (outcome.ok !== true) return fail(outcome.code, outcome.message)
-        return ok({ delivered: outcome.delivered, undelivered: outcome.undelivered }, { uri: m.uri })
+        return ok({ delivered: outcome.delivered, undelivered: outcome.undelivered, ...onlySeq === undefined ? {} : { seq: onlySeq } }, { uri: m.uri })
       },
     },
   }

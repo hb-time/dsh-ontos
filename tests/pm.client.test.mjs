@@ -640,6 +640,31 @@ function makeLocaleFace(active) {
       && /Ship the pipeline/.test(textOf(header)),
       `goal=${header?.props['data-pm-pipeline-goal']} budget=${budgetNode?.props['data-pm-pipeline-budget']}`)
 
+    // Budget exceed policy: `terminate` is appended to the header budget text,
+    // while `block` (or an absent policy) keeps the previous wording.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      budget: { maxTurns: 5, maxTokens: 0, turnsUsed: 1, onExceeded: 'terminate' },
+    })] })
+    drainTimers()
+    await flush()
+    const policyHeader = findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]
+    const policyBudget = findAll(policyHeader ?? {}, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const terminateBudgetText = textOf(policyHeader)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      budget: { maxTurns: 5, maxTokens: 0, turnsUsed: 1, onExceeded: 'block' },
+    })] })
+    drainTimers()
+    await flush()
+    const blockBudgetText = textOf(findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0])
+    check('K110', policyBudget?.props['data-pm-pipeline-budget'] === '1/5'
+      && /Budget · 1\/5 turns · terminate on excess/.test(terminateBudgetText)
+      && /Budget · 1\/5 turns/.test(blockBudgetText)
+      && /terminate on excess/.test(blockBudgetText) === false,
+      `terminate=${JSON.stringify(terminateBudgetText.match(/Budget · [^]{0,40}/)?.[0])} block=${JSON.stringify(blockBudgetText.match(/Budget · [^]{0,30}/)?.[0])}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Five columns in fixed order with translated labels and seeded counts.
     const columns = stageColumns(tree)
     const labelOf = column => textOf(findAll(column, node => node.type === 'span'
@@ -696,6 +721,58 @@ function makeLocaleFace(active) {
       && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'deliver'
       && JSON.stringify(bodyOf().args.args) === '{}',
       JSON.stringify(bodyOf().args))
+
+    // Per-message pipe interactions: undelivered rows carry their own Deliver
+    // button, delivered rows show ✓, and row clicks focus the target stage's
+    // first live session (rows targeting an empty stage stay inert).
+    states.tools[0] = laneState({
+      pipes: [{
+        rootSessionId: 's-idle', count: 3, undelivered: 2,
+        messages: [
+          { seq: 1, from: 'EXECUTE', to: 'ORCHESTRATE', kind: 'info', text: 'module A done', at: timelineNow - 1000, delivered: false },
+          { seq: 2, from: 'ORCHESTRATE', to: 'EXECUTE', kind: 'info', text: 'handoff', at: timelineNow - 900, delivered: false },
+          { seq: 3, from: 'EXECUTE', to: 'VALIDATE', kind: 'info', text: 'review queued', at: timelineNow - 800, delivered: true },
+        ],
+      }],
+    })
+    drainTimers()
+    await flush()
+    const pipeTree = renderTools()
+    const rowOf = seq => findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === String(seq))[0]
+    const rowDeliverButtons = findAll(pipeTree, node => node.props?.['data-pm-pipe-message-deliver'] !== undefined)
+    check('K102', rowDeliverButtons.map(node => node.props['data-pm-pipe-message-deliver']).join(',') === '1,2'
+      && findAll(rowOf(3) ?? {}, node => node.props?.['data-pm-pipe-message-deliver'] !== undefined).length === 0
+      && /✓/.test(textOf(rowOf(3))),
+      `row deliver buttons=${rowDeliverButtons.map(node => node.props['data-pm-pipe-message-deliver']).join(',')}`)
+    const callsBeforeRowDeliver = calls.length
+    await rowDeliverButtons[0].props.onClick()
+    await flush()
+    check('K103', calls.length === callsBeforeRowDeliver + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'deliver'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ seq: 1 }),
+      JSON.stringify(bodyOf().args))
+    // ORCHESTRATE → EXECUTE targets s-run, the first live EXECUTE session.
+    const dockedRow = rowOf(2)
+    dockedRow.props.onClick({ target: {} })
+    await flush()
+    check('K104', dockedRow?.props.role === 'button' && dockedRow?.props.tabIndex === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock'] === 's-run',
+      `dock=${findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock']}`)
+    // VALIDATE has no session: the row stays inert. A click on a row's own
+    // Deliver button is guarded out and must not move the focus either.
+    const callsBeforeGuard = calls.length
+    rowOf(1).props.onClick({ target: { closest: () => ({ tagName: 'BUTTON' }) } })
+    await flush()
+    check('K105', rowOf(3)?.props.role === undefined && rowOf(3)?.props.tabIndex === undefined
+      && calls.length === callsBeforeGuard
+      && findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock'] === 's-run',
+      `inertRole=${rowOf(3)?.props.role} inertTab=${rowOf(3)?.props.tabIndex}`)
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0].props.onClick({ target: { closest: () => null } })
+    await flush()
+    drainTimers()
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
 
     // Stage state chips: running/waiting/done (idle shows the bare count), and
     // an unassigned VALIDATE stage keeps its purposeful empty-state copy.
@@ -1277,7 +1354,11 @@ function makeLocaleFace(active) {
       ] },
     ]
     const humanArtifacts = [
-      { id: 'art-draft', rootSessionId: 's-idle', title: 'Design doc', version: 3, state: 'draft', content: 'Original body' },
+      { id: 'art-draft', rootSessionId: 's-idle', title: 'Design doc', version: 3, state: 'draft', content: 'Original body', history: [
+        { version: 3, state: 'draft', at: new Date(Date.now() - 3 * 60000).toISOString(), by: 'pm', note: 'third draft' },
+        { version: 2, state: 'committed', at: new Date(Date.now() - 5 * 60000).toISOString(), by: 'human', note: 'first commit' },
+        { version: 1, state: 'draft', at: new Date(Date.now() - 9 * 60000).toISOString(), by: 'pm' },
+      ] },
       { id: 'art-committed', rootSessionId: 's-idle', title: 'Frozen spec', version: 2, state: 'committed', content: 'Committed body' },
       { id: 'art-elsewhere', rootSessionId: 's-other', title: 'Elsewhere', version: 1, state: 'draft' },
     ]
@@ -1410,6 +1491,59 @@ function makeLocaleFace(active) {
     button(rejectedForm, 'Cancel').props.onClick()
     await flush()
     check('K86b', artifactFormOf() === undefined, 'Cancel closes the rejected form')
+
+    // Artifact version history: a row that carries `history` expands on click
+    // and collapses again; buttons inside the row must not toggle it, and rows
+    // without history are not expandable.
+    const artifactRow = id => findAll(renderTools(), node => node.props?.['data-pm-human-artifact'] === id)[0]
+    const historyBlockOf = id => findAll(renderTools(), node => node.props?.['data-pm-artifact-history'] === id)[0]
+    artifactRow('art-draft').props.onClick({ target: {} })
+    await flush()
+    const draftHistory = historyBlockOf('art-draft')
+    const historyEntries = findAll(draftHistory ?? {}, node => node.props?.['data-pm-artifact-history-entry'] !== undefined)
+    check('K106', draftHistory !== undefined && artifactRow('art-draft').props['data-pm-artifact-expanded'] === 'true'
+      && historyEntries.map(node => node.props['data-pm-artifact-history-entry']).join(',') === '3,2,1'
+      && historyEntries.length === 3
+      && /v2/.test(textOf(historyEntries[1])) && /committed/.test(textOf(historyEntries[1]))
+      && /human/.test(textOf(historyEntries[1])) && /first commit/.test(textOf(historyEntries[1]))
+      && /v1/.test(textOf(historyEntries[2])) && /9min/.test(textOf(historyEntries[2])),
+      `entries=${historyEntries.map(node => node.props['data-pm-artifact-history-entry']).join(',')}`)
+    artifactRow('art-draft').props.onClick({ target: {} })
+    await flush()
+    check('K107', historyBlockOf('art-draft') === undefined
+      && artifactRow('art-draft').props['data-pm-artifact-expanded'] === undefined,
+      'a second click collapses the history')
+    // A click that lands on one of the row's own buttons never toggles.
+    artifactRow('art-draft').props.onClick({ target: { closest: () => ({ tagName: 'BUTTON' }) } })
+    await flush()
+    check('K108', historyBlockOf('art-draft') === undefined
+      && artifactRow('art-draft').props['data-pm-artifact-expanded'] === undefined,
+      'button clicks inside the artifact row do not toggle history')
+    // Committed artifacts seeded without history stay inert.
+    artifactRow('art-committed').props.onClick({ target: {} })
+    await flush()
+    check('K109', historyBlockOf('art-committed') === undefined
+      && artifactRow('art-committed').props['data-pm-artifact-expanded'] === undefined
+      && artifactRow('art-committed').props.style?.cursor === 'default'
+      && findAll(renderTools(), node => node.props?.['data-pm-artifact-history'] !== undefined).length === 0,
+      `committedCursor=${artifactRow('art-committed').props.style?.cursor}`)
+    // The artifact row is keyboard reachable: Enter/Space toggles, aria mirrors
+    // the expanded state, and history-less rows expose no button semantics.
+    const expandable = artifactRow('art-draft')
+    check('K111', expandable.props.role === 'button' && expandable.props.tabIndex === 0
+      && expandable.props['aria-expanded'] === 'false',
+      JSON.stringify({ role: expandable.props.role, tab: expandable.props.tabIndex, expanded: expandable.props['aria-expanded'] }))
+    expandable.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+    await flush()
+    check('K111b', artifactRow('art-draft').props['aria-expanded'] === 'true' && historyBlockOf('art-draft') !== undefined,
+      `expanded=${artifactRow('art-draft').props['aria-expanded']}`)
+    artifactRow('art-draft').props.onKeyDown({ key: ' ', preventDefault() {} })
+    await flush()
+    check('K111c', historyBlockOf('art-draft') === undefined && artifactRow('art-draft').props['aria-expanded'] === 'false',
+      'Space collapses the history again')
+    check('K111d', artifactRow('art-committed').props.role === undefined
+      && artifactRow('art-committed').props.tabIndex === undefined,
+      'a history-less artifact row exposes no button semantics')
 
     // The HUMAN stage header still reports the waiting state (the request was
     // decided here, but the seeded pipeline metadata still lists it).

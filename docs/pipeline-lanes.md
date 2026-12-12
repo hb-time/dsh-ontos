@@ -64,7 +64,7 @@
 | `set_goal` | R1 | `{ text }`：设置全局目标文本 |
 | `set_contract` | R1 | `{ stage, input?, output?, acceptance?, clear? }`：设置/清除阶段契约；非空字段会以 `[stage contract]` 追加到该阶段每次 `advance` 的 prompt |
 | `verdict` | R1 | `{ verdict: 'pass' \| 'send_back', note?, advance? }`：验证门判定。要求 VALIDATE 阶段有会话；pass 发 `VALIDATE→HUMAN` 管道消息并记录 `status.validation`（round 不变），send_back 发 `VALIDATE→EXECUTE` 并把 round+1；`advance:true` 时 send_back 在同一次调用内尽力推进 EXECUTE（预算闸门拒绝则降级为 warning，判定仍留痕）；终止后 `CONFLICT` |
-| `set_budget` | R1 | `{ maxTurns?, maxTokens? }`：设置预算（≥0 整数） |
+| `set_budget` | R1 | `{ maxTurns?, maxTokens?, onExceeded? }`：设置预算（≥0 整数）与超限策略：`block`（默认，拒绝 advance）或 `terminate`（第一次超限即终止管道，原因记为 turn budget exhausted） |
 | `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
 
 `describe`：`reconcile: 'observe'`，字段为 `status.*`，`lifecycle: { states: ['ready','busy'] }`（`terminated` 或任一会话 waiting → `busy`），`meta.lifecycle` 同步。
@@ -85,6 +85,7 @@
 ```
 
 - `from`/`to` 必须是五个阶段的合法值且二者不同（`INVALID_ARGUMENT`）；`text` 非空、≤ 8000 字符。
+- 动作：`deliver` 支持 `{ seq? }` 只投递指定环序号的消息（默认投递全部未投递）；
 - 动作：`send` R1 `{ from, to, text, deliver? }` 追加消息（默认 `delivered: false`）；`deliver: true` 时**同一次调用**内把刚追加的消息通过 `agents.get(targetSessionIds)` 的 `inject`（不唤醒）注入目标阶段会话并返回 `{ delivered, undelivered }`（目标阶段无 live 会话时 `delivered:0`、消息保持未投递；agents 服务缺失时消息仍记录并带 warning）。`deliver` R1 `{}` 仍可手动清空整个环。
 - 消息里的 `seq` 从 1 单调递增，环溢出后 `count` 仍为环内条数。
 
@@ -118,6 +119,8 @@
 - **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
 - **阶段契约编辑器**：每个可分配阶段的头部有「阶段契约」按钮（`data-pm-stage-contract`），打开 input/output/acceptance 表单（`data-pm-contract-*`）→ `set_contract`；已设置的契约在阶段头下显示一行摘要（`data-pm-stage-contract-summary`），清除后消失。
 - **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipeline.verdict{verdict:pass}`）与「打回」（单次 `pipeline.verdict{verdict:send_back, advance:true}`）；已记录的判定显示为「验证结果: 放行 / 已打回 · 第 N 轮」。
+- **工件版本历史**：点击工件行展开 `data-pm-artifact-history`（v1…vN 的 state/by/note/时间），再点收起；没有 history 的工件不可展开，行内按钮（编辑/提交）不会触发展开。
+- **管道条交互**：点击消息会把目标阶段的首个会话聚焦到 dock（无会话则 inert）；每条未投递消息带「投递」按钮（`deliver{seq}`），已投递显示 ✓。
 - **工件表单**：HUMAN 阶段「新建工件」打开标题/内容表单 → `pipeline.draft_artifact`；draft 行的「编辑」回填当前 `title/content` → `artifact.write`；`commit` 仍为 humanOnly。
 - **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
 - 数据来源：`list kind=dsh/pipeline`、`list kind=dsh/pipe`、`list kind=dsh/artifact`、`list kind=dsh/approval`、`list kind=dsh/agent`、`list kind=dsh/event`，全部为读动词；写动作走 `/pm-rpc` 的 `pm/verb invoke`。
@@ -148,7 +151,7 @@
 
 - **子会话字段**：真实 `dsh/agent.status` 用 `parentSession`（不是 `parentSessionId`）；推导两者都接受，`parentSessionId` 优先。
 - **advance 依赖**：需要 `agents` 与 Host session controller 同时挂载，否则动作返回 `NOT_SUPPORTED`；provider 本身仍注册（便于面板降级）。
-- **预算闸门**：`advance` 在 `maxTurns > 0 && turnsUsed >= maxTurns` 时返回 `CONFLICT`（`details.maxTurns/turnsUsed`，提示先 `set_budget` 或 `terminate`），不产生任何 prompt；`maxTurns = 0` 为无上限。
+- **预算闸门**：`advance` 在 `maxTurns > 0 && turnsUsed >= maxTurns` 时返回 `CONFLICT`（`details.maxTurns/turnsUsed`，提示先 `set_budget` 或 `terminate`），不产生任何 prompt；`maxTurns = 0` 为无上限。策略为 `terminate` 时第一次超限就把管道置为 terminated（`details.terminated:true`，原因 `turn budget exhausted (used/max)`），后续一切动作按已终止处理。
 - **验证判定**：`status.validation = { verdict, note, at, round }`；`verdict` 动作同时把判定作为管道路由（pass→HUMAN / send_back→EXECUTE），面板 VALIDATE 列显示「验证结果: 放行/已打回 · 第 N 轮」。
 - **阶段契约**：`status.contracts[stage] = { input, output, acceptance, updatedAt }`；`advance` 会把非空字段渲染成 `[stage contract]\ninput: …\noutput: …\nacceptance: …` 追加在请求文本后，因此每个拿到推进的智能体都收到明确契约。
 - **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed` 恒 0（当前没有暴露 token 用量服务），上限 `maxTurns`/`maxTokens` 可写。
@@ -163,11 +166,11 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `6205687d7bb0`（315683 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `16d75c46ab45`（320583 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 116/116（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 125/125（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
