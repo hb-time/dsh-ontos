@@ -1305,20 +1305,11 @@ window.__ModuleLoader__.load({
       return /\s/u.test(path) ? `@"${path}"` : `@${path}`
     }
 
-    /** Up arrow: cycles the dock's interaction mode. */
-    function dockModeIcon() {
-      return h('svg', { key: 'mode', width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [
-        h('path', {
-          key: 'up', d: 'M8 13 L8 3.6 M3.9 7.5 L8 3.4 L12.1 7.5',
-          fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
-        }),
-      ])
-    }
-
-    /** "…" icon for the dock's secondary actions popover. */
-    function dockMoreIcon() {
-      return h('svg', { key: 'more', width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
-        [4, 8, 12].map((x, index) => h('circle', { key: index, cx: x, cy: 8, r: 1.2, fill: 'currentColor' })))
+    /** Triangle trigger for the dock action popover: up (closed) / down (open). */
+    function dockTriggerIcon(open) {
+      const points = open ? '3,5 13,5 8,12' : '3,11 13,11 8,4'
+      return h('svg', { key: 'trigger', width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+        [h('polygon', { key: 'tri', points, fill: 'currentColor' })])
     }
 
     /** Icon for one dock action (timeline / open / cancel). */
@@ -2074,6 +2065,7 @@ window.__ModuleLoader__.load({
           if (id === '') return
           if (focused === id) { blurDock(); return }
           setFocused(id)
+          setDockMenuOpen(false)
           setDock({ sessionId: id, closing: false })
           setTimeline(null)
           setDockMode(laneOf(agent) === 'RUN' ? 'steer' : 'queue')
@@ -2083,6 +2075,7 @@ window.__ModuleLoader__.load({
         /** Slide the shared dock down and forget the focus. */
         const blurDock = () => {
           setFocused(null)
+          setDockMenuOpen(false)
           if (dock === null) return
           setDock(current => current === null ? null : { ...current, closing: true })
           try {
@@ -2666,12 +2659,14 @@ window.__ModuleLoader__.load({
           ])
         }
         /**
-         * The shared floating dock, pinned to the bottom of the Tools panel
-         * while a card is focused. Inset card in three rows:
-         *   1. agent identity (left) + model selector (right), title above them
-         *   2. a multiline composer
-         *   3. a secondary-actions icon (left) + a send group (up-arrow mode
-         *      switch, then send) on the right.
+         * The shared floating dock, pinned above the bottom of the Tools panel
+         * while a card is focused. The dock itself is backgroundless: only its
+         * controls (agent box, model box, composer box, send group) carry a
+         * surface. Three rows, with the session title outside them:
+         *   1. agent identity (left) + model selector (right)
+         *   2. a four-row multiline composer
+         *   3. a send group on the right: a triangle trigger (actions popover
+         *      above it) followed by the send button.
          */
         function renderDock() {
           if (dock === null) return null
@@ -2688,16 +2683,18 @@ window.__ModuleLoader__.load({
           const currentModel = modelInfo.provider !== undefined && modelInfo.model !== undefined
             ? `${modelInfo.provider}::${modelInfo.model}`
             : (asText(status.model) ?? '')
+          const reasoning = asText(modelInfo.reasoningEffort)
           const modelOptions = catalog.models.length === 0
             ? [h('option', { key: 'current', value: currentModel }, currentModel === '' ? translate('tools.modelUnknown') : currentModel)]
-            : catalog.models.map(model => h('option', {
-              key: `${model.provider}::${model.model}`,
-              value: `${model.provider}::${model.model}`,
-            }, `${model.name ?? model.model} · ${model.providerName ?? model.provider}`))
+            : catalog.models.map(model => {
+              const selected = model.provider === modelInfo.provider && model.model === modelInfo.model
+              // Only the model name (plus ` * effort` for the selected route).
+              const label = `${model.name ?? model.model}${selected && reasoning !== undefined ? ` * ${reasoning}` : ''}`
+              return h('option', { key: `${model.provider}::${model.model}`, value: `${model.provider}::${model.model}` }, label)
+            })
           const modeLabel = translate(`tools.mode.${dockMode}`)
           const timelineOpen = timeline !== null && timeline.sessionId === dock.sessionId
           const note = noteFor(dock.sessionId)
-          const cycleMode = () => setDockMode(current => DOCK_MODES[(DOCK_MODES.indexOf(current) + 1) % DOCK_MODES.length])
           const runDockAction = action => {
             setDockMenuOpen(false)
             if (action === 'timeline') { toggleTimeline(agent ?? { id: dock.sessionId }); return }
@@ -2706,6 +2703,10 @@ window.__ModuleLoader__.load({
               if (confirming === dock.sessionId) cancel(agent)
               else setConfirming(dock.sessionId)
             }
+          }
+          const pickMode = mode => {
+            setDockMode(mode)
+            setDockMenuOpen(false)
           }
           const actionButton = (action, label) => h('button', {
             key: action,
@@ -2725,6 +2726,20 @@ window.__ModuleLoader__.load({
             },
             onClick: () => runDockAction(action),
           }, [dockActionGlyph(action)])
+          const modeOption = mode => h('button', {
+            key: `mode-${mode}`,
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': dockMode === mode,
+            'data-pm-dock-mode-option': mode,
+            style: {
+              ...buttonStyle, padding: '1px 8px', fontSize: 11, flex: 'none',
+              ...(dockMode === mode
+                ? { border: '1px solid var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-brand-primary)' }
+                : { border: '1px solid var(--dsw-alias-border-l1)' }),
+            },
+            onClick: () => pickMode(mode),
+          }, translate(`tools.mode.${mode}`))
           const insetBox = {
             border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
             background: 'var(--dsw-alias-bg-layer-1, transparent)',
@@ -2733,23 +2748,26 @@ window.__ModuleLoader__.load({
             key: 'dock',
             'data-pm-dock': dock.sessionId,
             'data-pm-dock-state': dock.closing === true ? 'closed' : 'open',
+            'data-pm-dock-mode': dockMode,
             className: 'pmv2-dock',
             'aria-label': translate('tools.dockAria'),
             style: {
-              // Pinned to the bottom of the Tools panel with one row of gap.
-              position: 'sticky', bottom: 12, zIndex: 40, marginTop: 12,
-              display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px',
-              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'calc(var(--dsw-radius-md) + 2px)',
-              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+              // Floating right above the bottom edge (one row of gap) and half
+              // the panel width, centred. The shell is transparent: only the
+              // row controls carry surfaces.
+              position: 'sticky', bottom: 32, zIndex: 40, marginTop: 16,
+              alignSelf: 'center', width: '50%', minWidth: 380, maxWidth: 720,
+              display: 'flex', flexDirection: 'column', gap: 8, padding: 0,
+              background: 'transparent', border: 'none', boxShadow: 'none',
               color: 'var(--dsw-alias-label-primary)',
-              boxShadow: '0 -10px 30px rgba(0, 0, 0, 0.18)',
               transition: 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease',
               ...(dock.closing === true
                 ? { transform: 'translateY(calc(100% + 16px))', opacity: 0, pointerEvents: 'none' }
                 : { transform: 'none', opacity: 1 }),
             },
           }, [
-            // Row 0: the title sits OUTSIDE the two boxes, above them, regular weight.
+            // Title outside the boxes, above them, regular weight. No close button:
+            // the dock closes on the same card, an outside click or Escape.
             h('div', { key: 'title', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('span', {
                 key: 't', 'data-pm-dock-title': '1',
@@ -2759,18 +2777,12 @@ window.__ModuleLoader__.load({
                 key: 'mode-chip', 'data-pm-dock-mode-chip': dockMode,
                 style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 6px' },
               }, `${translate('tools.mode')}: ${modeLabel}`),
-              h('button', {
-                key: 'close', type: 'button', 'data-pm-dock-close': '1',
-                'aria-label': translate('tools.timelineClose'),
-                style: { ...buttonStyle, flex: 'none', padding: '0 6px', border: '1px solid transparent', background: 'transparent' },
-                onClick: () => blurDock(),
-              }, '×'),
             ]),
-            // Row 1: agent on the left, model selector on the right.
-            h('div', { key: 'row1', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
+            // Row 1: agent box on the left, model selector on the right.
+            h('div', { key: 'row1', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' } }, [
               h('div', {
                 key: 'agent', 'data-pm-dock-agent': dock.sessionId,
-                style: { ...insetBox, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px', flex: 'none', maxWidth: '55%' },
+                style: { ...insetBox, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px', flex: '0 1 auto', minWidth: 0, maxWidth: '50%' },
               }, [
                 h('span', { key: 'dot', style: { width: 7, height: 7, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' } }),
                 h('span', { key: 'lane', style: { ...captionStyle, flex: 'none' } }, lane),
@@ -2778,22 +2790,25 @@ window.__ModuleLoader__.load({
                   ? null
                   : h('span', {
                     key: 'preset', 'data-pm-dock-preset': String(status.agentPreset),
-                    style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 5px' },
+                    style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 5px', overflow: 'hidden', textOverflow: 'ellipsis' },
                   }, String(status.agentPreset)),
               ].filter(Boolean)),
               h('span', { key: 'spacer', style: { flex: 1 } }),
               h('select', {
                 key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
                 value: currentModel, onChange: event => changeModel(agent, event.target.value),
-                style: { ...selectStyle(), flex: 'none', height: 26, minWidth: 150, maxWidth: '45%', ...insetBox },
+                style: {
+                  ...selectStyle(), ...insetBox, flex: '0 1 auto', height: 28, minWidth: 150, maxWidth: '45%',
+                  padding: '2px 8px', boxSizing: 'border-box',
+                },
               }, modelOptions),
             ]),
-            // Row 2: multiline composer.
+            // Row 2: four-row multiline composer.
             canChat
               ? h('div', { key: 'composer', style: { ...insetBox, display: 'flex', padding: '6px 8px' } }, [
                 h('textarea', {
                   key: 'in', 'data-pm-dock-input': dock.sessionId,
-                  value: draft, rows: 2,
+                  value: draft, rows: 4,
                   placeholder: translate('tools.placeholder'),
                   'aria-label': translate('tools.placeholder'),
                   'aria-expanded': picker !== null,
@@ -2830,8 +2845,8 @@ window.__ModuleLoader__.load({
                     }
                   },
                   style: {
-                    flex: 1, width: '100%', minHeight: 44, maxHeight: 160, resize: 'vertical',
-                    font: 'inherit', fontSize: 12, lineHeight: 1.45, color: 'inherit',
+                    flex: 1, width: '100%', minHeight: 96, maxHeight: 220, resize: 'vertical',
+                    font: 'inherit', fontSize: 12, lineHeight: 1.5, color: 'inherit',
                     background: 'transparent', border: 'none', outline: 'none', padding: 0,
                   },
                 }),
@@ -2839,69 +2854,80 @@ window.__ModuleLoader__.load({
               : h('p', { key: 'hint', style: { ...captionStyle, margin: 0 } },
                 subagent ? translate('tools.subagentHint') : translate('tools.approveHint')),
             picker === null ? null : renderMentionMenu(picker),
-            // Row 3: secondary-actions icon on the left, send group on the right.
-            h('div', { key: 'row3', style: { display: 'flex', alignItems: 'center', gap: 8 } }, [
-              h('button', {
-                key: 'more', type: 'button', 'data-pm-dock-more': '1',
-                'aria-label': translate('tools.dockMore'),
-                'aria-haspopup': 'menu',
-                'aria-expanded': dockMenuOpen,
-                title: translate('tools.dockMore'),
-                style: { ...iconButtonStyle, width: 30, height: 30, flex: 'none' },
-                onClick: () => setDockMenuOpen(current => !current),
-              }, [dockMoreIcon()]),
+            // Row 3: send group on the right only. The triangle trigger sits
+            // immediately left of Send and opens the action popover above itself.
+            h('div', { key: 'row3', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } }, [
               h('span', { key: 'spacer', style: { flex: 1 } }),
               canChat
                 ? h('div', {
-                  key: 'send-group',
-                  style: {
-                    display: 'inline-flex', alignItems: 'stretch', flex: 'none',
-                    border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', overflow: 'hidden',
-                  },
+                  key: 'send-group-wrap',
+                  style: { position: 'relative', display: 'inline-flex', flex: 'none' },
                 }, [
-                  h('button', {
-                    key: 'mode', type: 'button', 'data-pm-dock-mode': dockMode,
-                    'aria-label': `${translate('tools.mode')}: ${modeLabel}`,
-                    title: `${translate('tools.mode')}: ${modeLabel}`,
+                  h('div', {
+                    key: 'send-group',
                     style: {
-                      ...iconButtonStyle, width: 32, height: 28, flex: 'none', borderRadius: 0,
-                      color: 'var(--dsw-alias-label-secondary)',
+                      display: 'inline-flex', alignItems: 'stretch',
+                      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', overflow: 'hidden',
                     },
-                    onClick: cycleMode,
-                  }, [dockModeIcon()]),
-                  h('button', {
-                    key: 'send', type: 'button', 'data-pm-dock-send': '1',
-                    disabled: sendDisabled,
-                    style: withDisabled({
-                      ...primaryButtonStyle, borderRadius: 0, height: 28, padding: '0 12px',
-                      border: 'none', borderLeft: '1px solid var(--dsw-alias-border-l1)',
-                    }, sendDisabled),
-                    onClick: () => sendDock(agent),
-                  }, translate('tools.send')),
+                  }, [
+                    h('button', {
+                      key: 'trigger', type: 'button', 'data-pm-dock-more': '1',
+                      'data-pm-dock-more-state': dockMenuOpen ? 'open' : 'closed',
+                      'aria-label': translate('tools.dockMore'),
+                      'aria-haspopup': 'menu',
+                      'aria-expanded': dockMenuOpen,
+                      title: translate('tools.dockMore'),
+                      style: {
+                        ...iconButtonStyle, width: 30, height: 30, flex: 'none', borderRadius: 0,
+                        color: dockMenuOpen ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
+                      },
+                      onClick: () => setDockMenuOpen(current => !current),
+                    }, [dockTriggerIcon(dockMenuOpen)]),
+                    h('button', {
+                      key: 'send', type: 'button', 'data-pm-dock-send': '1',
+                      disabled: sendDisabled,
+                      style: withDisabled({
+                        ...buttonStyle, borderRadius: 0, height: 30, padding: '0 14px', fontWeight: 600,
+                        // Dark surface + light text reads in both themes.
+                        background: 'var(--dsw-alias-label-primary)',
+                        color: 'var(--dsw-alias-bg-base, white)',
+                        border: 'none', borderLeft: '1px solid var(--dsw-alias-border-l1)',
+                      }, sendDisabled),
+                      onClick: () => sendDock(agent),
+                    }, translate('tools.send')),
+                  ]),
+                  dockMenuOpen
+                    ? h('div', {
+                      key: 'dock-menu',
+                      'data-pm-dock-menu': '1',
+                      role: 'menu',
+                      'aria-label': translate('tools.dockMore'),
+                      style: {
+                        // Anchored directly above the triangle trigger.
+                        position: 'absolute', bottom: 'calc(100% + 8px)', right: 0, zIndex: 50,
+                        display: 'flex', flexDirection: 'column', gap: 6, padding: 6,
+                        background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+                        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                        boxShadow: '0 10px 28px rgba(0, 0, 0, 0.28)',
+                      },
+                    }, [
+                      h('div', { key: 'modes', style: { display: 'flex', alignItems: 'center', gap: 4 } },
+                        DOCK_MODES.map(modeOption)),
+                      h('div', {
+                        key: 'actions',
+                        style: { display: 'flex', alignItems: 'center', gap: 4, paddingTop: 6, borderTop: '1px solid var(--dsw-alias-border-l1)' },
+                      }, [
+                        actionButton('timeline', translate('tools.dockTimeline')),
+                        actionButton('open', translate('tools.dockOpen')),
+                        lane === 'IDLE' || subagent || agent === undefined
+                          ? null
+                          : actionButton('cancel', confirming === dock.sessionId ? translate('tools.cancelConfirm') : translate('tools.dockCancel')),
+                      ].filter(Boolean)),
+                    ])
+                    : null,
                 ])
                 : null,
             ].filter(Boolean)),
-            dockMenuOpen
-              ? h('div', {
-                key: 'dock-menu',
-                'data-pm-dock-menu': '1',
-                role: 'menu',
-                'aria-label': translate('tools.dockMore'),
-                style: {
-                  position: 'absolute', bottom: 'calc(100% + 8px)', left: 12, zIndex: 50,
-                  display: 'flex', alignItems: 'center', gap: 4, padding: 4,
-                  background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
-                  border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-                  boxShadow: '0 10px 28px rgba(0, 0, 0, 0.28)',
-                },
-              }, [
-                actionButton('timeline', translate('tools.dockTimeline')),
-                actionButton('open', translate('tools.dockOpen')),
-                lane === 'IDLE' || subagent || agent === undefined
-                  ? null
-                  : actionButton('cancel', confirming === dock.sessionId ? translate('tools.cancelConfirm') : translate('tools.dockCancel')),
-              ].filter(Boolean))
-              : null,
             busy === dock.sessionId ? h('div', { key: 'working', role: 'status', style: captionStyle }, translate('tools.working')) : null,
             note,
           ].filter(Boolean))
@@ -2910,7 +2936,8 @@ window.__ModuleLoader__.load({
         return h('div', {
           key: 'tools',
           'data-pm-tools': 'lanes',
-          style: { display: 'flex', flexDirection: 'column', gap: 10 },
+          // Bottom padding keeps the last lane row clear of the floating dock.
+          style: { display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 12 },
           // Clicking outside the popover closes it; clicking outside both the
           // dock and any card drops the focus, which slides the dock down.
           onClick: event => {

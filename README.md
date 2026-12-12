@@ -6,7 +6,7 @@
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 28 类对象 Provider + 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-tests/           17 个离线套件、714 项检查（conformance 76、client 116、控件 70、registry 69、pack 65、console 54、泳道 48、可观测 47、执行记录 37、MCP 27 …）
+tests/           17 个离线套件、715 项检查（conformance 76、client 117、控件 70、registry 69、pack 65、console 54、泳道 48、可观测 47、执行记录 37、MCP 27 …）
 scripts/         一键测试入口
 ```
 
@@ -17,7 +17,7 @@ scripts/         一键测试入口
 - **安全层**：actor×risk 矩阵、预算、互锁、审批桥、dryRun、TTL 租约、`real|replay|shadow` 绑定、幂等键、deadline；`humanOnly` 决定只能由人类面（owner 浏览器 / 本地控制台）做出
 - **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、Console DSL（`pmctl` + 令牌鉴权的 `/pm-console`）、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
 - **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
-- **多智能体泳道**：全局面板「工具」Tab 用 `IDLE / RUN / APPROVE` 三条泳道管理所有 live agent；卡片是纯状态面（标题/模型/队列/活动带/待决决定），**点卡片进入 Focus**（呼吸光环），底部浮出**共享聊天浮层（dock）**：内含式三行——标题在外（常规字重）、第一行智能体 + 模型选择框、第二行多行输入框、第三行左侧「更多」图标（弹 Timeline/Open/Cancel 图标）与右侧发送组（↑ 切换 排队/转向/注入 + 发送）；`position: sticky` 固定在 Tools 面板底部并留一行间距，失焦或点外部自动下滑隐藏。待决决定仍在卡片上批准/拒绝/回答
+- **多智能体泳道**：全局面板「工具」Tab 用 `IDLE / RUN / APPROVE` 三条泳道管理所有 live agent；卡片是纯状态面（标题/模型/队列/活动带/待决决定），**点卡片进入 Focus**（呼吸光环），底部浮出**共享聊天浮层（dock）**：整体无底壳、宽度为面板一半且居中，内部控件各自带底：标题在外（常规字重、无关闭按钮）、第一行智能体 + 模型框（只显示模型名 `* effort`）、第二行 4 行多行输入、第三行仅右侧发送组（▲/▼ 三角触发器在发送键左侧，点击在其正上方弹出 排队/转向/注入 + Timeline/Open/Cancel；发送键深底浅字）；`sticky` 悬浮在面板底部上方一行处，失焦/点外部下滑隐藏。待决决定仍在卡片上批准/拒绝/回答
 - **工具面板工具栏**：泳道上方只有一行两个**无底色图标按钮**（悬停才出现底色）——左侧三横杠打开不透明弹层（`New Session` / `Refresh`，行高 34px、宽 224px、悬停高亮）；右侧筛选图标（自上而下由长到短、中心对齐的三条横线）打开**无底色筛选行**（无背景/无边框，控件直接落在面板底色上）、图标变为向上箭头；两个图标之间保持留空（不再显示标题与会话计数），筛选生效数与归档提示移入筛选栏。筛选参数含泳道开关、子代理、仅有活动、标题/路径搜索与重置
 - **卡片上的实时活动**：RUN / APPROVE 卡片自带一条活动带——当前步骤、已运行秒数、最近事件名，以及最近 8 个事件的高低刻线（越慢越高）；点卡片（或「时间轴」）在同一张卡片内展开 `dsh/event` 瀑布，工具调用显示为带实测耗时的横条、未完成的显示为「运行中」脉冲。泳道轮询本身就用读动词续读事件环，控制台 `events <target>` 打印同一份时间线
 - **Web 界面内 Console**：PM 状态条上的「控制台」按钮，输入脚本即刻执行（走鉴权 `/pm-rpc/console/execute`，与 CLI 同一套 DSL）
@@ -60,6 +60,6 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 状态
 
-- 17/17 离线套件全绿（15 套共 714 项检查：conformance 76/76、client 116/116、controls 70/70、registry 69/69、pack 65/65、console 54/54、lanes 48/48、observe 51/51、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
+- 17/17 离线套件全绿（15 套共 715 项检查：conformance 76/76、client 117/117、controls 70/70、registry 69/69、pack 65/65、console 54/54、lanes 48/48、observe 51/51、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8，另加 2 个冒烟套件）。
 - 线上验证：DSH Web profile 下 25 类对象（含 `dsh/approval`）、17 个控件、agent 泳道实时可用、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

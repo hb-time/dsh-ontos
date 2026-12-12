@@ -294,7 +294,7 @@ const react = {
 
   const items = [
     { id: 's-idle', status: { lane: 'IDLE', title: 'Idle session', agentPreset: 'standard', model: 'p/m', modelInfo: { provider: 'p', model: 'm' }, queue: { nextTurn: 0, nextStep: 0 } } },
-    { id: 's-run', status: { lane: 'RUN', title: 'Running session', agentPreset: 'standard', model: 'p/m', modelInfo: { provider: 'p', model: 'm' }, queue: { nextTurn: 1, nextStep: 2 } } },
+    { id: 's-run', status: { lane: 'RUN', title: 'Running session', agentPreset: 'standard', model: 'p/m', modelInfo: { provider: 'p', model: 'm', reasoningEffort: 'high' }, queue: { nextTurn: 1, nextStep: 2 } } },
     { id: 's-sub', status: { lane: 'IDLE', title: 'Child', origin: 'subagent', queue: {} } },
     { id: 's-arch', status: { lane: 'IDLE', title: 'Archived run', archived: true, queue: {} } },
     {
@@ -425,6 +425,11 @@ const react = {
     await flush()
     return findAll(renderTools(), node => node.props?.['data-pm-dock-menu'] !== undefined)[0]
   }
+  const closeDock = async () => {
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
+      .props.onClick({ target: { closest: () => null } })
+    await flush()
+  }
   const dockAction = async action => {
     const menu = await openDockActions()
     const item = findAll(menu, node => node.props?.['data-pm-dock-action'] === action)[0]
@@ -465,7 +470,7 @@ const react = {
   const openedBefore = opened.length
   await dockAction('open')
   check('K25c', opened.length === openedBefore + 1 && opened.at(-1) === 's-run', opened.join(','))
-  findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined)[0].props.onClick()
+  await closeDock()
   findAll(renderTools(), node => node.props?.['data-pm-actions-toggle'] !== undefined)[0].props.onClick()
   await flush()
   button(renderTools(), 'New session').props.onClick()
@@ -675,22 +680,20 @@ const react = {
     const idleTimeline = findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-waterfall'] !== undefined)[0]
     check('K41b', idleTimeline?.props['data-pm-waterfall'] === 's-idle' && /No event yet/.test(textOf(idleTimeline)),
       `timeline=${idleTimeline?.props['data-pm-waterfall']}`)
-    // Closing the dock drops the focus and slides it down.
-    findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined)[0].props.onClick()
-    await flush()
-    const closingDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
-    check('K41c', cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined
-      && closingDock?.props['data-pm-dock-state'] === 'closed',
-      `dock=${closingDock?.props['data-pm-dock-state']}`)
-    // An outside click while focused also blurs the card and hides the dock.
-    cardOf(renderTools(), 's-run').props.onClick(bodyClick())
-    await flush()
+    // An outside click drops the focus and slides the dock down (no close button).
     findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
       .props.onClick({ target: { closest: () => null } })
     await flush()
-    check('K41d', findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock-state'] === 'closed'
-      && cardOf(renderTools(), 's-run').props['data-pm-card-focused'] === undefined,
-      'an outside click drops the focus and hides the dock')
+    const closingDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+    check('K41c', cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined
+      && closingDock?.props['data-pm-dock-state'] === 'closed'
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined).length === 0,
+      `dock=${closingDock?.props['data-pm-dock-state']}`)
+    // An outside click while a card is focused also hides the dock.
+    cardOf(renderTools(), 's-run').props.onClick(bodyClick())
+    await flush()
+    check('K41d', findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock-state'] === 'open',
+      're-focusing opens the dock again')
   }
 
   // ── waterfall row pairing (pure helpers) ──────────────────────────────────
@@ -859,61 +862,89 @@ const react = {
       'the filter toggle closes the bar and restores the lanes')
   }
 
-  // ── dock: three-row inset layout, mode cycling, model switching ───────────
+  // ── dock: backgroundless shell, 4-row composer, send group + trigger popover ─
   {
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
     await flush()
-    const modeButton = () => findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0]
-    const modelSelect = findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
-    const composer = findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
-    const dock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
-    const title = findAll(renderTools(), node => node.props?.['data-pm-dock-title'] !== undefined)[0]
-    const agentBox = findAll(renderTools(), node => node.props?.['data-pm-dock-agent'] !== undefined)[0]
-    check('K45', modeButton()?.props['data-pm-dock-mode'] === 'steer' && modelSelect?.props.value === 'p::m'
-      && findAll(modelSelect, node => node.props?.value === 'q::n').length === 1
+    const dockMode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0].props['data-pm-dock-mode']
+    const modelSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
+    const composer = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
+    const dock = () => findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+    const title = () => findAll(renderTools(), node => node.props?.['data-pm-dock-title'] !== undefined)[0]
+    const agentBox = () => findAll(renderTools(), node => node.props?.['data-pm-dock-agent'] !== undefined)[0]
+    const sendBtn = () => findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
+    const trigger = () => findAll(renderTools(), node => node.props?.['data-pm-dock-more'] !== undefined)[0]
+    const selectedModel = findAll(modelSelect(), node => node.type === 'option' && node.props?.value === 'p::m')[0]
+    check('K45', dockMode() === 'steer' && modelSelect().props.value === 'p::m'
+      && findAll(modelSelect(), node => node.props?.value === 'q::n').length === 1
+      && textOf(selectedModel) === 'M * high'
       && findAll(renderTools(), node => node.props?.['data-pm-dock-preset'] === 'standard').length === 1
-      && composer.type === 'textarea' && composer.props.rows === 2
-      && title.props.style?.fontWeight === 400 && agentBox !== undefined
-      && dock.props.style?.position === 'sticky' && dock.props.style?.bottom === 12,
-      `mode=${modeButton()?.props['data-pm-dock-mode']} model=${modelSelect?.props.value} composer=${composer.type}`)
+      && composer().type === 'textarea' && composer().props.rows === 4
+      && title().props.style?.fontWeight === 400 && agentBox() !== undefined
+      && dock().props.style?.position === 'sticky' && dock().props.style?.bottom === 32
+      && dock().props.style?.width === '50%' && dock().props.style?.background === 'transparent'
+      && dock().props.style?.border === 'none' && dock().props.style?.boxShadow === 'none'
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined).length === 0
+      && String(sendBtn().props.style?.background).includes('label-primary')
+      && String(sendBtn().props.style?.color).includes('bg-base'),
+      JSON.stringify({
+        mode: dockMode(), model: modelSelect().props.value, qOption: findAll(modelSelect(), n => n.props?.value === 'q::n').length,
+        label: textOf(selectedModel), presets: findAll(renderTools(), n => n.props?.['data-pm-dock-preset'] === 'standard').length,
+        composer: composer().type, rows: composer().props.rows, weight: title().props.style?.fontWeight,
+        pos: dock().props.style?.position, bottom: dock().props.style?.bottom, width: dock().props.style?.width,
+        bg: dock().props.style?.background, border: dock().props.style?.border, shadow: dock().props.style?.boxShadow,
+        closes: findAll(renderTools(), n => n.props?.['data-pm-dock-close'] !== undefined).length,
+        sendBg: sendBtn().props.style?.background, sendColor: sendBtn().props.style?.color,
+      }))
     // Switching the model calls the session action with provider/model split.
-    await modelSelect.props.onChange({ target: { value: 'q::n' } })
+    await modelSelect().props.onChange({ target: { value: 'q::n' } })
     await flush()
     check('K45b', bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.action === 'select_model'
       && bodyOf().args.args.provider === 'q' && bodyOf().args.args.model === 'n', JSON.stringify(bodyOf().args))
-    // The up arrow cycles steer → inject: the send button then injects context.
-    modeButton().props.onClick()
+    // The triangle trigger opens a popover anchored right above it; the mode
+    // options and the Timeline/Open/Cancel icons live inside that popover.
+    const menu = await openDockActions()
+    const modeOptions = findAll(menu, node => node.props?.['data-pm-dock-mode-option'] !== undefined)
+      .map(node => node.props['data-pm-dock-mode-option'])
+    const actions = findAll(menu, node => node.props?.['data-pm-dock-action'] !== undefined)
+      .map(node => node.props['data-pm-dock-action'])
+    check('K45c', modeOptions.join(',') === 'queue,steer,inject' && actions.join(',') === 'timeline,open,cancel'
+      && menu.props.style?.bottom === 'calc(100% + 8px)' && menu.props.style?.right === 0
+      && trigger().props['data-pm-dock-more-state'] === 'open'
+      && trigger().props['aria-expanded'] === true,
+      `modes=${modeOptions.join(',')} actions=${actions.join(',')}`)
+    // Mode = inject sends agent context instead of a prompt.
+    findAll(menu, node => node.props?.['data-pm-dock-mode-option'] === 'inject')[0].props.onClick()
     await flush()
-    const modeChip = findAll(renderTools(), node => node.props?.['data-pm-dock-mode-chip'] !== undefined)[0]
-    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0].props.onChange({ target: { value: 'note' } })
-    await findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0].props.onClick()
-    check('K45c', modeButton().props['data-pm-dock-mode'] === 'inject' && modeChip?.props['data-pm-dock-mode-chip'] === 'inject'
+    composer().props.onChange({ target: { value: 'note' } })
+    await sendBtn().props.onClick()
+    check('K45d', dockMode() === 'inject' && findAll(renderTools(), node => node.props?.['data-pm-dock-mode-chip'] === 'inject').length === 1
       && bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'inject'
       && bodyOf().args.args.message === 'note', JSON.stringify(bodyOf().args))
     // inject → queue: the same send button sends a queued prompt.
-    modeButton().props.onClick()
+    const queueMenu = await openDockActions()
+    findAll(queueMenu, node => node.props?.['data-pm-dock-mode-option'] === 'queue')[0].props.onClick()
     await flush()
-    findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0].props.onChange({ target: { value: 'later' } })
-    await findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0].props.onClick()
-    check('K45d', modeButton().props['data-pm-dock-mode'] === 'queue'
+    composer().props.onChange({ target: { value: 'later' } })
+    await sendBtn().props.onClick()
+    check('K45e', dockMode() === 'queue' && trigger().props['data-pm-dock-more-state'] === 'closed'
       && bodyOf().args.uri === 'pm://dsh/session/s-run' && bodyOf().args.args.mode === 'queue', JSON.stringify(bodyOf().args))
     // Shift+Enter inserts a newline instead of sending.
     const beforeShift = calls.length
-    const textarea = findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
-    textarea.props.onChange({ target: { value: 'line1' } })
-    textarea.props.onKeyDown({ key: 'Enter', shiftKey: true, preventDefault() {}, nativeEvent: {}, keyCode: 13 })
-    check('K45e', calls.length === beforeShift, 'Shift+Enter does not send')
-    // The secondary-actions icon opens a Timeline/Open/Cancel icon popover.
-    const menu = await openDockActions()
-    const actions = findAll(menu, node => node.props?.['data-pm-dock-action'] !== undefined)
-      .map(node => node.props['data-pm-dock-action'])
-    check('K45f', actions.join(',') === 'timeline,open,cancel'
-      && findAll(menu, node => node.type === 'svg').length >= 3,
-      `actions=${actions.join(',')}`)
-    findAll(renderTools(), node => node.props?.['data-pm-dock-more'] !== undefined)[0].props.onClick()
+    composer().props.onChange({ target: { value: 'line1' } })
+    composer().props.onKeyDown({ key: 'Enter', shiftKey: true, preventDefault() {}, nativeEvent: {}, keyCode: 13 })
+    check('K45f', calls.length === beforeShift, 'Shift+Enter does not send')
+    // The trigger flips up → down triangle and the popover closes on its own.
+    trigger().props.onClick()
     await flush()
-    findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined)[0].props.onClick()
+    const openedState = trigger().props['data-pm-dock-more-state']
+    trigger().props.onClick()
     await flush()
+    check('K45g', openedState === 'open'
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-menu'] !== undefined).length === 0
+      && trigger().props['data-pm-dock-more-state'] === 'closed',
+      `opened=${openedState} closed=${trigger().props['data-pm-dock-more-state']}`)
+    await closeDock()
   }
 
   // ── motion layer ─────────────────────────────────────────────────────────
