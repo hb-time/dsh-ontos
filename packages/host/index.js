@@ -289,6 +289,12 @@ function defaultRegistryFile() {
   return home.length > 0 ? join(home, 'programmatter', 'registry.json') : undefined
 }
 
+/** Pipeline runtime state (assignments/pipes/artifacts) beside the registry. */
+function defaultPipelineStateFile() {
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  return home.length > 0 ? join(home, 'programmatter', 'pipeline-state.json') : undefined
+}
+
 /** A takeover object only exists after `begin`, so invoke must be allowed to create it. */
 function takeoverMarked(provider) {
   provider.createOnInvoke = true
@@ -394,8 +400,13 @@ export function createBus(ctx, options = {}) {
 
   ctx.effect(() => {
     // Pipeline lanes: `dsh/pipeline`, `dsh/pipe` and `dsh/artifact` share one
-    // in-memory runtime (stage assignments, message rings, artifacts).
-    const pipelines = createPipelineProviders(ctx)
+    // runtime (stage assignments, message rings, artifacts) persisted beside
+    // the registry; `pipelineStateFile: null` keeps it memory-only (tests).
+    const pipelines = createPipelineProviders(ctx, {
+      stateFile: options.pipelineStateFile === null
+        ? undefined
+        : options.pipelineStateFile ?? (options.registryFile === null ? undefined : defaultPipelineStateFile()),
+    })
     const providers = [
       hubProvider(ctx, hub),
       toolsProvider(ctx),

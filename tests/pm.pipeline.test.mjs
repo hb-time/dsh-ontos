@@ -3,6 +3,9 @@
 // seeded with the same Matter shapes the other Host providers reconcile and
 // the fake services answer synchronously.
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { makeUri, meta, parseUri } from '../packages/core/src/core.js'
 import { PmHub } from '../packages/core/src/runtime.js'
@@ -734,6 +737,84 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   check('P93', JSON.parse(JSON.stringify(pipelineMatter.data.status)).rootSessionId === 'root'
     && cloneable,
     'status snapshots are lossless JSON')
+}
+
+// ── 10. persisted runtime state (assignments, pipes, artifacts) ────────────
+
+{
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-state-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const pipelineUri = makeUri('pipeline', 'root')
+  const pipeUri = makeUri('pipe', 'root')
+
+  const first = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  await first.hub.sync({}, { force: true })
+  const matter = await first.hub.get(pipelineUri)
+  await first.pipelineProvider.actions.set_goal(first.hub, matter.data, { text: 'Persisted goal' })
+  await first.pipelineProvider.actions.set_budget(first.hub, matter.data, { maxTurns: 7, maxTokens: 42 })
+  await first.pipelineProvider.actions.advance(first.hub, matter.data, { stage: 'EXECUTE' })
+  await first.pipelineProvider.actions.assign(first.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  const pipeMatter = await first.hub.get(pipeUri)
+  await first.pipeProvider.actions.send(first.hub, pipeMatter.data, { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'persisted message' })
+  await first.pipelineProvider.actions.draft_artifact(first.hub, matter.data, { title: 'Persisted artifact', content: 'body v1' })
+  const flushed = first.flush()
+  check('P94', flushed.ok === true && first.stateFile === statePath && existsSync(statePath), JSON.stringify(flushed))
+  first.dispose()
+
+  const second = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  await second.hub.sync({}, { force: true })
+  const restored = (await second.hub.get(pipelineUri)).data.status
+  check('P94b', restored.goal === 'Persisted goal'
+    && restored.budget.maxTurns === 7 && restored.budget.maxTokens === 42 && restored.budget.turnsUsed === 1,
+    JSON.stringify({ goal: restored.goal, budget: restored.budget }))
+  check('P94c', restored.stages.VALIDATE.sessions.map(member => member.sessionId).join(',') === 'sub',
+    restored.stages.VALIDATE.sessions.map(member => member.sessionId).join(','))
+  const restoredPipe = (await second.hub.get(pipeUri)).data.status
+  check('P94d', restoredPipe.count === 1 && restoredPipe.messages[0].text === 'persisted message'
+    && restoredPipe.messages[0].from === 'EXECUTE' && restoredPipe.messages[0].delivered === false,
+    JSON.stringify(restoredPipe.messages))
+  const restoredArtifacts = second.artifactProvider.list(second.hub)
+  check('P94e', restoredArtifacts.length === 1 && restoredArtifacts[0].status.title === 'Persisted artifact'
+    && restoredArtifacts[0].status.version === 1 && restoredArtifacts[0].status.state === 'draft'
+    && restoredArtifacts[0].status.content === 'body v1',
+    JSON.stringify(restoredArtifacts[0]?.status).slice(0, 160))
+  const rewritten = await second.artifactProvider.actions.write(second.hub, restoredArtifacts[0], { content: 'body v2' })
+  const rewrittenMatter = second.artifactProvider.get(second.hub, restoredArtifacts[0].id)
+  check('P94f', rewritten.ok === true && rewrittenMatter.status.version === 2
+    && rewrittenMatter.status.content === 'body v2',
+    JSON.stringify(rewrittenMatter?.status ?? {}).slice(0, 120))
+  second.dispose()
+
+  // A corrupt or future document is ignored; activation never throws.
+  writeFileSync(statePath, '{not json', 'utf8')
+  const corrupt = buildHub(fakeCtx({}), [], { stateFile: statePath })
+  await corrupt.hub.sync({}, { force: true })
+  check('P95', corrupt.pipelineProvider.list(corrupt.hub).length === 0 && corrupt.flush().ok === true,
+    'a corrupt state file is ignored')
+  corrupt.dispose()
+  writeFileSync(statePath, JSON.stringify({ version: 99, pipelines: { root: { goal: 'future' } } }), 'utf8')
+  const future = buildHub(fakeCtx({}), [], { stateFile: statePath })
+  await future.hub.sync({}, { force: true })
+  check('P95b', future.pipelineProvider.list(future.hub).length === 0, 'a future state version is ignored')
+  future.dispose()
+  rmSync(dir, { recursive: true, force: true })
+
+  const memoryOnly = createPipelineProviders(fakeCtx({}))
+  check('P96', memoryOnly.stateFile === undefined && memoryOnly.flush().skipped === true, 'memory-only by default')
+  memoryOnly.dispose()
+
+  // dispose() flushes pending state even without an explicit flush().
+  const dir2 = mkdtempSync(join(tmpdir(), 'pm-pipeline-state-'))
+  const path2 = join(dir2, 'pipeline-state.json')
+  const third = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), mainSeeds, { stateFile: path2 })
+  await third.hub.sync({}, { force: true })
+  const thirdMatter = await third.hub.get(pipelineUri)
+  await third.pipelineProvider.actions.set_goal(third.hub, thirdMatter.data, { text: 'flushed on dispose' })
+  third.dispose()
+  const saved = JSON.parse(readFileSync(path2, 'utf8'))
+  check('P96b', saved.version === 1 && saved.pipelines.root.goal === 'flushed on dispose',
+    JSON.stringify(saved.pipelines?.root?.goal))
+  rmSync(dir2, { recursive: true, force: true })
 }
 
 // ── summary ─────────────────────────────────────────────────────────────────

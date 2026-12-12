@@ -27,7 +27,7 @@ programmatter/
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 18 个离线套件（892 项检查，含 pm.pipeline.test.mjs 73 项）
+├─ tests/                    # 18 个离线套件（902 项检查，含 pm.pipeline.test.mjs 83 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -272,6 +272,8 @@ dsh/artifact/<root>:<art-N>  ← 版本化工件：draft write → humanOnly com
 
 **HUMAN 阶段的决定追踪**：审批/提问仍由 `approvals.js` 追踪器投影为 `dsh/approval`，HUMAN 列按管道成员过滤展示。**APPROVE 曾永远为空**的根因与修复保留：DSH 的 `dsh-api-remotes` 在 Host 侧先注册转发监听器，把请求转给浏览器并在客户端回答后直接结算、**不再调用 `next()`**；PM tracker 晚注册会被饿死。修复为 tracker 以 `{ prepend: true }` 注册在最外层，先 `next()` 交给远端 answerer，再用 `Promise.race` 观察结果（`pm.lanes.test.mjs` L02c/L02d 回归）。
 
+**状态持久化**：阶段分配、目标/预算/终止、pipe 消息环与工件在变更后 120ms 防抖原子写入 `$DSH_HOME/programmatter/pipeline-state.json`（临时文件+rename），`dispose()` 强制 flush；激活时 best-effort 恢复，损坏/未来版本/非法字段一律忽略（`registryFile: null` 或 `pipelineStateFile: null` 时纯内存，测试用 `flush()` 同步落盘）。线上已验证 set_goal → 重载 → 恢复。
+
 **降级**：Host 没有 pipeline provider 时，客户端按 live agents 合成阶段（根会话 → ORCHESTRATE，其余 → EXECUTE），面板不空白；provider 侧若缺 `agents`/session controller，`advance` 返回 `NOT_SUPPORTED`，其余投影照常。
 
 **管道自动化（round 1 polish）**：`advance` 受全局 turn 预算闸门约束（`maxTurns>0 && turnsUsed>=maxTurns` → `CONFLICT`，`0` 为无上限，`set_budget` 可重开）；VALIDATE 阶段有「放行」（pipe VALIDATE→HUMAN）与「打回」（pipe VALIDATE→EXECUTE + advance EXECUTE）；HUMAN 阶段可新建/编辑工件（`draft_artifact` / `artifact.write`），provide 浮层带「立即投递」（`deliver`），失败错误显示在浮层内。
@@ -378,7 +380,7 @@ factory(require)
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除/`next()` 被远端 answerer 吞掉时的 prepend 回归）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
-| `pm.pipeline.test.mjs` | 73/73 | 五阶段常量与 `stageOf`、pipeline 派生（根/子代理/assign/release/状态推导/TOOLS 活动/MCP/HUMAN pending）、`advance`/`set_goal`/`set_budget`/`terminate`、pipe `send/deliver`（环上限/幂等/注入）、artifact `draft/write/commit(humanOnly)/discard`、降级与 dispose |
+| `pm.pipeline.test.mjs` | 83/83 | 五阶段常量与 `stageOf`、pipeline 派生（根/子代理/assign/release/状态推导/TOOLS 活动/MCP/HUMAN pending）、`advance`/`set_goal`/`set_budget`/`terminate`、pipe `send/deliver`（环上限/幂等/注入）、artifact `draft/write/commit(humanOnly)/discard`、降级与 dispose |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、**预期拒绝与意外失败的分类**、探针/指标端点、关联 id、approvals 指标 |
 | `pm.observe.test.mjs` | 53/53 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |

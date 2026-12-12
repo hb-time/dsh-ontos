@@ -16,6 +16,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 
 import { fail, makeUri, meta, ok, stripUndefined } from '@local/pm-core/core.js'
 
@@ -31,6 +33,11 @@ export const DEFAULT_PIPE_CAPACITY = 100
 export const MAX_PIPE_TEXT = 8000
 
 const MAX_ACTIVE_TOOLS = 8
+/** On-disk state document version; a mismatch means "start fresh". */
+const STATE_VERSION = 1
+/** Debounce for write-through persistence (assignments, pipes, artifacts). */
+const PERSIST_DEBOUNCE_MS = 120
+const MAX_STATE_BYTES = 4 * 1024 * 1024
 const PREVIEW_CHARS = 200
 const PIPE_MESSAGE_KIND = 'info'
 const NOTE_MAX_CHARS = 500
@@ -157,9 +164,14 @@ function createRuntime(options) {
   const pipeCapacity = Number.isFinite(requested) && requested >= 1
     ? Math.min(Math.floor(requested), DEFAULT_PIPE_CAPACITY)
     : DEFAULT_PIPE_CAPACITY
-  return {
+  const runtime = {
     now,
     pipeCapacity,
+    /** Absolute JSON path, or undefined for memory-only runtimes (tests). */
+    stateFile: typeof options.stateFile === 'string' && options.stateFile.trim().length > 0
+      ? resolve(options.stateFile.trim())
+      : undefined,
+    saveTimer: undefined,
     /** rootSessionId → mutable pipeline state (goal, budget, termination, clocks). */
     pipelines: new Map(),
     /** rootSessionId → explicit stage overrides (ORCHESTRATE/EXECUTE/VALIDATE). */
@@ -172,10 +184,156 @@ function createRuntime(options) {
     notes: [],
     disposed: false,
   }
+  loadRuntimeState(runtime)
+  return runtime
+}
+
+// ── persisted state ────────────────────────────────────────────────────────
+// The runtime is small JSON: per root a pipeline state, its stage assignments,
+// its pipe ring and its artifacts. Load/restore is best-effort — a corrupt or
+// future document must never break activation.
+
+function intOf(value, fallback = 0) {
+  return Number.isInteger(value) && value >= 0 ? value : fallback
+}
+
+function stateSnapshot(runtime) {
+  const pipelines = {}
+  for (const [root, state] of runtime.pipelines) {
+    const pipe = runtime.pipes.get(root)
+    pipelines[root] = {
+      goal: typeof state.goal === 'string' ? state.goal : '',
+      budget: {
+        maxTurns: intOf(state.budget?.maxTurns),
+        maxTokens: intOf(state.budget?.maxTokens),
+      },
+      turnsUsed: intOf(state.turnsUsed),
+      tokensUsed: intOf(state.tokensUsed),
+      terminated: state.terminated === true,
+      terminatedReason: typeof state.terminatedReason === 'string' ? state.terminatedReason : null,
+      createdAt: intOf(state.createdAt),
+      updatedAt: intOf(state.updatedAt),
+      assignments: runtime.assignments.get(root) ?? {},
+      messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
+      seq: pipe === undefined ? 0 : intOf(pipe.seq),
+      artifacts: [...runtime.artifacts.values()]
+        .filter(record => record.rootSessionId === root)
+        .map(record => ({ ...record })),
+    }
+  }
+  return { version: STATE_VERSION, savedAt: runtime.now(), pipelines }
+}
+
+/** Flush the runtime snapshot to disk (atomic rename); no-op for memory-only. */
+function flushRuntimeState(runtime) {
+  if (runtime.stateFile === undefined) return { ok: true, skipped: true }
+  const document = stateSnapshot(runtime)
+  let json
+  try { json = JSON.stringify(document) } catch { return { ok: false, code: 'INVALID_STATE', message: 'pipeline state is not serializable' } }
+  if (json.length > MAX_STATE_BYTES) return { ok: false, code: 'OUT_OF_RANGE', message: 'pipeline state exceeds the size limit' }
+  try {
+    mkdirSync(dirname(runtime.stateFile), { recursive: true })
+    const temporary = `${runtime.stateFile}.${process.pid}.tmp`
+    writeFileSync(temporary, json, 'utf8')
+    renameSync(temporary, runtime.stateFile)
+    return { ok: true, file: runtime.stateFile }
+  } catch (error) {
+    return { ok: false, code: 'INTERNAL', message: String(error?.message ?? error) }
+  }
+}
+
+/** Debounced write-through; failures stay silent (state is a convenience). */
+function markDirty(runtime) {
+  if (runtime.stateFile === undefined || runtime.disposed === true) return
+  if (runtime.saveTimer !== undefined) return
+  runtime.saveTimer = setTimeout(() => {
+    runtime.saveTimer = undefined
+    try { flushRuntimeState(runtime) } catch { /* persistence is best effort */ }
+  }, PERSIST_DEBOUNCE_MS)
+  runtime.saveTimer.unref?.()
+}
+
+function touchPipeline(runtime, state) {
+  state.updatedAt = runtime.now()
+  markDirty(runtime)
+}
+
+function loadRuntimeState(runtime) {
+  if (runtime.stateFile === undefined) return
+  let document
+  try { document = JSON.parse(readFileSync(runtime.stateFile, 'utf8')) } catch { return }
+  if (document === null || typeof document !== 'object' || document.version !== STATE_VERSION) return
+  const pipelines = document.pipelines
+  if (pipelines === null || typeof pipelines !== 'object') return
+  const at = runtime.now()
+  let maxArtifactSeq = 0
+  for (const [root, entry] of Object.entries(pipelines)) {
+    if (typeof root !== 'string' || root.length === 0) continue
+    if (entry === null || typeof entry !== 'object') continue
+    runtime.pipelines.set(root, {
+      goal: typeof entry.goal === 'string' ? entry.goal : '',
+      budget: { maxTurns: intOf(entry.budget?.maxTurns), maxTokens: intOf(entry.budget?.maxTokens) },
+      turnsUsed: intOf(entry.turnsUsed),
+      tokensUsed: intOf(entry.tokensUsed),
+      terminated: entry.terminated === true,
+      terminatedReason: typeof entry.terminatedReason === 'string' ? entry.terminatedReason : null,
+      createdAt: intOf(entry.createdAt, at),
+      updatedAt: intOf(entry.updatedAt, at),
+    })
+    // Stage assignments are validated again so an old file cannot inject
+    // unknown stages or non-string session ids into the derivation.
+    const assignments = {}
+    if (entry.assignments !== null && typeof entry.assignments === 'object') {
+      for (const stage of ASSIGNABLE_STAGES) {
+        const list = entry.assignments[stage]
+        if (!Array.isArray(list)) continue
+        const ids = [...new Set(list.filter(id => typeof id === 'string' && id.length > 0))]
+        if (ids.length > 0) assignments[stage] = ids
+      }
+    }
+    if (Object.keys(assignments).length > 0) runtime.assignments.set(root, assignments)
+    const messages = Array.isArray(entry.messages)
+      ? entry.messages.filter(message => message !== null && typeof message === 'object'
+        && stageOf(message.from) !== undefined && stageOf(message.to) !== undefined
+        && message.from !== message.to && typeof message.text === 'string')
+        .slice(-runtime.pipeCapacity)
+      : []
+    const seq = Math.max(intOf(entry.seq), ...messages.map(message => intOf(message.seq)))
+    if (messages.length > 0 || seq > 0) runtime.pipes.set(root, { seq, messages })
+    if (Array.isArray(entry.artifacts)) {
+      for (const artifact of entry.artifacts) {
+        if (artifact === null || typeof artifact !== 'object') continue
+        const id = typeof artifact.id === 'string' ? artifact.id : undefined
+        if (id === undefined) continue
+        if (!/^art-[0-9]+$/u.test(id)) continue
+        const suffix = Number(id.slice(4))
+        if (Number.isInteger(suffix)) maxArtifactSeq = Math.max(maxArtifactSeq, suffix)
+        runtime.artifacts.set(artifactKey(root, id), {
+          id,
+          rootSessionId: root,
+          title: typeof artifact.title === 'string' ? artifact.title : id,
+          content: typeof artifact.content === 'string' ? artifact.content : '',
+          preview: typeof artifact.preview === 'string' ? artifact.preview : previewOf(typeof artifact.content === 'string' ? artifact.content : ''),
+          version: Math.max(1, intOf(artifact.version, 1)),
+          state: artifact.state === 'committed' ? 'committed' : 'draft',
+          createdAt: intOf(artifact.createdAt, at),
+          updatedAt: intOf(artifact.updatedAt, at),
+          history: Array.isArray(artifact.history) ? artifact.history.filter(item => item !== null && typeof item === 'object') : [],
+          ...artifact.committedBy === undefined ? {} : { committedBy: String(artifact.committedBy) },
+        })
+      }
+    }
+  }
+  runtime.artifactSeq = maxArtifactSeq
 }
 
 function disposeRuntime(runtime) {
   if (runtime.disposed === true) return
+  if (runtime.saveTimer !== undefined) {
+    clearTimeout(runtime.saveTimer)
+    runtime.saveTimer = undefined
+  }
+  try { flushRuntimeState(runtime) } catch { /* teardown only */ }
   runtime.disposed = true
   runtime.pipelines.clear()
   runtime.assignments.clear()
@@ -585,6 +743,7 @@ function appendPipeMessage(runtime, rootSessionId, args) {
   }
   pipe.messages.push(message)
   while (pipe.messages.length > runtime.pipeCapacity) pipe.messages.shift()
+  markDirty(runtime)
   return {
     ok: true,
     message: { ...message },
@@ -628,6 +787,7 @@ function createArtifact(runtime, rootSessionId, { title, content }, by) {
     history: [{ version: 1, state: 'draft', at, by }],
   }
   runtime.artifacts.set(artifactKey(rootSessionId, id), record)
+  markDirty(runtime)
   return record
 }
 
@@ -792,7 +952,7 @@ function pipelineProvider(env) {
           overrides[stage] = current
         }
         runtime.assignments.set(rootSessionId, overrides)
-        ensurePipelineState(runtime, rootSessionId).updatedAt = runtime.now()
+        touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
         return ok({ stage, sessionId, sessions: stageIds(runtime, rootSessionId, stage, observeStore(hub)) }, { uri: m.uri })
       },
 
@@ -816,7 +976,7 @@ function pipelineProvider(env) {
         const next = current.filter(id => id !== sessionId)
         overrides[stage] = next
         runtime.assignments.set(rootSessionId, overrides)
-        ensurePipelineState(runtime, rootSessionId).updatedAt = runtime.now()
+        touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
         return ok({ stage, sessionId, removed: next.length !== current.length, sessions: next }, { uri: m.uri })
       },
 
@@ -873,7 +1033,7 @@ function pipelineProvider(env) {
           }
         }
         state.turnsUsed += advanced.length
-        state.updatedAt = runtime.now()
+        touchPipeline(runtime, state)
         if (advanced.length === 0) {
           return fail('PRECONDITION_FAILED', 'no live session accepted the advance prompt', { retryable: true, details: { stage, failures } })
         }
@@ -901,7 +1061,7 @@ function pipelineProvider(env) {
           : stageOf(args.from)
         const appended = appendPipeMessage(runtime, rootSessionId, { from, to, text: args?.text })
         if (appended.ok !== true) return appended.envelope
-        state.updatedAt = runtime.now()
+        touchPipeline(runtime, state)
         return ok({ message: appended.message }, { uri: m.uri })
       },
 
@@ -913,7 +1073,7 @@ function pipelineProvider(env) {
         if (typeof args?.text !== 'string') return fail('INVALID_ARGUMENT', 'set_goal requires a string text')
         const state = ensurePipelineState(runtime, rootSessionId)
         state.goal = args.text.trim()
-        state.updatedAt = runtime.now()
+        touchPipeline(runtime, state)
         return ok({ goal: state.goal }, { uri: m.uri })
       },
 
@@ -935,7 +1095,7 @@ function pipelineProvider(env) {
         if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns and/or maxTokens')
         const state = ensurePipelineState(runtime, rootSessionId)
         Object.assign(state.budget, patch)
-        state.updatedAt = runtime.now()
+        touchPipeline(runtime, state)
         return ok({
           budget: {
             maxTurns: state.budget.maxTurns,
@@ -956,7 +1116,7 @@ function pipelineProvider(env) {
         if (!alreadyTerminated) {
           state.terminated = true
           state.terminatedReason = noteText(args?.reason) ?? null
-          state.updatedAt = runtime.now()
+          touchPipeline(runtime, state)
         }
         return ok({ terminated: true, terminatedReason: state.terminatedReason, alreadyTerminated }, { uri: m.uri })
       },
@@ -1058,7 +1218,7 @@ function pipeProvider(env) {
         const appended = appendPipeMessage(runtime, rootSessionId, args)
         if (appended.ok !== true) return appended.envelope
         const state = ensurePipelineState(runtime, rootSessionId)
-        state.updatedAt = runtime.now()
+        touchPipeline(runtime, state)
         return ok({ message: appended.message, count: appended.count, undelivered: appended.undelivered }, { uri: m.uri })
       },
 
@@ -1113,6 +1273,7 @@ function pipeProvider(env) {
           delivered += 1
         }
         const undelivered = pipe.messages.filter(message => message.delivered !== true).length
+        if (delivered > 0) markDirty(runtime)
         return ok({ delivered, undelivered }, { uri: m.uri })
       },
     },
@@ -1206,6 +1367,7 @@ function artifactProvider(env) {
         record.state = 'draft'
         record.updatedAt = runtime.now()
         record.history.push(clean({ version: record.version, state: 'draft', at: record.updatedAt, by: actorLabel(exec), note }))
+        markDirty(runtime)
         return ok({ id: record.id, rootSessionId: record.rootSessionId, version: record.version, state: 'draft' }, { uri: m.uri })
       },
 
@@ -1223,6 +1385,7 @@ function artifactProvider(env) {
         record.committedBy = 'human'
         record.updatedAt = runtime.now()
         record.history.push(clean({ version: record.version, state: 'committed', at: record.updatedAt, by: 'human', note }))
+        markDirty(runtime)
         return ok({
           id: record.id,
           rootSessionId: record.rootSessionId,
@@ -1241,6 +1404,7 @@ function artifactProvider(env) {
           return fail('CONFLICT', 'a committed artifact is read-only and cannot be discarded', { retryable: false, details: { state: record.state } })
         }
         runtime.artifacts.delete(artifactKey(record.rootSessionId, record.id))
+        markDirty(runtime)
         return ok({ id: record.id, rootSessionId: record.rootSessionId, discarded: true }, { uri: m.uri })
       },
     },
@@ -1283,6 +1447,12 @@ export function createPipelineProviders(ctx, options = {}) {
   const env = { runtime, agents, controller }
   return {
     providers: [pipelineProvider(env), pipeProvider(env), artifactProvider(env)],
+    /** Absolute state path used by this runtime, or undefined for memory-only. */
+    stateFile: runtime.stateFile,
+    /** Force one synchronous write (tests, diagnostics, graceful shutdown). */
+    flush() {
+      return flushRuntimeState(runtime)
+    },
     dispose() {
       disposeRuntime(runtime)
     },

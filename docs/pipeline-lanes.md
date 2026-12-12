@@ -160,4 +160,13 @@
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
 - 面板 bundle rev `3cc35d63844c`（307605 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 属性。
 
-离线测试：`tests/pm.pipeline.test.mjs` 73/73（含 turn budget 闸门 P46–P47c）。
+离线测试：`tests/pm.pipeline.test.mjs` 83/83（含 turn budget 闸门 P46–P47c、状态持久化 P94–P96b）。
+
+## 6. 运行时状态持久化
+
+内存态（阶段分配、预算/目标/终止、pipe 消息环、工件）落盘到 `$DSH_HOME/programmatter/pipeline-state.json`（`DSH_HOME` 缺省为 `~/.dsh`）：
+
+- **写入**：任何变更（assign/release/advance/set_goal/set_budget/terminate/pipe send+deliver/artifact create/write/commit/discard）标记 dirty，120ms 防抖后原子写（临时文件 + rename）；`dispose()` 时强制 flush。
+- **读取**：激活时 best-effort 恢复；文件损坏、版本不符（`version !== 1`）、超限（>4MB）或字段非法都直接忽略并回到全新运行时，绝不阻断插件激活；阶段分配与消息会再次校验（未知阶段/非字符串 id/自环消息被丢弃）。
+- **关闭**：`createBus({ registryFile: null })` 或 `pipelineStateFile: null` 时保持内存态（离线测试/临时宿主）；测试可 `flush()` 同步落盘。
+- **线上验证**：`set_goal text=live-persistence-probe` 后完整重载插件，`dsh/pipeline/<root>` 的 `status.goal` 恢复为 `live-persistence-probe`（随后重置为空），文件内可见 11 条管道快照。
