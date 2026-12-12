@@ -129,6 +129,14 @@ window.__ModuleLoader__.load({
       'tools.decisionTool': 'Approval',
       'tools.decisionQuestion': 'Question',
       'tools.decisionOpen': 'Open',
+      'tools.waitingFor': 'waiting {age}',
+      'tools.approveEmpty': 'Nothing is waiting on you right now.',
+      'tools.recentDecisions': 'Recent decisions',
+      'tools.outcome.allowed': 'allowed',
+      'tools.outcome.rejected': 'rejected',
+      'tools.outcome.cancelled': 'cancelled',
+      'tools.outcome.answered': 'answered',
+      'tools.outcome.unavailable': 'unavailable',
       'tools.clickToAnswer': 'click an option to answer',
       'tools.pickFirst': 'select or type an answer first',
       'tools.cancelConfirm': 'confirm cancel',
@@ -362,6 +370,14 @@ window.__ModuleLoader__.load({
       'tools.decisionTool': '审批',
       'tools.decisionQuestion': '提问',
       'tools.decisionOpen': '查看',
+      'tools.waitingFor': '已等待 {age}',
+      'tools.approveEmpty': '当前没有待决事项。',
+      'tools.recentDecisions': '最近决定',
+      'tools.outcome.allowed': '已批准',
+      'tools.outcome.rejected': '已拒绝',
+      'tools.outcome.cancelled': '已撤销',
+      'tools.outcome.answered': '已回答',
+      'tools.outcome.unavailable': '不可用',
       'tools.clickToAnswer': '点击选项即回答',
       'tools.pickFirst': '请先选择或输入答案',
       'tools.cancelConfirm': '确认取消',
@@ -1653,6 +1669,42 @@ window.__ModuleLoader__.load({
 }
 .pmv2-decision-wait { flex: none; font-size: 10px; color: var(--dsw-alias-label-caption); }
 .pmv2-decision-actions { flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+/* APPROVE lane empty state: purpose + the latest settled decisions. */
+.pmv2-lane-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px dashed var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+}
+.pmv2-lane-empty-title { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.pmv2-history { display: flex; flex-direction: column; gap: 3px; }
+.pmv2-history-head {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dsw-alias-label-caption);
+}
+.pmv2-history-row { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; }
+.pmv2-history-outcome {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  line-height: 15px;
+}
+.pmv2-history-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+}
+.pmv2-history-age { flex: none; font-size: 10px; color: var(--dsw-alias-label-caption); }
 @media (prefers-reduced-motion: reduce) {
   .pmv2-body, .pmv2-card, .pmv2-card.pmv2-card-flash, .pmv2-count, .pmv2-approval, .pmv2-dot-run,
   .pmv2-waterfall-live, .pmv2-popover, .pmv2-filters, .pmv2-dock, .pmv2-card-focused, .pmv2-send-spinner,
@@ -3484,6 +3536,8 @@ window.__ModuleLoader__.load({
               style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px', border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-radius-md)' },
             }, [
               h('div', { key: 'tool', style: { fontSize: 12, fontWeight: 600 } }, translate('tools.approval.tool', { tool: asText(approval.toolName) ?? 'tool' })),
+              waitingAge(approval.askedAt) === '' ? null : h('div', { key: 'waiting', style: captionStyle },
+                translate('tools.waitingFor', { age: waitingAge(approval.askedAt) })),
               reason === undefined ? null : h('div', { key: 'reason', style: { ...captionStyle, whiteSpace: 'pre-wrap' } }, reason),
               h('div', { key: 'actions', style: { display: 'flex', gap: 6 } }, [
                 h('button', { key: 'approve', type: 'button', style: withDisabled(primaryButtonStyle, disabled), disabled, onClick: () => decide(sessionId, approval, 'approve', {}, translate('tools.approved')) }, translate('tools.approve')),
@@ -3507,7 +3561,8 @@ window.__ModuleLoader__.load({
             key: id, 'data-pm-approval': id, 'aria-busy': working, className: 'pmv2-approval',
             style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 8px', border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-radius-md)' },
           }, [
-            h('div', { key: 'kind', style: captionStyle }, translate('tools.question')),
+            h('div', { key: 'kind', style: captionStyle }, translate('tools.question'),
+              waitingAge(approval.askedAt) === '' ? '' : ` · ${translate('tools.waitingFor', { age: waitingAge(approval.askedAt) })}`),
             ...questions.map(question => renderQuestion(sessionId, approval, asRecord(question))),
             immediate ? null : h('button', {
               key: 'submit', type: 'button', style: withDisabled(primaryButtonStyle, disabled), disabled,
@@ -3790,16 +3845,17 @@ window.__ModuleLoader__.load({
          * lane card the operator is not looking at — the queue is always at the
          * top of the lanes view, and the APPROVE surface stays reachable.
          */
+        function waitingAge(at) {
+          const parsed = Date.parse(String(at ?? ''))
+          return Number.isFinite(parsed) ? relativeAge(parsed) : ''
+        }
+
         function renderDecisionQueue(rows) {
           if (rows.length === 0) return null
           const agentOf = sessionId => allAgents.find(candidate => asText(asRecord(candidate).id) === sessionId)
           const titleOf = (sessionId) => {
             const agent = agentOf(sessionId)
             return asText(asRecord(asRecord(agent).status).title) ?? sessionId
-          }
-          const waitOf = (askedAt) => {
-            const at = Date.parse(String(askedAt ?? ''))
-            return Number.isFinite(at) ? relativeAge(at) : ''
           }
           const action = (id, key, label, onClick, skin = 'normal') => h('button', {
             key, type: 'button', 'data-pm-decision-action': key, 'data-pm-decision-for': id,
@@ -3873,10 +3929,43 @@ window.__ModuleLoader__.load({
                   translate(kind === 'tool' ? 'tools.decisionTool' : 'tools.decisionQuestion')),
                 h('span', { key: 'session', className: 'pmv2-decision-session', title: titleOf(session) }, titleOf(session)),
                 h('span', { key: 'detail', className: 'pmv2-decision-detail', title: detail }, detail),
-                h('span', { key: 'wait', className: 'pmv2-decision-wait' }, waitOf(entry.askedAt)),
+                h('span', { key: 'wait', className: 'pmv2-decision-wait' }, waitingAge(entry.askedAt)),
                 h('span', { key: 'actions', className: 'pmv2-decision-actions' }, quick),
               ])
             }),
+          ])
+        }
+
+        /**
+         * APPROVE lane empty state: states the lane's purpose and, when the
+         * tracker still holds settled decisions, shows the three most recent so
+         * a quiet lane reads as live infrastructure instead of a dead column.
+         */
+        function renderApproveEmpty(history) {
+          const subjectOf = (entry) => {
+            if (asText(entry.kind) === 'tool') return asText(entry.toolName) ?? translate('tools.approval.tool', { tool: 'tool' })
+            const question = asRecord(asArray(entry.questions)[0])
+            return asText(question.header) ?? asText(question.question) ?? translate('tools.question')
+          }
+          return h('div', { key: 'approve-empty', 'data-pm-approve-empty': '1', className: 'pmv2-lane-empty' }, [
+            h('div', { key: 'title', className: 'pmv2-lane-empty-title' }, translate('tools.approveEmpty')),
+            history.length === 0 ? null : h('div', {
+              key: 'history', 'data-pm-decision-history': String(history.length), className: 'pmv2-history',
+            }, [
+              h('div', { key: 'head', className: 'pmv2-history-head' }, translate('tools.recentDecisions')),
+              ...history.map(entry => {
+                const id = asText(entry.id) ?? ''
+                const state = asText(entry.state) ?? 'unavailable'
+                const outcome = asText(entry.decidedBy) === 'cancelled' ? 'cancelled' : state
+                return h('div', {
+                  key: id, 'data-pm-history-entry': id, 'data-pm-history-outcome': outcome, className: 'pmv2-history-row',
+                }, [
+                  h('span', { key: 'outcome', className: 'pmv2-history-outcome' }, translate(`tools.outcome.${outcome}`)),
+                  h('span', { key: 'subject', className: 'pmv2-history-subject', title: subjectOf(entry) }, subjectOf(entry)),
+                  h('span', { key: 'age', className: 'pmv2-history-age' }, waitingAge(entry.decidedAt)),
+                ])
+              }),
+            ]),
           ])
         }
 
@@ -3959,6 +4048,17 @@ window.__ModuleLoader__.load({
         }
         const shownAgents = visibleAgents.filter(matchesFilters)
         const groups = groupLanes(shownAgents)
+        // Settled decisions stay visible as a compact trail: the APPROVE lane
+        // is otherwise just an empty column on a quiet day, and the operator
+        // cannot tell whether it works or whether nothing is waiting.
+        const decisionHistory = asArray(asRecord(lanes.value).approvals)
+          .filter(entry => asText(asRecord(entry).state) !== 'pending')
+          .sort((left, right) => {
+            const a = Date.parse(String(asRecord(left).decidedAt ?? ''))
+            const b = Date.parse(String(asRecord(right).decidedAt ?? ''))
+            return (Number.isFinite(b) ? b : 0) - (Number.isFinite(a) ? a : 0)
+          })
+          .slice(0, 3)
         // Global decision queue: every pending decision, independent of lane
         // filters, because a blocked approval is the operator's highest-priority
         // work even when its card is filtered out of the visible lanes.
@@ -4570,8 +4670,11 @@ window.__ModuleLoader__.load({
               h('span', { key: 'hint', style: { ...captionStyle, flex: 1, textAlign: 'right' } }, translate(`tools.lane.hint.${lane}`)),
             ]),
             ...(groups[lane].length === 0
-              ? [h('div', { key: 'empty', style: captionStyle },
-                shownAgents.length === 0 ? translate('tools.filterNoMatch') : translate('tools.empty'))]
+              ? [shownAgents.length === 0
+                ? h('div', { key: 'empty', style: captionStyle }, translate('tools.filterNoMatch'))
+                : lane === 'APPROVE'
+                  ? renderApproveEmpty(decisionHistory)
+                  : h('div', { key: 'empty', style: captionStyle }, translate('tools.empty'))]
               : groups[lane].map((agent, index) => renderCard(agent, index))),
           ]))),
           ]),

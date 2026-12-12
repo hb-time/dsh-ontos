@@ -267,7 +267,9 @@ approval/request,user-questions/request（DSH 阻塞瀑布）
 
 **APPROVE 泳道为何曾经永远为空**：DSH 的 `dsh-api-remotes` 在 Host 侧先注册了 `approval/request` / `user-questions/request` 的转发监听器，它把请求转给浏览器并在客户端回答后直接结算、**不再调用 `next()`**；PM 的 tracker 在 profile 插件里更晚注册，因此永远收不到请求，`status.pending` 恒空、APPROVE 泳道恒空。修复：tracker 以 `{ prepend: true }` 注册在最外层，先 `next()` 把请求交给远端 answerer，再用 `Promise.race` 观察比赛结果（`pm.lanes.test.mjs` L02c/L02d 用「先注册且不调 next 的转发器」锁住这条回归）。
 
-**待决事项置顶队列**：工具 Tab 顶部（泳道之上、sticky）汇总所有 pending 决定（来自 `list kind=dsh/approval view=full`，与 `dsh/agent.status.pending` 同源），每行显示类型徽标、会话标题、工具+原因或问题正文、等待时长，并可直接 批准/拒绝（工具审批、intent 提问）、点选项回答（单题单选）、或「查看」聚焦所属卡片，点击整行也会聚焦卡片；队列不受泳道筛选影响（待决决定是最高优先级工作），决定成功后乐观隐藏、下一轮轮询移除。只读轮询走 `pm/verb list`，不写执行记录。
+**待决事项置顶队列**：工具 Tab 顶部（泳道之上、sticky）汇总所有 pending 决定（来自 `list kind=dsh/approval view=full`，与 `dsh/agent.status.pending` 同源），每行显示类型徽标、会话标题、工具+原因或问题正文、等待时长，并可直接 批准/拒绝（工具审批、intent 提问）、点选项回答（单题单选）、或「查看」聚焦所属卡片，点击整行也会聚焦卡片；队列不受泳道筛选影响（待决决定是最高优先级工作），决定成功后乐观隐藏、下一轮轮询移除。
+
+**APPROVE 空态与最近决定**：没有挂起决定时，APPROVE 列不再显示「此泳道没有智能体」这类通用文案，而是说明「当前没有待决事项」并以最近 3 条已结算决定（结果徽标、工具名/问题标题、距决定时长，按 decidedAt 倒序）填出「最近决定」轨迹；卡片上的待决块同时显示「已等待 {age}」。两者都只读 `dsh/approval` 的快照，不新增请求。只读轮询走 `pm/verb list`，不写执行记录。
 
 人机边界：`approve/reject/answer` 声明 `humanOnly`，策略层要求 `actor ∈ {human,local-operator}` **且** `exec.humanVerified === true`；后者只由 owner 浏览器通道与本地控制台设置，因此 `pm` 工具（AI）伪造 `actor:"human"` 仍返回 `PERMISSION_DENIED`。详见 `docs/multi-agent-lanes.md`。
 
@@ -365,7 +367,7 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 177/177 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、**文案跟随宿主语言**（按 locale 快照的 `active` 每次调用选本地 en/zh 字典 + 快照订阅重渲染 + locale 服务迟到时的可选注入/挂载重绑定；快照对象 `active` 解析回归、注册被拒也不会画出 i18n key）、**原生 mention 表达与候选层**（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 右对齐尾随详情 + 目录 Tab 下钻与面包屑；`/` 添加/指令/技能分组 + 内置命令本地化标题/别名/描述 + 加载骨架；菜单原生表面 token、34px 行高、共享键盘高亮、全空自动关闭；纯函数覆盖触发边界、`rankByName`、相对时间、本地化 token 回译）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、绝对定位半宽页脚、上滑淡入/下滑淡出不变高度、4 行输入、▲/▼ 触发弹出模式+Timeline/Open/Cancel、发送键五态与成功自动退场、claim/bare 命令 pick、chip 原生处理、待决事项置顶队列（跨会话汇总待决审批/提问、直接 approve/reject/answer/open、置顶与空态消失）** |
+| `pm.client.test.mjs` | 179/179 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、**文案跟随宿主语言**（按 locale 快照的 `active` 每次调用选本地 en/zh 字典 + 快照订阅重渲染 + locale 服务迟到时的可选注入/挂载重绑定；快照对象 `active` 解析回归、注册被拒也不会画出 i18n key）、**原生 mention 表达与候选层**（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 右对齐尾随详情 + 目录 Tab 下钻与面包屑；`/` 添加/指令/技能分组 + 内置命令本地化标题/别名/描述 + 加载骨架；菜单原生表面 token、34px 行高、共享键盘高亮、全空自动关闭；纯函数覆盖触发边界、`rankByName`、相对时间、本地化 token 回译）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、绝对定位半宽页脚、上滑淡入/下滑淡出不变高度、4 行输入、▲/▼ 触发弹出模式+Timeline/Open/Cancel、发送键五态与成功自动退场、claim/bare 命令 pick、chip 原生处理、待决事项置顶队列（跨会话汇总待决审批/提问、直接 approve/reject/answer/open、置顶与空态消失）、APPROVE 空态（用途说明+最近 3 条决定）与待决块等待时长** |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |

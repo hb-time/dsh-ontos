@@ -813,6 +813,42 @@ function makeLocaleFace(active) {
     await flush()
   }
 
+  // ── APPROVE lane: purposeful empty state + recent decisions ─────────────
+  {
+    const stamp = offsetMin => new Date(Date.now() - offsetMin * 60 * 1000).toISOString()
+    const history = [
+      { id: 'apr-h1', kind: 'tool', state: 'allowed', session: 's-run', toolName: 'bash', askedAt: stamp(4), decidedAt: stamp(3), decidedBy: 'pm' },
+      { id: 'apr-h2', kind: 'question', state: 'answered', session: 's-idle', askedAt: stamp(6), decidedAt: stamp(5), questions: [{ id: 'q1', header: 'Approach', question: 'Which?' }] },
+      { id: 'apr-h3', kind: 'tool', state: 'rejected', session: 's-run', toolName: 'write', askedAt: stamp(10), decidedAt: stamp(9), decidedBy: 'answerer' },
+    ]
+    const quiet = items.filter(agent => agent.status.pending === undefined)
+    states.tools[0] = { value: { items: quiet, total: quiet.length, events: timelineEvents, approvals: history }, failed: false }
+    drainTimers()
+    await flush()
+    const tree = renderTools()
+    const empty = findAll(tree, node => node.props?.['data-pm-approve-empty'] !== undefined)[0]
+    const trail = empty === undefined ? undefined : findAll(empty, node => node.props?.['data-pm-decision-history'] !== undefined)[0]
+    const rows = trail === undefined ? [] : findAll(trail, node => node.props?.['data-pm-history-entry'] !== undefined)
+    check('K57', empty !== undefined && trail !== undefined && trail.props['data-pm-decision-history'] === '3'
+      && rows.map(node => node.props['data-pm-history-entry']).join(',') === 'apr-h1,apr-h2,apr-h3'
+      && rows.map(node => node.props['data-pm-history-outcome']).join(',') === 'allowed,answered,rejected'
+      && textOf(empty).includes('Nothing is waiting on you right now.')
+      && textOf(rows[0]).includes('allowed') && textOf(rows[0]).includes('bash')
+      && textOf(rows[1]).includes('Approach')
+      && textOf(rows[2]).includes('write'),
+      `rows=${rows.map(node => node.props['data-pm-history-entry']).join(',')}`)
+    // A pending request reports how long it has waited on the owning card.
+    const aged = items.find(agent => agent.id === 's-wait2').status.pending
+    for (const entry of aged) entry.askedAt = stamp(2)
+    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [] }, failed: false }
+    drainTimers()
+    await flush()
+    check('K57b', /waiting 2min/.test(textOf(cardOf(renderTools(), 's-wait2'))),
+      textOf(cardOf(renderTools(), 's-wait2')).slice(0, 240))
+    for (const entry of aged) delete entry.askedAt
+    await closeDock()
+  }
+
   // ── conversation timeline: on-card activity + inline waterfall ────────────
   {
     const bodyClick = () => ({ target: {} })
