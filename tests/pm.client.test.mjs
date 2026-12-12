@@ -714,6 +714,69 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // Pipeline selector groups: live pipelines under Active, terminated ones
+    // under Archived (omitted when every pipeline is live), and the default
+    // selection prefers the first live pipeline over a terminated one.
+    const selectorNode = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
+    const selectorGroups = () => findAll(selectorNode() ?? {}, node => node.props?.['data-pm-pipeline-group'] !== undefined)
+    const optionValues = tree => findAll(tree ?? {}, node => node.type === 'option').map(node => node.props.value)
+    const headerRoot = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]
+    const liveRun = pipelineOf({ rootSessionId: 's-run', title: 'Runner' })
+    const liveIdle = pipelineOf({ rootSessionId: 's-idle', title: 'Idle' })
+    const deadWait = pipelineOf({ rootSessionId: 's-wait', title: 'Old run', terminated: true, terminatedReason: 'budget' })
+    states.tools[0] = laneState({ pipelines: [liveRun, liveIdle, deadWait] })
+    drainTimers()
+    await flush()
+    const groups = selectorGroups()
+    check('K138', selectorNode() !== undefined && groups.length === 2
+      && groups[0].props['data-pm-pipeline-group'] === 'active' && groups[0].props.label === 'Active pipelines'
+      && groups[1].props['data-pm-pipeline-group'] === 'archived' && groups[1].props.label === 'Archived pipelines'
+      && optionValues(groups[0]).join(',') === 's-run,s-idle'
+      && optionValues(groups[1]).join(',') === 's-wait'
+      && optionValues(selectorNode()).join(',') === 's-run,s-idle,s-wait'
+      && selectorNode().props.value === 's-run'
+      && headerRoot()?.props['data-pm-pipeline'] === 's-run',
+      `groups=${groups.map(node => node.props['data-pm-pipeline-group']).join(',')} options=${optionValues(selectorNode()).join(',')}`)
+    // All-live pipelines: the archived group disappears entirely.
+    states.tools[0] = laneState({ pipelines: [liveRun, liveIdle] })
+    drainTimers()
+    await flush()
+    check('K139', selectorGroups().map(node => node.props['data-pm-pipeline-group']).join(',') === 'active'
+      && findAll(selectorNode() ?? {}, node => node.props?.['data-pm-pipeline-group'] === 'archived').length === 0
+      && optionValues(selectorNode()).join(',') === 's-run,s-idle',
+      `groups=${selectorGroups().map(node => node.props['data-pm-pipeline-group']).join(',')}`)
+    // A terminated pipeline first in the list is never the default while a live
+    // one exists; an all-terminated list falls back to the first overall.
+    states.tools[0] = laneState({ pipelines: [deadWait, liveRun] })
+    drainTimers()
+    await flush()
+    const avoidedTerminated = headerRoot()?.props['data-pm-pipeline'] === 's-run'
+      && headerRoot()?.props['data-pm-pipeline-terminated'] === 'false'
+    states.tools[0] = laneState({ pipelines: [
+      pipelineOf({ rootSessionId: 's-wait', title: 'Dead A', terminated: true }),
+      pipelineOf({ rootSessionId: 's-run', title: 'Dead B', terminated: true }),
+    ] })
+    drainTimers()
+    await flush()
+    check('K141', avoidedTerminated
+      && headerRoot()?.props['data-pm-pipeline'] === 's-wait'
+      && headerRoot()?.props['data-pm-pipeline-terminated'] === 'true',
+      `avoided=${avoidedTerminated} allDead=${headerRoot()?.props['data-pm-pipeline']}`)
+    // Picking a root in the select still drives the override path.
+    states.tools[0] = laneState({ pipelines: [liveRun, liveIdle] })
+    drainTimers()
+    await flush()
+    selectorNode().props.onChange({ target: { value: 's-idle' } })
+    await flush()
+    check('K140', selectorNode().props.value === 's-idle'
+      && headerRoot()?.props['data-pm-pipeline'] === 's-idle'
+      && headerRoot()?.props['data-pm-pipeline-terminated'] === 'false'
+      && selectorGroups().length === 1,
+      `selected=${selectorNode().props.value} header=${headerRoot()?.props['data-pm-pipeline']}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Five columns in fixed order with translated labels and seeded counts.
     const columns = stageColumns(tree)
     const labelOf = column => textOf(findAll(column, node => node.type === 'span'

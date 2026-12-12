@@ -144,6 +144,8 @@ window.__ModuleLoader__.load({
       'pipeline.commit': 'Commit',
       'pipeline.committed': 'Committed from the human lane',
       'pipeline.pendingDecisions': 'Pending decisions',
+      'pipeline.activePipelines': 'Active pipelines',
+      'pipeline.archivedPipelines': 'Archived pipelines',
       'pipeline.pendingCount': '{count} pending',
       'pipeline.lastVerdict': 'last verdict: {verdict} · {age}',
       'pipeline.lastArtifact': 'last artifact: {title} v{version} · {age}',
@@ -490,6 +492,8 @@ window.__ModuleLoader__.load({
       'pipeline.commit': '提交',
       'pipeline.committed': '已在人工泳道提交',
       'pipeline.pendingDecisions': '待决事项',
+      'pipeline.activePipelines': '进行中的管道',
+      'pipeline.archivedPipelines': '已归档管道',
       'pipeline.pendingCount': '待决 {count}',
       'pipeline.lastVerdict': '最近判定：{verdict} · {age}',
       'pipeline.lastArtifact': '最近工件：{title} v{version} · {age}',
@@ -4310,15 +4314,35 @@ window.__ModuleLoader__.load({
             },
           }, [
             pipelineStatuses.length > 1
-              ? h('select', {
-                key: 'root', 'data-pm-pipeline-select': '1', 'aria-label': translate('pipeline.title'),
-                value: pipelineRoot,
-                onChange: event => setRootOverride(event.target.value),
-                style: { ...inputStyle, maxWidth: 190, padding: '1px 4px', fontSize: 11, flex: 'none' },
-              }, pipelineStatuses.map(entry => h('option', {
-                key: asText(entry.rootSessionId) ?? asText(entry.title) ?? '',
-                value: asText(entry.rootSessionId) ?? '',
-              }, `${asText(entry.title) ?? asText(entry.rootSessionId) ?? ''} · ${asText(entry.rootSessionId) ?? ''}`)))
+              ? (() => {
+                // Terminated pipelines are archived instead of cluttering the
+                // active list; the selected root is always present (its group).
+                const live = pipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
+                const archived = pipelineStatuses.filter(entry => asRecord(entry).terminated === true)
+                const optionOf = entry => h('option', {
+                  key: asText(entry.rootSessionId) ?? asText(entry.title) ?? '',
+                  value: asText(entry.rootSessionId) ?? '',
+                }, `${asText(entry.title) ?? asText(entry.rootSessionId) ?? ''} · ${asText(entry.rootSessionId) ?? ''}`)
+                const groups = []
+                if (live.length > 0) {
+                  groups.push(h('optgroup', {
+                    key: 'live', label: translate('pipeline.activePipelines'),
+                    'data-pm-pipeline-group': 'active',
+                  }, live.map(optionOf)))
+                }
+                if (archived.length > 0) {
+                  groups.push(h('optgroup', {
+                    key: 'archived', label: translate('pipeline.archivedPipelines'),
+                    'data-pm-pipeline-group': 'archived',
+                  }, archived.map(optionOf)))
+                }
+                return h('select', {
+                  key: 'root', 'data-pm-pipeline-select': '1', 'aria-label': translate('pipeline.title'),
+                  value: pipelineRoot,
+                  onChange: event => setRootOverride(event.target.value),
+                  style: { ...inputStyle, maxWidth: 190, padding: '1px 4px', fontSize: 11, flex: 'none' },
+                }, groups)
+              })()
               : null,
             h('span', { key: 'label', style: { ...captionStyle, flex: 'none' } }, translate('pipeline.goal')),
             goalEditing
@@ -5155,7 +5179,7 @@ window.__ModuleLoader__.load({
         const onScreen = onScreenSession(ctx)
         const pipelineStatuses = asArray(asRecord(lanes.value).pipelines)
         const activePipeline = pipelineStatuses.find(entry => asText(entry.rootSessionId) === onScreen)
-          ?? pipelineStatuses.find(entry => pipelineStatuses.length === 1)
+          ?? pipelineStatuses.find(entry => asRecord(entry).terminated !== true)
           ?? pipelineStatuses[0]
         const pipelineRoot = rootOverride
           ?? asText(activePipeline?.rootSessionId)
