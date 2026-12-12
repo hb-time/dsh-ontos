@@ -209,9 +209,12 @@ function makeLocaleFace(active) {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState(initial) {
       const slot = index
+      // Capture the owning store: callbacks (e.g. the panel's drawer
+      // subscription) can fire while another component's render is current.
+      const owner = current
       index += 1
-      if (!(slot in current)) current[slot] = typeof initial === 'function' ? initial() : initial
-      return [current[slot], next => { current[slot] = typeof next === 'function' ? next(current[slot]) : next }]
+      if (!(slot in owner)) owner[slot] = typeof initial === 'function' ? initial() : initial
+      return [owner[slot], next => { owner[slot] = typeof next === 'function' ? next(owner[slot]) : next }]
     },
     useEffect: fn => { effects.push(fn) },
     useRef: value => ({ current: value }),
@@ -305,7 +308,10 @@ function makeLocaleFace(active) {
     },
   }
   module.apply(ctx)
-  const { laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, archivedSessionIdsOf } = module.__test
+  const {
+    laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel,
+    PANEL_TABS, PANEL_DRAWERS, LANES, STAGES, ASSIGNABLE_STAGES, STAGE_COLORS, archivedSessionIdsOf,
+  } = module.__test
 
   const agent = (id, lane, extra = {}) => ({ id, status: { lane, title: id, ...extra } })
   const grouped = groupLanes([
@@ -315,13 +321,18 @@ function makeLocaleFace(active) {
     agent('w', 'APPROVE', { pending: [{ id: 'p', state: 'pending' }, { id: 'q', state: 'allowed' }] }),
     { id: 'odd', status: { lane: 'NOPE' } },
   ])
-  check('K18', LANES.join(',') === 'IDLE,RUN,APPROVE' && PANEL_TABS.join(',') === 'overview,tools,executions,console'
+  check('K18', STAGES.join(',') === 'ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN'
+    && ASSIGNABLE_STAGES.join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
+    && Object.keys(STAGE_COLORS).join(',') === STAGES.join(',')
+    && new Set(Object.values(STAGE_COLORS)).size === STAGES.length
+    && PANEL_TABS.join(',') === 'pipeline,overview,executions,console'
+    && PANEL_DRAWERS.join(',') === 'overview,executions,console'
     && laneOf(agent('a', 'RUN')) === 'RUN' && laneOf({}) === 'IDLE' && laneOf({ status: { lane: 'NOPE' } }) === 'IDLE',
-    'three lanes, four tabs, unknown states fall back to IDLE')
+    `stages=${STAGES.join(',')} drawers=${PANEL_DRAWERS.join(',')}`)
   check('K18b', grouped.IDLE.map(item => item.id).join(',') === 'a,odd,z' && grouped.RUN.length === 1 && grouped.APPROVE.length === 1
     && pendingOf(grouped.APPROVE[0]).length === 1 && pendingOf(grouped.RUN[0]).length === 0
     && answerItem({ id: 'q1' }, ['A'], '  ').custom === undefined && answerItem({ id: 'q1' }, [], 'x').custom === 'x',
-    'lanes group and sort by title; only pending decisions count')
+    'legacy lane helpers still group and sort by title (compatibility export)')
 
   const GlobalPanel = components.get('main')
   const walk = (node, visit) => {
@@ -343,9 +354,19 @@ function makeLocaleFace(active) {
   }
   const button = (tree, label) => findAll(tree, node => node.type === 'button' && textOf(node) === label)[0]
   const cardOf = (tree, sessionId) => findAll(tree, node => node.props?.['data-pm-session'] === sessionId)[0]
+  // Pipeline selectors: the five stage columns carry data-pm-stage-count; a
+  // card carries data-pm-lane-card whose value is its stage name.
+  const stageColumns = tree => findAll(tree, node => node.props?.['data-pm-stage-count'] !== undefined)
+  const stageNamesOf = tree => stageColumns(tree).map(node => node.props['data-pm-stage'])
+  const stageColumn = (tree, stage) => stageColumns(tree).find(node => node.props['data-pm-stage'] === stage)
+  const pendingApprovalIds = tree => findAll(tree, node => node.props?.['data-pm-approval'] !== undefined)
+    .map(node => node.props['data-pm-approval'])
+  const approvalOf = (tree, id) => findAll(tree, node => node.props?.['data-pm-approval'] === id)[0]
+  const humanWrappers = tree => findAll(tree, node => node.props?.['data-pm-human-pending'] !== undefined)
+    .map(node => node.props['data-pm-human-pending'])
 
   // Each component owns its hook slots; the panel's mount effect (the shared
-  // tab subscription) runs once, the tools tab's polling effect never does.
+  // drawer subscription) runs once, the tools tab's polling effect never does.
   // The panel mounts polling effects and feedback timers; the test drives
   // renders by hand, so timers are stubbed and disposed instead of kept alive.
   const realSetInterval = globalThis.setInterval
@@ -383,14 +404,18 @@ function makeLocaleFace(active) {
 
   panelStore.set('overview')
   const overview = renderPanel()
-  const tabs = findAll(overview, node => node.props?.role === 'tab').map(node => node.props['data-pm-tab-button'])
+  const tabButtons = findAll(overview, node => node.props?.['data-pm-tab-button'] !== undefined)
   check('K19', overview.props['data-pm-panel'] === 'global' && overview.props['data-pm-tab'] === 'overview'
-    && tabs.join(',') === 'overview,tools,executions,console', tabs.join(','))
-  check('K19b', showPanel(ctx, 'tools') === true && selected.at(-1) === 'programmatter' && panelStore.get() === 'tools',
-    'the dock shortcut opens the panel on the tools tab')
+    && overview.props['data-pm-main'] === 'pipeline'
+    && tabButtons.length === 0
+    && findAll(overview, node => node.props?.['data-pm-drawer'] === 'overview').length === 1,
+    `tab=${overview.props['data-pm-tab']} main=${overview.props['data-pm-main']} tabButtons=${tabButtons.length}`)
+  check('K19b', showPanel(ctx, 'tools') === true && selected.at(-1) === 'programmatter' && panelStore.get() === 'pipeline',
+    'the dock shortcut opens the pipeline (the old tools tab is aliased)')
   const switched = renderPanel()
-  check('K19c', switched.props['data-pm-tab'] === 'tools' && toolsElement(switched) !== undefined,
-    'the panel follows the shared tab state')
+  check('K19c', switched.props['data-pm-tab'] === 'pipeline' && toolsElement(switched) !== undefined
+    && findAll(switched, node => node.props?.['data-pm-drawer'] !== undefined).length === 0,
+    'the panel follows the shared drawer state; the pipeline is the only main view')
 
   const items = [
     { id: 's-idle', status: { lane: 'IDLE', title: 'Idle session', agentPreset: 'standard', model: 'p/m', modelInfo: { provider: 'p', model: 'm' }, queue: { nextTurn: 0, nextStep: 0 } } },
@@ -427,20 +452,76 @@ function makeLocaleFace(active) {
     { name: 'agent/status', at: timelineNow - 195, facts: { sessionId: 's-other', status: 'idle' } },
     { name: 'tools/execute', at: timelineNow - 20, phase: 'start', startedAt: timelineNow - 20, facts: { sessionId: 's-run', toolName: 'read', callId: 'call-2' } },
   ]
-  states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+  // Pending decisions now come from the `dsh/approval` list (the HUMAN stage),
+  // so the seed mirrors the host object shapes the loader consumes.
+  const askedAt = new Date(timelineNow - 2 * 60 * 1000).toISOString()
+  const approvalStatuses = [
+    { id: 'apr-1', kind: 'tool', state: 'pending', session: 's-wait', toolName: 'bash', reason: 'needs escalation', callId: 'call-1', askedAt },
+    { id: 'apr-2', kind: 'question', state: 'pending', session: 's-wait', callId: 'call-2', askedAt, questions: [{ id: 'q1', question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] },
+    { id: 'apr-3', kind: 'question', state: 'pending', session: 's-wait', callId: 'call-3', askedAt, questions: [{ id: 'q1', question: 'Pick', options: [{ label: 'X' }, { label: 'Y' }], multiSelect: true }, { id: 'q2', question: 'Note', options: [] }] },
+  ]
+  // One explicit pipeline for exact stage/order assertions: the root session
+  // sits in ORCHESTRATE, two executors in EXECUTE, s-wait/s-wait2 stay
+  // unassigned so the assign picker has candidates.
+  const stageSeeds = () => ({
+    ORCHESTRATE: { state: 'running', sessions: [{ sessionId: 's-idle', title: 'Idle session', state: 'running', origin: 'root' }] },
+    EXECUTE: {
+      state: 'waiting',
+      sessions: [
+        { sessionId: 's-run', title: 'Running session', state: 'running', origin: 'root' },
+        { sessionId: 's-sub', title: 'Child', state: 'idle', origin: 'root' },
+      ],
+    },
+    TOOLS: {
+      state: 'running',
+      active: [{ sessionId: 's-run', toolName: 'bash', phase: 'start', at: timelineNow - 8000 }],
+      servers: [{ id: 'mcp-fs', label: 'Filesystem', state: 'ready' }],
+    },
+    VALIDATE: { state: 'idle', sessions: [] },
+    HUMAN: { state: 'idle', pending: [], artifacts: [] },
+  })
+  const pipelineOf = (overrides = {}) => ({
+    rootSessionId: 's-idle',
+    title: 'Idle session',
+    goal: 'Ship the pipeline',
+    budget: { maxTurns: 12, maxTokens: 0, turnsUsed: 3, tokensUsed: 0 },
+    terminated: false,
+    terminatedReason: null,
+    createdAt: timelineNow - 1000,
+    updatedAt: timelineNow - 500,
+    ...overrides,
+    stages: { ...stageSeeds(), ...(overrides.stages ?? {}) },
+  })
+  const laneState = (extra = {}) => ({
+    value: {
+      items, total: items.length, events: timelineEvents,
+      approvals: [], pipelines: [pipelineOf()], pipes: [], artifacts: [],
+      ...extra,
+    },
+    failed: false,
+  })
+  states.tools[0] = laneState({ approvals: approvalStatuses })
   const tools = renderTools()
-  const lanes = findAll(tools, node => node.props?.['data-pm-lane'] !== undefined).map(node => node.props['data-pm-lane'])
+  const columns = stageColumns(tools)
   const cards = findAll(tools, node => node.props?.['data-pm-lane-card'] !== undefined)
     .map(node => `${node.props['data-pm-session']}:${node.props['data-pm-lane-card']}`)
   const cardInputs = findAll(tools, node => node.props?.['data-pm-lane-input'] !== undefined)
-  const cardButtons = findAll(tools, node => node.type === 'button' && String(node.props?.['data-pm-lane-card'] ?? '') === '')
-    .filter(node => ['Send', 'Steer', 'Timeline', 'Open', 'Cancel'].includes(textOf(node)))
-  check('K20', lanes.join(',') === 'IDLE,RUN,APPROVE'
-    && cards.join(',') === 's-sub:IDLE,s-idle:IDLE,s-run:RUN,s-wait:APPROVE,s-wait2:APPROVE'
-    && cardInputs.length === 0 && cardButtons.length === 0,
-    `${lanes.join(',')} | ${cards.join(',')} | inputs=${cardInputs.length} buttons=${cardButtons.length}`)
-  const approvals = findAll(tools, node => node.props?.['data-pm-approval'] !== undefined).map(node => node.props['data-pm-approval'])
-  check('K20b', approvals.join(',') === 'apr-1,apr-2,apr-3,apr-4,apr-5', approvals.join(','))
+  const oldLaneColumns = findAll(tools, node => node.props?.['data-pm-lane'] !== undefined)
+  const approvals = pendingApprovalIds(tools)
+  check('K20', stageNamesOf(tools).join(',') === 'ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN'
+    && columns.map(node => node.props['data-pm-stage-count']).join(',') === '1,2,2,0,0'
+    && columns.map(node => node.props['data-pm-stage-state']).join(',') === 'running,waiting,running,idle,idle'
+    && cards.join(',') === 's-idle:ORCHESTRATE,s-run:EXECUTE,s-sub:EXECUTE'
+    && findAll(tools, node => node.props?.['data-pm-stage-card'] !== undefined).length === 3
+    && cardInputs.length === 0 && oldLaneColumns.length === 0,
+    `${stageNamesOf(tools).join(',')} | ${cards.join(',')} | inputs=${cardInputs.length}`)
+  const humanWrapped = humanWrappers(tools)
+  check('K20b', [...approvals].sort().join(',') === 'apr-1,apr-2,apr-3'
+    && [...humanWrapped].sort().join(',') === 'apr-1,apr-2,apr-3'
+    && findAll(tools, node => node.props?.['data-pm-lane-card'] !== undefined
+      && findAll(node, child => child.props?.['data-pm-approval'] !== undefined).length > 0).length === 0
+    && /waiting 2min/.test(textOf(approvalOf(tools, 'apr-1'))),
+    `approvals=${approvals.join(',')} human=${humanWrapped.join(',')}`)
 
   const previousFetch = globalThis.fetch
   const calls = []
@@ -517,33 +598,236 @@ function makeLocaleFace(active) {
   // draining the microtask queue instead of waiting on a timer.
   const flush = async (ticks = 24) => { for (let i = 0; i < ticks; i += 1) await Promise.resolve() }
 
-  await button(cardOf(tools, 's-wait'), 'Approve').props.onClick()
+  // Pending decisions now render only in the HUMAN stage: locate the block
+  // anywhere in the tools tree (there is no card queue any more).
+  await button(approvalOf(tools, 'apr-1'), 'Approve').props.onClick()
   check('K21', bodyOf().verb === 'invoke' && bodyOf().args.uri === 'pm://dsh/approval/apr-1' && bodyOf().args.action === 'approve'
     && calls.at(-1).url === '/pm-rpc/pm/verb' && card.aborted === 1,
     `${JSON.stringify(bodyOf())} card.aborted=${card.aborted}`)
-  await button(cardOf(tools, 's-wait'), 'Reject').props.onClick()
+  await button(approvalOf(tools, 'apr-1'), 'Reject').props.onClick()
   check('K21b', bodyOf().args.uri === 'pm://dsh/approval/apr-1' && bodyOf().args.action === 'reject', 'reject targets the same request')
-  const afterDecide = findAll(renderTools(), node => node.props?.['data-pm-approval'] !== undefined)
-    .map(node => node.props['data-pm-approval'])
+  const afterDecide = pendingApprovalIds(renderTools())
   check('K21c', afterDecide.includes('apr-1') === false && afterDecide.includes('apr-2') === true,
     `pending blocks after deciding apr-1: ${afterDecide.join(',')}`)
-  await button(cardOf(tools, 's-wait'), 'A').props.onClick()
+  await button(approvalOf(tools, 'apr-2'), 'A').props.onClick()
   check('K22', bodyOf().args.uri === 'pm://dsh/approval/apr-2' && bodyOf().args.action === 'answer'
     && JSON.stringify(bodyOf().args.args.answers) === JSON.stringify([{ id: 'q1', selected: ['A'] }]),
     JSON.stringify(bodyOf().args.args))
 
   // A batch (multi-select, or several questions) is collected, then submitted whole.
-  const batch = findAll(tools, node => node.props?.['data-pm-approval'] === 'apr-3')[0]
+  const batch = approvalOf(tools, 'apr-3')
   const submit = button(batch, 'Submit')
   check('K23', submit !== undefined && submit.props.disabled === true, 'an untouched batch cannot be submitted')
   button(batch, 'X').props.onClick()
-  const afterPick = findAll(renderTools(), node => node.props?.['data-pm-approval'] === 'apr-3')[0]
+  const afterPick = approvalOf(renderTools(), 'apr-3')
   const submitAfter = button(afterPick, 'Submit')
   check('K23b', submitAfter.props.disabled === false, 'a picked option enables the batch submit')
   await submitAfter.props.onClick()
   check('K23c', bodyOf().args.uri === 'pm://dsh/approval/apr-3'
     && JSON.stringify(bodyOf().args.args.answers) === JSON.stringify([{ id: 'q1', selected: ['X'] }, { id: 'q2', selected: [] }]),
     JSON.stringify(bodyOf().args.args))
+
+  // ── five-stage pipeline: header, stage grid, pipe, stage actions ─────────
+  {
+    const tree = renderTools()
+    const header = findAll(tree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]
+    const budgetNode = findAll(header ?? {}, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    check('K60', header !== undefined && header.props['data-pm-pipeline'] === 's-idle'
+      && header.props['data-pm-pipeline-goal'] === 'Ship the pipeline'
+      && header.props['data-pm-pipeline-terminated'] === 'false'
+      && budgetNode?.props['data-pm-pipeline-budget'] === '3/12'
+      && /Budget · 3\/12 turns/.test(textOf(header))
+      && /Ship the pipeline/.test(textOf(header)),
+      `goal=${header?.props['data-pm-pipeline-goal']} budget=${budgetNode?.props['data-pm-pipeline-budget']}`)
+
+    // Five columns in fixed order with translated labels and seeded counts.
+    const columns = stageColumns(tree)
+    const labelOf = column => textOf(findAll(column, node => node.type === 'span'
+      && node.props?.style?.fontSize === 12 && node.props?.style?.fontWeight === 700)[0] ?? {})
+    check('K61', stageNamesOf(tree).join(',') === STAGES.join(',')
+      && columns.map(column => labelOf(column)).join(',') === 'Orchestrate,Execute,Tools,Validate,Human'
+      && columns.map(column => column.props['data-pm-stage-count']).join(',') === '1,2,2,0,0'
+      && columns.map(column => column.props['data-pm-stage-state']).join(',') === 'running,waiting,running,idle,idle',
+      `${columns.map(labelOf).join(',')} | counts=${columns.map(column => column.props['data-pm-stage-count']).join(',')}`)
+
+    // A terminated pipeline is reported and every stage action is refused.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ terminated: true, terminatedReason: 'budget' })] })
+    drainTimers()
+    await flush()
+    const stopped = renderTools()
+    const stoppedHeader = findAll(stopped, node => node.props?.['data-pm-pipeline'] !== undefined)[0]
+    const terminatedBadge = findAll(stopped, node => node.props?.['data-pm-pipeline-terminated-badge'] !== undefined)[0]
+    const stoppedAdvance = findAll(stopped, node => node.props?.['data-pm-stage-advance'] !== undefined)
+    check('K62', stoppedHeader?.props['data-pm-pipeline-terminated'] === 'true'
+      && terminatedBadge !== undefined && terminatedBadge.props['data-pm-pipeline-terminated-badge'] === '1'
+      && /terminated/.test(textOf(terminatedBadge))
+      && stoppedAdvance.length === ASSIGNABLE_STAGES.length
+      && stoppedAdvance.every(node => node.props.disabled === true)
+      && findAll(stopped, node => node.props?.['data-pm-stage-assign'] !== undefined).every(node => node.props.disabled === true),
+      `terminated=${stoppedHeader?.props['data-pm-pipeline-terminated']} badge=${textOf(terminatedBadge ?? {})}`)
+
+    // Pipe strip: count, undelivered badge, and the from → to message rows.
+    states.tools[0] = laneState({
+      pipes: [{
+        rootSessionId: 's-idle', count: 2, undelivered: 1,
+        messages: [
+          { seq: 1, from: 'EXECUTE', to: 'ORCHESTRATE', kind: 'info', text: 'module A done', at: timelineNow - 1000, delivered: true },
+          { seq: 2, from: 'TOOLS', to: 'HUMAN', kind: 'info', text: 'needs commit', at: timelineNow - 500, delivered: false },
+        ],
+      }],
+    })
+    drainTimers()
+    await flush()
+    const piped = renderTools()
+    const pipe = findAll(piped, node => node.props?.['data-pm-pipe'] !== undefined)[0]
+    const pipeRows = findAll(piped, node => node.props?.['data-pm-pipe-message'] !== undefined)
+    check('K63', pipe !== undefined && pipe.props['data-pm-pipe'] === 's-idle'
+      && pipe.props['data-pm-pipe-count'] === '2' && pipe.props['data-pm-pipe-undelivered'] === '1'
+      && pipeRows.length === 2
+      && pipeRows.map(row => `${row.props['data-pm-pipe-from']}->${row.props['data-pm-pipe-to']}`).join(',')
+        === 'EXECUTE->ORCHESTRATE,TOOLS->HUMAN'
+      && /Execute → Orchestrate/.test(textOf(pipeRows[0])) && /needs commit/.test(textOf(pipeRows[1]))
+      && /1 undelivered/.test(textOf(pipe)),
+      `count=${pipe?.props['data-pm-pipe-count']} undelivered=${pipe?.props['data-pm-pipe-undelivered']} rows=${pipeRows.length}`)
+    const callsBeforeDeliver = calls.length
+    await findAll(piped, node => node.props?.['data-pm-pipe-deliver'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K64', calls.length === callsBeforeDeliver + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'deliver'
+      && JSON.stringify(bodyOf().args.args) === '{}',
+      JSON.stringify(bodyOf().args))
+
+    // Stage state chips: running/waiting/done (idle shows the bare count), and
+    // an unassigned VALIDATE stage keeps its purposeful empty-state copy.
+    states.tools[0] = laneState({
+      pipelines: [pipelineOf({ stages: { VALIDATE: { state: 'done', sessions: [] } } })],
+    })
+    drainTimers()
+    await flush()
+    const chipped = renderTools()
+    const chips = stageColumns(chipped).map(column => textOf(findAll(column,
+      node => node.props?.['data-pm-stage-state-chip'] !== undefined)[0]))
+    check('K65', chips.join(',') === '1 · running,2 · waiting,2 · running,0 · done,0'
+      && /No validator assigned/.test(textOf(stageColumn(chipped, 'VALIDATE'))),
+      `chips=${chips.join('|')}`)
+
+    // Assign picker: a stage button opens it, a session pick invokes assign.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    const picker = findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined)[0]
+    const candidates = findAll(picker ?? {}, node => node.props?.['data-pm-assign-session'] !== undefined)
+    const callsBeforeAssign = calls.length
+    await candidates.find(node => node.props['data-pm-assign-session'] === 's-wait').props.onClick()
+    await flush()
+    check('K66', picker !== undefined && picker.props['data-pm-stage-assign-picker'] === 'EXECUTE'
+      && candidates.map(node => node.props['data-pm-assign-session']).join(',') === 's-wait2,s-wait'
+      && calls.length === callsBeforeAssign + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'assign'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE', sessionId: 's-wait' })
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined).length === 0,
+      `candidates=${candidates.map(node => node.props['data-pm-assign-session']).join(',')} ${JSON.stringify(bodyOf().args)}`)
+
+    // Advance: an assigned stage invokes advance; an empty stage stays disabled.
+    const callsBeforeAdvance = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    check('K67', calls.length === callsBeforeAdvance + 1 && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle'
+      && bodyOf().args.action === 'advance'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE' })
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'VALIDATE')[0].props.disabled === true
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'ORCHESTRATE')[0].props.disabled === false,
+      JSON.stringify(bodyOf().args))
+
+    // Provide overlay from a stage button: target + text → pipe send; the
+    // overlay closes on success and a Cancel never invokes anything.
+    const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-stage-provide'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    check('K68a', overlayOf()?.props['data-pm-provide'] === 'EXECUTE:HUMAN'
+      && findAll(overlayOf() ?? {}, node => node.props?.['data-pm-provide-to'] !== undefined)[0]?.props.value === 'HUMAN'
+      && findAll(overlayOf() ?? {}, node => node.type === 'option').map(node => node.props.value).join(',')
+        === 'ORCHESTRATE,TOOLS,VALIDATE,HUMAN',
+      `overlay=${overlayOf()?.props['data-pm-provide']}`)
+    findAll(overlayOf(), node => node.props?.['data-pm-provide-to'] !== undefined)[0].props.onChange({ target: { value: 'ORCHESTRATE' } })
+    findAll(renderTools(), node => node.props?.['data-pm-provide-text'] !== undefined)[0]
+      .props.onChange({ target: { value: '  ready for review  ' } })
+    const callsBeforeProvide = calls.length
+    await button(overlayOf(), 'Send').props.onClick()
+    await flush()
+    check('K68', calls.length === callsBeforeProvide + 1 && bodyOf().args.uri === 'pm://dsh/pipe/s-idle'
+      && bodyOf().args.action === 'send'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ from: 'EXECUTE', to: 'ORCHESTRATE', text: 'ready for review' })
+      && overlayOf() === undefined,
+      `${JSON.stringify(bodyOf().args.args)} overlay=${overlayOf()?.props['data-pm-provide']}`)
+    findAll(renderTools(), node => node.props?.['data-pm-stage-provide'] === 'VALIDATE')[0].props.onClick()
+    await flush()
+    const callsBeforeCancel = calls.length
+    button(overlayOf(), 'Cancel').props.onClick()
+    await flush()
+    check('K69', calls.length === callsBeforeCancel && overlayOf() === undefined,
+      'Cancel closes the provide overlay without sending')
+
+    // TOOLS stage: seeded active call + MCP server rows, and the empty variant.
+    const toolTree = renderTools()
+    const activeRows = findAll(toolTree, node => node.props?.['data-pm-tool-active'] !== undefined)
+    const serverRows = findAll(toolTree, node => node.props?.['data-pm-tool-server'] !== undefined)
+    check('K70', activeRows.length === 1 && activeRows[0].props['data-pm-tool-active'] === 's-run:bash'
+      && /bash/.test(textOf(activeRows[0])) && /s-run/.test(textOf(activeRows[0]))
+      && serverRows.length === 1 && serverRows[0].props['data-pm-tool-server'] === 'mcp-fs'
+      && /Filesystem/.test(textOf(serverRows[0])) && /ready/.test(textOf(serverRows[0]))
+      && !/No tool activity/.test(textOf(stageColumn(toolTree, 'TOOLS'))),
+      `active=${activeRows.map(node => node.props['data-pm-tool-active']).join(',')} servers=${serverRows.map(node => node.props['data-pm-tool-server']).join(',')}`)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: { state: 'idle', active: [], servers: [] } } })] })
+    drainTimers()
+    await flush()
+    const emptyTools = renderTools()
+    const emptyTool = findAll(emptyTools, node => node.props?.['data-pm-tool-empty'] !== undefined)[0]
+    check('K71', emptyTool !== undefined && emptyTool.props['data-pm-tool-empty'] === '1'
+      && /No tool activity/.test(textOf(emptyTool))
+      && stageColumn(emptyTools, 'TOOLS')?.props['data-pm-stage-count'] === '0'
+      && findAll(emptyTools, node => node.props?.['data-pm-tool-active'] !== undefined).length === 0,
+      `empty=${textOf(emptyTool ?? {})}`)
+
+    // Without a dsh/pipeline list the client synthesizes the stages from the
+    // live agents: the root session lands in ORCHESTRATE, the rest in EXECUTE.
+    states.tools[0] = laneState({ pipelines: [] })
+    drainTimers()
+    await flush()
+    const synthetic = renderTools()
+    check('K72', stageNamesOf(synthetic).join(',') === STAGES.join(',')
+      && stageColumns(synthetic).map(column => column.props['data-pm-stage-count']).join(',') === '1,4,0,0,0'
+      && findAll(synthetic, node => node.props?.['data-pm-lane-card'] === 'ORCHESTRATE')[0]?.props['data-pm-session'] === 's-idle'
+      && /No goal set/.test(textOf(findAll(synthetic, node => node.props?.['data-pm-pipeline'] !== undefined)[0])),
+      `counts=${stageColumns(synthetic).map(column => column.props['data-pm-stage-count']).join(',')}`)
+    // Card visuals keep the agent's run lane even though the card is labelled
+    // with its pipeline stage (regression: the stage used to overwrite `lane`
+    // and kill the RUN dot / waiting-activity branch).
+    const runCard = findAll(synthetic, node => node.props?.['data-pm-session'] === 's-run'
+      && node.props?.['data-pm-lane-card'] !== undefined)[0]
+    const runDot = findAll(runCard, node => String(node.props?.className ?? '').includes('pmv2-dot-run'))[0]
+    check('K72b', runCard !== undefined && runDot !== undefined
+      && runDot.props.style?.background === 'var(--dsw-alias-state-business-primary)',
+      JSON.stringify(runDot?.props?.style))
+    const waitAgent = items.find(agent => agent.id === 's-wait2')
+    const waitingEntry = { id: 'apr-wait-regress', kind: 'tool', state: 'pending', toolName: 'bash', reason: 'needs escalation',
+      askedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString() }
+    waitAgent.status.pending.push(waitingEntry)
+    drainTimers()
+    await flush()
+    const waitingCard = findAll(renderTools(), node => node.props?.['data-pm-session'] === 's-wait2'
+      && node.props?.['data-pm-lane-card'] !== undefined)[0]
+    check('K72c', waitingCard !== undefined
+      && findAll(waitingCard, node => node.props?.['data-pm-card-activity'] === 'waiting').length === 1
+      && /waiting for your decision/.test(textOf(waitingCard)),
+      textOf(waitingCard ?? {}).slice(0, 200))
+    waitAgent.status.pending.splice(waitAgent.status.pending.indexOf(waitingEntry), 1)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+  }
 
   // The shared dock carries the chat surface: focusing a card opens it.
   const focus = async (sessionId) => {
@@ -610,12 +894,19 @@ function makeLocaleFace(active) {
   await flush()
   check('K25d', opened.at(-1) === 'new', opened.join(','))
 
-  // A refused call (policy, conflict, transport) is reported on the card.
+  // A refused call (policy, conflict, transport) is reported in the HUMAN
+  // decision block; a refusal never withdraws the conversation card.
+  const wait2Approvals = [
+    { id: 'apr-4', kind: 'tool', state: 'pending', session: 's-wait2', toolName: 'plugin_manager', reason: 'install bundle' },
+    { id: 'apr-5', kind: 'tool', state: 'pending', session: 's-wait2', toolName: 'bash', reason: 'needs escalation', callId: 'call-1' },
+  ]
+  states.tools[0] = laneState({ approvals: wait2Approvals })
+  drainTimers()
+  await flush()
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'PERMISSION_DENIED', message: 'user-only' } }) })
   const abortedBefore = card.aborted
-  await button(cardOf(renderTools(), 's-wait2'), 'Approve').props.onClick()
-  const refused = cardOf(renderTools(), 's-wait2')
-  const refusedText = findAll(refused, node => node.props?.['data-pm-approval'] === 'apr-4').map(textOf).join(' ')
+  await button(approvalOf(renderTools(), 'apr-4'), 'Approve').props.onClick()
+  const refusedText = textOf(approvalOf(renderTools(), 'apr-4'))
   check('K26', /PERMISSION_DENIED: user-only/.test(refusedText) && card.aborted === abortedBefore,
     `${refusedText.trim()} | card.aborted=${card.aborted}`)
   globalThis.fetch = recordingFetch
@@ -643,27 +934,32 @@ function makeLocaleFace(active) {
 
   // A decision on an approval WITHOUT a call id must not abort the visible card.
   const abortsBefore = card.aborted
-  await button(cardOf(renderTools(), 's-wait2'), 'Approve').props.onClick()
+  await button(approvalOf(renderTools(), 'apr-4'), 'Approve').props.onClick()
   check('K29', card.aborted === abortsBefore && bodyOf().args.uri === 'pm://dsh/approval/apr-4',
     'a call-id-less approval never withdraws an unrelated conversation card')
 
-  // Loading/offline states must not read as authoritative empty lanes.
+  states.tools[0] = laneState()
+  drainTimers()
+  await flush()
+  // Loading/offline states must not read as authoritative empty stage columns.
   const savedTools = states.tools[0]
   states.tools[0] = { value: null, failed: false, error: '' }
   const loading = renderTools()
-  check('K30', findAll(loading, node => node.props?.['data-pm-lane'] !== undefined).length === 0
-    && /Reading lanes/.test(textOf(loading)), 'first mount shows the loading state, not empty lanes')
+  check('K30', stageColumns(loading).length === 0
+    && /Reading lanes/.test(textOf(loading)), 'first mount shows the loading state, not empty stages')
   states.tools[0] = { value: null, failed: true, error: 'channel 401' }
   const offline = renderTools()
-  check('K30b', findAll(offline, node => node.props?.['data-pm-lane'] !== undefined).length === 0
+  check('K30b', stageColumns(offline).length === 0
     && /channel 401/.test(textOf(offline)), 'an offline first load reports the reason')
   states.tools[0] = savedTools
 
-  // Tab badge: pending decisions are countable from the monitor snapshot.
+  // Pending decisions are countable from the monitor snapshot in the panel head.
   states.panel[1] = { value: { metrics: { approvals: { pending: 2 } } }, failed: false, error: '' }
   const badged = renderPanel()
-  const toolsTab = findAll(badged, node => node.props?.['data-pm-tab-button'] === 'tools')[0]
-  check('K31', /Tools \(2\)/.test(textOf(toolsTab)), `tools tab label = ${textOf(toolsTab).trim()}`)
+  const pendingBadge = findAll(badged, node => node.props?.['data-pm-panel-pending'] !== undefined)[0]
+  check('K31', pendingBadge !== undefined && pendingBadge.props['data-pm-panel-pending'] === '2'
+    && /Pending decisions · 2/.test(textOf(pendingBadge)),
+    `panel badge = ${textOf(pendingBadge ?? {}).trim()}`)
   states.panel[1] = { value: null, failed: false, error: '' }
 
   // ── archived sessions and @mentions ──────────────────────────────────────
@@ -745,194 +1041,124 @@ function makeLocaleFace(active) {
     ctx.get = originalGet
   }
 
-  // ── pinned decision queue: pending approvals are always reachable ────────
+  // ── HUMAN stage: pending decisions, artifacts, empty state ───────────────
   {
-    const askedAt = new Date(Date.now() - 90 * 1000).toISOString()
-    const approvalStatuses = [
-      { id: 'apr-tool', kind: 'tool', state: 'pending', session: 's-run', askedAt, toolName: 'bash', reason: 'needs danger-full-access' },
-      { id: 'apr-question', kind: 'question', state: 'pending', session: 's-idle', askedAt, questions: [
+    await closeDock()
+    const humanAskedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString()
+    const humanApprovals = [
+      { id: 'apr-human-tool', kind: 'tool', state: 'pending', session: 's-run', toolName: 'bash', reason: 'needs danger-full-access', askedAt: humanAskedAt },
+      { id: 'apr-human-question', kind: 'question', state: 'pending', session: 's-idle', askedAt: humanAskedAt, questions: [
         { id: 'q1', question: 'Which approach?', options: [{ label: 'A' }, { label: 'B' }] },
       ] },
-      { id: 'apr-multi', kind: 'question', state: 'pending', session: 's-run', askedAt, questions: [
-        { id: 'q1', question: 'First?' }, { id: 'q2', question: 'Second?' },
-      ] },
-      { id: 'apr-done', kind: 'tool', state: 'allowed', session: 's-run', askedAt, toolName: 'read', decidedBy: 'pm' },
     ]
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: approvalStatuses }, failed: false }
-    drainTimers()
-    await flush()
-    const tree = renderTools()
-    const queue = findAll(tree, node => node.props?.['data-pm-decision-queue'] !== undefined)[0]
-    const rows = () => findAll(renderTools(), node => node.props?.['data-pm-decision'] !== undefined)
-    check('K56', queue !== undefined && queue.props['data-pm-decision-queue'] === '3'
-      && queue.props['data-pm-decision-queue-count'] === '3'
-      && rows().map(node => node.props['data-pm-decision']).join(',') === 'apr-tool,apr-question,apr-multi'
-      && rows()[0].props['data-pm-decision-kind'] === 'tool'
-      && textOf(rows()[0]).includes('bash') && textOf(rows()[0]).includes('needs danger-full-access')
-      && textOf(rows()[0]).includes('1min')
-      && textOf(rows()[1]).includes('Which approach?')
-      && textOf(rows()[2]).includes('Open'),
-      `queue=${queue?.props['data-pm-decision-queue']} rows=${rows().map(node => node.props['data-pm-decision']).join(',')}`)
-    // The queue is pinned above the lanes, where the operator looks first.
-    const order = []
-    walk(tree, node => {
-      if (node.props?.['data-pm-decision-queue'] !== undefined) order.push('queue')
-      if (node.props?.['data-pm-lane'] !== undefined) order.push(`lane:${node.props['data-pm-lane']}`)
+    const humanArtifacts = [
+      { id: 'art-draft', rootSessionId: 's-idle', title: 'Design doc', version: 3, state: 'draft' },
+      { id: 'art-committed', rootSessionId: 's-idle', title: 'Frozen spec', version: 2, state: 'committed' },
+      { id: 'art-elsewhere', rootSessionId: 's-other', title: 'Elsewhere', version: 1, state: 'draft' },
+    ]
+    const humanPipeline = pipelineOf({
+      stages: { HUMAN: { state: 'waiting', pending: [{ id: 'apr-human-tool', session: 's-run', kind: 'tool', askedAt: humanAskedAt }], artifacts: [] } },
     })
-    check('K56b', order[0] === 'queue' && order.includes('lane:IDLE') && order.includes('lane:RUN'),
-      order.join(','))
-    // Direct tool approval from the queue.
-    await findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'approve')[0].props.onClick({ stopPropagation() {} })
-    await flush()
-    check('K56c', bodyOf().verb === 'invoke' && bodyOf().args.uri === 'pm://dsh/approval/apr-tool'
-      && bodyOf().args.action === 'approve',
-      JSON.stringify(bodyOf().args))
-    check('K56d', rows().length === 2 && findAll(renderTools(), node => node.props?.['data-pm-decision'] === 'apr-tool').length === 0,
-      `rows=${rows().length}`)
-    // A single-question single-select row answers directly with the full batch.
-    const option = findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'option-0')[0]
-    await option.props.onClick({ stopPropagation() {} })
-    await flush()
-    check('K56e', bodyOf().args.uri === 'pm://dsh/approval/apr-question' && bodyOf().args.action === 'answer'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ answers: [{ id: 'q1', selected: ['A'] }] }),
-      JSON.stringify(bodyOf().args))
-    // Complex questions surface an Open action that focuses the owning card.
-    const openButton = findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'open')[0]
-    openButton.props.onClick({ stopPropagation() {} })
-    await flush()
-    check('K56f', findAll(renderTools(), node => node.props?.['data-pm-dock'] === 's-run').length === 1,
-      'the Open action focuses the blocked session card')
-    // A decision whose owning card is not on screen (archived session) opens
-    // the session instead of dead-ending on a focus that cannot render.
-    const archivedDecision = { id: 'apr-arch', kind: 'question', state: 'pending', session: 's-arch', askedAt,
-      questions: [{ id: 'q1', question: 'First?' }, { id: 'q2', question: 'Second?' }] }
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [archivedDecision] }, failed: false }
-    drainTimers()
-    await flush()
-    await closeDock()
-    const openedBefore = opened.length
-    const openArchived = findAll(rows()[0], node => node.props?.['data-pm-decision-action'] === 'open')[0]
-    openArchived.props.onClick({ stopPropagation() {} })
-    await flush()
-    const docked = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)
-      .map(node => node.props['data-pm-dock'])
-    check('K56h', opened.length === openedBefore + 1 && opened.at(-1) === 's-arch'
-      && docked.includes('s-arch') === false,
-      `opened=${opened.at(-1)} docked=${docked.join(',')}`)
-    // No pending decisions: the queue disappears entirely.
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [approvalStatuses[3]] }, failed: false }
-    drainTimers()
-    await flush()
-    check('K56g', findAll(renderTools(), node => node.props?.['data-pm-decision-queue'] !== undefined).length === 0,
-      'settled history never fabricates a queue')
-    await closeDock()
-    drainTimers()
-    await flush()
-  }
-
-  // ── APPROVE lane: purposeful empty state + recent decisions ─────────────
-  {
-    const stamp = offsetMin => new Date(Date.now() - offsetMin * 60 * 1000).toISOString()
-    const history = [
-      { id: 'apr-h1', kind: 'tool', state: 'allowed', session: 's-run', toolName: 'bash', askedAt: stamp(4), decidedAt: stamp(3), decidedBy: 'pm' },
-      { id: 'apr-h2', kind: 'question', state: 'answered', session: 's-idle', askedAt: stamp(6), decidedAt: stamp(5), questions: [{ id: 'q1', header: 'Approach', question: 'Which?' }] },
-      { id: 'apr-h3', kind: 'tool', state: 'rejected', session: 's-run', toolName: 'write', askedAt: stamp(10), decidedAt: stamp(9), decidedBy: 'answerer' },
-    ]
-    const quiet = items.filter(agent => agent.status.pending === undefined)
-    states.tools[0] = { value: { items: quiet, total: quiet.length, events: timelineEvents, approvals: history }, failed: false }
+    states.tools[0] = laneState({ approvals: humanApprovals, artifacts: humanArtifacts, pipelines: [humanPipeline] })
     drainTimers()
     await flush()
     const tree = renderTools()
-    const empty = findAll(tree, node => node.props?.['data-pm-approve-empty'] !== undefined)[0]
-    const trail = empty === undefined ? undefined : findAll(empty, node => node.props?.['data-pm-decision-history'] !== undefined)[0]
-    const rows = trail === undefined ? [] : findAll(trail, node => node.props?.['data-pm-history-entry'] !== undefined)
-    check('K57', empty !== undefined && trail !== undefined && trail.props['data-pm-decision-history'] === '3'
-      && rows.map(node => node.props['data-pm-history-entry']).join(',') === 'apr-h1,apr-h2,apr-h3'
-      && rows.map(node => node.props['data-pm-history-outcome']).join(',') === 'allowed,answered,rejected'
-      && textOf(empty).includes('Nothing is waiting on you right now.')
-      && textOf(rows[0]).includes('allowed') && textOf(rows[0]).includes('bash')
-      && textOf(rows[1]).includes('Approach')
-      && textOf(rows[2]).includes('write'),
-      `rows=${rows.map(node => node.props['data-pm-history-entry']).join(',')}`)
-    // A pending request reports how long it has waited on the owning card.
-    const aged = items.find(agent => agent.id === 's-wait2').status.pending
-    for (const entry of aged) entry.askedAt = stamp(2)
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [] }, failed: false }
+    const wrappers = humanWrappers(tree)
+    const toolBlock = approvalOf(tree, 'apr-human-tool')
+    check('K56', wrappers.length === 1 && wrappers[0] === 'apr-human-tool'
+      && toolBlock !== undefined
+      && findAll(tree, node => node.props?.['data-pm-human-artifact'] !== undefined).length === 2
+      && /bash/.test(textOf(toolBlock)) && /needs danger-full-access/.test(textOf(toolBlock))
+      && /waiting 2min/.test(textOf(toolBlock)),
+      `human pending=${wrappers.join(',')} block=${textOf(toolBlock ?? {}).trim().slice(0, 90)}`)
+    // The stage metadata bounds the queue to this pipeline's own requests, and
+    // the stage header counts pending + artifacts.
+    const humanColumn = stageColumn(tree, 'HUMAN')
+    check('K56b', approvalOf(tree, 'apr-human-question') === undefined
+      && !/Which approach\?/.test(textOf(tree))
+      && humanColumn?.props['data-pm-stage-count'] === '3'
+      && /approvals · artifacts · commit · waiting 2min/.test(textOf(humanColumn)),
+      `count=${humanColumn?.props['data-pm-stage-count']} text=${textOf(humanColumn ?? {}).trim().slice(0, 120)}`)
+    // Direct approval from the HUMAN stage: same invoke payload, optimistic hide.
+    const callsBeforeHuman = calls.length
+    await button(toolBlock, 'Approve').props.onClick()
+    await flush()
+    check('K56c', calls.length === callsBeforeHuman + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/approval/apr-human-tool' && bodyOf().args.action === 'approve'
+      && humanWrappers(renderTools()).length === 0,
+      `${JSON.stringify(bodyOf().args)} wrappersAfter=${humanWrappers(renderTools()).length}`)
+    // Draft artifacts carry their version/state and a Commit control; committed
+    // artifacts are read-only. Artifacts of other pipelines are filtered out.
+    const afterDecision = renderTools()
+    const draft = findAll(afterDecision, node => node.props?.['data-pm-human-artifact'] === 'art-draft')[0]
+    const committed = findAll(afterDecision, node => node.props?.['data-pm-human-artifact'] === 'art-committed')[0]
+    check('K57', draft !== undefined && draft.props['data-pm-artifact-state'] === 'draft'
+      && draft.props['data-pm-artifact-version'] === '3'
+      && /Design doc/.test(textOf(draft)) && /draft v3/.test(textOf(draft))
+      && committed !== undefined && committed.props['data-pm-artifact-state'] === 'committed'
+      && committed.props['data-pm-artifact-version'] === '2' && /committed v2/.test(textOf(committed))
+      && findAll(afterDecision, node => node.props?.['data-pm-artifact-commit'] !== undefined)
+        .map(node => node.props['data-pm-artifact-commit']).join(',') === 'art-draft',
+      `draft=${draft?.props['data-pm-artifact-state']} v${draft?.props['data-pm-artifact-version']} committed=${committed?.props['data-pm-artifact-state']}`)
+    const callsBeforeCommit = calls.length
+    await findAll(afterDecision, node => node.props?.['data-pm-artifact-commit'] === 'art-draft')[0].props.onClick()
+    await flush()
+    check('K57b', calls.length === callsBeforeCommit + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/artifact/s-idle%3Aart-draft' && bodyOf().args.action === 'commit'
+      && JSON.stringify(bodyOf().args.args) === '{}',
+      JSON.stringify(bodyOf().args))
+    // The HUMAN stage header still reports the waiting state (the request was
+    // decided here, but the seeded pipeline metadata still lists it).
+    const stillWaiting = stageColumn(renderTools(), 'HUMAN')
+    const waitingChip = findAll(stillWaiting ?? {}, node => node.props?.['data-pm-stage-state-chip'] !== undefined)[0]
+    check('K59', /3 · waiting/.test(textOf(waitingChip)) && /waiting 2min/.test(textOf(stillWaiting)),
+      textOf(waitingChip ?? {}).slice(0, 80))
+    // A quiet HUMAN stage: no count suffix on the idle chip, the purposeful
+    // empty copy for decisions, and the artifact empty text.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { HUMAN: { state: 'idle', pending: [], artifacts: [] } } })] })
     drainTimers()
     await flush()
-    const agedCard = cardOf(renderTools(), 's-wait2')
-    check('K57b', /waiting 2min/.test(textOf(agedCard)), textOf(agedCard).slice(0, 240))
-    check('K57c', findAll(agedCard, node => node.props?.['data-pm-card-activity'] === 'waiting').length === 1
-      && /waiting for your decision/.test(textOf(agedCard)),
-      textOf(agedCard).slice(0, 200))
-    for (const entry of aged) delete entry.askedAt
-    await closeDock()
+    const quietHuman = stageColumn(renderTools(), 'HUMAN')
+    check('K59b', textOf(findAll(quietHuman, node => node.props?.['data-pm-stage-state-chip'] !== undefined)[0]) === '0'
+      && /waiting \d+min/.test(textOf(quietHuman)) === false
+      && /Nothing is waiting on you right now/.test(textOf(quietHuman))
+      && /No artifacts/.test(textOf(quietHuman)),
+      textOf(quietHuman).slice(0, 180))
   }
 
-  // ── APPROVE lane header: global decision count + oldest wait ─────────────
-  {
-    const stamp = offsetMin => new Date(Date.now() - offsetMin * 60 * 1000).toISOString()
-    const pending = { id: 'apr-offscreen', kind: 'question', state: 'pending', session: 's-arch', askedAt: stamp(4),
-      questions: [{ id: 'q1', question: 'Only?' }] }
-    const quiet = items.filter(agent => agent.status.pending === undefined)
-    states.tools[0] = { value: { items: quiet, total: quiet.length, events: timelineEvents, approvals: [pending] }, failed: false }
-    drainTimers()
-    await flush()
-    const tree = renderTools()
-    const laneText = textOf(findAll(tree, node => node.props?.['data-pm-lane'] === 'APPROVE')[0])
-    check('K59', /0 · 1 decisions/.test(laneText) && /waiting 4min/.test(laneText)
-      && findAll(tree, node => node.props?.['data-pm-decision'] === 'apr-offscreen').length === 1,
-      laneText.slice(0, 220))
-    // No decision: the hint is the plain lane purpose again.
-    states.tools[0] = { value: { items: quiet, total: quiet.length, events: timelineEvents, approvals: [] }, failed: false }
-    drainTimers()
-    await flush()
-    const idleText = textOf(findAll(renderTools(), node => node.props?.['data-pm-lane'] === 'APPROVE')[0])
-    check('K59b', /waiting for your decision/.test(idleText) && /waiting \d/.test(idleText) === false,
-      idleText.slice(0, 180))
-  }
-
-  // ── decision blocks: multi-question progress + queue keyboard access ────
+  // ── HUMAN decision blocks: multi-question progress ──────────────────────
   {
     const stamp = offsetMin => new Date(Date.now() - offsetMin * 60 * 1000).toISOString()
     const multiPending = {
-      id: 'apr-multi-q', kind: 'question', state: 'pending', session: 's-multi', askedAt: stamp(3),
+      id: 'apr-human-multi', kind: 'question', state: 'pending', session: 's-idle', askedAt: stamp(3),
       questions: [
         { id: 'qa', header: 'First', question: 'Pick A', options: [{ label: 'A' }, { label: 'B' }] },
         { id: 'qb', header: 'Second', question: 'Pick B', options: [{ label: 'C' }, { label: 'D' }] },
       ],
     }
-    const multiAgent = { id: 's-multi', status: { lane: 'APPROVE', title: 'Multi session', queue: {}, pending: [multiPending] } }
-    states.tools[0] = { value: { items: [...items, multiAgent], total: items.length + 1, events: timelineEvents, approvals: [multiPending] }, failed: false }
+    states.tools[0] = laneState({
+      approvals: [multiPending],
+      pipelines: [pipelineOf({ stages: {
+        HUMAN: { state: 'waiting', pending: [{ id: 'apr-human-multi', session: 's-idle' }], artifacts: [] },
+      } })],
+    })
     drainTimers()
     await flush()
-    const card = cardOf(renderTools(), 's-multi')
     const questionNodes = () => findAll(renderTools(), node => node.props?.['data-pm-question'] !== undefined)
-    check('K58', /2 questions/.test(textOf(card)) && /1\/2/.test(textOf(card)) && /2\/2/.test(textOf(card)),
-      textOf(card).slice(0, 200))
-    const firstOption = findAll(questionNodes()[0], node => node.type === 'button')[0]
-    firstOption.props.onClick()
+    const blockText = () => textOf(approvalOf(renderTools(), 'apr-human-multi'))
+    check('K58', /2 questions/.test(blockText()) && /1\/2/.test(blockText()) && /2\/2/.test(blockText())
+      && questionNodes().length === 2
+      && approvalOf(renderTools(), 'apr-human-multi') !== undefined,
+      blockText().slice(0, 200))
+    findAll(questionNodes()[0], node => node.type === 'button')[0].props.onClick()
     await flush()
-    check('K58b', /1 left/.test(textOf(cardOf(renderTools(), 's-multi'))),
-      textOf(cardOf(renderTools(), 's-multi')).slice(0, 220))
-    // The pinned queue is keyboard reachable: Enter on a row focuses/opens it.
-    const keyboardDecision = { id: 'apr-kb', kind: 'question', state: 'pending', session: 's-idle', askedAt: stamp(2),
-      questions: [{ id: 'q1', question: 'First?' }, { id: 'q2', question: 'Second?' }] }
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [keyboardDecision] }, failed: false }
-    drainTimers()
-    await flush()
-    const row = findAll(renderTools(), node => node.props?.['data-pm-decision'] === 'apr-kb')[0]
-    check('K58c', row !== undefined && row.props.role === 'button' && row.props.tabIndex === 0
-      && String(row.props['aria-label']).includes('Idle session'),
-      JSON.stringify({ role: row?.props.role, tab: row?.props.tabIndex, label: row?.props['aria-label'] }))
-    row.props.onKeyDown({ key: 'Enter', preventDefault() {} })
-    await flush()
-    check('K58d', findAll(renderTools(), node => node.props?.['data-pm-dock'] === 's-idle').length === 1,
-      'Enter on a queue row opens the owning card')
-    const count = findAll(renderTools(), node => String(node.props?.className ?? '').includes('pmv2-decision-count'))[0]
-    check('K58e', count !== undefined && count.props['aria-live'] === 'polite', JSON.stringify(count?.props['aria-live']))
-    await closeDock()
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents, approvals: [] }, failed: false }
+    check('K58b', /1 left/.test(blockText()) && findAll(questionNodes()[1], node => node.type === 'button').length > 0,
+      blockText().slice(0, 220))
+    // Submit stays disabled until at least one question is answered.
+    const submit = button(approvalOf(renderTools(), 'apr-human-multi'), 'Submit')
+    check('K58c', submit !== undefined && submit.props.disabled === false,
+      `submit disabled=${submit?.props.disabled}`)
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
   }
@@ -1052,12 +1278,11 @@ function makeLocaleFace(active) {
       `order=${mine.map(event => event.seq).join(',')}`)
   }
 
-  // ── tools toolbar: actions popover + filter bar ───────────────────────────
+  // ── tools toolbar: actions popover + filter bar + drawers ────────────────
   {
     const cardIds = () => findAll(renderTools(), node => node.props?.['data-pm-lane-card'] !== undefined)
       .map(node => node.props['data-pm-session'])
-    const laneNames = () => findAll(renderTools(), node => node.props?.['data-pm-lane'] !== undefined)
-      .map(node => node.props['data-pm-lane'])
+    const visibleStages = () => stageNamesOf(renderTools())
     const actionsToggle = () => findAll(renderTools(), node => node.props?.['data-pm-actions-toggle'] !== undefined)[0]
     const filterToggle = () => findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0]
 
@@ -1081,7 +1306,8 @@ function makeLocaleFace(active) {
     const menuItems = findAll(menu, node => node.props?.['data-pm-action'] !== undefined)
       .map(node => node.props['data-pm-action'])
     const menuRows = findAll(menu ?? {}, node => node.props?.['data-pm-action'] !== undefined)
-    check('K43b', menu !== undefined && menuItems.join(',') === 'new-session,refresh'
+    check('K43b', menu !== undefined
+      && menuItems.join(',') === 'new-session,refresh,drawer-overview,drawer-executions,drawer-console,terminate'
       && actionsToggle().props['aria-expanded'] === true
       && Number(menu.props.style?.minWidth) >= 220
       && /bg-layer-2|bg-base|#ffffff/.test(String(menu.props.style?.background ?? ''))
@@ -1101,6 +1327,24 @@ function makeLocaleFace(active) {
     check('K43d', findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined).length === 0,
       'an outside click closes the action popover')
 
+    // Secondary surfaces moved into the toolbar: a drawer overlay opens from
+    // the actions menu and closes back to the pipeline main view.
+    actionsToggle().props.onClick()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-action'] === 'drawer-overview')[0].props.onClick()
+    await flush()
+    const drawerPanel = renderPanel()
+    const drawerOverlay = findAll(drawerPanel, node => node.props?.['data-pm-drawer'] !== undefined)[0]
+    const closeDrawer = findAll(drawerOverlay ?? drawerPanel, node => node.props?.['data-pm-drawer-close'] !== undefined)[0]
+    closeDrawer.props.onClick()
+    await flush()
+    const backToPipeline = renderPanel()
+    check('K73', drawerOverlay?.props['data-pm-drawer'] === 'overview'
+      && backToPipeline.props['data-pm-tab'] === 'pipeline'
+      && findAll(backToPipeline, node => node.props?.['data-pm-drawer'] !== undefined).length === 0
+      && toolsElement(backToPipeline) !== undefined,
+      `drawer=${drawerOverlay?.props['data-pm-drawer']} after=${backToPipeline.props['data-pm-tab']}`)
+
     // The right button opens the filter bar and flips its icon to an up arrow.
     check('K44', filterToggle().props['data-pm-filter-icon'] === 'closed'
       && findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 0,
@@ -1108,24 +1352,25 @@ function makeLocaleFace(active) {
     filterToggle().props.onClick()
     await flush()
     const bar = findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined)[0]
-    const closedIcon = findAll(filterToggle(), node => node.type === 'rect')
-    const openIcon = findAll(filterToggle(), node => node.type === 'rect')
     check('K44b', bar !== undefined && filterToggle().props['data-pm-filter-icon'] === 'open'
       && filterToggle().props['aria-expanded'] === true
-      && findAll(bar, node => node.props?.['data-pm-filter-lane'] !== undefined).length === 3
+      && findAll(bar, node => node.props?.['data-pm-filter-stage'] !== undefined).length === 5
+      && findAll(bar, node => node.props?.['data-pm-filter-lane'] !== undefined).length === 0
       && findAll(bar, node => node.props?.['data-pm-filter-query'] !== undefined).length === 1
-      && openIcon.length === 0 && findAll(filterToggle(), node => node.type === 'path').length === 1
+      && findAll(filterToggle(), node => node.type === 'path').length === 1
       && bar.props.style?.background === 'transparent' && bar.props.style?.border === 'none',
       'the filter bar renders backgroundless and the icon flips to an up arrow')
-    // A lane chip hides the whole column and its cards.
-    findAll(bar, node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
+    // A stage chip hides the whole column and its cards.
+    findAll(bar, node => node.props?.['data-pm-filter-stage'] === 'EXECUTE')[0].props.onClick()
     await flush()
-    check('K44c', laneNames().join(',') === 'IDLE,APPROVE' && cardIds().includes('s-run') === false,
-      `lanes=${laneNames().join(',')}`)
-    findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
+    check('K44c', visibleStages().join(',') === 'ORCHESTRATE,TOOLS,VALIDATE,HUMAN'
+      && cardIds().includes('s-run') === false && cardIds().includes('s-sub') === false,
+      `stages=${visibleStages().join(',')}`)
+    findAll(renderTools(), node => node.props?.['data-pm-filter-stage'] === 'EXECUTE')[0].props.onClick()
     await flush()
-    check('K44d', laneNames().join(',') === 'IDLE,RUN,APPROVE' && cardIds().includes('s-run') === true,
-      `lanes=${laneNames().join(',')}`)
+    check('K44d', visibleStages().join(',') === 'ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN'
+      && cardIds().includes('s-run') === true,
+      `stages=${visibleStages().join(',')}`)
     // The closed filter icon is three lines, longest to shortest.
     findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
     await flush()
@@ -1138,14 +1383,14 @@ function makeLocaleFace(active) {
       `lines=${lines.join(',')} centred=${centred}`)
     shape.props.onClick()
     await flush()
-    // Hidden lane counts as an active filter in the middle summary.
-    findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
+    // A hidden stage counts as an active filter in the bar summary.
+    findAll(renderTools(), node => node.props?.['data-pm-filter-stage'] === 'EXECUTE')[0].props.onClick()
     await flush()
     const filteredChip = findAll(renderTools(), node => node.props?.['data-pm-toolbar-filtered'] !== undefined)[0]
     check('K44d3', filteredChip?.props['data-pm-toolbar-filtered'] === '1'
       && findAll(renderTools(), node => node.props?.['data-pm-toolbar-lane'] !== undefined).length === 0,
       `chip=${filteredChip?.props['data-pm-toolbar-filtered']}`)
-    findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === 'RUN')[0].props.onClick()
+    findAll(renderTools(), node => node.props?.['data-pm-filter-stage'] === 'EXECUTE')[0].props.onClick()
     await flush()
     // The query filters cards by title.
     findAll(renderTools(), node => node.props?.['data-pm-filter-query'] !== undefined)[0]
@@ -1171,22 +1416,22 @@ function makeLocaleFace(active) {
     check('K44h', cardIds().includes('s-idle') && cardIds().includes('s-sub') && cardIds().includes('s-run')
       && findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 1,
       `cards=${cardIds().join(',')}`)
-    // Hiding every lane shows the explanatory hint instead of an empty grid.
-    for (const lane of ['IDLE', 'RUN', 'APPROVE']) {
-      findAll(renderTools(), node => node.props?.['data-pm-filter-lane'] === lane)[0].props.onClick()
+    // Hiding every stage shows the explanatory hint instead of an empty grid.
+    for (const stage of STAGES) {
+      findAll(renderTools(), node => node.props?.['data-pm-filter-stage'] === stage)[0].props.onClick()
       await flush()
     }
     check('K44i', findAll(renderTools(), node => node.props?.['data-pm-lanes-hidden'] !== undefined).length === 1
-      && laneNames().length === 0,
-      `lanes=${laneNames().join(',')}`)
+      && visibleStages().length === 0,
+      `stages=${visibleStages().join(',')}`)
     findAll(renderTools(), node => node.props?.['data-pm-filter-reset'] !== undefined)[0].props.onClick()
     await flush()
     filterToggle().props.onClick()
     await flush()
     check('K44j', findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 0
       && filterToggle().props['data-pm-filter-icon'] === 'closed'
-      && laneNames().join(',') === 'IDLE,RUN,APPROVE',
-      'the filter toggle closes the bar and restores the lanes')
+      && visibleStages().join(',') === STAGES.join(','),
+      'the filter toggle closes the bar and restores the five stages')
   }
 
   // ── dock: backgroundless shell, 4-row composer, send group + trigger popover ─
@@ -1273,8 +1518,7 @@ function makeLocaleFace(active) {
       && menu.props.style?.bottom === 'calc(100% + 8px)' && menu.props.style?.right === 0
       && trigger().props['data-pm-dock-more-state'] === 'open'
       && trigger().props['aria-expanded'] === true,
-      `modes=${modeOptions.join(',')} actions=${actions.join(',')}`)
-    // Mode = inject sends agent context instead of a prompt.
+      `modes=${modeOptions.join(',')} actions=${actions.join(',')}`)    // Mode = inject sends agent context instead of a prompt.
     findAll(menu, node => node.props?.['data-pm-dock-mode-option'] === 'inject')[0].props.onClick()
     await flush()
     composer().props.onChange({ target: { value: 'note' } })
@@ -1305,6 +1549,39 @@ function makeLocaleFace(active) {
       && findAll(renderTools(), node => node.props?.['data-pm-dock-menu'] !== undefined).length === 0
       && trigger().props['data-pm-dock-more-state'] === 'closed',
       `opened=${openedState} closed=${trigger().props['data-pm-dock-more-state']}`)
+
+    // Dock more-menu stage actions: advance invokes the pipeline, provide opens
+    // the same info overlay, and release only exists off ORCHESTRATE.
+    const runStageMenu = await openDockActions()
+    const runStageActions = findAll(runStageMenu, node => node.props?.['data-pm-dock-stage-action'] !== undefined)
+      .map(node => node.props['data-pm-dock-stage-action'])
+    const callsBeforeDockAdvance = calls.length
+    await findAll(runStageMenu, node => node.props?.['data-pm-dock-stage-action'] === 'advance')[0].props.onClick()
+    await flush()
+    check('K74', runStageActions.join(',') === 'advance,provide,release'
+      && calls.length === callsBeforeDockAdvance + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'advance'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE' }),
+      `stageActions=${runStageActions.join(',')} ${JSON.stringify(bodyOf().args)}`)
+    const provideMenu = await openDockActions()
+    await findAll(provideMenu, node => node.props?.['data-pm-dock-stage-action'] === 'provide')[0].props.onClick()
+    await flush()
+    const dockOverlay = findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]
+    check('K75', dockOverlay?.props['data-pm-provide'] === 'EXECUTE:ORCHESTRATE'
+      && findAll(dockOverlay ?? {}, node => node.props?.['data-pm-provide-to'] !== undefined).length === 1,
+      `overlay=${dockOverlay?.props['data-pm-provide']}`)
+    button(dockOverlay, 'Cancel').props.onClick()
+    await flush()
+    // Moving the focus to the ORCHESTRATE session hides the release action.
+    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
+    await flush()
+    const idleStageMenu = await openDockActions()
+    const idleStageActions = findAll(idleStageMenu, node => node.props?.['data-pm-dock-stage-action'] !== undefined)
+      .map(node => node.props['data-pm-dock-stage-action'])
+    check('K76', idleStageActions.join(',') === 'advance,provide'
+      && runStageActions.includes('release') && idleStageActions.includes('release') === false
+      && findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined).length === 0,
+      `idle=${idleStageActions.join(',')} run=${runStageActions.join(',')}`)
     await closeDock()
   }
 
@@ -1313,7 +1590,7 @@ function makeLocaleFace(active) {
     // Drain timers queued by earlier successful sends before this scenario.
     drainTimers()
     await flush()
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
     await flush()
     const sendNode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
@@ -1353,7 +1630,7 @@ function makeLocaleFace(active) {
       && cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined,
       `dock=${closedDock?.props['data-pm-dock-state'] ?? 'dismissed'}`)
     // Failed send: pill reports failure for a second, then returns to idle.
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
@@ -1374,7 +1651,7 @@ function makeLocaleFace(active) {
 
   // ── dock mentions: the native grouped slash menu and its pick kinds ───────
   {
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
@@ -1457,7 +1734,7 @@ function makeLocaleFace(active) {
   }
   // ── dock: model/effort switch exposes a pending state ────────────────────
   {
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
@@ -1488,7 +1765,7 @@ function makeLocaleFace(active) {
 
   // ── dock: provider-grouped models, no bottom status notice ───────────────
   {
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
@@ -1515,7 +1792,7 @@ function makeLocaleFace(active) {
 
   // ── mention overlay: native sections, row anatomy, geometry, skeletons ───
   {
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
@@ -1592,7 +1869,7 @@ function makeLocaleFace(active) {
         .filter(segment => segment.type === 'ref')[0].label === '/目标',
       `refs=${refs.map(ref => `${ref.kind}:${ref.label}`).join(',')}`)
 
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
@@ -1647,7 +1924,7 @@ function makeLocaleFace(active) {
 
   // ── reference menu: native sections, trailing detail, drill + crumbs ─────
   {
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
@@ -1840,7 +2117,7 @@ function makeLocaleFace(active) {
   }
   // ── dock: thinking depth (model reasoning effort) ────────────────────────
   {
-    states.tools[0] = { value: { items, total: items.length, events: timelineEvents }, failed: false }
+    states.tools[0] = laneState()
     drainTimers()
     await flush()
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
@@ -1888,12 +2165,20 @@ function makeLocaleFace(active) {
     'the body fills the panel and fades without a transform (fixed dock containment)')
   const motionCards = findAll(renderTools(), node => String(node.props?.className ?? '').split(' ').includes('pmv2-card'))
   const delays = motionCards.map(node => node.props?.style?.animationDelay)
-  check('K33', motionCards.length === 5 && delays[0] === '0ms' && delays[1] === '24ms'
-    && /^\d+ms$/.test(String(delays.at(-1))), `card stagger=${delays.join(',')}`)
-  const runDot = findAll(renderTools(), node => node.props?.className === 'pmv2-dot-run')
-  check('K33b', runDot.length === 1, 'only the RUN lane dot pulses')
-  const pulsed = findAll(renderTools(), node => node.props?.className === 'pmv2-approval')
-  check('K33c', pulsed.length === 1, `attention pulse on ${pulsed.length} pending decisions`)
+  check('K33', motionCards.length === 3 && delays[0] === '0ms' && delays[1] === '0ms'
+    && delays[2] === '24ms', `card stagger=${delays.join(',')}`)
+  // Stage accent colours replace the old RUN-lane pulse: five columns, each
+  // with its own theme token from STAGE_COLORS.
+  const stageHeads = stageColumns(renderTools()).map(column => findAll(column,
+    node => String(node.props?.style?.borderBottom ?? '').startsWith('2px solid'))[0]?.props.style.borderBottom)
+  check('K33b', stageHeads.length === 5
+    && stageHeads.join(',') === STAGES.map(stage => `2px solid ${STAGE_COLORS[stage]}`).join(',')
+    && new Set(stageHeads).size === 5,
+    `accents=${stageHeads.join('|')}`)
+  const pulsed = findAll(renderTools(), node => String(node.props?.className ?? '').includes('pmv2-count'))
+  check('K33c', pulsed.length === 5 && pulsed.every(node => node.type === 'span'
+    && node.props?.['data-pm-stage-state-chip'] !== undefined),
+    `animated stage counters=${pulsed.length}`)
   const dockStyle = findAll(GlobalPanel({}), node => node.type === 'style').length
   check('K33d', dockStyle >= 1 && !/querySelector|document\./.test(css), 'the stylesheet lives inside the component subtree')
   // FLIP: cards keep a measured box per session and fly between lanes with WAAPI.

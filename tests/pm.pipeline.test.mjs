@@ -1,0 +1,709 @@
+// Offline tests for the five-stage pipeline lanes: the `dsh/pipeline`,
+// `dsh/pipe` and `dsh/artifact` providers. No network, no timers: the store is
+// seeded with the same Matter shapes the other Host providers reconcile and
+// the fake services answer synchronously.
+import assert from 'node:assert/strict'
+
+import { makeUri, meta, parseUri } from '../packages/core/src/core.js'
+import { PmHub } from '../packages/core/src/runtime.js'
+import {
+  ASSIGNABLE_STAGES, DEFAULT_ADVANCE_TEXT, STAGES, createPipelineProviders, stageOf,
+} from '../packages/host/src/providers/pipeline.js'
+
+const results = []
+function check(id, condition, detail = '') {
+  results.push({ id, ok: Boolean(condition), detail })
+  console.log(`${condition ? 'PASS' : 'FAIL'}  ${id}${detail ? `  — ${detail}` : ''}`)
+}
+
+/** Minimal Cordis-like context: services are looked up by name. */
+function fakeCtx(services = {}) {
+  return {
+    services,
+    get(name) { return services[name] },
+  }
+}
+
+// ── Matter fixtures (shapes the live Host providers emit) ───────────────────
+
+function sessionMatter(id, status = {}) {
+  return {
+    uri: makeUri('session', id),
+    kind: 'dsh/session',
+    id,
+    label: status.title ?? id,
+    tags: ['dsh', 'session', 'live'],
+    traits: ['Describable'],
+    spec: {},
+    status: { live: true, ...status },
+    meta: meta('dsh-sessions', { version: 2 }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  }
+}
+
+function agentMatter(sessionId, status = {}) {
+  return {
+    uri: makeUri('agent', sessionId),
+    kind: 'dsh/agent',
+    id: sessionId,
+    label: `agent ${sessionId}`,
+    tags: ['dsh', 'agent'],
+    traits: ['Describable', 'Lifecycle'],
+    spec: {},
+    status: {
+      session: sessionId,
+      state: status.state ?? 'idle',
+      lane: status.lane ?? 'IDLE',
+      title: status.title,
+      origin: status.origin,
+      parentSession: status.parentSession,
+      pending: status.pending ?? [],
+    },
+    meta: meta('dsh-agents', { version: 1, lifecycle: status.lane === 'RUN' ? 'busy' : 'ready' }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  }
+}
+
+function eventMatter(seq, sessionId, { name = 'tools/execute', phase = 'start', toolName = `tool-${seq}`, at = 1000 + seq } = {}) {
+  const id = `e-${String(seq).padStart(6, '0')}`
+  return {
+    uri: makeUri('event', id),
+    kind: 'dsh/event',
+    id,
+    label: name,
+    tags: ['dsh', 'event', name],
+    traits: ['Describable'],
+    spec: {},
+    status: { name, seq, at, facts: { sessionId, toolName, callId: `call-${seq}` }, ...phase === undefined ? {} : { phase } },
+    meta: meta('dsh-events', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  }
+}
+
+function mcpMatter(name, state) {
+  return {
+    uri: makeUri('mcp', name),
+    kind: 'dsh/mcp',
+    id: name,
+    label: `mcp ${name}`,
+    tags: ['dsh', 'mcp', state],
+    traits: ['Describable', 'Lifecycle'],
+    spec: {},
+    status: { name, configured: true, status: { state } },
+    meta: meta('mcp-manager', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  }
+}
+
+function approvalMatter(id, session, { state = 'pending', kind = 'tool', toolName = 'bash', askedAt = '2026-01-01T00:00:00.000Z' } = {}) {
+  return {
+    uri: makeUri('approval', id),
+    kind: 'dsh/approval',
+    id,
+    label: `${toolName} · ${session}`,
+    tags: ['dsh', 'approval', kind, state],
+    traits: ['Describable'],
+    spec: {},
+    status: { id, kind, state, session, toolName, askedAt },
+    meta: meta('dsh-approvals', { version: 1, lifecycle: state === 'pending' ? 'busy' : 'ready' }),
+    relations: [{ role: 'belongs_to', uri: makeUri('agent', session) }],
+  }
+}
+
+// ── fake Host services ──────────────────────────────────────────────────────
+
+function fakeAgents(ids) {
+  const injected = []
+  const map = new Map(ids.map(id => [id, {
+    id,
+    inject(message) { injected.push({ sessionId: id, message }) },
+  }]))
+  return {
+    injected,
+    get(id) { return map.get(id) },
+    list() { return [...map.values()] },
+  }
+}
+
+function fakeController() {
+  const calls = []
+  return {
+    calls,
+    async prompt(request, signal) {
+      calls.push({ ...request, hasSignal: signal !== undefined })
+      return { sessionId: request.sessionId, mode: request.mode }
+    },
+  }
+}
+
+/** Build a hub: seed the store, register the three providers, reconcile once. */
+function buildHub(ctx, seeds = [], options = {}) {
+  const hub = new PmHub(ctx)
+  for (const matter of seeds) hub.store.upsert(matter)
+  const created = createPipelineProviders(ctx, options)
+  for (const provider of created.providers) hub.registerProvider(provider)
+  const [pipelineProvider, pipeProvider, artifactProvider] = created.providers
+  return { hub, pipelineProvider, pipeProvider, artifactProvider, ...created }
+}
+
+const live = (hub, uri) => hub.get(uri).then(result => (result.ok ? result.data : undefined))
+
+// ── 1. stages, constants and provider wiring ────────────────────────────────
+
+check('P01', STAGES.join(',') === 'ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN'
+  && ASSIGNABLE_STAGES.join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE',
+  STAGES.join(','))
+
+check('P01b', stageOf('EXECUTE') === 'EXECUTE' && stageOf('TOOLS') === 'TOOLS' && stageOf('HUMAN') === 'HUMAN'
+  && stageOf('execute') === undefined && stageOf('NOPE') === undefined
+  && stageOf(undefined) === undefined && stageOf(42) === undefined,
+  `${stageOf('EXECUTE')}/${stageOf('execute')}/${stageOf('NOPE')}`)
+
+{
+  const ctx = fakeCtx({})
+  const created = createPipelineProviders(ctx)
+  check('P02', created.providers.length === 3
+    && created.providers.map(provider => provider.kind).join(',') === 'pipeline,pipe,artifact'
+    && created.providers.every(provider => typeof provider.list === 'function' && typeof provider.get === 'function'),
+    created.providers.map(provider => provider.kind).join(','))
+  check('P02b', typeof created.dispose === 'function', 'dispose is exported')
+  created.dispose()
+  created.dispose()
+  check('P02c', created.providers.every(provider => provider.list().length === 0),
+    'disposed providers are inert, and dispose is idempotent')
+}
+
+// ── 2. pipeline list, ORCHESTRATE, EXECUTE and assign / release ─────────────
+
+const mainCtx = fakeCtx({
+  agents: fakeAgents(['root', 'sub']),
+  sessionController: fakeController(),
+})
+const mainSeeds = [
+  sessionMatter('root', { title: 'Root task' }),
+  agentMatter('root'),
+  sessionMatter('sub', { title: 'Sub task', origin: 'subagent', parentSession: 'root' }),
+  agentMatter('sub', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+]
+const main = buildHub(mainCtx, mainSeeds)
+const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
+
+{
+  await mainHub.sync({}, { force: true })
+  const listed = await mainHub.list({ kind: 'dsh/pipeline', view: 'full' })
+  const ids = listed.data.items.map(matter => matter.id)
+  check('P10', listed.ok === true && listed.data.total === 2 && ids.join(',') === 'root,sub',
+    `pipelines=${ids.join(',')}`)
+
+  const root = listed.data.items.find(matter => matter.id === 'root')
+  const orchestrate = root.status.stages.ORCHESTRATE
+  const execute = root.status.stages.EXECUTE
+  check('P11', root.status.rootSessionId === 'root' && root.status.title === 'Root task'
+    && root.status.terminated === false && root.status.terminatedReason === null
+    && root.status.goal === '' && root.status.budget.maxTurns === 0
+    && orchestrate.state === 'idle' && orchestrate.sessions.length === 1
+    && orchestrate.sessions[0].sessionId === 'root' && orchestrate.sessions[0].origin === 'root'
+    && execute.state === 'running' && execute.sessions.length === 1
+    && execute.sessions[0].sessionId === 'sub' && execute.sessions[0].origin === 'subagent'
+    && root.status.stages.VALIDATE.sessions.length === 0,
+    JSON.stringify({ orchestrate: orchestrate.state, execute: execute.state }))
+  check('P11b', root.uri === 'pm://dsh/pipeline/root' && root.kind === 'dsh/pipeline'
+    && root.meta.lifecycle === 'ready'
+    && root.relations.some(relation => relation.role === 'renders' && relation.uri === 'pm://dsh/session/root')
+    && root.relations.some(relation => relation.role === 'contains' && relation.uri === 'pm://dsh/session/sub'),
+    `${root.uri} lifecycle=${root.meta.lifecycle}`)
+
+  const pipelineUri = makeUri('pipeline', 'root')
+  const assigned = await mainHub.invoke(pipelineUri, 'assign', { stage: 'EXECUTE', sessionId: 'extra' }, { actor: 'ai' })
+  check('P12', assigned.ok === true
+    && assigned.data.sessions.join(',') === 'sub,extra'
+    && assigned.data.stage === 'EXECUTE', JSON.stringify(assigned.data))
+
+  const duplicate = await mainHub.invoke(pipelineUri, 'assign', { stage: 'EXECUTE', sessionId: 'extra' }, { actor: 'ai' })
+  check('P12b', duplicate.ok === true && duplicate.data.sessions.join(',') === 'sub,extra',
+    'assign dedupes an already assigned session')
+
+  const released = await mainHub.invoke(pipelineUri, 'release', { stage: 'EXECUTE', sessionId: 'extra' }, { actor: 'ai' })
+  check('P13', released.ok === true && released.data.removed === true
+    && released.data.sessions.join(',') === 'sub', JSON.stringify(released.data))
+
+  const releasedRoot = await mainHub.invoke(pipelineUri, 'release', { stage: 'ORCHESTRATE', sessionId: 'root' }, { actor: 'ai' })
+  check('P14', releasedRoot.ok === false && releasedRoot.code === 'INVALID_ARGUMENT',
+    `${releasedRoot.code}: ${releasedRoot.message}`)
+
+  const toolsAssign = await mainHub.invoke(pipelineUri, 'assign', { stage: 'TOOLS', sessionId: 'root' }, { actor: 'ai' })
+  const humanAssign = await mainHub.invoke(pipelineUri, 'assign', { stage: 'HUMAN', sessionId: 'root' }, { actor: 'ai' })
+  check('P15', toolsAssign.ok === false && toolsAssign.code === 'INVALID_ARGUMENT'
+    && humanAssign.ok === false && humanAssign.code === 'INVALID_ARGUMENT'
+    && toolsAssign.details?.available?.join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE',
+    `${toolsAssign.code}/${humanAssign.code}`)
+
+  const replaced = await mainHub.invoke(pipelineUri, 'assign', { stage: 'ORCHESTRATE', sessionId: 'other' }, { actor: 'ai' })
+  check('P16', replaced.ok === true && replaced.data.sessions.join(',') === 'other'
+    && replaced.data.sessions.length === 1,
+    'ORCHESTRATE assign replaces the root session')
+  await mainHub.invoke(pipelineUri, 'assign', { stage: 'ORCHESTRATE', sessionId: 'root' }, { actor: 'ai' })
+}
+
+// ── 3. stage state derivation ───────────────────────────────────────────────
+
+{
+  const seeds = [
+    sessionMatter('r2', { title: 'State root' }),
+    agentMatter('r2', { lane: 'RUN' }),
+    sessionMatter('s-run', { origin: 'subagent', parentSession: 'r2' }),
+    agentMatter('s-run', { lane: 'RUN', origin: 'subagent', parentSession: 'r2' }),
+    sessionMatter('s-wait', { origin: 'subagent', parentSession: 'r2' }),
+    agentMatter('s-wait', { lane: 'RUN', origin: 'subagent', parentSession: 'r2', pending: [{ id: 'apr-wait' }] }),
+    sessionMatter('c1', { title: 'Cold root' }),
+  ]
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['r2', 's-run', 's-wait']), sessionController: fakeController() }), seeds)
+  await scenario.hub.sync({}, { force: true })
+  const full = await scenario.hub.get(makeUri('pipeline', 'r2'))
+  const stages = full.data.status.stages
+  check('P20', stages.ORCHESTRATE.state === 'running'
+    && stages.EXECUTE.state === 'waiting'
+    && stages.EXECUTE.sessions.map(member => member.state).join(',') === 'running,waiting',
+    JSON.stringify({ orchestrate: stages.ORCHESTRATE.state, execute: stages.EXECUTE.state }))
+  check('P20b', full.data.meta.lifecycle === 'busy',
+    'a waiting member makes the pipeline busy')
+
+  const cold = await scenario.hub.get(makeUri('pipeline', 'c1'))
+  check('P21', cold.ok === true
+    && cold.data.status.stages.ORCHESTRATE.state === 'idle'
+    && cold.data.status.stages.ORCHESTRATE.sessions[0].state === 'cold'
+    && typeof cold.data.status.stages.ORCHESTRATE.note === 'string',
+    JSON.stringify(cold.data?.status?.stages?.ORCHESTRATE))
+
+  const terminated = await scenario.hub.invoke(makeUri('pipeline', 'r2'), 'terminate', { reason: 'done' }, { actor: 'ai' })
+  check('P22', terminated.ok === true && terminated.data.terminated === true
+    && terminated.data.terminatedReason === 'done', JSON.stringify(terminated.data))
+  const afterTerm = await scenario.hub.get(makeUri('pipeline', 'r2'))
+  check('P23', STAGES.every(stage => afterTerm.data.status.stages[stage].state === 'done')
+    && afterTerm.data.status.terminated === true && afterTerm.data.meta.lifecycle === 'busy',
+    STAGES.map(stage => `${stage}:${afterTerm.data.status.stages[stage].state}`).join(','))
+
+  const idle = await buildHub(fakeCtx({ agents: fakeAgents(['i1']) }), [
+    sessionMatter('i1'), agentMatter('i1', { lane: 'IDLE' }),
+  ])
+  await idle.hub.sync({}, { force: true })
+  const idleMatter = await idle.hub.get(makeUri('pipeline', 'i1'))
+  check('P24', idleMatter.data.status.stages.ORCHESTRATE.state === 'idle'
+    && idleMatter.data.status.stages.EXECUTE.state === 'idle'
+    && idleMatter.data.status.stages.EXECUTE.sessions.length === 0
+    && idleMatter.data.meta.lifecycle === 'ready',
+    JSON.stringify({ orchestrate: idleMatter.data.status.stages.ORCHESTRATE.state, lifecycle: idleMatter.data.meta.lifecycle }))
+}
+
+// ── 4. TOOLS and HUMAN stages derive from events, MCP and approvals ────────
+
+{
+  const seeds = [
+    sessionMatter('root', { title: 'Tools root' }),
+    agentMatter('root'),
+    sessionMatter('sub', { origin: 'subagent', parentSession: 'root' }),
+    agentMatter('sub', { origin: 'subagent', parentSession: 'root' }),
+    mcpMatter('files', 'ready'),
+    mcpMatter('db', 'failed'),
+    approvalMatter('apr-root', 'root'),
+    approvalMatter('apr-other', 'stranger'),
+    approvalMatter('apr-settled', 'root', { state: 'allowed' }),
+  ]
+  for (let seq = 1; seq <= 10; seq += 1) seeds.push(eventMatter(seq, 'root'))
+  seeds.push(eventMatter(11, 'stranger'))
+  seeds.push(eventMatter(12, 'root', { name: 'agent/status', phase: undefined }))
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), seeds)
+  await scenario.hub.sync({}, { force: true })
+  const draft = await scenario.hub.invoke(makeUri('pipeline', 'root'), 'draft_artifact', { title: 'Design', content: 'v1' }, { actor: 'ai' })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const tools = matter.data.status.stages.TOOLS
+  const human = matter.data.status.stages.HUMAN
+  check('P30', tools.active.length === 8
+    && tools.active.every(entry => entry.sessionId === 'root')
+    && tools.active.every(entry => entry.phase === 'start')
+    && tools.active.map(entry => entry.toolName).join(',') === 'tool-3,tool-4,tool-5,tool-6,tool-7,tool-8,tool-9,tool-10',
+    tools.active.map(entry => entry.toolName).join(','))
+  check('P31', tools.servers.length === 2
+    && tools.servers.some(server => server.id === 'files' && server.state === 'ready')
+    && tools.servers.some(server => server.id === 'db' && server.state === 'failed'),
+    JSON.stringify(tools.servers))
+  check('P32', human.pending.length === 1 && human.pending[0].id === 'apr-root'
+    && human.pending[0].session === 'root' && human.pending[0].kind === 'tool'
+    && human.pending[0].toolName === 'bash' && human.state === 'waiting',
+    JSON.stringify(human.pending))
+  check('P33', human.artifacts.length === 1 && human.artifacts[0].id === draft.data.artifact.id
+    && human.artifacts[0].version === 1 && human.artifacts[0].state === 'draft'
+    && human.artifacts[0].title === 'Design',
+    JSON.stringify(human.artifacts))
+  check('P34', draft.ok === true && /^art-\d+$/.test(draft.data.artifact.id)
+    && draft.data.artifact.uri.startsWith('pm://dsh/artifact/'),
+    JSON.stringify(draft.data?.artifact))
+}
+
+// ── 5. advance: controller prompt, defaults, rejection and conflicts ────────
+
+{
+  const controller = fakeController()
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+
+  const advanced = await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  check('P40', advanced.ok === true && advanced.data.advanced.join(',') === 'sub'
+    && advanced.data.stage === 'EXECUTE', JSON.stringify(advanced.data))
+  check('P41', controller.calls.length === 1
+    && controller.calls[0].sessionId === 'sub'
+    && controller.calls[0].mode === 'queue'
+    && controller.calls[0].hasSignal === true
+    && /^[0-9a-f-]{36}$/u.test(controller.calls[0].requestId),
+    JSON.stringify({ sessionId: controller.calls[0]?.sessionId, mode: controller.calls[0]?.mode }))
+  check('P42', controller.calls[0].content.length === 1
+    && controller.calls[0].content[0].type === 'text'
+    && controller.calls[0].content[0].text === DEFAULT_ADVANCE_TEXT
+    && DEFAULT_ADVANCE_TEXT.length > 0,
+    controller.calls[0]?.content?.[0]?.text)
+
+  await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'ORCHESTRATE', text: 'Ship the module.' })
+  check('P43', controller.calls.length === 2 && controller.calls[1].sessionId === 'root'
+    && controller.calls[1].content[0].text === 'Ship the module.',
+    `${controller.calls[1]?.sessionId}: ${controller.calls[1]?.content?.[0]?.text}`)
+
+  const emptyStage = await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'VALIDATE' })
+  check('P44', emptyStage.ok === false && emptyStage.code === 'INVALID_ARGUMENT',
+    `${emptyStage.code}: ${emptyStage.message}`)
+
+  const badStage = await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'NOPE' })
+  check('P44b', badStage.ok === false && badStage.code === 'INVALID_ARGUMENT', badStage.code)
+
+  await scenario.hub.invoke(pipelineUri, 'terminate', {}, { actor: 'ai' })
+  const afterTerm = await scenario.hub.get(pipelineUri)
+  const conflicted = await scenario.pipelineProvider.actions.advance(scenario.hub, afterTerm.data, { stage: 'EXECUTE' })
+  check('P45', conflicted.ok === false && conflicted.code === 'CONFLICT',
+    `${conflicted.code}: ${conflicted.message}`)
+}
+
+// ── 6. set_goal, set_budget and terminate idempotence ──────────────────────
+
+{
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']) }), [
+    sessionMatter('root', { title: 'Goal root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const goal = await scenario.hub.invoke(pipelineUri, 'set_goal', { text: '  Ship the panel  ' }, { actor: 'ai' })
+  const budget = await scenario.hub.invoke(pipelineUri, 'set_budget', { maxTurns: 5, maxTokens: 100 }, { actor: 'ai' })
+  check('P50', goal.ok === true && goal.data.goal === 'Ship the panel'
+    && budget.ok === true && budget.data.budget.maxTurns === 5
+    && budget.data.budget.maxTokens === 100 && budget.data.budget.turnsUsed === 0,
+    JSON.stringify({ goal: goal.data?.goal, budget: budget.data?.budget }))
+
+  const negative = await scenario.hub.invoke(pipelineUri, 'set_budget', { maxTurns: -1 }, { actor: 'ai' })
+  const fractional = await scenario.hub.invoke(pipelineUri, 'set_budget', { maxTokens: 1.5 }, { actor: 'ai' })
+  const empty = await scenario.hub.invoke(pipelineUri, 'set_budget', {}, { actor: 'ai' })
+  check('P51', negative.ok === false && negative.code === 'OUT_OF_RANGE'
+    && fractional.ok === false && fractional.code === 'INVALID_ARGUMENT'
+    && empty.ok === false && empty.code === 'INVALID_ARGUMENT',
+    `${negative.code}/${fractional.code}/${empty.code}`)
+
+  const stored = await scenario.hub.get(pipelineUri)
+  check('P52', stored.data.status.goal === 'Ship the panel'
+    && stored.data.status.budget.maxTurns === 5
+    && stored.data.status.budget.maxTokens === 100,
+    JSON.stringify(stored.data.status.budget))
+
+  const firstTerm = await scenario.hub.invoke(pipelineUri, 'terminate', { reason: 'shipped' }, { actor: 'ai' })
+  const secondTerm = await scenario.hub.invoke(pipelineUri, 'terminate', {}, { actor: 'ai' })
+  check('P53', firstTerm.ok === true && secondTerm.ok === true
+    && secondTerm.data.alreadyTerminated === true
+    && secondTerm.data.terminatedReason === 'shipped',
+    JSON.stringify(secondTerm.data))
+
+  const provide = await scenario.hub.invoke(pipelineUri, 'provide', { to: 'ORCHESTRATE', text: 'late' }, { actor: 'ai' })
+  check('P54', provide.ok === false && provide.code === 'CONFLICT',
+    `${provide.code}: ${provide.message}`)
+
+  const after = await scenario.hub.get(pipelineUri)
+  check('P55', after.data.status.terminated === true
+    && after.data.status.terminatedReason === 'shipped'
+    && after.data.meta.lifecycle === 'busy',
+    JSON.stringify({ terminated: after.data?.status?.terminated, lifecycle: after.data?.meta?.lifecycle }))
+}
+
+// ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
+
+{
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipeUri = makeUri('pipe', 'root')
+  const pipelineUri = makeUri('pipeline', 'root')
+
+  const pipes = await scenario.hub.list({ kind: 'dsh/pipe', view: 'full' })
+  check('P60', pipes.ok === true && pipes.data.total === 2
+    && pipes.data.items.find(item => item.id === 'root').status.count === 0
+    && pipes.data.items.find(item => item.id === 'root').status.undelivered === 0,
+    `pipes=${pipes.data?.items?.map(item => item.id).join(',')}`)
+
+  const first = await scenario.hub.invoke(pipeUri, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'info one' }, { actor: 'ai' })
+  const second = await scenario.hub.invoke(pipeUri, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'info two' }, { actor: 'ai' })
+  check('P61', first.ok === true && second.ok === true
+    && first.data.message.seq === 1 && second.data.message.seq === 2
+    && first.data.message.delivered === false && first.data.message.deliveredAt === null
+    && first.data.message.kind === 'info' && second.data.undelivered === 2,
+    JSON.stringify({ seq1: first.data?.message?.seq, undelivered: second.data?.undelivered }))
+
+  const invalidFrom = await scenario.hub.invoke(pipeUri, 'send', { from: 'NOPE', to: 'EXECUTE', text: 'x' }, { actor: 'ai' })
+  const sameStage = await scenario.hub.invoke(pipeUri, 'send', { from: 'EXECUTE', to: 'EXECUTE', text: 'x' }, { actor: 'ai' })
+  const blankText = await scenario.hub.invoke(pipeUri, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text: '   ' }, { actor: 'ai' })
+  const longText = await scenario.hub.invoke(pipeUri, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'x'.repeat(8001) }, { actor: 'ai' })
+  check('P62', invalidFrom.code === 'INVALID_ARGUMENT'
+    && sameStage.code === 'INVALID_ARGUMENT'
+    && blankText.code === 'INVALID_ARGUMENT'
+    && longText.code === 'OUT_OF_RANGE',
+    `${invalidFrom.code}/${sameStage.code}/${blankText.code}/${longText.code}`)
+
+  const provided = await scenario.hub.invoke(pipelineUri, 'provide', { to: 'ORCHESTRATE', text: 'info three' }, { actor: 'ai' })
+  check('P63', provided.ok === true && provided.data.message.from === 'EXECUTE'
+    && provided.data.message.to === 'ORCHESTRATE'
+    && provided.data.message.seq === 3 && provided.data.message.text === 'info three',
+    JSON.stringify(provided.data?.message))
+
+  const delivered = await scenario.hub.invoke(pipeUri, 'deliver', {}, { actor: 'ai' })
+  check('P64', delivered.ok === true && delivered.data.delivered === 3
+    && delivered.data.undelivered === 0
+    && agents.injected.length === 3
+    && agents.injected.every(entry => entry.sessionId === 'root'),
+    JSON.stringify({ delivered: delivered.data, injected: agents.injected.length }))
+  check('P65', agents.injected[0].message.role === 'user'
+    && agents.injected[0].message.content.length === 1
+    && agents.injected[0].message.content[0].type === 'text'
+    && agents.injected[0].message.content[0].text === 'info one'
+    && agents.injected[0].message.source.kind === 'user'
+    && typeof agents.injected[0].message.id === 'string',
+    JSON.stringify(agents.injected[0]?.message))
+
+  const before = await scenario.hub.get(pipeUri)
+  check('P66', before.data.status.count === 3
+    && before.data.status.messages.every(message => message.delivered === true
+      && typeof message.deliveredAt === 'number'),
+    JSON.stringify(before.data.status.messages.map(message => message.delivered)))
+
+  const again = await scenario.hub.invoke(pipeUri, 'deliver', {}, { actor: 'ai' })
+  check('P66b', again.ok === true && again.data.delivered === 0 && agents.injected.length === 3,
+    'deliver is idempotent for already delivered messages')
+
+  await scenario.hub.invoke(pipeUri, 'send', { from: 'EXECUTE', to: 'VALIDATE', text: 'no target' }, { actor: 'ai' })
+  const noTarget = await scenario.hub.invoke(pipeUri, 'deliver', {}, { actor: 'ai' })
+  const afterNoTarget = await scenario.hub.get(pipeUri)
+  check('P67', noTarget.ok === true && noTarget.data.delivered === 0
+    && noTarget.data.undelivered === 1
+    && afterNoTarget.data.status.undelivered === 1,
+    JSON.stringify(noTarget.data))
+
+  const small = buildHub(fakeCtx({ agents: fakeAgents(['root']) }), [
+    sessionMatter('root'), agentMatter('root'),
+  ], { pipeCapacity: 2 })
+  await small.hub.sync({}, { force: true })
+  const smallPipe = makeUri('pipe', 'root')
+  for (const text of ['one', 'two', 'three']) {
+    await small.hub.invoke(smallPipe, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text }, { actor: 'ai' })
+  }
+  const ring = small.pipeProvider.get(small.hub, 'root')
+  check('P68', ring.status.count === 2
+    && ring.status.messages.map(message => message.text).join(',') === 'two,three'
+    && ring.status.messages.map(message => message.seq).join(',') === '2,3',
+    JSON.stringify({ count: ring.status.count, seqs: ring.status.messages.map(message => message.seq) }))
+}
+
+// ── 8. artifact: draft → write → commit (human only) → discard ─────────────
+
+{
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), [
+    sessionMatter('root', { title: 'Artifact root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const drafted = await scenario.hub.invoke(pipelineUri, 'draft_artifact', { title: '设计稿', content: 'v1' }, { actor: 'ai' })
+  const artifactUri = drafted.data.artifact.uri
+  const artifactId = drafted.data.artifact.id
+  check('P70', drafted.ok === true && /^art-\d+$/u.test(artifactId)
+    && drafted.data.artifact.version === 1
+    && artifactUri === makeUri('artifact', `root:${artifactId}`),
+    `${artifactId} → ${artifactUri}`)
+
+  const listed = await scenario.hub.list({ kind: 'dsh/artifact', view: 'full' })
+  const fetched = await scenario.hub.get(artifactUri)
+  const parsed = parseUri(artifactUri)
+  const decodedGet = await scenario.hub.get(`pm://dsh/artifact/root:${artifactId}`)
+  check('P70b', parsed !== undefined && parsed.kind === 'artifact' && parsed.id === `root:${artifactId}`
+    && decodedGet.ok === true && decodedGet.data.id === `root:${artifactId}`,
+    `${parsed?.id} / decoded=${decodedGet.code}`)
+
+  check('P71', listed.data.total === 1
+    && fetched.ok === true
+    && fetched.data.status.id === artifactId
+    && fetched.data.status.rootSessionId === 'root'
+    && fetched.data.status.title === '设计稿'
+    && fetched.data.status.state === 'draft'
+    && fetched.data.status.version === 1
+    && fetched.data.status.content === 'v1'
+    && fetched.data.status.preview === 'v1'
+    && fetched.data.status.history.length === 1
+    && fetched.data.status.history[0].state === 'draft'
+    && fetched.data.meta.lifecycle === 'busy',
+    JSON.stringify(fetched.data?.status))
+
+  const written = await scenario.hub.invoke(artifactUri, 'write', { title: '设计稿 v2', content: 'v2', note: 'revision' }, { actor: 'ai' })
+  const writtenMatter = await scenario.hub.get(artifactUri)
+  check('P72', written.ok === true && written.data.version === 2
+    && writtenMatter.data.status.version === 2
+    && writtenMatter.data.status.content === 'v2'
+    && writtenMatter.data.status.title === '设计稿 v2'
+    && writtenMatter.data.status.history.length === 2
+    && writtenMatter.data.status.history[1].note === 'revision',
+    JSON.stringify(writtenMatter.data?.status?.history))
+
+  const deniedAi = await scenario.hub.invoke(artifactUri, 'commit', {}, { actor: 'ai' })
+  const spoofedHuman = await scenario.hub.invoke(artifactUri, 'commit', {}, { actor: 'human' })
+  const deniedAuto = await scenario.hub.invoke(artifactUri, 'commit', {}, { actor: 'automation' })
+  check('P73', deniedAi.ok === false && deniedAi.code === 'PERMISSION_DENIED'
+    && deniedAi.details?.humanOnly === true
+    && spoofedHuman.code === 'PERMISSION_DENIED'
+    && deniedAuto.code === 'PERMISSION_DENIED'
+    && (await scenario.hub.get(artifactUri)).data.status.state === 'draft',
+    `${deniedAi.code}/${spoofedHuman.code}/${deniedAuto.code}`)
+
+  const committed = await scenario.hub.invoke(artifactUri, 'commit', { note: 'approved' }, { actor: 'human', humanVerified: true })
+  const committedMatter = await scenario.hub.get(artifactUri)
+  check('P74', committed.ok === true
+    && committed.data.state === 'committed'
+    && committed.data.committedBy === 'human'
+    && committedMatter.data.status.state === 'committed'
+    && committedMatter.data.status.committedBy === 'human'
+    && committedMatter.data.meta.lifecycle === 'ready'
+    && committedMatter.data.status.version === 2
+    && committedMatter.data.status.history.at(-1).state === 'committed'
+    && committedMatter.data.status.history.at(-1).by === 'human'
+    && committedMatter.data.status.history.at(-1).note === 'approved',
+    JSON.stringify(committedMatter.data?.status))
+
+  const writeCommitted = await scenario.hub.invoke(artifactUri, 'write', { content: 'v3' }, { actor: 'ai' })
+  const discardCommitted = await scenario.hub.invoke(artifactUri, 'discard', {}, { actor: 'ai' })
+  const commitAgain = await scenario.hub.invoke(artifactUri, 'commit', {}, { actor: 'human', humanVerified: true })
+  check('P75', writeCommitted.ok === false && writeCommitted.code === 'CONFLICT'
+    && discardCommitted.ok === false && discardCommitted.code === 'CONFLICT'
+    && commitAgain.ok === false && commitAgain.code === 'CONFLICT',
+    `${writeCommitted.code}/${discardCommitted.code}/${commitAgain.code}`)
+
+  const second = await scenario.hub.invoke(pipelineUri, 'draft_artifact', { title: 'Temp' }, { actor: 'ai' })
+  const discarded = await scenario.hub.invoke(second.data.artifact.uri, 'discard', {}, { actor: 'ai' })
+  const gone = await scenario.hub.get(second.data.artifact.uri)
+  const writeGone = await scenario.artifactProvider.actions.write(
+    scenario.hub,
+    { id: `root:${second.data.artifact.id}`, uri: second.data.artifact.uri },
+    { content: 'nope' },
+    { actor: 'ai' },
+  )
+  check('P76', discarded.ok === true && discarded.data.discarded === true
+    && gone.ok === false && gone.code === 'NOT_FOUND'
+    && writeGone.ok === false && writeGone.code === 'NOT_FOUND',
+    `${discarded.code}/${gone.code}/${writeGone.code}`)
+
+  const missing = await scenario.hub.invoke(makeUri('artifact', 'root:art-999'), 'write', { content: 'x' }, { actor: 'ai' })
+  check('P77', missing.ok === false && missing.code === 'NOT_FOUND', `${missing.code}: ${missing.message}`)
+}
+
+// ── 9. degradation and lifecycle ───────────────────────────────────────────
+
+{
+  const bare = fakeCtx({})
+  const created = createPipelineProviders(bare)
+  check('P80', created.providers.length === 3
+    && created.providers.every(provider => provider.list().length === 0)
+    && created.providers[0].get(undefined, 'root') === undefined
+    && created.providers[1].get(undefined, 'root') === undefined
+    && created.providers[2].get(undefined, 'root') === undefined,
+    'a hub-less context degrades to empty lists and undefined gets, never throwing')
+
+  const hub = new PmHub(fakeCtx({}))
+  hub.store.upsert(sessionMatter('solo', { title: 'Solo' }))
+  for (const provider of created.providers) hub.registerProvider(provider)
+  await hub.sync({}, { force: true })
+  const matter = created.providers[0].get(hub, 'solo')
+  const advance = await created.providers[0].actions.advance(hub, matter, { stage: 'ORCHESTRATE' })
+  check('P81', matter !== undefined
+    && typeof matter.status.note === 'string'
+    && matter.status.note.includes('agents service is not mounted')
+    && matter.status.note.includes('session controller is not mounted'),
+    matter?.status?.note)
+
+  await created.providers[1].actions.send(hub, { id: 'solo', uri: makeUri('pipe', 'solo') }, { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'hi' })
+  const deliver = await created.providers[1].actions.deliver(hub, { id: 'solo', uri: makeUri('pipe', 'solo') })
+  check('P82', advance.ok === false && advance.code === 'NOT_SUPPORTED'
+    && deliver.ok === false && deliver.code === 'NOT_SUPPORTED'
+    && matter.status.stages.ORCHESTRATE.sessions[0].state === 'cold',
+    `${advance.code}/${deliver.code}`)
+
+  const draft = await created.providers[0].actions.draft_artifact(hub, matter, { title: 'Offline', content: 'x' }, { actor: 'ai' })
+  check('P83', draft.ok === true && created.providers[2].list(hub).length === 1,
+    'artifact bookkeeping needs no Host service')
+
+  created.dispose()
+  check('P84', created.providers.every(provider => provider.list(hub).length === 0)
+    && created.providers[2].get(hub, `solo:${draft.data.artifact.id}`) === undefined,
+    'dispose clears the shared runtime registry')
+  check('P84b', created.providers[1].list(hub).length === 0
+    && created.providers[0].list(hub).length === 0,
+    'pipe and pipeline registries are empty after dispose')
+}
+
+// ── describe documents the actions and the human-only commit ───────────────
+
+{
+  await mainHub.sync({}, { force: true })
+  const pipelineMatter = await mainHub.get(makeUri('pipeline', 'root'))
+  const pipelineDescribe = await pipelineProvider.describe(mainHub, 'root', pipelineMatter.data)
+  const pipelineKind = pipelineProvider.kindDescribe()
+  check('P90', ['assign', 'release', 'advance', 'provide', 'set_goal', 'set_budget', 'terminate', 'draft_artifact']
+    .every(action => pipelineDescribe.actions[action] !== undefined)
+    && pipelineDescribe.actions.advance.risk === 'R2'
+    && pipelineDescribe.actions.assign.args.stage.enum.join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
+    && pipelineDescribe.lifecycle.states.join(',') === 'ready,busy'
+    && pipelineDescribe.stages.length === 5
+    && Object.keys(pipelineKind.actions).sort().join(',') === Object.keys(pipelineProvider.actions).sort().join(','),
+    Object.keys(pipelineDescribe.actions).join(','))
+
+  const pipeMatter = await mainHub.get(makeUri('pipe', 'root'))
+  const pipeDescribe = await pipeProvider.describe(mainHub, 'root', pipeMatter.data)
+  const artifactDescribe = await artifactProvider.describe(mainHub, 'x:y', artifactProvider.get(mainHub, 'x:y'))
+  check('P91', Object.keys(pipeDescribe.actions).sort().join(',') === 'deliver,send'
+    && Object.keys(pipeProvider.kindDescribe().actions).sort().join(',') === 'deliver,send',
+    Object.keys(pipeDescribe.actions).join(','))
+
+  const first = await mainHub.invoke(makeUri('pipeline', 'root'), 'draft_artifact', { title: 'Doc' }, { actor: 'ai' })
+  const freshArtifact = artifactProvider.get(mainHub, `root:${first.data.artifact.id}`)
+  const freshDescribe = await artifactProvider.describe(mainHub, freshArtifact.id, freshArtifact)
+  check('P92', freshDescribe.actions.commit.humanOnly === true
+    && freshDescribe.actions.commit.risk === 'R2'
+    && Object.keys(freshDescribe.actions).sort().join(',') === 'commit,discard,write'
+    && Object.keys(artifactProvider.kindDescribe().actions).sort().join(',') === 'commit,discard,write',
+    JSON.stringify(freshDescribe.actions.commit))
+
+  const cloneable = artifactDescribe.actions !== undefined
+  assert.doesNotThrow(() => structuredClone(pipelineMatter.data.status), 'pipeline status must be structuredClone-safe')
+  assert.doesNotThrow(() => structuredClone(pipeMatter.data.status), 'pipe status must be structuredClone-safe')
+  assert.doesNotThrow(() => structuredClone(freshArtifact.status), 'artifact status must be structuredClone-safe')
+  check('P93', JSON.parse(JSON.stringify(pipelineMatter.data.status)).rootSessionId === 'root'
+    && cloneable,
+    'status snapshots are lossless JSON')
+}
+
+// ── summary ─────────────────────────────────────────────────────────────────
+const passed = results.filter(result => result.ok).length
+assert.equal(passed, results.length, `${results.length - passed} pipeline checks failed`)
+console.log(`\n${passed}/${results.length} pipeline checks passed`)

@@ -42,6 +42,7 @@ import { createRegistry } from './src/registry.js'
 import { registryProvider } from './src/providers/registry.js'
 import { executionsProvider } from './src/providers/executions.js'
 import { monitorProvider } from './src/providers/monitor.js'
+import { createPipelineProviders } from './src/providers/pipeline.js'
 import { approvalsProvider } from './src/providers/approvals.js'
 import { createApprovalTracker } from './src/approvals.js'
 import { createDshEventBridge, eventsProvider } from './src/events.js'
@@ -392,6 +393,9 @@ export function createBus(ctx, options = {}) {
   }, 'programmatter.pm.channel')
 
   ctx.effect(() => {
+    // Pipeline lanes: `dsh/pipeline`, `dsh/pipe` and `dsh/artifact` share one
+    // in-memory runtime (stage assignments, message rings, artifacts).
+    const pipelines = createPipelineProviders(ctx)
     const providers = [
       hubProvider(ctx, hub),
       toolsProvider(ctx),
@@ -421,9 +425,13 @@ export function createBus(ctx, options = {}) {
       executionsProvider(ctx, executions),
       monitorProvider(ctx),
       uiProvider(ctx, controls),
+      ...pipelines.providers,
     ].filter(provider => provider !== undefined)
     const disposers = providers.map(provider => hub.registerProvider(provider))
-    return () => { for (const dispose of disposers.reverse()) dispose() }
+    return () => {
+      try { pipelines.dispose() } catch { /* teardown only */ }
+      for (const dispose of disposers.reverse()) dispose()
+    }
   }, 'programmatter.pm.providers')
 
   // Expose the extra facades for hosts and tests without widening the verb surface.

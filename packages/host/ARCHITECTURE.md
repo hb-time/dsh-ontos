@@ -20,13 +20,14 @@ programmatter/
 │  │  └─ src/{core,store,runtime,policy,lease,intent,binding,control}.js
 │  ├─ host/                  # @local/programmatter：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
-│     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 四 Tab 全局面板 + 泳道 + 控制台 + 后台调和循环）
+│     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 五阶段管道的唯一全局面板 + 共享聊天 dock + 次级抽屉 + 控制台 + 后台调和循环）
 │     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor,approvals}.js
-│     ├─ src/providers/*.js  # 25 个对象种类的 Provider
+│     ├─ src/providers/pipeline.js  # dsh/pipeline | dsh/pipe | dsh/artifact（五阶段信息管道）
+│     ├─ src/providers/*.js  # 31 个对象种类的 Provider
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 16 个离线套件（599 项检查）
+├─ tests/                    # 18 个离线套件（871 项检查，含 pm.pipeline.test.mjs 67 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -60,7 +61,7 @@ programmatter/
 | 文件 | 行数 | 职责 |
 |---|---|---|
 | `packages/host/index.js` | 431 | Cordis 入口：`apply()`、`createBus()`、`defaultControls()`、注册顺序与拆解 |
-| `packages/host/client.js` | 3058 | 浏览器端模块：状态条 + 17 控件 + 四 Tab 全局面板（概览/工具泳道/执行记录/控制台）；泳道卡片 = 状态面，Focus 卡片驱动底部共享聊天浮层（dock）（无构建步骤，手写 `__ModuleLoader__` 工厂） |
+| `packages/host/client.js` | ~3700 | 浏览器端模块：状态条 + 17 控件 + **五阶段管道唯一全局面板**（编排/执行/工具/验证/人工；次级界面为工具栏抽屉）+ 共享聊天浮层（dock，Focus 卡片驱动，含推进/提供信息/移出阶段动作）+ mention/命令合成（无构建步骤，手写 `__ModuleLoader__` 工厂） |
 | package.json | — | `dsh.bundle`（Host patch）、`dsh.client`（Web 平台、immediately、inject conversation） |
 | cordis.patch.yml | — | 把本包作为一行插入 profile 的 Loader |
 | locale/{en,zh}.json | — | 插件详情页文案（≤500 字符） |
@@ -103,7 +104,7 @@ programmatter/
 | `monitor.js` | 160 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
 | `approvals.js` | ~300 | 待决决定追踪器：以 **`prepend`** 透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速（Web 远端 answerer 先注册且结算后不调用 `next()`，后注册的监听器会被饿死） |
 
-### 2.3 Provider（`packages/host/src/providers/`，共 27 个对象种类）
+### 2.3 Provider（`packages/host/src/providers/`，共 31 个对象种类）
 
 | 文件 | 种类 | 行数 |
 |---|---|---|
@@ -114,6 +115,7 @@ programmatter/
 | `sessions.js` | `dsh/session`（tail / **events** 时间线 / **create** / **prompt** / **mentions**；status 覆盖 live+persisted 全量会话：标题、模型、队列、上下文压力、goal、归档/pin、workspace 归属） | 458 |
 | `agents.js` | `dsh/agent`（inject/cancel；status 带 `lane` IDLE/RUN/APPROVE、标题、模型、队列、待决决定） | 170 |
 | `approvals.js` | `dsh/approval`（approve/reject/answer，humanOnly） | 101 |
+| `pipeline.js` | `dsh/pipeline`（五阶段派生 + assign/release/advance/provide/set_goal/set_budget/terminate/draft_artifact）、`dsh/pipe`（send/deliver 信息管道环）、`dsh/artifact`（write/commit/discard 版本化工件） | ~1270 |
 | `fs.js` | `dsh/fs`（read/write/edit） | 148 |
 | `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/cwd`、**`dsh/model`（Host 模型目录，35 条路由实测）**、**`dsh/workspace`（Host Workspace 注册表：行对象 + `registry` 板；rename/delete/reorder/move_session/archive/pin 等，归档/删除/create 为 humanOnly）**、`dsh/permission`、`dsh/web`、`dsh/subagent` | 822 |
 | `settings.js` | `dsh/setting`、`dsh/command` | 165 |
@@ -246,32 +248,34 @@ pm update pm://dsh/ui/<id> { … }
 
 关键语义：`meta.generation` 由 store 统计 **spec 变化次数**；`status.revision/appliedRevision` 统计 **期望写入序号** 与浏览器已应用序号；两者独立，`applied=false` 时 quality 为 `uncertain`。
 
-### 5.5 多智能体泳道（IDLE / RUN / APPROVE）
+### 5.5 五阶段信息管道（Pipeline Lanes）
+
+v3 重构把面板从「按 agent 表面运行态分三列」改成「按任务阶段分五列的信息管道」，并以 PM 对象总线承载状态（`packages/host/src/providers/pipeline.js`，契约见 `docs/pipeline-lanes.md`）：
 
 ```
-dsh/agent.status.lane = 待决决定数 > 0 ? 'APPROVE' : agent.status === 'running' ? 'RUN' : 'IDLE'
+dsh/pipeline/<rootSession>   ← 每个 live 会话一条管道；五个阶段状态从 hub.store 派生
+  stages.ORCHESTRATE  ← 根会话（可 assign 替换）：意图/拆解/路由/汇总/预算与终止
+  stages.EXECUTE      ← 显式 assign；未分配时自动收录 parentSession=root 的子代理
+  stages.TOOLS        ← dsh/event 里 tools/execute start（限本管道会话）+ dsh/mcp servers
+  stages.VALIDATE     ← 显式 assign 的验证会话
+  stages.HUMAN        ← dsh/approval pending（限本管道） + dsh/artifact 版本化摘要
+dsh/pipe/<rootSession>       ← 阶段间信息管道：单向消息环（seq/from/to/text/at/delivered），
+                               deliver 通过 agent.inject 投递（不唤醒目标）
+dsh/artifact/<root>:<art-N>  ← 版本化工件：draft write → humanOnly commit（R2）
 ```
 
-泳道是**派生视图**，不新增状态机，也不会漂移：DSH 在等待审批/回答时 agent 仍是 `running`，所以必须叠加待决决定数才能区分 RUN 与 APPROVE。
+**只能做三件事**：每个阶段会话①推进自身工作（`advance` → Host session controller `prompt{ mode:'queue' }`）；②向其他阶段提供信息（`pipe.send` / `pipeline.provide`，或 `pipe.deliver` 注入）；③回答外部提问（`dsh/approval` 的 approve/reject/answer，humanOnly）。阶段之间没有别的通道。
 
-```
-approval/request,user-questions/request（DSH 阻塞瀑布）
-  → approvals.js 追踪器：先 next() 交给原答案者（会话卡片/自动复核），再登记 pending
-  → Promise.race([PM 决定, 原答案者结果])
-       ├─ PM 决定：pm://dsh/approval/<id> approve|reject|answer → 结算瀑布（decidedBy=pm）
-       └─ 原答案者先答：记录 state，后续 PM 决定返回 CONFLICT
-  → 请求结算 → lifecycle busy→ready（历史保留最近 50 条，不参与泳道）→ agent.status.pending 清空 → 泳道回 RUN/IDLE
-```
+**派生而非存储**：pipeline 的 stage 状态只从 `hub.store` 的 `dsh/session|agent|event|mcp|approval` 快照推导（pending → `waiting`，RUN → `running`，冷会话 → `cold`，终止 → `done`），不新增 agent 状态机；`TOOLS.active` 取事件环最近 8 条 `tools/execute start`；`HUMAN.pending` 与 `dsh/approval` 同源，追踪器修复见下。
 
-面板侧（`client.js` 工具 Tab）按 `lane` 分三列渲染卡片：卡片只呈现状态（标题、模型/队列、活动带、待决决定块）；点卡片进入 **Focus** 并浮出共享 dock——输入 + `prompt mode=queue|steer`、注入（`agent inject`）、模型切换（`select_model`）、Timeline（卡内瀑布）、Open、Cancel；失焦/点外部下滑隐藏。APPROVE 的待决决定仍在卡片上批准/拒绝/回答。决定成功后撤回同一请求的会话卡片（best effort）。
+**面板唯一主界面**：`client.js` 的 GlobalPanel 只渲染管道视图（目标/预算/终止头 + 信息管道条 + 五列泳道 + 人工待决/工件），执行记录/控制台/概览收进工具栏菜单的抽屉覆盖层；共享聊天 dock 保留为唯一输入形态，dock 更多菜单新增推进/提供信息/移出阶段。卡片保留 `data-pm-lane-card` 供旧断言使用，但值改为阶段名；卡片的 dot 颜色与 RUN 动效仍按 agent 的 `lane`。
 
-**APPROVE 泳道为何曾经永远为空**：DSH 的 `dsh-api-remotes` 在 Host 侧先注册了 `approval/request` / `user-questions/request` 的转发监听器，它把请求转给浏览器并在客户端回答后直接结算、**不再调用 `next()`**；PM 的 tracker 在 profile 插件里更晚注册，因此永远收不到请求，`status.pending` 恒空、APPROVE 泳道恒空。修复：tracker 以 `{ prepend: true }` 注册在最外层，先 `next()` 把请求交给远端 answerer，再用 `Promise.race` 观察比赛结果（`pm.lanes.test.mjs` L02c/L02d 用「先注册且不调 next 的转发器」锁住这条回归）。
+**HUMAN 阶段的决定追踪**：审批/提问仍由 `approvals.js` 追踪器投影为 `dsh/approval`，HUMAN 列按管道成员过滤展示。**APPROVE 曾永远为空**的根因与修复保留：DSH 的 `dsh-api-remotes` 在 Host 侧先注册转发监听器，把请求转给浏览器并在客户端回答后直接结算、**不再调用 `next()`**；PM tracker 晚注册会被饿死。修复为 tracker 以 `{ prepend: true }` 注册在最外层，先 `next()` 交给远端 answerer，再用 `Promise.race` 观察结果（`pm.lanes.test.mjs` L02c/L02d 回归）。
 
-**待决事项置顶队列**：工具 Tab 顶部（泳道之上、sticky）汇总所有 pending 决定（来自 `list kind=dsh/approval view=full`，与 `dsh/agent.status.pending` 同源），每行显示类型徽标、会话标题、工具+原因或问题正文、等待时长，并可直接 批准/拒绝（工具审批、intent 提问）、点选项回答（单题单选）、或「查看」聚焦所属卡片，点击整行也会聚焦卡片；队列不受泳道筛选影响（待决决定是最高优先级工作），决定成功后乐观隐藏、下一轮轮询移除。
+**降级**：Host 没有 pipeline provider 时，客户端按 live agents 合成阶段（根会话 → ORCHESTRATE，其余 → EXECUTE），面板不空白；provider 侧若缺 `agents`/session controller，`advance` 返回 `NOT_SUPPORTED`，其余投影照常。
 
-**APPROVE 空态与最近决定**：没有挂起决定时，APPROVE 列不再显示「此泳道没有智能体」这类通用文案，而是说明「当前没有待决事项」并以最近 3 条已结算决定（结果徽标、工具名/问题标题、距决定时长，按 decidedAt 倒序）填出「最近决定」轨迹；卡片上的待决块同时显示「已等待 {age}」。两者都只读 `dsh/approval` 的快照，不新增请求。只读轮询走 `pm/verb list`，不写执行记录。
+**线上验证**（2026-12-13，rev 见 README）：live Host 产出 11 条管道；当前根会话 ORCHESTRATE/EXECUTE/TOOLS 均为 running、VALIDATE/HUMAN idle；`pipe.send` 成功返回 `count:1,undelivered:1`。
 
-人机边界：`approve/reject/answer` 声明 `humanOnly`，策略层要求 `actor ∈ {human,local-operator}` **且** `exec.humanVerified === true`；后者只由 owner 浏览器通道与本地控制台设置，因此 `pm` 工具（AI）伪造 `actor:"human"` 仍返回 `PERMISSION_DENIED`。详见 `docs/multi-agent-lanes.md`。
 
 ### 5.6 鉴权写回通道（`/pm-rpc`）
 
@@ -336,15 +340,15 @@ factory(require)
   │     ├─ 状态条：对象数 / kind 数 / binding / 接管阶段 / 事件计数
   │     ├─ 展开面板：17 控件的下拉、勾选、数字、按钮
   │     ├─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
-  │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：四 Tab
-  │           ├─ 概览：健康/统计卡/告警/最近事件
-  │           ├─ 工具：IDLE/RUN/APPROVE 泳道（卡片=状态面）+ Focus 驱动的共享 dock（消息/模式/模型/Timeline/Open/Cancel），
-  │           │        归档会话不渲染、输入框 @ 引用文件/会话
-  │           ├─ 执行记录：流 + 点行看详情
-  │           └─ 控制台：全局 Console
-  │           动效：作用域 <style> + WAAPI（Tab 淡入、卡片错峰入场、换泳道 FLIP 240ms、待决光环、
-  │                 计数 pop、成功光环、RUN 呼吸点；reduced-motion 双闸关闭）
-  │           状态条另有「泳道」按钮，经 panelStore 直接打开工具 Tab
+  │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：五阶段管道为唯一主界面（执行记录/控制台/概览为抽屉）
+  │           五阶段管道（唯一主界面）：管道头（目标/预算/终止）+ 信息管道条（消息/未投递/投递）
+  │           │     + 五列泳道：编排/执行/验证（会话卡片）、工具（活动调用+MCP）、人工（待决+工件）
+  │           │     + 卡片 dot 仍按 agent lane（RUN 呼吸/等待活动带）；Focus 驱动共享 dock
+  │           ├─ 共享 dock：聊天栏（消息/模式/模型/Timeline/Open/Cancel/推进/提供信息/移出阶段），
+  │           │        归档会话不渲染、输入框 @ 引用文件/会话、mention/命令原生化
+  │           ├─ 抽屉：概览、执行记录、控制台（工具栏菜单打开，覆盖主界面）
+  │           动效：作用域 <style> + WAAPI（管道/卡片错峰入场、待决光环、计数 pop、成功光环、RUN 呼吸点；reduced-motion 双闸关闭）
+  │           状态条另有「管道」按钮，经 panelStore 直接打开管道主界面
   └─ apply(ctx)
         ├─ installLocale（en+zh，经 ctx.locale）
         ├─ slots.inject('conversation.composer.dock') → register
@@ -359,7 +363,7 @@ factory(require)
 
 ---
 
-## 9. 测试矩阵（17 套，离线；在模拟 Cordis 上下文上运行）
+## 9. 测试矩阵（18 套，离线；在模拟 Cordis 上下文上运行）
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
@@ -367,11 +371,12 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 54/54 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 188/188 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、四 Tab 面板、泳道渲染与操作、IME/重复提交/加载离线/徽标、归档会话过滤、**文案跟随宿主语言**（按 locale 快照的 `active` 每次调用选本地 en/zh 字典 + 快照订阅重渲染 + locale 服务迟到时的可选注入/挂载重绑定；快照对象 `active` 解析回归、注册被拒也不会画出 i18n key）、**原生 mention 表达与候选层**（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 右对齐尾随详情 + 目录 Tab 下钻与面包屑；`/` 添加/指令/技能分组 + 内置命令本地化标题/别名/描述 + 加载骨架；菜单原生表面 token、34px 行高、共享键盘高亮、全空自动关闭；纯函数覆盖触发边界、`rankByName`、相对时间、本地化 token 回译）、**卡片活动带（running/最近事件/刻线）与卡内联时间轴瀑布**、**泳道工具栏（无底三横杠主操作弹层 / 筛选图标：三横线由长到短、开启变向上箭头）与共享聊天浮层（Focus 卡片、绝对定位半宽页脚、上滑淡入/下滑淡出不变高度、4 行输入、▲/▼ 触发弹出模式+Timeline/Open/Cancel、发送键五态与成功自动退场、claim/bare 命令 pick、chip 原生处理、待决事项置顶队列（跨会话汇总待决审批/提问、直接 approve/reject/answer/open、置顶与空态消失）、APPROVE 空态（用途说明+最近 3 条决定）、待决块等待时长、多题提问进度/剩余题数、队列键盘可达（Enter/Space）与 aria-live、APPROVE 活动带「等待决定」态、泳道头部全局待决数+最长等待、卡片不在屏时队列回退打开会话** |
+| `pm.client.test.mjs` | 200/200 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/终止头、管道条消息与投递、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器、HUMAN 待决块与工件 commit、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（竞态/撤销/失败/拆除/`next()` 被远端 answerer 吞掉时的 prepend 回归）、批次校验、intent 批准/拒绝、humanOnly 策略、provider 生命周期 |
+| `pm.pipeline.test.mjs` | 67/67 | 五阶段常量与 `stageOf`、pipeline 派生（根/子代理/assign/release/状态推导/TOOLS 活动/MCP/HUMAN pending）、`advance`/`set_goal`/`set_budget`/`terminate`、pipe `send/deliver`（环上限/幂等/注入）、artifact `draft/write/commit(humanOnly)/discard`、降级与 dispose |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、**预期拒绝与意外失败的分类**、探针/指标端点、关联 id、approvals 指标 |
 | `pm.observe.test.mjs` | 53/53 | Workspace 注册表投影与动作/权限、会话全量详情（live+cold）、事件桥（waterfall 透传与计时、脱敏、环形、推送）、会话时间线过滤、monitor 桥计数 |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点、pm/verb 记账 |

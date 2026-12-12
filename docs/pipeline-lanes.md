@@ -1,0 +1,160 @@
+# 五阶段信息管道（Pipeline Lanes）
+
+> 目标：把 ProgramMatter 的泳道从「按 DSH 表面运行态分三列」重塑为「按任务阶段分五列的信息管道」。
+> 每个智能体只通过泳道管道通讯，且只能做三件事：**推进自己的工作**、**向其他智能体提供信息**、**回答外部提问**。
+> 聊天气泡（共享 dock）保留为唯一输入形态；五泳道管道成为面板唯一主界面。
+
+## 1. 五个阶段
+
+| 阶段 | 泳道 | 职责 | 典型角色 |
+| --- | --- | --- | --- |
+| `ORCHESTRATE` | 编排 | 意图理解、任务拆解、路由分发、结果汇总、全局预算与终止条件；持有全局目标与摘要进度，不直接执行底层重工具 | Supervisor / Orchestrator / Planner |
+| `EXECUTE` | 执行 | 聚焦单一领域的推理与内容/代码生产，可水平扩展为多条子泳道（多个会话） | Coder / Researcher / Writer |
+| `TOOLS` | 工具 | 确定性外部交互（Shell、API、数据库、代码执行）、参数校验与异常封装；最小权限、超时与熔断，显式区分超时/部分失败/空结果 | MCP Server / Sandbox / Tool Runtime |
+| `VALIDATE` | 验证 | 独立校验产出质量、安全合规与事实准确性，决定放行或打回 | 测试套件 / 规则引擎 / Critic Agent |
+| `HUMAN` | 人工 | 高风险操作的人工审批挂起（HITL）、结构化工件归档、版本化状态写入；共享状态的最终提交权与审计日志 | 审批网关 / Artifact Store / State DB |
+
+阶段顺序固定为 `ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`；`ORCHESTRATE` 从任何阶段接收汇总信息，信息流允许任意两个不同阶段之间单向传递。
+
+## 2. PM 对象模型
+
+三个新 kind，全部由 Host 侧 `src/providers/pipeline.js` 提供（一个文件内导出三个 provider 工厂）。
+
+### 2.1 `pm://dsh/pipeline/<rootSessionId>`
+
+一个根会话（用户直接对话的会话）对应一个管道；`id` = 根 session id。`status`：
+
+```json
+{
+  "rootSessionId": "session-…",
+  "title": "…",
+  "goal": "…",
+  "budget": { "maxTurns": 0, "maxTokens": 0, "turnsUsed": 3, "tokensUsed": 0 },
+  "terminated": false,
+  "terminatedReason": null,
+  "createdAt": 1700000000000,
+  "updatedAt": 1700000000000,
+  "stages": {
+    "ORCHESTRATE": { "state": "running", "sessions": [ { "sessionId": "…", "title": "…", "state": "running", "origin": "root" } ], "note": null },
+    "EXECUTE":     { "state": "idle",    "sessions": [] , "note": null },
+    "TOOLS":       { "state": "running", "sessions": [], "active": [ { "sessionId": "…", "toolName": "bash", "phase": "start", "at": 1700000000000 } ], "servers": [ { "id": "…", "label": "…", "state": "ready" } ], "note": null },
+    "VALIDATE":    { "state": "idle",    "sessions": [] },
+    "HUMAN":       { "state": "waiting", "pending": [ { "id": "apr-…", "kind": "tool", "session": "…", "toolName": "bash", "askedAt": "…" } ], "artifacts": [ { "id": "art-…", "title": "…", "version": 2, "state": "draft" } ] }
+  }
+}
+```
+
+状态推导（`list(hub)` 中从 `hub.store` 读取已对账的 DSH 对象，不新增轮询）：
+
+- 会话归属：`ORCHESTRATE` 默认根会话（可 `assign` 替换）；`EXECUTE`/`VALIDATE` 默认空，由 `assign` 加入；未显式分配时，`EXECUTE` 自动收录 `dsh/agent` 中 `status.origin === 'subagent'` 且 `status.parentSessionId === rootSessionId` 的子代理。
+- 每个会话的 `state`：`pending` 非空 → `waiting`；否则 `dsh/agent.status.lane === 'RUN'` → `running`；否则 `idle`；`lanes` 缺失（冷会话）→ `cold`。
+- 阶段 `state`：任一成员会话为 `waiting` → `waiting`；否则任一 `running` → `running`；否则全员 `idle`/冷 → `idle`；`terminated` → `done`。
+- `TOOLS.active`：来自 `dsh/event` 环形里 `status.name === 'tools/execute'` 且 `status.facts.sessionId` 属于本管道的、`phase === 'start'` 的最近 8 条；`servers` 来自 `dsh/mcp`（取 `status.state`/`label`）。
+- `HUMAN.pending`：`dsh/approval` 中 `state === 'pending'` 且 `session` 属于本管道的条目；`artifacts` 来自 artifact provider 的注册表。
+- 管道存在性：`list(hub)` 为 `hub.store` 中每个 live `dsh/session` 都产出一个 pipeline 对象（冷会话不产出），保证打开面板即见。
+
+动作（`actionSpecs`，全部面板/console 可用）：
+
+| action | risk | 语义 |
+| --- | --- | --- |
+| `assign` | R1 | `{ stage: 'ORCHESTRATE'\|'EXECUTE'\|'VALIDATE', sessionId }`：把会话加入阶段；`ORCHESTRATE` 为替换；`EXECUTE`/`VALIDATE` 追加去重。校验 stage 必须是这三个可分配阶段（`TOOLS`/`HUMAN` 是派生阶段，拒绝 `INVALID_ARGUMENT`） |
+| `release` | R1 | `{ stage, sessionId }`：移出阶段；不允许移除 `ORCHESTRATE` 的根会话（`INVALID_ARGUMENT`） |
+| `advance` | R2 | `{ stage, text? }`：推进该阶段的工作——对阶段内每个 live 会话用 Host session controller `prompt`（`mode: 'queue'`）发一条文本；无文本时发默认推进语。返回 `{ advanced: [sessionId…] }`；阶段无会话 → `INVALID_ARGUMENT`；管道已终止 → `CONFLICT` |
+| `provide` | R1 | `{ from?, to, text }`：等价的管道消息入口（内部调用 pipe provider 的 `send`），便于「提供信息」单独授权；返回 `{ message }` |
+| `set_goal` | R1 | `{ text }`：设置全局目标文本 |
+| `set_budget` | R1 | `{ maxTurns?, maxTokens? }`：设置预算（≥0 整数） |
+| `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
+
+`describe`：`reconcile: 'observe'`，字段为 `status.*`，`lifecycle: { states: ['ready','busy'] }`（`terminated` 或任一会话 waiting → `busy`），`meta.lifecycle` 同步。
+
+### 2.2 `pm://dsh/pipe/<rootSessionId>`
+
+管道消息环（每个根会话一个，最多 100 条，先进先出）。`status`：
+
+```json
+{
+  "rootSessionId": "session-…",
+  "count": 2,
+  "undelivered": 1,
+  "messages": [
+    { "seq": 1, "from": "EXECUTE", "to": "ORCHESTRATE", "kind": "info", "text": "完成模块 A，接口如下…", "at": 1700000000000, "delivered": true, "deliveredAt": 1700000001000 }
+  ]
+}
+```
+
+- `from`/`to` 必须是五个阶段的合法值且二者不同（`INVALID_ARGUMENT`）；`text` 非空、≤ 8000 字符。
+- 动作：`send` R1 `{ from, to, text }` 追加消息（`delivered: false`）；`deliver` R1 `{}` 把未投递消息逐条通过 `agents.get(targetSessionIds)` 的 `inject`（不唤醒）注入目标阶段会话，标记已投递并返回 `{ delivered: n }`。目标阶段没有 live 会话则保持未投递（返回 `delivered: 0`，不报错）。
+- 消息里的 `seq` 从 1 单调递增，环溢出后 `count` 仍为环内条数。
+
+### 2.3 `pm://dsh/artifact/<rootSessionId>:<artifactId>`
+
+结构化工件 + 版本化状态（人工阶段最终提交权）。`status`：
+
+```json
+{ "id": "art-…", "rootSessionId": "session-…", "title": "设计稿", "version": 1,
+  "state": "draft", "content": "…", "preview": "…", "createdAt": 0, "updatedAt": 0,
+  "history": [ { "version": 1, "state": "draft", "at": 0, "by": "…" } ] }
+```
+
+- `list(hub)` 返回所有管道下的工件；`get` 按 `<root>:<id>` 取。
+- 动作：`write` R1 `{ title?, content, note? }` 覆盖为新的 draft 版本（`version+1`）；`commit` R2 **humanOnly** `{ note? }` 把当前版本置为 `committed`（追加 history、`committedBy: 'human'`）；`discard` R1。
+- 创建：pipeline provider 的 `draft_artifact` R1 `{ title, content? }` → `{ artifact: { id, version } }`。
+- 只读工件（`committed`）再 `write` 返回 `CONFLICT`；已 `discard` 的再操作返回 `NOT_FOUND`。
+
+## 3. 客户端界面（唯一主界面）
+
+面板不再有 Tab 栏：主界面即五泳道管道视图。
+
+- **管道头**：目标、预算（turns/tokens 用量对上限）、终止状态、`终止` 动作。
+- **五列泳道**（固定顺序、每列带颜色与角色说明）：
+  - 编排：根会话卡片（或分配的编排会话），可直接在 dock 里聊天；
+  - 执行：多个执行会话卡片，支持分配/移出；
+  - 工具：活动工具调用（session/toolName/phase/age）与 MCP server 列表；
+  - 验证：验证会话卡片，显示放行/打回状态；
+  - 人工：待决审批队列（复用现有决策队列）与工件列表（版本/状态）。
+- **管道条**（泳道上方）+ 每条泳道内的收发计数：最近 N 条 `from → to` 消息、未投递数；点击消息聚焦来源/目标会话。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
+- **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」两个动作；`提供信息` 打开一个目标阶段选择 + 文本输入的小弹层，发送 `pm://dsh/pipe/<root>` 的 `send`。
+- **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
+- 数据来源：`list kind=dsh/pipeline`、`list kind=dsh/pipe`、`list kind=dsh/artifact`、`list kind=dsh/approval`、`list kind=dsh/agent`、`list kind=dsh/event`，全部为读动词；写动作走 `/pm-rpc` 的 `pm/verb invoke`。
+
+### 客户端 data 属性（供离线测试断言）
+
+`data-pm-pipeline`、`data-pm-pipeline-goal`、`data-pm-pipeline-budget`、`data-pm-pipeline-terminated`、`data-pm-stage`（值 = 五个阶段之一）、`data-pm-stage-state`、`data-pm-stage-count`、`data-pm-stage-card`、`data-pm-stage-assign`、`data-pm-stage-release`、`data-pm-stage-advance`、`data-pm-stage-provide`（移出阶段在共享 dock 的更多菜单里，属性 `data-pm-dock-stage-action=release`）、`data-pm-pipe`、`data-pm-pipe-message`、`data-pm-pipe-from`、`data-pm-pipe-to`、`data-pm-pipe-count`、`data-pm-pipe-undelivered`、`data-pm-human-pending`、`data-pm-human-artifact`、`data-pm-artifact-state`、`data-pm-artifact-version`、`data-pm-tool-active`、`data-pm-tool-server`、`data-pm-drawer`（次级界面覆盖层）。
+
+## 4. 验收（Host 侧）
+
+新增 `tests/pm.pipeline.test.mjs`，至少覆盖：
+
+1. 五阶段常量与顺序、`stageOf` 校验（非法 stage / 同 from-to 拒绝）。
+2. pipeline `list` 为每个 live session 产出一个对象；根会话进入 `ORCHESTRATE`、子代理默认进入 `EXECUTE`、显式 `assign/release` 生效且去重、`release` 根会话被拒、`TOOLS`/`HUMAN` 不可分配。
+3. 阶段状态推导：pending → waiting（其优先于 running）、RUN → running、其余 idle、终止 → done。
+4. `TOOLS.active` 来自 `dsh/event` 的 `tools/execute` start 且只含本管道会话；`servers` 来自 `dsh/mcp`；`HUMAN.pending` 来自 `dsh/approval` 且过滤到本管道会话。
+5. `advance`：无会话拒绝、终止后 CONFLICT、正常时对每个会话调用 controller prompt（用假 controller 断言 `sessionId + mode:'queue'`）、默认推进语非空。
+6. `set_goal`/`set_budget`：写入 status、负值拒绝；`terminate` 幂等且状态生效。
+7. pipe：`send` 追加/seq 递增/非法阶段与空文本拒绝、环上限、`deliver` 用假 agents.inject 投递并标记、无 live 会话时 `delivered: 0`、重复 deliver 幂等。
+8. artifact：`draft_artifact` 创建 → `write` version 自增 → `commit`（humanOnly，AI actor 拒绝、human 通过）→ committed 后 `write` CONFLICT → `discard` 后操作 NOT_FOUND；`history` 记录。
+9. provider 生命周期：`ctx` 缺失 `agents`/`sessionController` 时 provider 返回 undefined 或动作 `NOT_SUPPORTED` 且不抛错；`dispose` 后注册表清空。
+
+测试风格参照 `tests/pm.lanes.test.mjs`（`check(id, cond, detail)`、`PmHub` + `hub.registerProvider`、`node <file>` 直接运行），文件末尾打印 `N/N pipeline checks passed`，失败以非 0 退出。
+
+## 5. 实现对照（Host provider 已落地）
+
+`packages/host/src/providers/pipeline.js` 实现 `createPipelineProviders(ctx, options)`，返回 `{ providers: [pipeline, pipe, artifact], dispose }`，已在 `packages/host/index.js` 的 `'programmatter.pm.providers'` effect 中注册/随 effect 释放。相对上文契约的实测差异：
+
+- **子会话字段**：真实 `dsh/agent.status` 用 `parentSession`（不是 `parentSessionId`）；推导两者都接受，`parentSessionId` 优先。
+- **advance 依赖**：需要 `agents` 与 Host session controller 同时挂载，否则动作返回 `NOT_SUPPORTED`；provider 本身仍注册（便于面板降级）。
+- **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed` 恒 0（当前没有暴露 token 用量服务），上限 `maxTurns`/`maxTokens` 可写。
+- **工件**：`discard` 直接移除工件，后续操作返回 `NOT_FOUND`；`commit` 返回 `committedBy: 'human'` 且为 R2 humanOnly；`draft_artifact` 返回 `{ artifact: { id, rootSessionId, uri, version } }`，工件 URI 的 id 段是 `<root>:<art-N>`（编码后 `%3A`），`status.id` 是裸 `art-N`。
+- **降级字段**：pipeline `status.note` 为 `null` 或降级原因；各阶段统一带 `sessions` 数组；TOOLS 活动条目另带 `callId`。
+- **pipe**：环容量 100；`send` 返回 `{ message, count, undelivered }`；`deliver` 返回 `{ delivered, undelivered }`。
+
+### 线上验证（2026-12-13）
+
+重载插件后 `pm/status` 的 kinds 中出现 `dsh/pipeline`、`dsh/pipe`、`dsh/artifact`；live 环境产出 11 个 pipeline 对象（每个 live 会话一个）。对当前根会话：
+
+- ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
+- `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
+- `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
+- 面板 bundle rev `e1a8bb42ef0a`（299125 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 属性。
+
+离线测试：`tests/pm.pipeline.test.mjs` 67/67。

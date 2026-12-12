@@ -1,0 +1,1279 @@
+/**
+ * Pipeline lanes: the five-stage information pipeline as Matter objects.
+ *
+ * One root session owns one pipeline (`dsh/pipeline/<rootSessionId>`), one
+ * message ring (`dsh/pipe/<rootSessionId>`) and any number of structured
+ * artifacts (`dsh/artifact/<rootSessionId>:<artifactId>`). The stage snapshot
+ * is derived inside `list(hub)` from objects the Hub already reconciled
+ * (`dsh/session`, `dsh/agent`, `dsh/event`, `dsh/mcp`, `dsh/approval`): this
+ * provider owns no timers and never polls. All three providers share one
+ * in-memory runtime (assignments, pipe rings, artifact store) that
+ * `dispose()` clears.
+ *
+ * Every agent only does three things through the pipeline: advance its own
+ * work (`advance`), provide information to another stage (`provide` / pipe
+ * `send`) and answer external questions (the existing approval surface).
+ */
+
+import { randomUUID } from 'node:crypto'
+
+import { fail, makeUri, meta, ok, stripUndefined } from '@local/pm-core/core.js'
+
+/** Canonical stage order: ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN. */
+export const STAGES = Object.freeze(['ORCHESTRATE', 'EXECUTE', 'TOOLS', 'VALIDATE', 'HUMAN'])
+/** Stages a caller may assign sessions to; TOOLS and HUMAN are derived. */
+export const ASSIGNABLE_STAGES = Object.freeze(['ORCHESTRATE', 'EXECUTE', 'VALIDATE'])
+/** Fallback text for `advance` when the caller supplies none. */
+export const DEFAULT_ADVANCE_TEXT = 'Continue the current stage: make concrete progress and report what changed.'
+/** Default maximum number of retained pipe messages per root session. */
+export const DEFAULT_PIPE_CAPACITY = 100
+/** Maximum accepted pipe message length in characters. */
+export const MAX_PIPE_TEXT = 8000
+
+const MAX_ACTIVE_TOOLS = 8
+const PREVIEW_CHARS = 200
+const PIPE_MESSAGE_KIND = 'info'
+const NOTE_MAX_CHARS = 500
+const STAGE_SET = new Set(STAGES)
+const ASSIGNABLE_SET = new Set(ASSIGNABLE_STAGES)
+
+/** Static action risk/idempotence declarations (spec §2.1). */
+const PIPELINE_ACTION_SPECS = Object.freeze({
+  assign: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  release: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  advance: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  provide: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_goal: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_budget: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  terminate: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  draft_artifact: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+})
+
+const PIPE_ACTION_SPECS = Object.freeze({
+  send: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  deliver: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+})
+
+const ARTIFACT_ACTION_SPECS = Object.freeze({
+  write: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  commit: { risk: 'R2', humanOnly: true, idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  discard: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+})
+
+let injectionCounter = 0
+
+/**
+ * Normalize a stage name. Anything outside the five canonical values is
+ * rejected (returns undefined); the protocol is case-sensitive by design.
+ */
+export function stageOf(value) {
+  return typeof value === 'string' && STAGE_SET.has(value) ? value : undefined
+}
+
+// ── small defensive readers ──────────────────────────────────────────────────
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function textOf(value) {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+function keyOf(value) {
+  if (typeof value === 'string') return value.length > 0 ? value : undefined
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return undefined
+}
+
+function arrayOf(value) {
+  return Array.isArray(value) ? value : []
+}
+
+/** Read `path` off a hostile shape without throwing. */
+function read(object, path) {
+  try {
+    let current = object
+    for (const key of path.split('.')) {
+      if (current === null || current === undefined) return undefined
+      if (typeof current !== 'object') return undefined
+      current = current[key]
+    }
+    return current
+  } catch {
+    return undefined
+  }
+}
+
+function shortKind(matter) {
+  const kind = matter?.kind
+  if (typeof kind !== 'string') return undefined
+  return kind.startsWith('dsh/') ? kind.slice(4) : kind
+}
+
+/** Service lookup on a possibly host-less test context. */
+function serviceOf(ctx, name) {
+  try {
+    if (ctx === null || typeof ctx !== 'object' || typeof ctx.get !== 'function') return undefined
+    return ctx.get(name)
+  } catch {
+    return undefined
+  }
+}
+
+/** The Host session controller, the same resolution `sessions.js` uses. */
+function controllerOf(ctx) {
+  const direct = serviceOf(ctx, 'sessionController')
+  if (direct !== undefined && direct !== null && typeof direct.prompt === 'function') return direct
+  const sessions = serviceOf(ctx, 'sessions')
+  if (sessions !== undefined && sessions !== null && typeof sessions.prompt === 'function') return sessions
+  return undefined
+}
+
+function actorLabel(exec) {
+  const actor = exec?.actor
+  if (typeof actor === 'string' && actor.length > 0) return actor
+  return exec?.agent === undefined ? 'system' : 'ai'
+}
+
+function noteText(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return text.length > 0 ? text.slice(0, NOTE_MAX_CHARS) : undefined
+}
+
+function previewOf(content) {
+  return content.length > PREVIEW_CHARS ? `${content.slice(0, PREVIEW_CHARS)}…` : content
+}
+
+function clean(value) {
+  return stripUndefined(value)
+}
+
+// ── runtime (shared by the three providers) ─────────────────────────────────
+
+function createRuntime(options) {
+  const now = typeof options.now === 'function' ? options.now : () => Date.now()
+  const requested = Number(options.pipeCapacity)
+  const pipeCapacity = Number.isFinite(requested) && requested >= 1
+    ? Math.min(Math.floor(requested), DEFAULT_PIPE_CAPACITY)
+    : DEFAULT_PIPE_CAPACITY
+  return {
+    now,
+    pipeCapacity,
+    /** rootSessionId → mutable pipeline state (goal, budget, termination, clocks). */
+    pipelines: new Map(),
+    /** rootSessionId → explicit stage overrides (ORCHESTRATE/EXECUTE/VALIDATE). */
+    assignments: new Map(),
+    /** rootSessionId → { seq, messages[] }, bounded FIFO ring. */
+    pipes: new Map(),
+    /** `${rootSessionId}:${artifactId}` → artifact record. */
+    artifacts: new Map(),
+    artifactSeq: 0,
+    notes: [],
+    disposed: false,
+  }
+}
+
+function disposeRuntime(runtime) {
+  if (runtime.disposed === true) return
+  runtime.disposed = true
+  runtime.pipelines.clear()
+  runtime.assignments.clear()
+  runtime.pipes.clear()
+  runtime.artifacts.clear()
+  runtime.artifactSeq = 0
+  runtime.notes = []
+}
+
+function ensureRuntimeUsable(runtime) {
+  return runtime.disposed === true ? fail('NOT_SUPPORTED', 'the pipeline runtime was disposed') : undefined
+}
+
+function ensurePipelineState(runtime, rootSessionId) {
+  let state = runtime.pipelines.get(rootSessionId)
+  if (state === undefined) {
+    const at = runtime.now()
+    state = {
+      goal: '',
+      budget: { maxTurns: 0, maxTokens: 0 },
+      turnsUsed: 0,
+      tokensUsed: 0,
+      terminated: false,
+      terminatedReason: null,
+      createdAt: at,
+      updatedAt: at,
+    }
+    runtime.pipelines.set(rootSessionId, state)
+  }
+  return state
+}
+
+function hasArtifacts(runtime, rootSessionId) {
+  for (const record of runtime.artifacts.values()) {
+    if (record.rootSessionId === rootSessionId) return true
+  }
+  return false
+}
+
+// ── store observation (the only data source: already-reconciled Matters) ───
+
+function emptyObservation() {
+  return {
+    order: [],
+    records: new Map(),
+    sessions: new Map(),
+    agents: new Map(),
+    liveSessions: new Set(),
+    events: [],
+    mcps: [],
+    approvals: [],
+  }
+}
+
+function sessionRecord(id, session, agent, approvalPending) {
+  const pending = arrayOf(read(agent, 'status.pending'))
+  return {
+    id,
+    title: textOf(read(session, 'status.title'))
+      ?? textOf(read(agent, 'status.title'))
+      ?? textOf(read(session, 'label')),
+    origin: textOf(read(agent, 'status.origin')) ?? textOf(read(session, 'status.origin')),
+    // The live dsh/agent projection spells this `parentSession`; the pipeline
+    // contract in docs/pipeline-lanes.md spells it `parentSessionId`. Accept
+    // both so a spec-conformant or a stock Host both derive the same tree.
+    parentSessionId: textOf(read(agent, 'status.parentSessionId'))
+      ?? textOf(read(agent, 'status.parentSession'))
+      ?? textOf(read(session, 'status.parentSessionId'))
+      ?? textOf(read(session, 'status.parentSession')),
+    lane: textOf(read(agent, 'status.lane')),
+    pendingCount: pending.length + (approvalPending ? 1 : 0),
+  }
+}
+
+function observeStore(hub) {
+  let matters
+  try {
+    const all = hub?.store?.all?.()
+    matters = Array.isArray(all) ? all : []
+  } catch {
+    return emptyObservation()
+  }
+  const sessions = new Map()
+  const agents = new Map()
+  const events = []
+  const mcps = []
+  const approvals = []
+  for (const matter of matters) {
+    if (!isRecord(matter)) continue
+    const kind = shortKind(matter)
+    const id = keyOf(matter.id)
+    if (kind === 'session') {
+      if (id !== undefined) sessions.set(id, matter)
+    } else if (kind === 'agent') {
+      const sessionId = textOf(read(matter, 'status.session')) ?? id
+      if (sessionId !== undefined) agents.set(sessionId, matter)
+    } else if (kind === 'event') {
+      events.push(matter)
+    } else if (kind === 'mcp') {
+      mcps.push(matter)
+    } else if (kind === 'approval') {
+      approvals.push(matter)
+    }
+  }
+  // Live roots: every live dsh/session is the primary source. A host that
+  // only reconciles agents (sessions service absent) still gets one pipeline
+  // per live agent instead of an empty board.
+  const order = []
+  for (const [id, matter] of sessions) {
+    if (read(matter, 'status.live') === true) order.push(id)
+  }
+  if (order.length === 0 && agents.size > 0) {
+    for (const id of agents.keys()) order.push(id)
+  }
+  const approvalPending = new Set()
+  for (const matter of approvals) {
+    if (read(matter, 'status.state') !== 'pending') continue
+    const session = textOf(read(matter, 'status.session'))
+    if (session !== undefined) approvalPending.add(session)
+  }
+  const records = new Map()
+  for (const id of order) records.set(id, sessionRecord(id, sessions.get(id), agents.get(id), approvalPending.has(id)))
+  return { order, records, sessions, agents, liveSessions: new Set(order), events, mcps, approvals }
+}
+
+function recordFor(observation, id) {
+  const known = observation.records.get(id)
+  if (known !== undefined) return known
+  const record = sessionRecord(id, observation.sessions.get(id), observation.agents.get(id), false)
+  observation.records.set(id, record)
+  return record
+}
+
+function memberState(record) {
+  if (record.pendingCount > 0) return 'waiting'
+  if (record.lane === 'RUN') return 'running'
+  if (record.lane === undefined) return 'cold'
+  return 'idle'
+}
+
+function memberOf(record, rootSessionId) {
+  return {
+    sessionId: record.id,
+    title: record.title ?? record.id,
+    state: memberState(record),
+    origin: record.origin ?? (record.id === rootSessionId ? 'root' : null),
+  }
+}
+
+function aggregateStageState(members, terminated) {
+  if (terminated) return 'done'
+  const states = members.map(member => member.state)
+  if (states.includes('waiting')) return 'waiting'
+  if (states.includes('running')) return 'running'
+  return 'idle'
+}
+
+function coldNote(members) {
+  if (members.length === 0) return null
+  return members.every(member => member.state === 'cold')
+    ? 'session state is cold: no live dsh/agent object was observed for this stage'
+    : null
+}
+
+function autoExecuteIds(rootSessionId, observation) {
+  const ids = []
+  for (const id of observation.order) {
+    const record = observation.records.get(id)
+    if (record === undefined) continue
+    if (record.origin === 'subagent' && record.parentSessionId === rootSessionId) ids.push(id)
+  }
+  return ids
+}
+
+/** Current session ids of one stage: an explicit override, or the derivation. */
+function stageIds(runtime, rootSessionId, stage, observation) {
+  const overrides = runtime.assignments.get(rootSessionId) ?? {}
+  const assigned = overrides[stage]
+  if (stage === 'ORCHESTRATE') return assigned === undefined ? [rootSessionId] : [...assigned]
+  if (stage === 'EXECUTE') return assigned === undefined ? autoExecuteIds(rootSessionId, observation) : [...assigned]
+  if (stage === 'VALIDATE') return assigned === undefined ? [] : [...assigned]
+  return []
+}
+
+function activeTools(events, memberIds) {
+  const rows = []
+  for (const matter of events) {
+    const status = read(matter, 'status')
+    if (!isRecord(status)) continue
+    if (status.name !== 'tools/execute' || status.phase !== 'start') continue
+    const facts = isRecord(status.facts) ? status.facts : {}
+    const sessionId = textOf(facts.sessionId)
+    if (sessionId === undefined || !memberIds.has(sessionId)) continue
+    rows.push({
+      seq: Number.isFinite(status.seq) ? status.seq : 0,
+      entry: clean({
+        sessionId,
+        toolName: textOf(facts.toolName) ?? null,
+        phase: 'start',
+        at: Number.isFinite(status.at) ? status.at : null,
+        callId: textOf(facts.callId) ?? null,
+      }),
+    })
+  }
+  rows.sort((left, right) => left.seq - right.seq)
+  return rows.slice(-MAX_ACTIVE_TOOLS).map(row => row.entry)
+}
+
+function mcpServers(mcps) {
+  const servers = []
+  for (const matter of mcps) {
+    const status = isRecord(read(matter, 'status')) ? matter.status : {}
+    const nested = isRecord(status.status) ? status.status : {}
+    const id = textOf(status.name) ?? textOf(matter.id) ?? textOf(matter.label) ?? 'mcp'
+    servers.push(clean({
+      id,
+      label: textOf(matter.label) ?? id,
+      state: textOf(nested.state) ?? textOf(read(matter, 'meta.lifecycle')) ?? 'unknown',
+    }))
+  }
+  return servers
+}
+
+function humanPending(approvals, memberIds) {
+  const pending = []
+  for (const matter of approvals) {
+    const status = isRecord(read(matter, 'status')) ? matter.status : {}
+    if (status.state !== 'pending') continue
+    const session = textOf(status.session)
+    if (session === undefined || !memberIds.has(session)) continue
+    pending.push(clean({
+      id: textOf(status.id) ?? textOf(matter.id) ?? 'approval',
+      kind: textOf(status.kind) ?? 'tool',
+      session,
+      toolName: textOf(status.toolName) ?? null,
+      askedAt: textOf(status.askedAt) ?? null,
+    }))
+  }
+  return pending
+}
+
+function artifactSummaries(runtime, rootSessionId) {
+  const summaries = []
+  for (const record of runtime.artifacts.values()) {
+    if (record.rootSessionId !== rootSessionId) continue
+    summaries.push({ id: record.id, title: record.title, version: record.version, state: record.state })
+  }
+  return summaries.sort((left, right) => left.id.localeCompare(right.id))
+}
+
+// ── pipeline snapshot ───────────────────────────────────────────────────────
+
+function pipelineStatus(runtime, rootSessionId, observation) {
+  const state = ensurePipelineState(runtime, rootSessionId)
+  const orchestrateIds = stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation)
+  const executeIds = stageIds(runtime, rootSessionId, 'EXECUTE', observation)
+  const validateIds = stageIds(runtime, rootSessionId, 'VALIDATE', observation)
+  const membersOf = ids => ids.map(id => memberOf(recordFor(observation, id), rootSessionId))
+  const orchestrate = membersOf(orchestrateIds)
+  const execute = membersOf(executeIds)
+  const validate = membersOf(validateIds)
+  // The root session always belongs to its pipeline, even when ORCHESTRATE was
+  // reassigned: its tool activity and pending decisions still need a lane.
+  const memberIds = new Set([rootSessionId, ...orchestrateIds, ...executeIds, ...validateIds])
+  const terminated = state.terminated === true
+  const active = activeTools(observation.events, memberIds)
+  const pending = humanPending(observation.approvals, memberIds)
+  const root = recordFor(observation, rootSessionId)
+  const stages = {
+    ORCHESTRATE: { state: aggregateStageState(orchestrate, terminated), sessions: orchestrate, note: coldNote(orchestrate) },
+    EXECUTE: { state: aggregateStageState(execute, terminated), sessions: execute, note: coldNote(execute) },
+    TOOLS: {
+      state: terminated ? 'done' : active.length > 0 ? 'running' : 'idle',
+      sessions: [],
+      active,
+      servers: mcpServers(observation.mcps),
+      note: null,
+    },
+    VALIDATE: { state: aggregateStageState(validate, terminated), sessions: validate, note: coldNote(validate) },
+    HUMAN: {
+      state: terminated ? 'done' : pending.length > 0 ? 'waiting' : 'idle',
+      sessions: [],
+      pending,
+      artifacts: artifactSummaries(runtime, rootSessionId),
+      note: null,
+    },
+  }
+  return clean({
+    rootSessionId,
+    title: root.title ?? rootSessionId,
+    goal: state.goal,
+    budget: {
+      maxTurns: state.budget.maxTurns,
+      maxTokens: state.budget.maxTokens,
+      turnsUsed: state.turnsUsed,
+      tokensUsed: state.tokensUsed,
+    },
+    terminated,
+    terminatedReason: state.terminatedReason ?? null,
+    createdAt: state.createdAt,
+    updatedAt: state.updatedAt,
+    stages,
+    note: runtime.notes.length > 0 ? runtime.notes.join('; ') : null,
+  })
+}
+
+function toPipelineMatter(runtime, rootSessionId, observation) {
+  const status = pipelineStatus(runtime, rootSessionId, observation)
+  const busy = status.terminated === true || STAGES.some(stage => status.stages[stage].state === 'waiting')
+  const memberSessions = new Set()
+  for (const stage of ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']) {
+    for (const member of status.stages[stage].sessions) memberSessions.add(member.sessionId)
+  }
+  memberSessions.delete(rootSessionId)
+  return {
+    uri: makeUri('pipeline', rootSessionId),
+    kind: 'dsh/pipeline',
+    id: rootSessionId,
+    label: status.title,
+    tags: ['dsh', 'pipeline', status.terminated ? 'terminated' : 'active'],
+    traits: ['Describable'],
+    spec: {},
+    status,
+    meta: meta('dsh-pipeline', { version: 1, lifecycle: busy ? 'busy' : 'ready' }),
+    relations: [
+      { role: 'belongs_to', uri: 'pm://dsh/hub/self' },
+      { role: 'renders', uri: makeUri('session', rootSessionId) },
+      ...[...memberSessions].map(sessionId => ({ role: 'contains', uri: makeUri('session', sessionId) })),
+    ],
+  }
+}
+
+// ── pipe snapshot and message ring ──────────────────────────────────────────
+
+function pipeStateOf(runtime, rootSessionId) {
+  let pipe = runtime.pipes.get(rootSessionId)
+  if (pipe === undefined) {
+    pipe = { seq: 0, messages: [] }
+    runtime.pipes.set(rootSessionId, pipe)
+  }
+  return pipe
+}
+
+function toPipeMatter(runtime, rootSessionId) {
+  const pipe = pipeStateOf(runtime, rootSessionId)
+  const messages = pipe.messages.map(message => ({ ...message }))
+  const undelivered = messages.filter(message => message.delivered !== true).length
+  return {
+    uri: makeUri('pipe', rootSessionId),
+    kind: 'dsh/pipe',
+    id: rootSessionId,
+    label: `pipe ${rootSessionId}`,
+    tags: ['dsh', 'pipe', undelivered > 0 ? 'undelivered' : 'drained'],
+    traits: ['Describable'],
+    spec: {},
+    status: { rootSessionId, count: messages.length, undelivered, messages },
+    meta: meta('dsh-pipe', { version: 1, lifecycle: undelivered > 0 ? 'busy' : 'ready' }),
+    relations: [
+      { role: 'belongs_to', uri: makeUri('session', rootSessionId) },
+      { role: 'renders', uri: makeUri('pipeline', rootSessionId) },
+    ],
+  }
+}
+
+/**
+ * Validate and append one message. The pipeline `provide` action and the pipe
+ * `send` action share this payload and this validation.
+ */
+function appendPipeMessage(runtime, rootSessionId, args) {
+  const from = stageOf(args?.from)
+  if (from === undefined) {
+    return {
+      ok: false,
+      envelope: fail('INVALID_ARGUMENT', `from must be one of ${STAGES.join(', ')}`, { details: { available: [...STAGES] } }),
+    }
+  }
+  const to = stageOf(args?.to)
+  if (to === undefined) {
+    return {
+      ok: false,
+      envelope: fail('INVALID_ARGUMENT', `to must be one of ${STAGES.join(', ')}`, { details: { available: [...STAGES] } }),
+    }
+  }
+  if (from === to) {
+    return { ok: false, envelope: fail('INVALID_ARGUMENT', 'from and to must be different stages', { details: { from, to } }) }
+  }
+  if (typeof args?.text !== 'string' || args.text.trim().length === 0) {
+    return { ok: false, envelope: fail('INVALID_ARGUMENT', 'text must be a non-empty string') }
+  }
+  if (args.text.length > MAX_PIPE_TEXT) {
+    return {
+      ok: false,
+      envelope: fail('OUT_OF_RANGE', `text exceeds ${MAX_PIPE_TEXT} characters`, { details: { length: args.text.length, maxLength: MAX_PIPE_TEXT } }),
+    }
+  }
+  const pipe = pipeStateOf(runtime, rootSessionId)
+  pipe.seq += 1
+  const message = {
+    seq: pipe.seq,
+    from,
+    to,
+    kind: PIPE_MESSAGE_KIND,
+    text: args.text,
+    at: runtime.now(),
+    delivered: false,
+    deliveredAt: null,
+  }
+  pipe.messages.push(message)
+  while (pipe.messages.length > runtime.pipeCapacity) pipe.messages.shift()
+  return {
+    ok: true,
+    message: { ...message },
+    count: pipe.messages.length,
+    undelivered: pipe.messages.filter(item => item.delivered !== true).length,
+  }
+}
+
+// ── artifact store ──────────────────────────────────────────────────────────
+
+function artifactKey(rootSessionId, artifactId) {
+  return `${rootSessionId}:${artifactId}`
+}
+
+function findArtifact(runtime, id) {
+  const key = keyOf(id)
+  if (key === undefined) return undefined
+  const direct = runtime.artifacts.get(key)
+  if (direct !== undefined) return direct
+  // A bare artifact id is accepted when it is unambiguous.
+  for (const record of runtime.artifacts.values()) {
+    if (record.id === key) return record
+  }
+  return undefined
+}
+
+function createArtifact(runtime, rootSessionId, { title, content }, by) {
+  runtime.artifactSeq += 1
+  const at = runtime.now()
+  const id = `art-${runtime.artifactSeq}`
+  const record = {
+    id,
+    rootSessionId,
+    title,
+    content,
+    preview: previewOf(content),
+    version: 1,
+    state: 'draft',
+    createdAt: at,
+    updatedAt: at,
+    history: [{ version: 1, state: 'draft', at, by }],
+  }
+  runtime.artifacts.set(artifactKey(rootSessionId, id), record)
+  return record
+}
+
+function toArtifactMatter(record) {
+  const id = artifactKey(record.rootSessionId, record.id)
+  return {
+    uri: makeUri('artifact', id),
+    kind: 'dsh/artifact',
+    id,
+    label: record.title,
+    tags: ['dsh', 'artifact', record.state],
+    traits: ['Describable'],
+    spec: {},
+    status: clean({
+      id: record.id,
+      rootSessionId: record.rootSessionId,
+      title: record.title,
+      version: record.version,
+      state: record.state,
+      content: record.content,
+      preview: record.preview,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      ...record.committedBy === undefined ? {} : { committedBy: record.committedBy },
+      history: record.history.map(entry => ({ ...entry })),
+    }),
+    meta: meta('dsh-artifact', { version: 1, lifecycle: record.state === 'committed' ? 'ready' : 'busy' }),
+    relations: [
+      { role: 'belongs_to', uri: makeUri('session', record.rootSessionId) },
+      { role: 'produced_by', uri: makeUri('pipeline', record.rootSessionId) },
+    ],
+  }
+}
+
+// ── provider factories ──────────────────────────────────────────────────────
+
+function rootIdOf(matter) {
+  return keyOf(matter?.id)
+}
+
+function kindActionsOf(specs) {
+  return Object.fromEntries(Object.entries(specs).map(([name, spec]) => [name, clean({
+    risk: spec.risk,
+    idempotent: spec.idempotent,
+    allowedIn: spec.allowedIn,
+    returns: spec.returns,
+    compensate: spec.compensate,
+    ...spec.humanOnly === true ? { humanOnly: true } : {},
+  })]))
+}
+
+function pipelineProvider(env) {
+  const { runtime } = env
+
+  return {
+    kind: 'pipeline',
+    title: 'Task pipeline',
+    description: 'One root session as a five-stage information pipeline (ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN). Stages derive from reconciled dsh/session, dsh/agent, dsh/event, dsh/mcp and dsh/approval objects; sessions are assigned per stage, `advance` queues a prompt into every live stage session and `provide` sends a pipe message.',
+    traits: ['Describable'],
+    exact: true,
+    actionSpecs: PIPELINE_ACTION_SPECS,
+
+    list(hub) {
+      try {
+        if (runtime.disposed === true) return []
+        const observation = observeStore(hub)
+        return observation.order.map(rootSessionId => toPipelineMatter(runtime, rootSessionId, observation))
+      } catch {
+        return []
+      }
+    },
+
+    get(hub, id) {
+      try {
+        if (runtime.disposed === true) return undefined
+        const rootSessionId = keyOf(id)
+        if (rootSessionId === undefined) return undefined
+        const observation = observeStore(hub)
+        const known = observation.records.has(rootSessionId)
+          || runtime.pipelines.has(rootSessionId)
+          || runtime.pipes.has(rootSessionId)
+          || hasArtifacts(runtime, rootSessionId)
+        return known ? toPipelineMatter(runtime, rootSessionId, observation) : undefined
+      } catch {
+        return undefined
+      }
+    },
+
+    async describe(hub, id, matter) {
+      const uri = matter?.uri ?? makeUri('pipeline', String(id))
+      return {
+        version: '1.0.0',
+        reconcile: 'observe',
+        fields: Object.fromEntries(Object.keys(matter?.status ?? {}).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          assign: {
+            ...PIPELINE_ACTION_SPECS.assign,
+            args: { stage: { type: 'string', enum: [...ASSIGNABLE_STAGES], required: true }, sessionId: { type: 'string', required: true } },
+            description: 'Add a session to ORCHESTRATE (replaces the root), EXECUTE or VALIDATE (append + dedupe). TOOLS and HUMAN are derived stages.',
+          },
+          release: {
+            ...PIPELINE_ACTION_SPECS.release,
+            args: { stage: { type: 'string', enum: [...ASSIGNABLE_STAGES], required: true }, sessionId: { type: 'string', required: true } },
+            description: 'Remove a session from a stage. The ORCHESTRATE root session cannot be removed.',
+          },
+          advance: {
+            ...PIPELINE_ACTION_SPECS.advance,
+            args: { stage: { type: 'string', enum: [...STAGES], required: true }, text: { type: 'string', description: `Default: ${DEFAULT_ADVANCE_TEXT}` } },
+            description: 'Queue one prompt (mode queue) into every live session of the stage; returns { advanced: [sessionId…] }.',
+          },
+          provide: {
+            ...PIPELINE_ACTION_SPECS.provide,
+            args: { from: { type: 'string', enum: [...STAGES] }, to: { type: 'string', enum: [...STAGES], required: true }, text: { type: 'string', required: true } },
+            description: 'Send an information message through the pipe; same payload as pipe send. Returns { message }.',
+          },
+          set_goal: { ...PIPELINE_ACTION_SPECS.set_goal, args: { text: { type: 'string', required: true } } },
+          set_budget: {
+            ...PIPELINE_ACTION_SPECS.set_budget,
+            args: { maxTurns: { type: 'int' }, maxTokens: { type: 'int' } },
+            description: 'Set non-negative turn/token budgets (meters) of the pipeline.',
+          },
+          terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' } } },
+          draft_artifact: {
+            ...PIPELINE_ACTION_SPECS.draft_artifact,
+            args: { title: { type: 'string', required: true }, content: { type: 'string' } },
+            description: 'Create a draft artifact of the HUMAN stage; returns { artifact: { id, uri, version } }.',
+          },
+        },
+        lifecycle: { states: ['ready', 'busy'] },
+        stages: STAGES.map(stage => ({ stage, derived: stage === 'TOOLS' || stage === 'HUMAN' })),
+        examples: [
+          { verb: 'invoke', uri, action: 'assign', args: { stage: 'EXECUTE', sessionId: 'session-…' } },
+          { verb: 'invoke', uri, action: 'advance', args: { stage: 'EXECUTE', text: 'Continue the module.' } },
+          { verb: 'invoke', uri, action: 'provide', args: { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'Module A is done.' } },
+        ],
+      }
+    },
+
+    kindDescribe() {
+      return { reconcile: 'observe', stages: [...STAGES], actions: kindActionsOf(PIPELINE_ACTION_SPECS) }
+    },
+
+    actions: {
+      async assign(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const stage = stageOf(args?.stage)
+        if (stage === undefined || !ASSIGNABLE_SET.has(stage)) {
+          return fail('INVALID_ARGUMENT', `assign requires stage to be one of ${ASSIGNABLE_STAGES.join(', ')}`, { details: { available: [...ASSIGNABLE_STAGES] } })
+        }
+        const sessionId = textOf(args?.sessionId)
+        if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'assign requires a non-empty sessionId')
+        const observation = observeStore(hub)
+        const overrides = runtime.assignments.get(rootSessionId) ?? {}
+        if (stage === 'ORCHESTRATE') {
+          overrides.ORCHESTRATE = [sessionId]
+        } else {
+          const current = stageIds(runtime, rootSessionId, stage, observation)
+          if (!current.includes(sessionId)) current.push(sessionId)
+          overrides[stage] = current
+        }
+        runtime.assignments.set(rootSessionId, overrides)
+        ensurePipelineState(runtime, rootSessionId).updatedAt = runtime.now()
+        return ok({ stage, sessionId, sessions: stageIds(runtime, rootSessionId, stage, observeStore(hub)) }, { uri: m.uri })
+      },
+
+      async release(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const stage = stageOf(args?.stage)
+        if (stage === undefined || !ASSIGNABLE_SET.has(stage)) {
+          return fail('INVALID_ARGUMENT', `release requires stage to be one of ${ASSIGNABLE_STAGES.join(', ')}`, { details: { available: [...ASSIGNABLE_STAGES] } })
+        }
+        const sessionId = textOf(args?.sessionId)
+        if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'release requires a non-empty sessionId')
+        if (stage === 'ORCHESTRATE' && sessionId === rootSessionId) {
+          return fail('INVALID_ARGUMENT', 'the ORCHESTRATE root session cannot be released', { details: { stage, sessionId } })
+        }
+        const observation = observeStore(hub)
+        const overrides = runtime.assignments.get(rootSessionId) ?? {}
+        const current = stageIds(runtime, rootSessionId, stage, observation)
+        const next = current.filter(id => id !== sessionId)
+        overrides[stage] = next
+        runtime.assignments.set(rootSessionId, overrides)
+        ensurePipelineState(runtime, rootSessionId).updatedAt = runtime.now()
+        return ok({ stage, sessionId, removed: next.length !== current.length, sessions: next }, { uri: m.uri })
+      },
+
+      async advance(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        if (state.terminated === true) {
+          return fail('CONFLICT', 'the pipeline is terminated; advance is closed', { retryable: false, details: { terminatedReason: state.terminatedReason ?? null } })
+        }
+        const stage = stageOf(args?.stage)
+        if (stage === undefined) {
+          return fail('INVALID_ARGUMENT', `advance requires stage to be one of ${STAGES.join(', ')}`, { details: { available: [...STAGES] } })
+        }
+        if (env.agents === undefined) return fail('NOT_SUPPORTED', 'the agents service is not mounted; advance is unavailable')
+        if (env.controller === undefined) return fail('NOT_SUPPORTED', 'the Host session controller is not mounted; advance is unavailable')
+        const observation = observeStore(hub)
+        const ids = stageIds(runtime, rootSessionId, stage, observation)
+        if (ids.length === 0) return fail('INVALID_ARGUMENT', `stage ${stage} has no sessions`, { details: { stage } })
+        const liveIds = ids.filter(id => observation.liveSessions.has(id))
+        if (liveIds.length === 0) {
+          return ok({ stage, advanced: [] }, { uri: m.uri, warnings: [`stage ${stage} has no live sessions`] })
+        }
+        const text = typeof args?.text === 'string' && args.text.trim().length > 0 ? args.text : DEFAULT_ADVANCE_TEXT
+        const advanced = []
+        const failures = []
+        for (const sessionId of liveIds) {
+          try {
+            // The Host controller signature is `prompt(request, signal)`; a fresh
+            // signal keeps this call independent of the caller's turn.
+            const signal = new AbortController().signal
+            await env.controller.prompt({
+              requestId: randomUUID(),
+              sessionId,
+              mode: 'queue',
+              content: [{ type: 'text', text }],
+            }, signal)
+            advanced.push(sessionId)
+          } catch (error) {
+            failures.push({ sessionId, message: String(error?.message ?? error) })
+          }
+        }
+        state.turnsUsed += advanced.length
+        state.updatedAt = runtime.now()
+        if (advanced.length === 0) {
+          return fail('PRECONDITION_FAILED', 'no live session accepted the advance prompt', { retryable: true, details: { stage, failures } })
+        }
+        return ok(
+          { stage, advanced, ...failures.length > 0 ? { failed: failures } : {} },
+          {
+            uri: m.uri,
+            ...failures.length > 0 ? { warnings: failures.map(failure => `${failure.sessionId}: ${failure.message}`) } : {},
+          },
+        )
+      },
+
+      async provide(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        if (state.terminated === true) {
+          return fail('CONFLICT', 'the pipeline is terminated; provide is closed', { retryable: false, details: { terminatedReason: state.terminatedReason ?? null } })
+        }
+        const to = stageOf(args?.to)
+        const from = args?.from === undefined
+          ? to === 'ORCHESTRATE' ? 'EXECUTE' : 'ORCHESTRATE'
+          : stageOf(args.from)
+        const appended = appendPipeMessage(runtime, rootSessionId, { from, to, text: args?.text })
+        if (appended.ok !== true) return appended.envelope
+        state.updatedAt = runtime.now()
+        return ok({ message: appended.message }, { uri: m.uri })
+      },
+
+      async set_goal(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        if (typeof args?.text !== 'string') return fail('INVALID_ARGUMENT', 'set_goal requires a string text')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        state.goal = args.text.trim()
+        state.updatedAt = runtime.now()
+        return ok({ goal: state.goal }, { uri: m.uri })
+      },
+
+      async set_budget(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const patch = {}
+        for (const field of ['maxTurns', 'maxTokens']) {
+          if (args?.[field] === undefined) continue
+          const value = args[field]
+          if (typeof value !== 'number' || !Number.isInteger(value)) {
+            return fail('INVALID_ARGUMENT', `${field} must be an integer`, { details: { field, value } })
+          }
+          if (value < 0) return fail('OUT_OF_RANGE', `${field} must be >= 0`, { details: { field, value } })
+          patch[field] = value
+        }
+        if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns and/or maxTokens')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        Object.assign(state.budget, patch)
+        state.updatedAt = runtime.now()
+        return ok({
+          budget: {
+            maxTurns: state.budget.maxTurns,
+            maxTokens: state.budget.maxTokens,
+            turnsUsed: state.turnsUsed,
+            tokensUsed: state.tokensUsed,
+          },
+        }, { uri: m.uri })
+      },
+
+      async terminate(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        const alreadyTerminated = state.terminated === true
+        if (!alreadyTerminated) {
+          state.terminated = true
+          state.terminatedReason = noteText(args?.reason) ?? null
+          state.updatedAt = runtime.now()
+        }
+        return ok({ terminated: true, terminatedReason: state.terminatedReason, alreadyTerminated }, { uri: m.uri })
+      },
+
+      async draft_artifact(hub, m, args = {}, exec = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const title = typeof args?.title === 'string' ? args.title.trim() : ''
+        if (title.length === 0) return fail('INVALID_ARGUMENT', 'draft_artifact requires a non-empty title')
+        const content = typeof args?.content === 'string' ? args.content : ''
+        const record = createArtifact(runtime, rootSessionId, { title, content }, actorLabel(exec))
+        return ok({
+          artifact: {
+            id: record.id,
+            rootSessionId,
+            uri: makeUri('artifact', artifactKey(rootSessionId, record.id)),
+            version: record.version,
+          },
+        }, { uri: makeUri('artifact', artifactKey(rootSessionId, record.id)) })
+      },
+    },
+  }
+}
+
+function pipeProvider(env) {
+  const { runtime } = env
+
+  return {
+    kind: 'pipe',
+    title: 'Pipeline message pipe',
+    description: 'Bounded FIFO of stage-to-stage information messages for one root session. `send` appends an undelivered message; `deliver` injects every undelivered message into the live sessions of its target stage (without waking them) and returns { delivered }.',
+    traits: ['Describable'],
+    exact: true,
+    actionSpecs: PIPE_ACTION_SPECS,
+
+    list(hub) {
+      try {
+        if (runtime.disposed === true) return []
+        const observation = observeStore(hub)
+        const roots = new Set(observation.order)
+        for (const rootSessionId of runtime.pipes.keys()) roots.add(rootSessionId)
+        return [...roots].map(rootSessionId => toPipeMatter(runtime, rootSessionId))
+      } catch {
+        return []
+      }
+    },
+
+    get(hub, id) {
+      try {
+        if (runtime.disposed === true) return undefined
+        const rootSessionId = keyOf(id)
+        if (rootSessionId === undefined) return undefined
+        if (runtime.pipes.has(rootSessionId)) return toPipeMatter(runtime, rootSessionId)
+        const observation = observeStore(hub)
+        return observation.records.has(rootSessionId) ? toPipeMatter(runtime, rootSessionId) : undefined
+      } catch {
+        return undefined
+      }
+    },
+
+    async describe(hub, id, matter) {
+      const uri = matter?.uri ?? makeUri('pipe', String(id))
+      return {
+        version: '1.0.0',
+        reconcile: 'observe',
+        fields: Object.fromEntries(Object.keys(matter?.status ?? {}).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          send: {
+            ...PIPE_ACTION_SPECS.send,
+            args: { from: { type: 'string', enum: [...STAGES], required: true }, to: { type: 'string', enum: [...STAGES], required: true }, text: { type: 'string', required: true } },
+            description: `Append a message; from ≠ to and text ≤ ${MAX_PIPE_TEXT} characters.`,
+          },
+          deliver: {
+            ...PIPE_ACTION_SPECS.deliver,
+            args: {},
+            description: 'Inject every undelivered message into the live sessions of its target stage; messages with no live target stay undelivered.',
+          },
+        },
+        lifecycle: { states: ['ready', 'busy'] },
+        examples: [
+          { verb: 'invoke', uri, action: 'send', args: { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'Module A is done.' } },
+          { verb: 'invoke', uri, action: 'deliver', args: {} },
+        ],
+      }
+    },
+
+    kindDescribe() {
+      return { reconcile: 'observe', actions: kindActionsOf(PIPE_ACTION_SPECS) }
+    },
+
+    actions: {
+      async send(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipe matter has no id')
+        const appended = appendPipeMessage(runtime, rootSessionId, args)
+        if (appended.ok !== true) return appended.envelope
+        const state = ensurePipelineState(runtime, rootSessionId)
+        state.updatedAt = runtime.now()
+        return ok({ message: appended.message, count: appended.count, undelivered: appended.undelivered }, { uri: m.uri })
+      },
+
+      async deliver(hub, m) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipe matter has no id')
+        if (env.agents === undefined || typeof env.agents.get !== 'function') {
+          return fail('NOT_SUPPORTED', 'the agents service is not mounted; pipe delivery is unavailable')
+        }
+        const observation = observeStore(hub)
+        const pipe = pipeStateOf(runtime, rootSessionId)
+        const targetsFor = stage => stageIds(runtime, rootSessionId, stage, observation).filter(sessionId => {
+          try {
+            return env.agents.get(sessionId) !== undefined
+          } catch {
+            return false
+          }
+        })
+        let delivered = 0
+        for (const message of pipe.messages) {
+          if (message.delivered === true) continue
+          const targets = targetsFor(message.to)
+          if (targets.length === 0) continue
+          let injected = 0
+          for (const sessionId of targets) {
+            let agent
+            try {
+              agent = env.agents.get(sessionId)
+            } catch {
+              agent = undefined
+            }
+            if (agent === undefined || typeof agent.inject !== 'function') continue
+            injectionCounter += 1
+            try {
+              // Same message shape the agents provider's own `inject` action uses.
+              agent.inject({
+                id: `pm-pipe-${runtime.now()}-${injectionCounter}`,
+                role: 'user',
+                content: [{ type: 'text', text: message.text }],
+                source: { kind: 'user' },
+              })
+              injected += 1
+            } catch {
+              // One agent refusing injection must not block the rest of the ring.
+            }
+          }
+          if (injected === 0) continue
+          message.delivered = true
+          message.deliveredAt = runtime.now()
+          delivered += 1
+        }
+        const undelivered = pipe.messages.filter(message => message.delivered !== true).length
+        return ok({ delivered, undelivered }, { uri: m.uri })
+      },
+    },
+  }
+}
+
+function artifactProvider(env) {
+  const { runtime } = env
+
+  return {
+    kind: 'artifact',
+    title: 'Pipeline artifact',
+    description: 'Structured artifact plus versioned state for the HUMAN stage. `write` overwrites a draft as a new version, `commit` (human only) freezes the current version, `discard` removes it.',
+    traits: ['Describable'],
+    exact: true,
+    actionSpecs: ARTIFACT_ACTION_SPECS,
+
+    list() {
+      try {
+        if (runtime.disposed === true) return []
+        return [...runtime.artifacts.values()]
+          .sort((left, right) => artifactKey(left.rootSessionId, left.id).localeCompare(artifactKey(right.rootSessionId, right.id)))
+          .map(toArtifactMatter)
+      } catch {
+        return []
+      }
+    },
+
+    get(hub, id) {
+      try {
+        if (runtime.disposed === true) return undefined
+        const record = findArtifact(runtime, id)
+        return record === undefined ? undefined : toArtifactMatter(record)
+      } catch {
+        return undefined
+      }
+    },
+
+    async describe(hub, id, matter) {
+      const uri = matter?.uri ?? makeUri('artifact', String(id))
+      return {
+        version: '1.0.0',
+        reconcile: 'observe',
+        fields: Object.fromEntries(Object.keys(matter?.status ?? {}).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          write: {
+            ...ARTIFACT_ACTION_SPECS.write,
+            args: { title: { type: 'string' }, content: { type: 'string', required: true }, note: { type: 'string' } },
+            description: 'Overwrite a draft as version + 1 and append one history entry. A committed artifact is read-only (CONFLICT).',
+          },
+          commit: {
+            ...ARTIFACT_ACTION_SPECS.commit,
+            args: { note: { type: 'string' } },
+            description: 'Human only: freeze the current version as committed and record committedBy: human.',
+          },
+          discard: {
+            ...ARTIFACT_ACTION_SPECS.discard,
+            args: {},
+            description: 'Discard a draft; the artifact disappears and later operations return NOT_FOUND.',
+          },
+        },
+        lifecycle: { states: ['ready', 'busy'] },
+        examples: [
+          { verb: 'invoke', uri, action: 'write', args: { content: 'Second revision.' } },
+          { verb: 'invoke', uri, action: 'commit', args: { note: 'approved' } },
+        ],
+      }
+    },
+
+    kindDescribe() {
+      return { reconcile: 'observe', actions: kindActionsOf(ARTIFACT_ACTION_SPECS) }
+    },
+
+    actions: {
+      async write(hub, m, args = {}, exec = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const record = findArtifact(runtime, m?.id)
+        if (record === undefined) return fail('NOT_FOUND', `artifact "${String(m?.id ?? '')}" does not exist`)
+        if (record.state === 'committed') {
+          return fail('CONFLICT', 'a committed artifact is read-only', { retryable: false, details: { state: record.state, version: record.version } })
+        }
+        if (record.state === 'discarded') return fail('NOT_FOUND', 'the artifact was discarded')
+        if (typeof args?.content !== 'string') return fail('INVALID_ARGUMENT', 'write requires a string content')
+        const title = typeof args?.title === 'string' && args.title.trim().length > 0 ? args.title.trim() : undefined
+        const note = noteText(args?.note)
+        record.version += 1
+        record.content = args.content
+        record.preview = previewOf(record.content)
+        if (title !== undefined) record.title = title
+        record.state = 'draft'
+        record.updatedAt = runtime.now()
+        record.history.push(clean({ version: record.version, state: 'draft', at: record.updatedAt, by: actorLabel(exec), note }))
+        return ok({ id: record.id, rootSessionId: record.rootSessionId, version: record.version, state: 'draft' }, { uri: m.uri })
+      },
+
+      async commit(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const record = findArtifact(runtime, m?.id)
+        if (record === undefined) return fail('NOT_FOUND', `artifact "${String(m?.id ?? '')}" does not exist`)
+        if (record.state === 'discarded') return fail('NOT_FOUND', 'the artifact was discarded')
+        if (record.state === 'committed') {
+          return fail('CONFLICT', 'the artifact is already committed', { retryable: false, details: { state: record.state, version: record.version } })
+        }
+        const note = noteText(args?.note)
+        record.state = 'committed'
+        record.committedBy = 'human'
+        record.updatedAt = runtime.now()
+        record.history.push(clean({ version: record.version, state: 'committed', at: record.updatedAt, by: 'human', note }))
+        return ok({
+          id: record.id,
+          rootSessionId: record.rootSessionId,
+          version: record.version,
+          state: 'committed',
+          committedBy: 'human',
+        }, { uri: m.uri })
+      },
+
+      async discard(hub, m) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const record = findArtifact(runtime, m?.id)
+        if (record === undefined) return fail('NOT_FOUND', `artifact "${String(m?.id ?? '')}" does not exist`)
+        if (record.state === 'committed') {
+          return fail('CONFLICT', 'a committed artifact is read-only and cannot be discarded', { retryable: false, details: { state: record.state } })
+        }
+        runtime.artifacts.delete(artifactKey(record.rootSessionId, record.id))
+        return ok({ id: record.id, rootSessionId: record.rootSessionId, discarded: true }, { uri: m.uri })
+      },
+    },
+  }
+}
+
+/** Why a provider set runs in degraded read-only mode (missing Host services). */
+function degradationNotes(ctx, services) {
+  const notes = []
+  if (ctx === null || typeof ctx !== 'object' || typeof ctx.get !== 'function') {
+    notes.push('the plugin context exposes no service lookup; Host-backed actions are unavailable')
+    return notes
+  }
+  if (services.agents === undefined) notes.push('the agents service is not mounted; advance and pipe delivery are unavailable')
+  if (services.sessions === undefined) notes.push('the sessions service is not mounted; pipelines derive from live dsh/agent objects only')
+  if (services.controller === undefined) notes.push('the Host session controller is not mounted; advance is unavailable')
+  return notes
+}
+
+/**
+ * Create the three pipeline providers over one shared in-memory runtime.
+ *
+ * @param {object} ctx Cordis-like plugin context; a missing/partial context is
+ *   tolerated: the providers stay registered, derived reads degrade to empty
+ *   arrays with a reason in `note`, and Host-backed actions return
+ *   `NOT_SUPPORTED`.
+ * @param {{ now?: () => number, pipeCapacity?: number }} [options] test seams
+ *   (`now` fixes clocks, `pipeCapacity` lowers the message ring; the ring is
+ *   still capped at the contract maximum of 100).
+ * @returns {{ providers: object[], dispose: () => void }} exactly three
+ *   providers (pipeline, pipe, artifact); `dispose` clears the shared runtime
+ *   and makes the providers inert.
+ */
+export function createPipelineProviders(ctx, options = {}) {
+  const agents = serviceOf(ctx, 'agents')
+  const sessions = serviceOf(ctx, 'sessions')
+  const controller = controllerOf(ctx)
+  const runtime = createRuntime(options)
+  runtime.notes = degradationNotes(ctx, { agents, sessions, controller })
+  const env = { runtime, agents, controller }
+  return {
+    providers: [pipelineProvider(env), pipeProvider(env), artifactProvider(env)],
+    dispose() {
+      disposeRuntime(runtime)
+    },
+  }
+}

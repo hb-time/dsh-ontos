@@ -82,6 +82,63 @@ window.__ModuleLoader__.load({
       'panel.tab.tools': 'Tools',
       'panel.tab.executions': 'Executions',
       'panel.tab.console': 'Console',
+      'pipeline.title': 'Pipeline',
+      'pipeline.goal': 'Goal',
+      'pipeline.noGoal': 'No goal set',
+      'pipeline.budget': 'Budget',
+      'pipeline.budgetTurns': '{used}/{max} turns',
+      'pipeline.budgetUnlimited': 'unlimited',
+      'pipeline.terminate': 'Terminate',
+      'pipeline.terminateConfirm': 'Terminate again',
+      'pipeline.terminated': 'terminated',
+      'pipeline.stage.orchestrate': 'Orchestrate',
+      'pipeline.stage.execute': 'Execute',
+      'pipeline.stage.tools': 'Tools',
+      'pipeline.stage.validate': 'Validate',
+      'pipeline.stage.human': 'Human',
+      'pipeline.stage.hint.orchestrate': 'intent · plan · route · summarize',
+      'pipeline.stage.hint.execute': 'produce the work in isolated context',
+      'pipeline.stage.hint.tools': 'deterministic external interaction',
+      'pipeline.stage.hint.validate': 'independent checks and release gates',
+      'pipeline.stage.hint.human': 'approvals · artifacts · commit',
+      'pipeline.empty.orchestrate': 'No orchestrator session',
+      'pipeline.empty.execute': 'No executor assigned',
+      'pipeline.empty.validate': 'No validator assigned',
+      'pipeline.assign': 'Assign',
+      'pipeline.release': 'Remove',
+      'pipeline.advance': 'Advance',
+      'pipeline.provide': 'Provide info',
+      'pipeline.send': 'Send',
+      'pipeline.from': 'From',
+      'pipeline.to': 'To',
+      'pipeline.pipe': 'Pipe',
+      'pipeline.pipeEmpty': 'No messages between stages yet',
+      'pipeline.undelivered': '{count} undelivered',
+      'pipeline.deliver': 'Deliver',
+      'pipeline.toolActive': 'Active tool calls',
+      'pipeline.toolServers': 'MCP / sandbox',
+      'pipeline.noTools': 'No tool activity',
+      'pipeline.artifacts': 'Artifacts',
+      'pipeline.noArtifacts': 'No artifacts',
+      'pipeline.artifactDraft': 'draft v{version}',
+      'pipeline.artifactCommitted': 'committed v{version}',
+      'pipeline.commit': 'Commit',
+      'pipeline.committed': 'Committed from the human lane',
+      'pipeline.pendingDecisions': 'Pending decisions',
+      'pipeline.closeDrawer': 'Close',
+      'pipeline.selectSession': 'Choose a session',
+      'pipeline.noSession': 'No live session in this stage',
+      'pipeline.advanced': 'Advance sent',
+      'pipeline.provided': 'Info sent',
+      'pipeline.assigned': 'Session assigned',
+      'pipeline.released': 'Session removed',
+      'pipeline.stageLabel': 'Stage',
+      'pipeline.stage.state.idle': 'idle',
+      'pipeline.stage.state.running': 'running',
+      'pipeline.stage.state.waiting': 'waiting',
+      'pipeline.stage.state.done': 'done',
+      'pipeline.stage.state.cold': 'cold',
+      'pipeline.chatHint': 'Chat stays above; each stage only advances, provides info, or answers.',
       'panel.health': 'Health',
       'panel.ready': 'ready',
       'panel.notReady': 'not ready',
@@ -327,6 +384,63 @@ window.__ModuleLoader__.load({
       'panel.tab.tools': '工具',
       'panel.tab.executions': '执行记录',
       'panel.tab.console': '控制台',
+      'pipeline.title': '五阶段管道',
+      'pipeline.goal': '目标',
+      'pipeline.noGoal': '未设置目标',
+      'pipeline.budget': '预算',
+      'pipeline.budgetTurns': '{used}/{max} 回合',
+      'pipeline.budgetUnlimited': '无上限',
+      'pipeline.terminate': '终止',
+      'pipeline.terminateConfirm': '确认终止',
+      'pipeline.terminated': '已终止',
+      'pipeline.stage.orchestrate': '编排',
+      'pipeline.stage.execute': '执行',
+      'pipeline.stage.tools': '工具',
+      'pipeline.stage.validate': '验证',
+      'pipeline.stage.human': '人工',
+      'pipeline.stage.hint.orchestrate': '意图 · 规划 · 路由 · 汇总',
+      'pipeline.stage.hint.execute': '隔离上下文中生产交付物',
+      'pipeline.stage.hint.tools': '确定性外部交互',
+      'pipeline.stage.hint.validate': '独立校验与放行门',
+      'pipeline.stage.hint.human': '审批 · 工件 · 提交',
+      'pipeline.empty.orchestrate': '未分配编排会话',
+      'pipeline.empty.execute': '未分配执行会话',
+      'pipeline.empty.validate': '未分配验证会话',
+      'pipeline.assign': '分配',
+      'pipeline.release': '移出',
+      'pipeline.advance': '推进',
+      'pipeline.provide': '提供信息',
+      'pipeline.send': '发送',
+      'pipeline.from': '来自',
+      'pipeline.to': '发往',
+      'pipeline.pipe': '信息管道',
+      'pipeline.pipeEmpty': '阶段之间还没有消息',
+      'pipeline.undelivered': '{count} 条未投递',
+      'pipeline.deliver': '投递',
+      'pipeline.toolActive': '活动工具调用',
+      'pipeline.toolServers': 'MCP / 沙箱',
+      'pipeline.noTools': '暂无工具活动',
+      'pipeline.artifacts': '工件',
+      'pipeline.noArtifacts': '暂无工件',
+      'pipeline.artifactDraft': '草稿 v{version}',
+      'pipeline.artifactCommitted': '已提交 v{version}',
+      'pipeline.commit': '提交',
+      'pipeline.committed': '已在人工泳道提交',
+      'pipeline.pendingDecisions': '待决事项',
+      'pipeline.closeDrawer': '关闭',
+      'pipeline.selectSession': '选择会话',
+      'pipeline.noSession': '该阶段没有在线会话',
+      'pipeline.advanced': '已发送推进',
+      'pipeline.provided': '信息已发送',
+      'pipeline.assigned': '已分配会话',
+      'pipeline.released': '已移出会话',
+      'pipeline.stageLabel': '阶段',
+      'pipeline.stage.state.idle': '空闲',
+      'pipeline.stage.state.running': '运行中',
+      'pipeline.stage.state.waiting': '等待',
+      'pipeline.stage.state.done': '完成',
+      'pipeline.stage.state.cold': '冷',
+      'pipeline.chatHint': '聊天栏保留；每个阶段只推进、提供信息或回答。',
       'panel.health': '健康',
       'panel.ready': '就绪',
       'panel.notReady': '未就绪',
@@ -1350,7 +1464,11 @@ window.__ModuleLoader__.load({
 
 
     // ── global panel ────────────────────────────────────────────────────────
-    const PANEL_TABS = ['overview', 'tools', 'executions', 'console']
+    // The panel's only main view is the pipeline; the other names are drawers
+    // (kept in the store so the dock shortcuts keep working).
+    const PANEL_TABS = ['pipeline', 'overview', 'executions', 'console']
+    const PANEL_DRAWERS = ['overview', 'executions', 'console']
+    const TOOLS_ALIAS = 'tools'
     // Motion layer: one scoped stylesheet rendered inside our own subtree (unmount
     // removes it). Durations/easing follow the host's conventions (100–160 ms,
     // cubic-bezier(0.2, 0.8, 0.2, 1)) and honour prefers-reduced-motion.
@@ -1736,6 +1854,21 @@ window.__ModuleLoader__.load({
 }
 `
     const LANES = ['IDLE', 'RUN', 'APPROVE']
+    /**
+     * The pipeline redesign: task stages in information-flow order. Each stage
+     * owns sessions (or derived work) and communicates only through the stage
+     * pipe; the chat dock remains the single input surface.
+     */
+    const STAGES = ['ORCHESTRATE', 'EXECUTE', 'TOOLS', 'VALIDATE', 'HUMAN']
+    /** Stages a session may be assigned to (TOOLS/HUMAN are derived surfaces). */
+    const ASSIGNABLE_STAGES = ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']
+    const STAGE_COLORS = {
+      ORCHESTRATE: 'var(--dsw-alias-brand-primary)',
+      EXECUTE: 'var(--dsw-alias-state-business-primary)',
+      TOOLS: 'var(--dsw-alias-label-secondary)',
+      VALIDATE: 'var(--dsw-alias-state-success-primary)',
+      HUMAN: 'var(--dsw-alias-state-warn-primary)',
+    }
     const DOCK_MODES = ['queue', 'steer', 'inject']
     const LANE_POLL_MS = 2000
     const MONITOR_ROUTE = '/pm/monitor'
@@ -1747,10 +1880,11 @@ window.__ModuleLoader__.load({
 
     /** Which tab the panel opens on; shared by the dock shortcuts and the panel. */
     const panelStore = {
-      tab: 'overview',
+      tab: 'pipeline',
       listeners: new Set(),
       get() { return this.tab },
       set(tab) {
+        if (tab === TOOLS_ALIAS) tab = 'pipeline'
         if (!PANEL_TABS.includes(tab) || tab === this.tab) return
         this.tab = tab
         for (const listener of [...this.listeners]) {
@@ -2679,10 +2813,13 @@ window.__ModuleLoader__.load({
        * the execution ledger.
        */
       const loadLanes = async () => {
-        const [agentsOutcome, eventsOutcome, approvalsOutcome] = await Promise.all([
+        const [agentsOutcome, eventsOutcome, approvalsOutcome, pipelinesOutcome, pipesOutcome, artifactsOutcome] = await Promise.all([
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/agent', view: 'full', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/event', view: 'status', limit: 200 } }),
           callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/approval', view: 'full', limit: 200 } }),
+          callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/pipeline', view: 'full', limit: 200 } }),
+          callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/pipe', view: 'full', limit: 200 } }),
+          callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/artifact', view: 'full', limit: 200 } }),
         ])
         if (!agentsOutcome.ok) return agentsOutcome
         const envelope = asRecord(agentsOutcome.value)
@@ -2691,14 +2828,17 @@ window.__ModuleLoader__.load({
         const events = asRecord(eventsEnvelope).ok === false
           ? []
           : asArray(asRecord(asRecord(eventsEnvelope).data).items).map(matter => asRecord(asRecord(matter).status))
-        // The tracker owns the live decision set (pending + bounded history);
-        // the pinned queue reads it so a pending approval never hides inside a
-        // lane card that the operator may not be looking at.
-        const approvalsEnvelope = approvalsOutcome.ok ? asRecord(approvalsOutcome.value) : {}
-        const approvals = asRecord(approvalsEnvelope).ok === false
-          ? []
-          : asArray(asRecord(asRecord(approvalsEnvelope).data).items).map(matter => asRecord(asRecord(matter).status))
-        return { ok: true, value: { ...asRecord(envelope.data), events, approvals } }
+        const statusesOf = outcome => {
+          if (outcome === undefined || outcome.ok !== true) return []
+          const envelope = asRecord(outcome.value)
+          if (asRecord(envelope).ok === false) return []
+          return asArray(asRecord(asRecord(envelope).data).items).map(matter => asRecord(asRecord(matter).status))
+        }
+        const approvals = statusesOf(approvalsOutcome)
+        const pipelines = statusesOf(pipelinesOutcome)
+        const pipes = statusesOf(pipesOutcome)
+        const artifacts = statusesOf(artifactsOutcome)
+        return { ok: true, value: { ...asRecord(envelope.data), events, approvals, pipelines, pipes, artifacts } }
       }
 
       /**
@@ -2973,7 +3113,18 @@ window.__ModuleLoader__.load({
         // bar toggle on the right. The bar itself renders under the row.
         const [menuOpen, setMenuOpen] = ReactRef.useState(false)
         const [filtersOpen, setFiltersOpen] = ReactRef.useState(false)
-        const [filters, setFilters] = ReactRef.useState({ lanes: [...LANES], subagents: true, query: '', activeOnly: false })
+        const [filters, setFilters] = ReactRef.useState({ stages: [...STAGES], subagents: true, query: '', activeOnly: false })
+        // Pipeline interaction state: the assign picker, the provide-info
+        // popover, and the terminate confirmation.
+        const [assignStage, setAssignStage] = ReactRef.useState(null)
+        // Selected pipeline when several live sessions have one (null = follow
+        // the on-screen session, then the first live pipeline).
+        const [rootOverride, setRootOverride] = ReactRef.useState(null)
+        // Inline goal editing in the pipeline header.
+        const [goalEditing, setGoalEditing] = ReactRef.useState(false)
+        const [goalText, setGoalText] = ReactRef.useState('')
+        const [provide, setProvide] = ReactRef.useState(null)
+        const [confirmTerminate, setConfirmTerminate] = ReactRef.useState(false)
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
         const workspace = serviceOf(ctx, 'uiWorkspace')
@@ -3759,7 +3910,7 @@ window.__ModuleLoader__.load({
         function renderActivity(rows, waitingAgeText) {
           const running = rows.find(row => row.running === true)
           const last = rows.length === 0 ? undefined : rows[rows.length - 1]
-          const waiting = typeof waitingAgeText === 'string' && waitingAgeText !== ''
+          const waiting = waitingAgeText !== undefined && waitingAgeText !== null
           if (running === undefined && last === undefined && !waiting) return null
           const ticks = rows.slice(-8)
           const elapsed = running === undefined ? 0 : Math.max(0, Date.now() - Number(running.startedAt ?? Date.now()))
@@ -3783,7 +3934,7 @@ window.__ModuleLoader__.load({
               key: 'text',
               style: { ...captionStyle, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
             }, waiting
-              ? translate('tools.cardActivityWaiting', { age: waitingAgeText })
+              ? translate('tools.cardActivityWaiting', { age: waitingAgeText === '' ? '—' : waitingAgeText })
               : running === undefined
                 ? translate('tools.cardActivityLast', { name: eventLabel(last.name) })
                 : translate('tools.cardActivityRunning', { name: eventLabel(running.name), seconds: (elapsed / 1000).toFixed(1) })),
@@ -4015,10 +4166,405 @@ window.__ModuleLoader__.load({
           ])
         }
 
-        function renderCard(agent, index = 0) {
+        // ── pipeline rendering ─────────────────────────────────────────────
+        const pipelineUri = () => `pm://dsh/pipeline/${encodeURIComponent(pipelineRoot)}`
+        const pipeUri = () => `pm://dsh/pipe/${encodeURIComponent(pipelineRoot)}`
+        const pipelineAction = (key, action, args, okText) => invoke(key, pipelineUri(), action, args, okText)
+        const pipeAction = (key, action, args, okText) => invoke(key, pipeUri(), action, args, okText)
+        const stageLabel = stage => translate(`pipeline.stage.${stage.toLowerCase()}`)
+        const stageStateColor = state => state === 'waiting'
+          ? 'var(--dsw-alias-state-warn-primary)'
+          : state === 'running' ? 'var(--dsw-alias-brand-primary)'
+            : state === 'done' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-secondary)'
+        const stageStateText = state => {
+          const key = `pipeline.stage.state.${state}`
+          const copy = translate(key)
+          return copy === key ? state : copy
+        }
+        const stageEntries = stage => stageSessions(stage).filter(entry => entry.agent === undefined || matchesFilters(entry.agent))
+        const stageHint = (stage, state, meta) => {
+          const base = translate(`pipeline.stage.hint.${stage.toLowerCase()}`)
+          if (stage !== 'HUMAN') return base
+          const pending = asArray(asRecord(meta).pending)
+          if (pending.length === 0) return base
+          const age = waitingAge(asRecord(pending[0]).askedAt)
+          return age === '' ? base : `${base} · ${translate('tools.waitingFor', { age })}`
+        }
+
+        /** Pipeline header: goal, budget, termination state. */
+        function renderPipelineHeader() {
+          const goal = asText(pipeline.goal)
+          const turnsUsed = Number(asRecord(pipeline.budget).turnsUsed) || 0
+          const maxTurns = Number(asRecord(pipeline.budget).maxTurns) || 0
+          const budgetText = maxTurns > 0
+            ? translate('pipeline.budgetTurns', { used: turnsUsed, max: maxTurns })
+            : translate('pipeline.budgetUnlimited')
+          return h('section', {
+            key: 'pipeline-head',
+            'data-pm-pipeline': pipelineRoot,
+            'data-pm-pipeline-goal': goal ?? '',
+            'data-pm-pipeline-terminated': String(pipelineTerminated),
+            className: 'pmv2-pipeline-head',
+            style: {
+              display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+              padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-1, transparent)',
+            },
+          }, [
+            pipelineStatuses.length > 1
+              ? h('select', {
+                key: 'root', 'data-pm-pipeline-select': '1', 'aria-label': translate('pipeline.title'),
+                value: pipelineRoot,
+                onChange: event => setRootOverride(event.target.value),
+                style: { ...inputStyle, maxWidth: 190, padding: '1px 4px', fontSize: 11, flex: 'none' },
+              }, pipelineStatuses.map(entry => h('option', {
+                key: asText(entry.rootSessionId) ?? asText(entry.title) ?? '',
+                value: asText(entry.rootSessionId) ?? '',
+              }, `${asText(entry.title) ?? asText(entry.rootSessionId) ?? ''} · ${asText(entry.rootSessionId) ?? ''}`)))
+              : null,
+            h('span', { key: 'label', style: { ...captionStyle, flex: 'none' } }, translate('pipeline.goal')),
+            goalEditing
+              ? h('span', { key: 'goal-edit', style: { flex: 1, minWidth: 140, display: 'flex', alignItems: 'center', gap: 4 } }, [
+                h('input', {
+                  key: 'input', type: 'text', value: goalText, 'data-pm-pipeline-goal-input': '1',
+                  'aria-label': translate('pipeline.goal'), autoFocus: true,
+                  onChange: event => setGoalText(event.target.value),
+                  onKeyDown: event => {
+                    if (event.key !== 'Enter') return
+                    setGoalEditing(false)
+                    if (goalText.trim() !== '') pipelineAction('set-goal', 'set_goal', { text: goalText.trim() }, translate('pipeline.advanced'))
+                  },
+                  style: { ...inputStyle, flex: 1, padding: '1px 6px', fontSize: 12 },
+                }),
+                h('button', {
+                  key: 'save', type: 'button', 'data-pm-pipeline-goal-save': '1',
+                  style: { ...buttonStyle, minHeight: 22, padding: '1px 7px', fontSize: 11 },
+                  onClick: () => {
+                    setGoalEditing(false)
+                    if (goalText.trim() !== '') pipelineAction('set-goal', 'set_goal', { text: goalText.trim() }, translate('pipeline.advanced'))
+                  },
+                }, translate('pipeline.send')),
+              ])
+              : h('span', {
+                key: 'goal', 'data-pm-pipeline-goal-text': '1',
+                title: goal ?? '',
+                style: { flex: 1, minWidth: 120, fontSize: 12, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+              }, goal ?? translate('pipeline.noGoal')),
+            goalEditing
+              ? null
+              : h('button', {
+                key: 'edit', type: 'button', 'data-pm-pipeline-goal-edit': '1',
+                title: translate('pipeline.goal'),
+                style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11, flex: 'none' },
+                onClick: () => { setGoalText(goal ?? ''); setGoalEditing(true) },
+              }, '✎'),
+            h('span', { key: 'budget', 'data-pm-pipeline-budget': `${turnsUsed}/${maxTurns}`, style: captionStyle },
+              `${translate('pipeline.budget')} · ${budgetText}`),
+            pipelineTerminated
+              ? h('span', {
+                key: 'terminated', 'data-pm-pipeline-terminated-badge': '1',
+                style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)', fontWeight: 600 },
+              }, translate('pipeline.terminated'))
+              : null,
+          ].filter(Boolean))
+        }
+
+        /** Information pipe: the stages' shared message channel. */
+        function renderPipeStrip() {
+          const messages = asArray(pipeStatus?.messages)
+          const undelivered = Number(pipeStatus?.undelivered ?? messages.filter(message => asRecord(message).delivered !== true).length) || 0
+          return h('section', {
+            key: 'pipe',
+            'data-pm-pipe': pipelineRoot,
+            'data-pm-pipe-count': String(messages.length),
+            'data-pm-pipe-undelivered': String(undelivered),
+            className: 'pmv2-pipe',
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 3,
+              padding: '5px 8px', border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-md)',
+            },
+          }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.pipe')),
+              h('span', { key: 'count', style: captionStyle }, `· ${messages.length}`),
+              undelivered > 0
+                ? h('span', { key: 'undelivered', 'data-pm-pipe-undelivered-badge': String(undelivered), style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } },
+                  translate('pipeline.undelivered', { count: undelivered }))
+                : null,
+              h('div', { key: 'spacer', style: { flex: 1 } }),
+              undelivered > 0
+                ? h('button', {
+                  key: 'deliver', type: 'button', 'data-pm-pipe-deliver': '1', disabled: busy !== '',
+                  style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 },
+                  onClick: () => pipeAction('pipe-deliver', 'deliver', {}, translate('pipeline.provided')),
+                }, translate('pipeline.deliver'))
+                : null,
+            ].filter(Boolean)),
+            messages.length === 0
+              ? h('span', { key: 'empty', style: captionStyle }, translate('pipeline.pipeEmpty'))
+              : messages.slice(-5).map(message => h('div', {
+                key: `m-${String(asRecord(message).seq ?? '')}`,
+                'data-pm-pipe-message': String(asRecord(message).seq ?? ''),
+                'data-pm-pipe-from': asText(asRecord(message).from) ?? '',
+                'data-pm-pipe-to': asText(asRecord(message).to) ?? '',
+                style: { display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0 },
+              }, [
+                h('span', { key: 'from', style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-brand-primary)' } },
+                  `${stageLabel(asText(asRecord(message).from) ?? 'EXECUTE')} → ${stageLabel(asText(asRecord(message).to) ?? 'ORCHESTRATE')}`),
+                h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                  asText(asRecord(message).text) ?? ''),
+                asRecord(message).delivered === true ? null : h('span', { key: 'pending', style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } }, '•'),
+              ].filter(Boolean)))
+          ])
+        }
+
+        /** TOOLS stage: active tool calls and the MCP/sandbox servers. */
+        function renderToolsStage(meta) {
+          const active = asArray(asRecord(meta).active)
+          const servers = asArray(asRecord(meta).servers)
+          if (active.length === 0 && servers.length === 0) {
+            return h('div', { key: 'none', 'data-pm-tool-empty': '1', style: captionStyle }, translate('pipeline.noTools'))
+          }
+          return h('div', { key: 'tools-stage', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+            active.length === 0 ? null : h('div', { key: 'a-title', style: captionStyle }, translate('pipeline.toolActive')),
+            ...active.slice(0, 8).map((call, index) => h('div', {
+              key: `a-${index}`,
+              'data-pm-tool-active': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
+              style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)' },
+            }, [
+              h('span', { key: 'tool', style: { fontWeight: 600, flex: 'none' } }, asText(asRecord(call).toolName) ?? 'tool'),
+              h('span', { key: 'session', style: { ...captionStyle, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, asText(asRecord(call).sessionId) ?? ''),
+              h('span', { key: 'age', style: captionStyle }, waitingAge(asRecord(call).at)),
+            ])),
+            servers.length === 0 ? null : h('div', { key: 's-title', style: captionStyle }, translate('pipeline.toolServers')),
+            ...servers.slice(0, 8).map((server, index) => h('div', {
+              key: `s-${index}`,
+              'data-pm-tool-server': asText(asRecord(server).id) ?? '',
+              style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px' },
+            }, [
+              h('span', { key: 'label', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                asText(asRecord(server).label) ?? asText(asRecord(server).id) ?? 'server'),
+              h('span', { key: 'state', style: captionStyle }, asText(asRecord(server).state) ?? ''),
+            ])),
+          ].filter(Boolean))
+        }
+
+        /** HUMAN stage: pending approvals and versioned artifacts. */
+        function renderHumanStage(meta) {
+          const pendingIds = new Set(asArray(asRecord(meta).pending).map(entry => asText(entry.id)))
+          const pending = approvalRows.filter(entry => pendingIds.size === 0 || pendingIds.has(asText(entry.id)))
+          const blocks = [h('div', { key: 'p-title', style: captionStyle }, translate('pipeline.pendingDecisions'))]
+          if (pending.length === 0) {
+            blocks.push(h('div', { key: 'p-none', style: captionStyle }, translate('tools.approveEmpty')))
+          } else {
+            for (const entry of pending.slice(0, 4)) {
+              const sessionId = asText(entry.session) ?? ''
+              blocks.push(h('div', {
+                key: `p-${asText(entry.id)}`,
+                'data-pm-human-pending': asText(entry.id) ?? '',
+                style: { display: 'flex', flexDirection: 'column', gap: 3 },
+              }, [
+                h('div', { key: 'meta', style: captionStyle }, `${sessionId}`),
+                renderApproval(sessionId, entry),
+              ]))
+            }
+          }
+          blocks.push(h('div', { key: 'a-title', style: { ...captionStyle, marginTop: 2 } }, translate('pipeline.artifacts')))
+          if (artifactRows.length === 0) {
+            blocks.push(h('div', { key: 'a-none', style: captionStyle }, translate('pipeline.noArtifacts')))
+          } else {
+            for (const artifact of artifactRows.slice(0, 8)) {
+              const artifactId = asText(artifact.id) ?? ''
+              const state = asText(artifact.state) ?? 'draft'
+              const version = Number(artifact.version) || 0
+              blocks.push(h('div', {
+                key: `a-${artifactId}`,
+                'data-pm-human-artifact': artifactId,
+                'data-pm-artifact-state': state,
+                'data-pm-artifact-version': String(version),
+                style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)' },
+              }, [
+                h('span', { key: 'title', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                  asText(artifact.title) ?? artifactId),
+                h('span', { key: 'state', style: captionStyle }, state === 'committed'
+                  ? translate('pipeline.artifactCommitted', { version })
+                  : translate('pipeline.artifactDraft', { version })),
+                state === 'committed' ? null : h('button', {
+                  key: 'commit', type: 'button', 'data-pm-artifact-commit': artifactId, disabled: busy !== '',
+                  style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 },
+                  onClick: () => invoke(`commit-${artifactId}`, `pm://dsh/artifact/${encodeURIComponent(`${pipelineRoot}:${artifactId}`)}`, 'commit', {}, translate('pipeline.committed')),
+                }, translate('pipeline.commit')),
+              ].filter(Boolean)))
+            }
+          }
+          return h('div', { key: 'human-stage', style: { display: 'flex', flexDirection: 'column', gap: 5 } }, blocks)
+        }
+
+        /** Assign picker: add a live session to a stage. */
+        function renderAssignPicker(stage) {
+          if (assignStage !== stage) return null
+          const candidates = visibleAgents.filter(agent => {
+            const id = asText(agent.id) ?? ''
+            if (id === '') return false
+            if (stage !== 'ORCHESTRATE' && assignedSessionIds.has(id)) return false
+            return true
+          })
+          return h('div', {
+            key: `assign-${stage}`,
+            'data-pm-stage-assign-picker': stage,
+            role: 'menu',
+            style: {
+              position: 'absolute', top: 28, left: 0, zIndex: 60,
+              display: 'flex', flexDirection: 'column', gap: 2, padding: 6, minWidth: 200, maxWidth: 320,
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.28)', isolation: 'isolate',
+            },
+          }, [
+            h('div', { key: 'head', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.selectSession')),
+            candidates.length === 0
+              ? h('div', { key: 'none', style: captionStyle }, translate('pipeline.noSession'))
+              : candidates.slice(0, 12).map(agent => {
+                const id = asText(agent.id) ?? ''
+                return h('button', {
+                  key: id, type: 'button', role: 'menuitem', 'data-pm-assign-session': id,
+                  style: { ...buttonStyle, justifyContent: 'flex-start', textAlign: 'left', minHeight: 26, padding: '2px 8px', fontSize: 11 },
+                  onClick: async () => {
+                    await pipelineAction(`assign-${stage}-${id}`, 'assign', { stage, sessionId: id }, translate('pipeline.assigned'))
+                    setAssignStage(null)
+                  },
+                }, `${asText(asRecord(agent.status).title) ?? id} · ${id}`)
+              }),
+          ])
+        }
+
+        /** Provide-info overlay: stage-to-stage pipe message. */
+        function renderProvideOverlay() {
+          if (provide === null) return null
+          const from = asText(provide.from) ?? 'EXECUTE'
+          const to = asText(provide.to) ?? 'ORCHESTRATE'
+          const text = String(provide.text ?? '')
+          return h('div', {
+            key: 'provide',
+            'data-pm-provide': `${from}:${to}`,
+            role: 'dialog',
+            'aria-label': translate('pipeline.provide'),
+            style: {
+              position: 'absolute', inset: 0, zIndex: 70,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              background: 'rgba(0, 0, 0, 0.32)',
+            },
+          }, [h('div', {
+            key: 'panel',
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 8, padding: 12, width: 360, maxWidth: '90%',
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.32)',
+            },
+          }, [
+            h('div', { key: 'title', style: { fontSize: 12, fontWeight: 600 } }, translate('pipeline.provide')),
+            h('div', { key: 'route', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('span', { key: 'from', style: captionStyle }, `${translate('pipeline.from')}: ${stageLabel(from)}`),
+              h('span', { key: 'arrow', style: captionStyle }, '→'),
+              h('select', {
+                key: 'to', 'data-pm-provide-to': '1', value: to, 'aria-label': translate('pipeline.to'),
+                style: { ...inputStyle, flex: 1, padding: '2px 4px' },
+                onChange: event => setProvide(current => current === null ? current : ({ ...current, to: event.target.value })),
+              }, STAGES.filter(stage => stage !== from).map(stage => h('option', { key: stage, value: stage }, stageLabel(stage)))),
+            ]),
+            h('textarea', {
+              key: 'text', 'data-pm-provide-text': '1', value: text, rows: 3,
+              'aria-label': translate('pipeline.provide'),
+              placeholder: translate('tools.placeholder'),
+              onChange: event => setProvide(current => current === null ? current : ({ ...current, text: event.target.value })),
+              style: { ...inputStyle, resize: 'vertical', minHeight: 60, fontFamily: 'inherit' },
+            }),
+            h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+              h('div', { key: 'spacer', style: { flex: 1 } }),
+              h('button', {
+                key: 'cancel', type: 'button', style: buttonStyle,
+                onClick: () => setProvide(null),
+              }, translate('tools.cancel')),
+              h('button', {
+                key: 'send', type: 'button', disabled: text.trim() === '' || busy !== '',
+                style: withDisabled(primaryButtonStyle, text.trim() === '' || busy !== ''),
+                onClick: async () => {
+                  const sent = await pipeAction(`provide-${from}-${to}`, 'send', { from, to, text: text.trim() }, translate('pipeline.provided'))
+                  if (sent) setProvide(null)
+                },
+              }, translate('pipeline.send')),
+            ]),
+          ])]) 
+        }
+
+        /** One pipeline stage column. */
+        function renderStage(stage) {
+          const meta = asRecord(stageStatus[stage])
+          const state = asText(meta.state) ?? 'idle'
+          const derived = stage === 'TOOLS' || stage === 'HUMAN'
+          const entries = derived ? [] : stageEntries(stage)
+          const count = stage === 'TOOLS'
+            ? asArray(meta.active).length + asArray(meta.servers).length
+            : stage === 'HUMAN' ? asArray(meta.pending).length + artifactRows.length : entries.length
+          const actions = []
+          if (ASSIGNABLE_STAGES.includes(stage)) {
+            actions.push(h('button', {
+              key: 'assign', type: 'button', 'data-pm-stage-assign': stage,
+              disabled: pipelineTerminated,
+              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, pipelineTerminated),
+              onClick: () => setAssignStage(current => current === stage ? null : stage),
+            }, translate('pipeline.assign')))
+            actions.push(h('button', {
+              key: 'advance', type: 'button', 'data-pm-stage-advance': stage,
+              disabled: busy !== '' || pipelineTerminated || entries.length === 0,
+              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated || entries.length === 0),
+              onClick: () => pipelineAction(`advance-${stage}`, 'advance', { stage }, translate('pipeline.advanced')),
+            }, translate('pipeline.advance')))
+          }
+          actions.push(h('button', {
+            key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
+            style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
+            onClick: () => setProvide({ from: stage, to: stage === 'HUMAN' ? 'ORCHESTRATE' : 'HUMAN', text: '' }),
+          }, translate('pipeline.provide')))
+          return h('div', {
+            key: stage,
+            'data-pm-stage': stage,
+            'data-pm-stage-state': state,
+            'data-pm-stage-count': String(count),
+            style: { display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, position: 'relative' },
+          }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 5, padding: '4px 2px', borderBottom: `2px solid ${STAGE_COLORS[stage]}` } }, [
+              h('span', { key: 'name', style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', flex: 'none' } }, stageLabel(stage)),
+              h('span', { key: 'count', 'data-pm-stage-state-chip': state, className: 'pmv2-count', style: { ...captionStyle, flex: 'none', color: stageStateColor(state) } },
+                state === 'idle' ? String(count) : `${count} · ${stageStateText(state)}`),
+              h('span', { key: 'hint', style: { ...captionStyle, flex: 1, minWidth: 0, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                stageHint(stage, state, meta)),
+            ]),
+            h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
+            renderAssignPicker(stage),
+            ...(derived
+              ? [stage === 'TOOLS' ? renderToolsStage(meta) : renderHumanStage(meta)]
+              : (entries.length === 0
+                ? [h('div', { key: 'empty', style: captionStyle }, translate(`pipeline.empty.${stage.toLowerCase()}`))]
+                : entries.map((entry, index) => entry.agent === undefined
+                  ? h('div', {
+                    key: entry.sessionId, 'data-pm-stage-card': stage, 'data-pm-session': entry.sessionId,
+                    className: 'pmv2-card',
+                    style: { ...captionStyle, padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)' },
+                  }, `${entry.title} · ${entry.state}`)
+                  : renderCard(entry.agent, index, stage)))),
+          ])
+        }
+
+        function renderCard(agent, index = 0, stage) {
           const id = asText(agent.id) ?? ''
           const status = asRecord(agent.status)
+          // `lane` stays the agent's run lane (dot colour, RUN pulse); the
+          // pipeline stage is a separate label carried by the card.
           const lane = laneOf(agent)
+          const stageAttr = stage ?? lane
           const title = asText(status.title) ?? id
           const subagent = status.origin === 'subagent'
           const queue = asRecord(status.queue)
@@ -4038,13 +4584,16 @@ window.__ModuleLoader__.load({
           const focusedCard = focused === id
           // IDLE cards stay quiet; RUN/APPROVE cards surface what is happening
           // now. APPROVE says what it is blocked on instead of the last event.
+          const waitingEntry = pending.find(entry => asText(entry.askedAt) !== undefined) ?? pending[0]
           const activity = lane === 'IDLE'
             ? null
-            : renderActivity(rows, lane === 'APPROVE' && pending.length > 0 ? waitingAge(pending[0].askedAt) : undefined)
+            : renderActivity(rows, pending.length === 0 ? undefined : waitingAge(waitingEntry?.askedAt))
 
           return h('article', {
             key: id,
-            'data-pm-lane-card': lane,
+            'data-pm-lane-card': stageAttr,
+            'data-pm-stage-card': stageAttr,
+            'data-pm-stage': stage,
             'data-pm-session': id,
             'data-pm-card-focused': focusedCard ? 'true' : undefined,
             'data-pm-card-open': timelineOpen ? 'true' : undefined,
@@ -4070,7 +4619,7 @@ window.__ModuleLoader__.load({
             ].filter(Boolean)),
             meta === '' ? null : h('div', { key: 'meta', style: captionStyle }, meta),
             activity,
-            ...pending.map(approval => renderApproval(id, asRecord(approval))),
+            // Pending decisions live in the HUMAN stage, not on each card.
             timelineOpen ? renderWaterfall(rows) : null,
           ].filter(Boolean))
         }
@@ -4079,10 +4628,84 @@ window.__ModuleLoader__.load({
         const sessionEvents = asArray(asRecord(lanes.value).events)
         const archivedCount = allAgents.filter(archivedOf).length
         const visibleAgents = allAgents.filter(agent => archivedOf(agent) === false)
+        const agentById = new Map(visibleAgents.map(agent => [asText(agent.id) ?? '', agent]))
+
+        // ── pipeline selection ────────────────────────────────────────────
+        // The panel is the five-stage pipeline of the on-screen session (or the
+        // first live pipeline when nothing is on screen). An older host without
+        // the pipeline provider still renders by synthesizing the stages from
+        // the live agents, so the panel never goes blank mid-upgrade.
+        const onScreen = onScreenSession(ctx)
+        const pipelineStatuses = asArray(asRecord(lanes.value).pipelines)
+        const activePipeline = pipelineStatuses.find(entry => asText(entry.rootSessionId) === onScreen)
+          ?? pipelineStatuses.find(entry => pipelineStatuses.length === 1)
+          ?? pipelineStatuses[0]
+        const pipelineRoot = rootOverride
+          ?? asText(activePipeline?.rootSessionId)
+          ?? onScreen
+          ?? (asText(asRecord(visibleAgents.find(agent => asRecord(agent.status).origin !== 'subagent') ?? visibleAgents[0]).id) ?? '')
+        const pipeStatus = asArray(asRecord(lanes.value).pipes)
+          .find(entry => asText(entry.rootSessionId) === pipelineRoot)
+        const artifactRows = asArray(asRecord(lanes.value).artifacts)
+          .filter(entry => asText(entry.rootSessionId) === pipelineRoot)
+        /** Synthesized stages for a host that does not expose `dsh/pipeline`. */
+        const synthesizeStages = () => {
+          const root = visibleAgents.find(agent => asText(agent.id) === pipelineRoot)
+          const others = visibleAgents.filter(agent => agent !== root)
+          const sessionsOf = list => list.map(agent => ({
+            sessionId: asText(agent.id) ?? '',
+            title: asText(asRecord(agent.status).title) ?? asText(agent.id) ?? '',
+            state: asText(asRecord(agent.status).lane) === 'APPROVE' ? 'waiting'
+              : asText(asRecord(agent.status).lane) === 'RUN' ? 'running' : 'idle',
+            origin: asText(asRecord(asRecord(agent).status).origin) ?? 'root',
+          }))
+          return {
+            rootSessionId: pipelineRoot,
+            goal: undefined,
+            budget: {},
+            terminated: false,
+            stages: {
+              ORCHESTRATE: { state: asText(asRecord(root?.status).lane) === 'RUN' ? 'running' : 'idle', sessions: root === undefined ? [] : sessionsOf([root]) },
+              EXECUTE: { state: others.some(agent => asText(asRecord(agent.status).lane) === 'RUN') ? 'running' : 'idle', sessions: sessionsOf(others) },
+              TOOLS: { state: 'idle', active: [], servers: [] },
+              VALIDATE: { state: 'idle', sessions: [] },
+              HUMAN: { state: 'idle', pending: [], artifacts: [] },
+            },
+          }
+        }
+        const selectedPipeline = pipelineStatuses.find(entry => asText(entry.rootSessionId) === pipelineRoot) ?? activePipeline
+        const pipeline = selectedPipeline ?? synthesizeStages()
+        const stageStatus = asRecord(pipeline.stages)
+        /** Sessions pinned to one stage, joined with their live agent status. */
+        const stageSessions = (stage) => {
+          const list = asArray(asRecord(stageStatus[stage]).sessions)
+          return list.map(entry => {
+            const sessionId = asText(asRecord(entry).sessionId) ?? asText(entry.id) ?? ''
+            return {
+              sessionId,
+              title: asText(asRecord(entry).title) ?? asText(asRecord(agentById.get(sessionId)?.status).title) ?? sessionId,
+              state: asText(asRecord(entry).state) ?? 'idle',
+              origin: asText(asRecord(entry).origin),
+              agent: agentById.get(sessionId),
+            }
+          }).filter(entry => entry.sessionId !== '')
+        }
+        const stageOfSession = (sessionId) => {
+          for (const stage of STAGES) {
+            if (stage === 'TOOLS' || stage === 'HUMAN') continue
+            if (stageSessions(stage).some(entry => entry.sessionId === sessionId)) return stage
+          }
+          return undefined
+        }
+        const assignedSessionIds = new Set()
+        for (const stage of ASSIGNABLE_STAGES) for (const entry of stageSessions(stage)) assignedSessionIds.add(entry.sessionId)
+        const pipelineTerminated = pipeline.terminated === true
+        const budget = asRecord(pipeline.budget)
         const matchesFilters = (agent) => {
           const status = asRecord(agent.status)
           const id = asText(agent.id) ?? ''
-          if (filters.lanes.includes(laneOf(agent)) === false) return false
+          const stage = stageOfSession(id) ?? 'EXECUTE'
+          if (filters.stages.includes(stage) === false) return false
           if (filters.subagents === false && status.origin === 'subagent') return false
           const query = String(filters.query ?? '').trim().toLowerCase()
           if (query !== '') {
@@ -4095,8 +4718,6 @@ window.__ModuleLoader__.load({
           }
           return true
         }
-        const shownAgents = visibleAgents.filter(matchesFilters)
-        const groups = groupLanes(shownAgents)
         // Settled decisions stay visible as a compact trail: the APPROVE lane
         // is otherwise just an empty column on a quiet day, and the operator
         // cannot tell whether it works or whether nothing is waiting.
@@ -4119,18 +4740,12 @@ window.__ModuleLoader__.load({
             const b = Date.parse(String(asRecord(right).askedAt ?? ''))
             return (Number.isFinite(a) ? a : 0) - (Number.isFinite(b) ? b : 0)
           })
-        const visibleLanes = LANES.filter(lane => filters.lanes.includes(lane))
         const loaded = lanes.value !== null
-        // The lane header counts decisions, not agents: the queue sees every
-        // pending decision (even one whose card is filtered out or archived),
-        // so it is the authoritative total; the visible-card sum can never be
-        // larger and guards a failed/slow approvals read.
-        const decisions = Math.max(
-          groups.APPROVE.reduce((sum, agent) => sum + pendingOf(agent).length, 0),
-          approvalRows.length,
-        )
+        const activeStages = STAGES.filter(stage => filters.stages.includes(stage))
+        const decisions = approvalRows.length
         const decisionWait = approvalRows.length === 0 ? undefined : waitingAge(approvalRows[0].askedAt)
-        const activeFilterCount = (filters.lanes.length === LANES.length ? 0 : 1)
+        const stageFiltersAll = filters.stages.length === STAGES.length
+        const activeFilterCount = (stageFiltersAll ? 0 : 1)
           + (filters.subagents === false ? 1 : 0)
           + (filters.activeOnly === true ? 1 : 0)
           + (String(filters.query ?? '').trim() !== '' ? 1 : 0)
@@ -4173,7 +4788,17 @@ window.__ModuleLoader__.load({
           }, [
             item('new-session', newDisabled ? translate('tools.creating') : translate('tools.newSession'), startSession, newDisabled),
             item('refresh', translate('tools.refresh'), () => lanes.reload()),
-          ])
+            item('drawer-overview', translate('panel.tab.overview'), () => panelStore.set('overview')),
+            item('drawer-executions', translate('panel.tab.executions'), () => panelStore.set('executions')),
+            item('drawer-console', translate('panel.tab.console'), () => panelStore.set('console')),
+            pipelineTerminated
+              ? null
+              : item('terminate', confirmTerminate ? translate('pipeline.terminateConfirm') : translate('pipeline.terminate'), () => {
+                if (confirmTerminate !== true) { setConfirmTerminate(true); return }
+                setConfirmTerminate(false)
+                invoke('pipeline-terminate', `pm://dsh/pipeline/${encodeURIComponent(pipelineRoot)}`, 'terminate', { reason: 'panel' }, translate('pipeline.terminated'))
+              }),
+          ].filter(Boolean))
         }
 
         /** Filter bar under the toolbar: lanes, subagents, activity, query. */
@@ -4200,20 +4825,20 @@ window.__ModuleLoader__.load({
               padding: '2px 0', border: 'none', background: 'transparent',
             },
           }, [
-            h('span', { key: 'lane-label', style: captionStyle }, translate('tools.filterLanes')),
-            ...LANES.map(lane => h('button', {
-              key: `lane-${lane}`,
+            h('span', { key: 'lane-label', style: captionStyle }, translate('pipeline.stageLabel')),
+            ...STAGES.map(stage => h('button', {
+              key: `stage-${stage}`,
               type: 'button',
-              'data-pm-filter-lane': lane,
-              'aria-pressed': filters.lanes.includes(lane),
-              style: pressedStyle(filters.lanes.includes(lane)),
+              'data-pm-filter-stage': stage,
+              'aria-pressed': filters.stages.includes(stage),
+              style: pressedStyle(filters.stages.includes(stage)),
               onClick: () => setFilters(current => ({
                 ...current,
-                lanes: current.lanes.includes(lane)
-                  ? current.lanes.filter(value => value !== lane)
-                  : [...current.lanes, lane],
+                stages: current.stages.includes(stage)
+                  ? current.stages.filter(value => value !== stage)
+                  : [...current.stages, stage],
               })),
-            }, lane)),
+            }, translate(`pipeline.stage.${stage.toLowerCase()}`))),
             h('span', { key: 'sep', style: { ...captionStyle, opacity: 0.4 } }, '|'),
             h('button', {
               key: 'subagents',
@@ -4246,7 +4871,7 @@ window.__ModuleLoader__.load({
               type: 'button',
               'data-pm-filter-reset': '1',
               style: buttonStyle,
-              onClick: () => setFilters({ lanes: [...LANES], subagents: true, query: '', activeOnly: false }),
+              onClick: () => setFilters({ stages: [...STAGES], subagents: true, query: '', activeOnly: false }),
             }, translate('tools.filterReset')),
             activeFilterCount > 0
               ? h('span', {
@@ -4385,6 +5010,21 @@ window.__ModuleLoader__.load({
             setDockMenuOpen(false)
             if (action === 'timeline') { toggleTimeline(agent ?? { id: dock.sessionId }); return }
             if (action === 'open') { open(dock.sessionId); return }
+            const stage = stageOfSession(dock.sessionId)
+            if (action === 'advance') {
+              if (stage !== undefined) pipelineAction(`advance-${dock.sessionId}`, 'advance', { stage }, translate('pipeline.advanced'))
+              return
+            }
+            if (action === 'provide') {
+              setProvide({ from: stage ?? 'EXECUTE', to: 'ORCHESTRATE', text: '' })
+              return
+            }
+            if (action === 'release') {
+              if (stage !== undefined && ASSIGNABLE_STAGES.includes(stage) && stage !== 'ORCHESTRATE') {
+                pipelineAction(`release-${dock.sessionId}`, 'release', { stage, sessionId: dock.sessionId }, translate('pipeline.released'))
+              }
+              return
+            }
             if (action === 'cancel') {
               if (confirming === dock.sessionId) cancel(agent)
               else setConfirming(dock.sessionId)
@@ -4623,6 +5263,33 @@ window.__ModuleLoader__.load({
                       }, [
                         actionButton('timeline', translate('tools.dockTimeline')),
                         actionButton('open', translate('tools.dockOpen')),
+                        h('button', {
+                          key: 'stage-advance', type: 'button', role: 'menuitem',
+                          'data-pm-dock-stage-action': 'advance', 'aria-label': translate('pipeline.advance'),
+                          title: translate('pipeline.advance'),
+                          disabled: pipelineTerminated || busy !== '',
+                          style: withDisabled({
+                            ...buttonStyle, width: 30, height: 30, flex: 'none', padding: 0,
+                            justifyContent: 'center',
+                          }, pipelineTerminated || busy !== ''),
+                          onClick: () => runDockAction('advance'),
+                        }, '↑'),
+                        h('button', {
+                          key: 'stage-provide', type: 'button', role: 'menuitem',
+                          'data-pm-dock-stage-action': 'provide', 'aria-label': translate('pipeline.provide'),
+                          title: translate('pipeline.provide'),
+                          style: { ...buttonStyle, width: 30, height: 30, flex: 'none', padding: 0, justifyContent: 'center' },
+                          onClick: () => runDockAction('provide'),
+                        }, '⇄'),
+                        stageOfSession(dock.sessionId) === undefined || stageOfSession(dock.sessionId) === 'ORCHESTRATE'
+                          ? null
+                          : h('button', {
+                            key: 'stage-release', type: 'button', role: 'menuitem',
+                            'data-pm-dock-stage-action': 'release', 'aria-label': translate('pipeline.release'),
+                            title: translate('pipeline.release'),
+                            style: { ...buttonStyle, width: 30, height: 30, flex: 'none', padding: 0, justifyContent: 'center' },
+                            onClick: () => runDockAction('release'),
+                          }, '−'),
                         lane === 'IDLE' || subagent || agent === undefined
                           ? null
                           : actionButton('cancel', confirming === dock.sessionId ? translate('tools.cancelConfirm') : translate('tools.dockCancel')),
@@ -4699,6 +5366,8 @@ window.__ModuleLoader__.load({
           ]),
           noteFor('new-session'),
           renderFilters(),
+          !loaded ? null : renderPipelineHeader(),
+          !loaded ? null : renderPipeStrip(),
           lanes.failed && loaded
             ? h('p', { key: 'stale', role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', margin: 0 } },
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
@@ -4708,35 +5377,14 @@ window.__ModuleLoader__.load({
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
             : null,
           lanes.value === null && !lanes.failed ? h('p', { key: 'loading', role: 'status', style: captionStyle }, translate('tools.loading')) : null,
-          approvalRows.length === 0 ? null : renderDecisionQueue(approvalRows),
-          !loaded ? null : visibleLanes.length === 0 ? h('p', {
+          !loaded ? null : activeStages.length === 0 ? h('p', {
             key: 'lanes-hidden', 'data-pm-lanes-hidden': '1', role: 'status', style: captionStyle,
           }, translate('tools.filterAllHidden')) : h('div', {
-            key: 'lanes',
-            style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, alignItems: 'start' },
-          }, visibleLanes.map(lane => h('div', {
-            key: lane,
-            'data-pm-lane': lane,
-            style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
-          }, [
-            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 2px', borderBottom: `2px solid ${LANE_COLORS[lane]}` } }, [
-              h('span', { key: 'name', style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em' } }, lane),
-              h('span', { key: `n-${groups[lane].length}-${lane === 'APPROVE' ? decisions : 0}`, className: 'pmv2-count', style: captionStyle }, lane === 'APPROVE' && decisions > 0
-                ? `${groups[lane].length} · ${translate('tools.decisions', { count: decisions })}`
-                : String(groups[lane].length)),
-              h('span', { key: 'hint', style: { ...captionStyle, flex: 1, textAlign: 'right' } },
-                lane === 'APPROVE' && decisionWait !== undefined && decisionWait !== ''
-                  ? `${translate('tools.lane.hint.APPROVE')} · ${translate('tools.waitingFor', { age: decisionWait })}`
-                  : translate(`tools.lane.hint.${lane}`)),
-            ]),
-            ...(groups[lane].length === 0
-              ? [shownAgents.length === 0
-                ? h('div', { key: 'empty', style: captionStyle }, translate('tools.filterNoMatch'))
-                : lane === 'APPROVE'
-                  ? renderApproveEmpty(decisionHistory)
-                  : h('div', { key: 'empty', style: captionStyle }, translate('tools.empty'))]
-              : groups[lane].map((agent, index) => renderCard(agent, index))),
-          ]))),
+            key: 'stages',
+            'data-pm-stages': '1',
+            style: { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(210px, 1fr))', gap: 10, alignItems: 'start' },
+          }, activeStages.map(stage => renderStage(stage))),
+          provide === null ? null : renderProvideOverlay(),
           ]),
           renderDock(),
         ].filter(Boolean))
@@ -4750,47 +5398,65 @@ window.__ModuleLoader__.load({
         useLocaleRefresh(ctx)
         const pendingCount = Number(asRecord(asRecord(asRecord(monitor.value).metrics).approvals).pending) || 0
         const layout = serviceOf(ctx, 'layout')
-        const body = tab === 'tools' ? h(ToolsTab, { key: 'tools' })
-          : tab === 'executions' ? h(ExecutionsTab, { key: 'executions' })
-          : tab === 'console' ? h(ConsoleTab, { key: 'console' })
-          : h(OverviewTab, { key: 'overview' })
+        const drawer = PANEL_DRAWERS.includes(tab) ? tab : null
+        const drawerBody = drawer === 'overview' ? h(OverviewTab, { key: 'overview' })
+          : drawer === 'executions' ? h(ExecutionsTab, { key: 'executions' })
+          : drawer === 'console' ? h(ConsoleTab, { key: 'console' })
+          : null
         return h('section', {
           'data-pm-panel': 'global',
           'data-pm-tab': tab,
+          'data-pm-main': 'pipeline',
           style: {
+            position: 'relative',
             display: 'flex', flexDirection: 'column', gap: 10,
-            padding: '14px 18px', height: '100%', minHeight: 0, overflow: 'auto',
+            padding: '14px 18px', height: '100%', minHeight: 0, overflow: 'hidden',
             fontSize: 13, color: 'var(--dsw-alias-label-primary)',
           },
         }, [
           h('div', { key: 'header', style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } }, [
             h('h2', { key: 't', style: { margin: 0, fontSize: 16, fontWeight: 600 } }, translate('panel.title')),
-            h('div', { key: 'tabs', role: 'tablist', className: 'pmv2-tabs', style: { display: 'flex', gap: 4, flex: 1 } }, PANEL_TABS.map(name => h('button', {
-              key: name,
-              type: 'button',
-              role: 'tab',
-              'aria-selected': tab === name,
-              'data-pm-tab-button': name,
-              onClick: () => panelStore.set(name),
-              style: {
-                ...buttonStyle,
-                fontWeight: tab === name ? 600 : 400,
-                color: tab === name ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
-                background: tab === name ? 'var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover))' : 'transparent',
-                border: tab === name ? '1px solid var(--dsw-alias-border-selected, var(--dsw-alias-border-l1))' : '1px solid transparent',
-              },
-            }, name === 'tools' && pendingCount > 0
-              ? `${translate('panel.tab.tools')} (${pendingCount})`
-              : translate(`panel.tab.${name}`)))),
+            h('span', { key: 'pipeline', style: { ...captionStyle, flex: 1 } }, translate('pipeline.title')),
+            pendingCount > 0
+              ? h('button', {
+                key: 'pending', type: 'button', 'data-pm-panel-pending': String(pendingCount),
+                style: { ...buttonStyle, color: 'var(--dsw-alias-state-warn-primary)', borderColor: 'var(--dsw-alias-state-warn-primary)' },
+                onClick: () => panelStore.set('pipeline'),
+              }, `${translate('pipeline.pendingDecisions')} · ${pendingCount}`)
+              : null,
+            drawer === null ? null : h('button', {
+              key: 'drawer-close', type: 'button', 'data-pm-drawer-close': drawer, style: buttonStyle,
+              onClick: () => panelStore.set('pipeline'),
+            }, translate('pipeline.closeDrawer')),
             h('button', {
               key: 'back', type: 'button', style: buttonStyle,
               onClick: () => { if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null) },
             }, translate('panel.back')),
           ]),
           h('div', {
-            key: 'body', role: 'tabpanel', className: 'pmv2-body',
+            key: 'body', className: 'pmv2-body',
             style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' },
-          }, [h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS), body]),
+          }, [h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS), h(ToolsTab, { key: 'pipeline' })]),
+          drawer === null ? null : h('div', {
+            key: 'drawer',
+            'data-pm-drawer': drawer,
+            style: {
+              position: 'absolute', inset: 0, zIndex: 40,
+              display: 'flex', flexDirection: 'column', gap: 10,
+              padding: '14px 18px', overflow: 'auto',
+              background: 'var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, white))',
+            },
+          }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8 } }, [
+              h('h3', { key: 't', style: { margin: 0, fontSize: 14 } }, translate(`panel.tab.${drawer}`)),
+              h('div', { key: 's', style: { flex: 1 } }),
+              h('button', {
+                key: 'close', type: 'button', 'data-pm-drawer-close': drawer, style: buttonStyle,
+                onClick: () => panelStore.set('pipeline'),
+              }, translate('pipeline.closeDrawer')),
+            ]),
+            drawerBody,
+          ]),
         ])
       }
 
@@ -5022,7 +5688,8 @@ window.__ModuleLoader__.load({
       __test: {
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
-        laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, LANES, flipCards, motionAllowed,
+        laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, PANEL_DRAWERS, LANES,
+        STAGES, ASSIGNABLE_STAGES, STAGE_COLORS, flipCards, motionAllowed,
         archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail, eventsOfSession,
         mentionSegments, renderRefChip, svgIcon, mentionToken, fileMention, triggerBoundaryOk,
         rankByName, alignmentScore, relativeAge, commandRowOf, slashMenuRows, skillMenuRows,

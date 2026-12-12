@@ -205,7 +205,7 @@ pmctl 'history limit=10'
 - 表达面：聊天框仍是 textarea（透明文本 + 对齐层），命令/技能 token 渲染为**纯文字 chip**（`data-pm-ref-token`，无图标），文件/文件夹/会话渲染为 **14px 图标 + 名称 chip**，`title` = 显示名；claim 命令选中后插入**本地化 token chip** 并显示原生灰色参数提示（`data-pm-dock-hint`），发送前把 token 回译成规范名（`/目标` → `/goal`）；无参数命令选中即执行并消费 token。
 - 已知偏差：textarea 方案下 chip 的可见宽度被原始 token 的字符宽度约束（原生 chip 宽度参与排版），因此长路径/会话 mention 的 chip 与后续文字之间会出现原生没有的空白；命令/技能 token 的宽度与显示完全一致，无此问题。若要做到像素级一致，下一步需要把 composer 换成 contenteditable（原生就是 Lexical）。
 
-验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 17 个离线套件 792 项检查全绿；线上 bundle rev `2fdb72e178a4`、259227 字节，与仓库逐字节一致。
+验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 18 个离线套件 871 项检查全绿；线上 bundle rev `e1a8bb42ef0a`、299125 字节，与仓库逐字节一致。
 
 ## 11. 面板文案固定英文，不跟随 DSH 语言
 
@@ -221,7 +221,7 @@ pmctl 'history limit=10'
 3. 新增 `useLocaleRefresh(ctx)`：在**状态栏 StatusDock** 与**全局面板 GlobalPanel** 里订阅 locale 快照，切换语言时 bump 一次渲染；单词表按调用读 active 语言，重渲染即可全量更新（mention 菜单下次打开也立即是新语言）。hooks 追加在既有 hook 之后，不改变原有槽位。
 4. 激活时序仍兜底：`ctx.inject(['locale'])` 等迟到服务 + 组件挂载时重读（K55h/K55i）。
 
-验证：K55d 用真实形状的 locale face（快照对象 + `bind`）断言 `mention.section.add === '添加'`、`mention.cmd.goal.label === '目标'`；K55e 在同一个模块里把 active 切到 `en` 后再次 `translate` 立即得到 `Add`/`Goal`（无需重新注册）；K55f 覆盖没有 `bind()` 的精简组合；K55g 断言两个组件都调用 `useLocaleRefresh` 且不依赖 `boundTranslate`；K55h/K55i 覆盖激活时序——apply 时 locale 服务尚未 provide，可选 `ctx.inject(['locale'])` 在服务出现后完成绑定，翻译从英文回退切到中文；K55j 覆盖注册被宿主拒绝的情形，断言仍渲染本地字典而不是 i18n key。client 188/188、17 套件 792 项全绿。
+验证：K55d 用真实形状的 locale face（快照对象 + `bind`）断言 `mention.section.add === '添加'`、`mention.cmd.goal.label === '目标'`；K55e 在同一个模块里把 active 切到 `en` 后再次 `translate` 立即得到 `Add`/`Goal`（无需重新注册）；K55f 覆盖没有 `bind()` 的精简组合；K55g 断言两个组件都调用 `useLocaleRefresh` 且不依赖 `boundTranslate`；K55h/K55i 覆盖激活时序——apply 时 locale 服务尚未 provide，可选 `ctx.inject(['locale'])` 在服务出现后完成绑定，翻译从英文回退切到中文；K55j 覆盖注册被宿主拒绝的情形，断言仍渲染本地字典而不是 i18n key。client 200/200、18 套件 871 项全绿（含 pm.pipeline 67/67）。
 
 ## 12. APPROVE 泳道永远是空的
 
@@ -241,3 +241,24 @@ pmctl 'history limit=10'
 5. APPROVE 泳道补上空态语义：没有挂起决定时显示「当前没有待决事项」+ 最近 3 条已结算决定（结果、工具/问题、距决定时长），挂起块显示「已等待 {age}」；泳道不再是一列无法判断是否工作的空白（K57/K57b 覆盖）。
 
 线上验证：重新加载插件后，用 `ask_user_question` 提了一个真实问题；`/pm/monitor` 的 `metrics.approvals` 变为 `{pending:1}`（挂起期），用户从面板决定后变为 `{pending:0, history:1}`，`dsh/approval` 对象记录 `kind=question,state=answered,decidedBy=pm,askedAt/decidedAt` 完整——即 APPROVE 链路（tracker → agent.status.pending → APPROVE 泳道 → 面板决策）已真实跑通。
+
+## 13. v3 五阶段信息管道重构
+
+2026-12-13 起，面板从「IDLE / RUN / APPROVE 三泳道」重构为「编排 / 执行 / 工具 / 验证 / 人工」五阶段信息管道，作为唯一主界面；共享聊天 dock 保留为唯一输入形态。
+
+**对象模型**（`packages/host/src/providers/pipeline.js`，契约与实测差异见 `docs/pipeline-lanes.md`）：
+- `dsh/pipeline/<root>`：每个 live 会话一条管道，`status.stages` 从 `hub.store` 的 session/agent/event/mcp/approval 快照派生（不新增状态机）；动作 assign/release/advance/provide/set_goal/set_budget/terminate/draft_artifact。
+- `dsh/pipe/<root>`：阶段间单向消息环（上限 100），`send` + `deliver`（通过 agent.inject 投递，不唤醒）。
+- `dsh/artifact/<root>:<art>`：版本化工件，`write` 生成 draft，`commit` 是 humanOnly R2，`discard` 后不可再操作。
+
+**信息三级动作**：推进自身工作（advance → queue prompt）、向其他阶段提供信息（pipe.send / pipeline.provide / deliver）、回答外部提问（dsh/approval）。除此之外阶段之间没有通道。
+
+**HUMAN 阶段与旧 APPROVE 修复的关系**：待决审批/提问仍由 `approvals.js` 追踪器投影为 `dsh/approval`；§12 的 waterfall `prepend` 修复继续生效，HUMAN 阶段按管道成员过滤展示 pending，历史决定保留在 tracker 历史中。
+
+**线上验证**：
+- kinds 列表新增 `dsh/pipeline`、`dsh/pipe`、`dsh/artifact`（三类对象注册成功，共 31 类）；
+- live Host 产出 11 条管道；当前根会话 ORCHESTRATE/EXECUTE/TOOLS = running、VALIDATE/HUMAN = idle（EXECUTE 自动收录 1 个子会话，TOOLS 4 条活动工具调用）；
+- `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，`count:1, undelivered:1`；
+- 面板 bundle rev `e1a8bb42ef0a`（299125 字节）与仓库逐字节一致，刷新后五泳道主界面可用。
+
+**离线验证**：`pm.pipeline.test.mjs` 67/67、`pm.client.test.mjs` 200/200；全套 18/18 套件 871 项绿。
