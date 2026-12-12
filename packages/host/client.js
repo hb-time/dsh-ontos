@@ -2782,7 +2782,6 @@ window.__ModuleLoader__.load({
           const lane = agent === undefined ? 'IDLE' : laneOf(agent)
           const subagent = status.origin === 'subagent'
           const canChat = agent !== undefined && subagent === false && lane !== 'APPROVE'
-          const title = asText(status.title) ?? dock.sessionId
           const draft = typeof drafts[dock.sessionId] === 'string' ? drafts[dock.sessionId] : ''
           const picker = mention !== null && mention.sessionId === dock.sessionId ? mention : null
           const sendDisabled = busy !== '' || draft.trim() === ''
@@ -2933,24 +2932,6 @@ window.__ModuleLoader__.load({
                 : { opacity: 1 }),
             },
           }, [
-            // Title outside the boxes, above them, regular weight. No close button:
-            // the dock closes on the same card, an outside click or Escape.
-            h('div', { key: 'title', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-              h('span', {
-                key: 'dot', 'data-pm-dock-status-dot': lane,
-                title: lane,
-                className: lane === 'RUN' ? 'pmv2-dot-run' : undefined,
-                style: { width: 7, height: 7, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' },
-              }),
-              h('span', {
-                key: 't', 'data-pm-dock-title': '1',
-                style: { fontSize: 13, fontWeight: 400, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' },
-              }, title),
-              h('span', {
-                key: 'mode-chip', 'data-pm-dock-mode-chip': dockMode,
-                style: { ...captionStyle, flex: 'none', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999, padding: '0 6px' },
-              }, `${translate('tools.mode')}: ${modeLabel}`),
-            ]),
             // One unified surface wraps the three rows; the rows themselves
             // carry no individual capsules.
             h('div', {
@@ -2964,41 +2945,6 @@ window.__ModuleLoader__.load({
               },
             }, [
             // Row 1: agent on the left, model selector on the right.
-            // Row 1: model + thinking depth on the right (the card title already
-            // carries the lane status dot, so no separate agent capsule).
-            h('div', {
-              key: 'row1',
-              'data-pm-dock-switching': switchPending === '' ? undefined : switchPending,
-              style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', justifyContent: 'flex-end' },
-            }, [
-              h('span', { key: 'spacer', style: { flex: 1 } }),
-              switchPending === '' ? null : h('span', { key: 'switch-spin', className: 'pmv2-send-spinner', 'aria-hidden': 'true' }),
-              h('select', {
-                key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
-                'aria-busy': switchPending !== '',
-                disabled: switchPending !== '',
-                value: currentModel, onChange: event => changeModel(agent, event.target.value),
-                style: {
-                  ...selectStyle(), flex: '0 1 auto', height: 26, minWidth: 130, maxWidth: '40%',
-                  padding: '2px 8px', boxSizing: 'border-box',
-                  background: 'transparent', border: '1px solid transparent',
-                },
-              }, modelOptions),
-              effortChoices.length === 0
-                ? null
-                : h('select', {
-                  key: 'effort', 'data-pm-dock-effort': effortValue, 'aria-label': translate('tools.effort'),
-                  title: translate('tools.effort'),
-                  'aria-busy': switchPending !== '',
-                  disabled: switchPending !== '',
-                  value: effortValue, onChange: event => changeModel(agent, currentModel, event.target.value),
-                  style: {
-                    ...selectStyle(), flex: 'none', height: 26, width: 96,
-                    padding: '2px 8px', boxSizing: 'border-box',
-                    background: 'transparent', border: '1px solid transparent',
-                  },
-                }, effortChoices.map(effort => h('option', { key: effort.id, value: effort.id }, effort.name))),
-            ].filter(Boolean)),
             // Row 2: four-row multiline composer.
             canChat
               ? h('div', { key: 'composer', style: { display: 'flex' } }, [
@@ -3051,11 +2997,40 @@ window.__ModuleLoader__.load({
               : h('p', { key: 'hint', style: { ...captionStyle, margin: 0 } },
                 subagent ? translate('tools.subagentHint') : translate('tools.approveHint')),
             picker === null ? null : renderMentionMenu(picker),
-            // Row 3: the secondary-actions trigger and the compact, stateful
-            // send pill (no separate send icon: the button itself reports
-            // disabled / enabled / sending / sent / failed).
-            h('div', { key: 'row3', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 } }, [
-              h('span', { key: 'spacer', style: { flex: 1 } }),
+            // Send row: thinking depth + model on the left of the CTA, the
+            // actions trigger and the stateful send pill on the right.
+            h('div', {
+              key: 'actions-row',
+              'data-pm-dock-actions-row': '1',
+              'data-pm-dock-switching': switchPending === '' ? undefined : switchPending,
+              style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' },
+            }, [
+              switchPending === '' ? null : h('span', { key: 'switch-spin', className: 'pmv2-send-spinner', 'aria-hidden': 'true' }),
+              h('select', {
+                key: 'model', 'data-pm-dock-model': currentModel, 'aria-label': translate('tools.model'),
+                'aria-busy': switchPending !== '',
+                disabled: switchPending !== '',
+                value: currentModel, onChange: event => changeModel(agent, event.target.value),
+                style: {
+                  ...selectStyle(), flex: '0 1 auto', height: 26, minWidth: 110, maxWidth: 200,
+                  padding: '2px 8px', boxSizing: 'border-box',
+                  background: 'transparent', border: '1px solid transparent',
+                },
+              }, modelOptions),
+              effortChoices.length === 0
+                ? null
+                : h('select', {
+                  key: 'effort', 'data-pm-dock-effort': effortValue, 'aria-label': translate('tools.effort'),
+                  title: translate('tools.effort'),
+                  'aria-busy': switchPending !== '',
+                  disabled: switchPending !== '',
+                  value: effortValue, onChange: event => changeModel(agent, currentModel, event.target.value),
+                  style: {
+                    ...selectStyle(), flex: 'none', height: 26, width: 88,
+                    padding: '2px 8px', boxSizing: 'border-box',
+                    background: 'transparent', border: '1px solid transparent',
+                  },
+                }, effortChoices.map(effort => h('option', { key: effort.id, value: effort.id }, effort.name))),
               canChat
                 ? h('div', {
                   key: 'trigger-wrap',
@@ -3083,7 +3058,6 @@ window.__ModuleLoader__.load({
                       role: 'menu',
                       'aria-label': translate('tools.dockMore'),
                       style: {
-                        // Anchored directly above the triangle trigger.
                         position: 'absolute', bottom: 'calc(100% + 8px)', right: 0, zIndex: 50,
                         display: 'flex', flexDirection: 'column', gap: 6, padding: 6,
                         background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',

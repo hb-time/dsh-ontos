@@ -885,7 +885,6 @@ const react = {
     const modelSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
     const composer = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
     const dock = () => findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
-    const title = () => findAll(renderTools(), node => node.props?.['data-pm-dock-title'] !== undefined)[0]
     const sendBtn = () => findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
     const trigger = () => findAll(renderTools(), node => node.props?.['data-pm-dock-more'] !== undefined)[0]
     const selectedModel = findAll(modelSelect(), node => node.type === 'option' && node.props?.value === 'p::m')[0]
@@ -895,9 +894,17 @@ const react = {
       && textOf(selectedModel) === 'M'
       && findAll(renderTools(), node => node.props?.['data-pm-dock-preset'] !== undefined).length === 0
       && composer().type === 'textarea' && composer().props.rows === 4
-      && title().props.style?.fontWeight === 400
-      && findAll(renderTools(), node => node.props?.['data-pm-dock-status-dot'] === 'RUN').length === 1
-      && findAll(renderTools(), node => node.props?.['data-pm-dock-agent'] !== undefined).length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-title'] !== undefined).length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-status-dot'] !== undefined).length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-dock-actions-row'] !== undefined).length === 1
+      && findAll(findAll(renderTools(), node => node.props?.['data-pm-dock-actions-row'] !== undefined)[0],
+        node => node.props?.['data-pm-dock-model'] !== undefined).length === 1
+      && findAll(findAll(renderTools(), node => node.props?.['data-pm-dock-actions-row'] !== undefined)[0],
+        node => node.props?.['data-pm-dock-effort'] !== undefined).length === 1
+      && findAll(findAll(renderTools(), node => node.props?.['data-pm-dock-actions-row'] !== undefined)[0],
+        node => node.props?.['data-pm-dock-send'] !== undefined).length === 1
+      && findAll(findAll(renderTools(), node => node.props?.['data-pm-dock-actions-row'] !== undefined)[0],
+        node => node.props?.['data-pm-dock-more'] !== undefined).length === 1
       && dock().props.style?.position === 'absolute'
       && dock().props.style?.bottom === 12 && dock().props.style?.left === 0 && dock().props.style?.right === 0
       && dock().props.style?.width === '50%'
@@ -920,7 +927,7 @@ const react = {
       JSON.stringify({
         mode: dockMode(), model: modelSelect().props.value, qOption: findAll(modelSelect(), n => n.props?.value === 'q::n').length,
         label: textOf(selectedModel), presets: findAll(renderTools(), n => n.props?.['data-pm-dock-preset'] === 'standard').length,
-        composer: composer().type, rows: composer().props.rows, weight: title().props.style?.fontWeight,
+        composer: composer().type, rows: composer().props.rows,
         pos: dock().props.style?.position, bottom: dock().props.style?.bottom, width: dock().props.style?.width,
         bg: dock().props.style?.background, border: dock().props.style?.border, shadow: dock().props.style?.boxShadow,
         closes: findAll(renderTools(), n => n.props?.['data-pm-dock-close'] !== undefined).length,
@@ -948,7 +955,7 @@ const react = {
     await flush()
     composer().props.onChange({ target: { value: 'note' } })
     await sendBtn().props.onClick()
-    check('K45d', dockMode() === 'inject' && findAll(renderTools(), node => node.props?.['data-pm-dock-mode-chip'] === 'inject').length === 1
+    check('K45d', dockMode() === 'inject'
       && bodyOf().args.uri === 'pm://dsh/agent/s-run' && bodyOf().args.action === 'inject'
       && bodyOf().args.args.message === 'note', JSON.stringify(bodyOf().args))
     // inject → queue: the same send button sends a queued prompt.
