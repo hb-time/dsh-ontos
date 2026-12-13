@@ -141,8 +141,10 @@ function fakeController() {
 
 function fakeSessions(initial = {}) {
   const events = new Map(Object.entries(initial).map(([id, list]) => [id, [...list]]))
+  const reads = []
   return {
     events,
+    reads,
     push(id, event) {
       if (!events.has(id)) events.set(id, [])
       events.get(id).push(event)
@@ -153,7 +155,10 @@ function fakeSessions(initial = {}) {
       return {
         id,
         get seq() { return list.length },
-        snapshotEvents(from = 0, to = list.length) { return list.slice(from, to) },
+        snapshotEvents(from = 0, to = list.length) {
+          reads.push({ id, from, to })
+          return list.slice(from, to)
+        },
       }
     },
     list() { return [...events.keys()] },
@@ -1535,6 +1540,62 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   check('P126d', readState().paused === true && readState().pausedReason === 'human review',
     JSON.stringify({ paused: readState().paused, reason: readState().pausedReason }))
   scenario.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // Known-session attribution is bounded on load (cap 500) and keeps its drop count.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-known-cap-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const known = Array.from({ length: 620 }, (_, index) => `s-${index}`)
+  writeFileSync(statePath, JSON.stringify({
+    version: 1,
+    savedAt: Date.now(),
+    pipelines: {
+      root: {
+        goal: 'cap', budget: { maxTurns: 0, maxTokens: 0, onExceeded: 'block' },
+        turnsUsed: 0, tokensUsed: 0, terminated: false, terminatedReason: null,
+        contracts: {}, validation: null, assignments: {}, messages: [], seq: 0,
+        artifacts: [], knownSessions: known, knownSessionsDropped: 120,
+      },
+    },
+  }), 'utf8')
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), [
+    sessionMatter('root'), agentMatter('root'),
+  ], { stateFile: statePath })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P127', status.sessions.known === 500 && status.sessions.dropped >= 120,
+    JSON.stringify(status.sessions))
+  scenario.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // Meter watermarks survive a reload: scanning resumes from the stored seq and
+  // the totals are not double counted.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-meter-cache-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const sessions = fakeSessions({
+    root: [assistantEvent({ totalTokens: 100 }), { type: 'tool/call', data: { name: 'bash' } }],
+    sub: [assistantEvent({ totalTokens: 50 })],
+  })
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  check('P128', writer.pipelineProvider.get(writer.hub, 'root').status.budget.tokensUsed === 150
+    && writer.pipelineProvider.get(writer.hub, 'root').status.budget.toolCallsUsed === 1,
+    JSON.stringify(writer.pipelineProvider.get(writer.hub, 'root').status.budget))
+  writer.flush()
+  writer.dispose()
+  sessions.reads.length = 0
+  // Append one new event after the snapshot: the reader must count only it.
+  sessions.push('root', assistantEvent({ totalTokens: 10 }))
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds, { stateFile: statePath })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status.budget
+  const resumedFrom = sessions.reads.find(read => read.id === 'root')
+  check('P128b', restored.tokensUsed === 160 && restored.toolCallsUsed === 1
+    && resumedFrom !== undefined && resumedFrom.from > 0,
+    JSON.stringify({ budget: restored, resumedFrom }))
+  reader.dispose()
   rmSync(dir, { recursive: true, force: true })
 }
 

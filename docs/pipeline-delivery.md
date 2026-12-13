@@ -1,7 +1,7 @@
 # 五阶段信息管道 · 交付对照表（v3）
 
 > 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
-> 最后核验：19 个离线套件、1151 项检查全绿；面板 bundle rev `639e69174838`（364922 字节，线上与仓库逐字节一致）。
+> 最后核验：19 个离线套件、1158 项检查全绿；面板 bundle rev `f4c26b83d5cb`（369188 字节，线上与仓库逐字节一致）。
 
 ## 1. 设计目标 → 实现
 
@@ -14,7 +14,7 @@
 | 保留聊天栏（共享 dock）形式 | 无标题行半宽页脚 dock：Focus 卡片浮出、4 行输入、模式/模型/思考深度、▲/▼ 触发器、紧凑发送键五态、mention/命令/IME 原生行为；三件事映射为推进/提供信息/移出 | K20–K59（dock/mention/命令/IME/locale）、K73–K76（抽屉/dock 动作）、K132（dock 阶段 chip） |
 | 泳道管道作为唯一界面 | 主界面即五列管道；执行记录/控制台/概览收进工具栏菜单抽屉覆盖层；无 tab 栏 | K19（tabs→pipeline/drawers）、K73 |
 | 编排：预算与终止 | `budget{maxTurns,maxTokens,maxToolCalls,onExceeded}`；`advance`/`recruit` 的 turn+token+tool-call 三档预算闸门；`tokensUsed/toolCallsUsed` 从会话事件增量计量并持久化；推进拒绝有界重试（`pendingAdvance`）；`pause/resume` 软暂停；`terminate` 只读归档 | P46/P105–P110h、P111–P111d、P119–P126；K119–K126、K188–K191 |
-| 硬化：持久化与交接完整性 | 高价值动作同步原子落盘；管道环只淘汰已投递消息并记 `overflow` 审计；VALIDATE 自审拦截；`set_policy` + `agentPreset` 只读验证者；Console DSL 引号参数与 `k:=<urlencoded-json>` 结构化 payload | P119–P126、C52–C54 |
+| 硬化：持久化与交接完整性 | 高价值动作同步原子落盘；管道环只淘汰已投递消息并记 `overflow` 审计；VALIDATE 自审拦截；`set_policy` + `agentPreset` 只读验证者（含面板内联 preset 编辑器）；Console DSL 引号参数与 `k:=<urlencoded-json>` 结构化 payload；knownSessions 上限 500 的 FIFO 淘汰与 `meters` 增量水位线持久化 | P119–P128、C52–C54、K192 |
 | 验证：独立校验、放行/打回 | VALIDATE 阶段 `verdict{pass|send_back,note?,advance?}`；打回路由 EXECUTE 且可同调用 nudge；判定持久化并显示轮次 | P100–P104e；K79/K80/K97–K101、K128/K152 |
 | 人工：HITL 审批、工件归档、版本化写入 | `dsh/approval` 决定队列；`dsh/artifact` 版本链 + humanOnly commit；HUMAN 汇总/历史/内容预览 | 审批套件；P77/P111；K86/K106–K109/K127–K131/K154–K156 |
 | 阶段契约与活动可观测 | `contracts{input,output,acceptance}` 随 advance 注入；`health`、`lastAdvancedAt`、`lastMessageAt`、in/out 计数 | P49–P99e、P108–P108c、P109–P109d；K90/K91/K112/K113/K119–K122 |
@@ -22,13 +22,13 @@
 ## 2. 验证方式
 
 ```bash
-node scripts/run-tests.mjs                  # 19/19 套件，1151 项检查
+node scripts/run-tests.mjs                  # 19/19 套件，1158 项检查
 node tests/pm.journey.test.mjs              # 纯 PM verb 的端到端旅程（10 项）
-node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（208 项）
+node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（211 项）
 node tests/pm.client.test.mjs               # 面板与共享 dock（291 项）
 ```
 
-- 线上 bundle：`/pm/status` → `client.rev = 639e69174838`，服务端字节与仓库一致。
+- 线上 bundle：`/pm/status` → `client.rev = f4c26b83d5cb`，服务端字节与仓库一致。
 - 线上对象：`pm/status` kinds 32 类（含 `dsh/pipeline|stage|pipe|artifact`）；根会话 5 个 stage 对象与 pipeline 快照 state/count 一致；`pipe.undelivered` 与消息标记一致。
 - 硬化（P119–P126）：VALIDATE 自审拦截（`allowSelfReview` 显式绕过）、verdict/commit/terminate/assign/budget/goal/contract/policy/pause/artifact 立即原子落盘、管道环只淘汰已投递消息并持久化 overflow 审计、token+tool-call 累计计量与三档预算闸门、推进拒绝的有界自动重试、`set_policy` 只读 VALIDATE preset、Console DSL 引号参数与 JSON payload。
 - 已知限制：VALIDATE 只读依赖部署方提供一个受限工具集的 agent preset（`set_policy` 只负责把它挂到招募的子智能体上；手工 assign 的会话沿用自身 preset，PM 无法在调用层拦截工具）；`advance` 只对 live 会话有效（运行中的会话会被 Host controller 拒绝，已用 `PRECONDITION_FAILED` 显式暴露）；assign 选择器只列 live agent；HUMAN 终端消息不进入未投递计数；live 环境暂无 terminated 管道，只读归档由 P111–P111d 离线覆盖；live 无 MCP server，probe/restart 仅离线覆盖。

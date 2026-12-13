@@ -94,6 +94,12 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTools': '{used}/{max} calls',
       'pipeline.overflow': 'ring {evicted} evict / {rejected} reject',
       'pipeline.policyPreset': 'preset: {preset}',
+      'pipeline.policyEdit': 'preset',
+      'pipeline.policyPlaceholder': 'agent preset id',
+      'pipeline.policySave': 'Save',
+      'pipeline.policyClear': 'Clear',
+      'pipeline.policySaved': 'VALIDATE preset saved',
+      'pipeline.policyCleared': 'VALIDATE preset cleared',
       'pipeline.policyHint': 'Stage execution policy pinned by set_policy (used for recruits).',
       'pipeline.advanceRetry': 'A refused advance is retrying (attempt {count}).',
       'pipeline.pause': 'Pause',
@@ -470,6 +476,12 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTools': '{used}/{max} 次调用',
       'pipeline.overflow': '环 {evicted} 淘汰 / {rejected} 拒绝',
       'pipeline.policyPreset': '预设：{preset}',
+      'pipeline.policyEdit': '预设',
+      'pipeline.policyPlaceholder': 'agent preset id',
+      'pipeline.policySave': '保存',
+      'pipeline.policyClear': '清除',
+      'pipeline.policySaved': 'VALIDATE 预设已保存',
+      'pipeline.policyCleared': 'VALIDATE 预设已清除',
       'pipeline.policyHint': '由 set_policy 固定的阶段执行策略（用于招募）。',
       'pipeline.advanceRetry': '推进被拒绝，正在重试（第 {count} 次）。',
       'pipeline.pause': '暂停',
@@ -3291,6 +3303,9 @@ window.__ModuleLoader__.load({
         const [budgetDraft, setBudgetDraft] = ReactRef.useState('')
         // VALIDATE gate: send_back also nudges/recruits EXECUTE when checked.
         const [gateAutoAdvance, setGateAutoAdvance] = ReactRef.useState(true)
+        // VALIDATE execution policy (agent preset used by recruits).
+        const [policyEditing, setPolicyEditing] = ReactRef.useState(false)
+        const [policyDraft, setPolicyDraft] = ReactRef.useState('')
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -5457,6 +5472,59 @@ window.__ModuleLoader__.load({
                           style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
                         }, translate('pipeline.policyPreset', { preset }))
                     })(),
+                    h('button', {
+                      key: 'policy-edit', type: 'button',
+                      'data-pm-stage-policy-edit': '1',
+                      title: translate('pipeline.policyHint'),
+                      style: { ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10, flex: 'none' },
+                      onClick: () => {
+                        setPolicyDraft(asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset) ?? '')
+                        setPolicyEditing(current => !current)
+                      },
+                    }, translate('pipeline.policyEdit')),
+                    policyEditing
+                      ? h('span', { key: 'policy-editor', style: { display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none' } }, [
+                        h('input', {
+                          key: 'policy-input', type: 'text', value: policyDraft,
+                          'data-pm-stage-policy-input': '1',
+                          placeholder: translate('pipeline.policyPlaceholder'),
+                          onChange: event => setPolicyDraft(event.target.value),
+                          onKeyDown: event => {
+                            if (event.key !== 'Enter') return
+                            event.preventDefault()
+                            const preset = policyDraft.trim()
+                            if (preset.length === 0) return
+                            setPolicyEditing(false)
+                            pipelineAction('policy-VALIDATE', 'set_policy', { stage: 'VALIDATE', preset }, translate('pipeline.policySaved'))
+                          },
+                          style: {
+                            width: 96, minHeight: 18, padding: '0 5px', fontSize: 10,
+                            border: '1px solid var(--dsw-alias-border-l1)',
+                            borderRadius: 'var(--dsw-radius-sm)',
+                            background: 'var(--dsw-alias-bg-layer-1, transparent)',
+                            color: 'inherit',
+                          },
+                        }),
+                        h('button', {
+                          key: 'policy-save', type: 'button', 'data-pm-stage-policy-save': '1',
+                          disabled: policyDraft.trim().length === 0,
+                          style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, policyDraft.trim().length === 0),
+                          onClick: () => {
+                            setPolicyEditing(false)
+                            pipelineAction('policy-VALIDATE', 'set_policy', { stage: 'VALIDATE', preset: policyDraft.trim() }, translate('pipeline.policySaved'))
+                          },
+                        }, translate('pipeline.policySave')),
+                        h('button', {
+                          key: 'policy-clear', type: 'button', 'data-pm-stage-policy-clear': '1',
+                          style: { ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 },
+                          onClick: () => {
+                            setPolicyEditing(false)
+                            pipelineAction('policy-VALIDATE', 'set_policy', { stage: 'VALIDATE', clear: true }, translate('pipeline.policyCleared'))
+                          },
+                        }, translate('pipeline.policyClear')),
+                      ].filter(Boolean))
+                      : null,
+                    noteFor('policy-VALIDATE'),
                     h('span', {
                       key: 'last', 'data-pm-stage-gate-last': verdict ?? 'none',
                       title: asText(validation.note) ?? '',

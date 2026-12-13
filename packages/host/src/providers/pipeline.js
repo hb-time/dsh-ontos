@@ -37,6 +37,9 @@ const MAX_ACTIVE_TOOLS = 8
 const MAX_CONTRACT_FIELD = 2000
 /** A stage policy preset id is short by construction; cap the accepted string. */
 const MAX_PRESET_CHARS = 120
+/** Meter/known-session caches stay bounded so a long-lived pipeline cannot grow forever. */
+const MAX_METER_CACHE = 500
+const MAX_KNOWN_SESSIONS = 500
 /** Maximum accepted verdict note length. */
 const MAX_VERDICT_NOTE = 1000
 /** Instruction used when a recruit request carries no explicit guidance. */
@@ -196,6 +199,8 @@ function createRuntime(options) {
       ? resolve(options.stateFile.trim())
       : undefined,
     saveTimer: undefined,
+    /** sessionId → { seq, tokens, toolCalls } incremental usage watermark. */
+    tokenCache: new Map(),
     /** rootSessionId → mutable pipeline state (goal, budget, termination, clocks). */
     pipelines: new Map(),
     /** rootSessionId → explicit stage overrides (ORCHESTRATE/EXECUTE/VALIDATE). */
@@ -248,6 +253,7 @@ function stateSnapshot(runtime) {
       paused: state.paused === true,
       pausedReason: typeof state.pausedReason === 'string' ? state.pausedReason : null,
       knownSessions: Array.isArray(state.knownSessions) ? state.knownSessions.filter(id => typeof id === 'string') : [],
+      knownSessionsDropped: intOf(state.knownSessionsDropped),
       assignments: runtime.assignments.get(root) ?? {},
       messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
       seq: pipe === undefined ? 0 : intOf(pipe.seq),
@@ -257,7 +263,20 @@ function stateSnapshot(runtime) {
         .map(record => ({ ...record })),
     }
   }
-  return { version: STATE_VERSION, savedAt: runtime.now(), pipelines }
+  // Persist the per-session usage watermarks so a restart resumes scanning from
+  // the last counted event instead of replaying entire session logs.
+  const meters = {}
+  let meterCount = 0
+  for (const [sessionId, cache] of runtime.tokenCache) {
+    if (meterCount >= MAX_METER_CACHE) break
+    meterCount += 1
+    meters[sessionId] = {
+      seq: intOf(cache.seq),
+      tokens: intOf(cache.tokens),
+      toolCalls: intOf(cache.toolCalls),
+    }
+  }
+  return { version: STATE_VERSION, savedAt: runtime.now(), pipelines, meters }
 }
 
 /** Flush the runtime snapshot to disk (atomic rename); no-op for memory-only. */
@@ -340,6 +359,7 @@ function loadRuntimeState(runtime) {
         contracts[stage] = contract
       }
     }
+    // loaded below once the pipeline loop is done; see meters restore after it
     runtime.pipelines.set(root, {
       goal: typeof entry.goal === 'string' ? entry.goal : '',
       budget: {
@@ -378,8 +398,9 @@ function loadRuntimeState(runtime) {
       paused: entry.paused === true,
       pausedReason: typeof entry.pausedReason === 'string' ? entry.pausedReason : null,
       knownSessions: Array.isArray(entry.knownSessions)
-        ? entry.knownSessions.filter(id => typeof id === 'string').slice(0, 200)
+        ? entry.knownSessions.filter(id => typeof id === 'string').slice(0, MAX_KNOWN_SESSIONS)
         : [],
+      knownSessionsDropped: intOf(entry.knownSessionsDropped),
       validation: entry.validation !== null && typeof entry.validation === 'object'
         && (entry.validation.verdict === 'pass' || entry.validation.verdict === 'send_back')
         ? {
@@ -447,6 +468,22 @@ function loadRuntimeState(runtime) {
     }
   }
   runtime.artifactSeq = maxArtifactSeq
+  // Resume incremental usage scanning from persisted watermarks (bounded).
+  const meters = document.meters
+  if (meters !== null && typeof meters === 'object' && !Array.isArray(meters)) {
+    let restored = 0
+    for (const [sessionId, cache] of Object.entries(meters)) {
+      if (restored >= MAX_METER_CACHE) break
+      if (typeof sessionId !== 'string' || sessionId.length === 0) continue
+      if (cache === null || typeof cache !== 'object') continue
+      const seq = intOf(cache.seq)
+      const tokens = intOf(cache.tokens)
+      const toolCalls = intOf(cache.toolCalls)
+      if (seq < 0 || tokens < 0 || toolCalls < 0) continue
+      runtime.tokenCache.set(sessionId, { seq, tokens, toolCalls })
+      restored += 1
+    }
+  }
 }
 
 function disposeRuntime(runtime) {
@@ -489,9 +526,16 @@ function rememberSessions(runtime, state, ids) {
   let changed = false
   for (const id of ids) {
     if (typeof id !== 'string' || id === '' || known.has(id)) continue
-    if (known.size >= 200) break
     known.add(id)
     changed = true
+    // Bounded FIFO: drop the oldest remembered session when the cache is full,
+    // never the root pipeline session itself.
+    while (known.size > MAX_KNOWN_SESSIONS) {
+      const oldest = known.values().next().value
+      if (oldest === undefined || oldest === ids[0]) break
+      known.delete(oldest)
+      state.knownSessionsDropped = intOf(state.knownSessionsDropped) + 1
+    }
   }
   if (changed) {
     state.knownSessions = [...known]
@@ -615,6 +659,7 @@ function ensurePipelineState(runtime, rootSessionId) {
       pausedReason: null,
       /** Sessions ever seen in this pipeline (token attribution survives retire). */
       knownSessions: [],
+      knownSessionsDropped: 0,
       createdAt: at,
       updatedAt: at,
     }
@@ -1228,6 +1273,10 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     pendingAdvance: state.pendingAdvance === null || state.pendingAdvance === undefined
       ? null
       : { ...state.pendingAdvance },
+    sessions: {
+      known: Array.isArray(state.knownSessions) ? state.knownSessions.length : 0,
+      dropped: intOf(state.knownSessionsDropped),
+    },
     stagePolicies: state.stagePolicies ?? {},
     terminated,
     terminatedReason: state.terminatedReason ?? null,
@@ -2613,7 +2662,6 @@ export function createPipelineProviders(ctx, options = {}) {
   // pipeline root so they keep counting after an executor retires.
   runtime.tokensByRoot = new Map()
   runtime.lineageRoots = new Map()
-  runtime.tokenCache = new Map()
   runtime.sessions = sessions
   runtime.advanceRetryDelayMs = Number.isFinite(options.advanceRetryDelayMs) ? Math.max(1, Number(options.advanceRetryDelayMs)) : 1500
   runtime.advanceRetryAttempts = Number.isFinite(options.advanceRetryAttempts) ? Math.max(1, Math.min(5, Number(options.advanceRetryAttempts))) : 2

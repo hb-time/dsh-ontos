@@ -2118,6 +2118,62 @@ function makeLocaleFace(active) {
       && /^Stage execution policy pinned/.test(String(policyChip.props.title))
       && findAll(renderTools(), node => node.props?.['data-pm-stage-policy'] !== undefined).length === 0,
       `policy=${JSON.stringify(textOf(policyChip ?? {}))} title=${JSON.stringify(policyChip?.props.title)}`)
+    // Inline VALIDATE preset editor: the gate strip always offers the editor,
+    // prefilled from stagePolicies, saving/clearing through set_policy.
+    const policyEditOf = () => findAll(renderTools(), node => node.props?.['data-pm-stage-policy-edit'] !== undefined)[0]
+    const policyInputOf = () => findAll(renderTools(), node => node.props?.['data-pm-stage-policy-input'] !== undefined)[0]
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stagePolicies: { VALIDATE: { preset: 'read-only' } } })] })
+    drainTimers()
+    await flush()
+    const policyEditButton = policyEditOf()
+    policyEditButton.props.onClick()
+    await flush()
+    check('K192', policyEditButton !== undefined && textOf(policyEditButton) === 'preset'
+      && /^Stage execution policy pinned/.test(String(policyEditButton.props.title))
+      && policyInputOf()?.props.value === 'read-only'
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-policy-save'] !== undefined).length === 1
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-policy-clear'] !== undefined).length === 1,
+      `edit=${JSON.stringify(textOf(policyEditButton ?? {}))} prefill=${JSON.stringify(policyInputOf()?.props.value)}`)
+    // Save posts set_policy with the typed preset and closes the editor.
+    policyInputOf().props.onChange({ target: { value: 'ro' } })
+    const callsBeforePolicySave = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-policy-save'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K192a', calls.length === callsBeforePolicySave + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_policy'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'VALIDATE', preset: 'ro' })
+      && policyInputOf() === undefined,
+      `${JSON.stringify(bodyOf().args)} editor=${policyInputOf() !== undefined}`)
+    // An unseeded pipeline opens an empty editor; Enter also saves.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    policyEditOf().props.onClick()
+    await flush()
+    const emptyPolicyInput = policyInputOf()
+    emptyPolicyInput.props.onChange({ target: { value: 'ro2' } })
+    const callsBeforePolicyEnter = calls.length
+    policyInputOf().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+    await flush()
+    check('K192b', emptyPolicyInput?.props.value === '' && policyInputOf() === undefined
+      && calls.length === callsBeforePolicyEnter + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_policy'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'VALIDATE', preset: 'ro2' }),
+      `${JSON.stringify(bodyOf().args)}`)
+    // Clear posts set_policy {stage, clear:true} and closes the editor.
+    policyEditOf().props.onClick()
+    await flush()
+    const callsBeforePolicyClear = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-policy-clear'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K192c', calls.length === callsBeforePolicyClear + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_policy'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'VALIDATE', clear: true })
+      && policyInputOf() === undefined,
+      `${JSON.stringify(bodyOf().args)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
     // Budget text appends the tool-call budget only when maxToolCalls is set.
     states.tools[0] = laneState({ pipelines: [pipelineOf({
       budget: { maxTurns: 5, maxTokens: 0, turnsUsed: 1, maxToolCalls: 20, toolCallsUsed: 3 },
