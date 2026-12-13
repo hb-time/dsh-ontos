@@ -1,7 +1,7 @@
 # 五阶段信息管道 · 交付对照表（v3）
 
 > 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
-> 最后核验：19 个离线套件、1197 项检查全绿；面板 bundle rev `5d5c958f8c53`（374664 字节，线上与仓库逐字节一致）。
+> 最后核验：19 个离线套件、1207 项检查全绿；面板 bundle rev `5d5c958f8c53`（374664 字节，线上与仓库逐字节一致）。
 
 ## 1. 设计目标 → 实现
 
@@ -13,6 +13,7 @@
 | 基于 PM 对象总线：pipeline/stage/pipe/artifact 对象与动作 | 四个 Provider：`dsh/pipeline`（生命周期/预算/契约/verdict/pause）、`dsh/stage`（assign/release/advance/set_contract/provide/verdict，委托 pipeline/pipe）、`dsh/pipe`（send/deliver）、`dsh/artifact`（write/commit/discard，commit humanOnly R2） | P02 四 Provider；P112–P113f；journey J01–J10；线上 `pm/status` kinds 32 类、`ls kind:dsh/stage` 50 个对象 |
 | 保留聊天栏（共享 dock）形式 | 无标题行半宽页脚 dock：Focus 卡片浮出、4 行输入、模式/模型/思考深度、▲/▼ 触发器、紧凑发送键五态、mention/命令/IME 原生行为；三件事映射为推进/提供信息/移出 | K20–K59（dock/mention/命令/IME/locale）、K73–K76（抽屉/dock 动作）、K132（dock 阶段 chip） |
 | 泳道管道作为唯一界面 | 主界面即五列管道；执行记录/控制台/概览收进工具栏菜单抽屉覆盖层；无 tab 栏 | K19（tabs→pipeline/drawers）、K73 |
+| 易用性：受控巡航/急停/提醒 | 有界巡航（自动接力+自动打回，上限与人工/R2/通过/80% 预算停）；急停 `terminate{interrupt:true}` 经 controller.cancel 中断 live 成员回合；面板 `data-pm-attention` 分级提醒 + 标题闪烁 | P133–P135；K214–K216 |
 | 易用性：剧本/接力/摘要/降噪 | 管道剧本菜单（3 套，自动契约+预算+只读 preset）；一键 `送去验证`（send+recruit+advance）；成员卡末轮摘要（工具数/token/耗时/文本）并持久化；pipeline/stage 只为顶层会话派生 | P131–P132c；K210–K213 |
 | 客户端：P3 检视与模板 | 右侧滑出检视抽屉（会话事件瀑布+排队指令、工件内容/编辑/提交、工具调用元数据）、空管道一键模板初始化 | K207–K210 |
 | 客户端：P0/P1/P2 面板修订 | 主按钮固定高对比；预算按回合/token/调用拆分并按最高占比染色进度条；工作区 tab 收进工具栏+活动呼吸点；成员管理移入成员区头部；VALIDATE 门禁固定列底；TOOLS/HUMAN 统一子容器；成员卡两行计量 + hover 查看/移出；管道条常驻发送 | P130–P130c；K198–K206 |
@@ -26,9 +27,9 @@
 ## 2. 验证方式
 
 ```bash
-node scripts/run-tests.mjs                  # 19/19 套件，1197 项检查
+node scripts/run-tests.mjs                  # 19/19 套件，1207 项检查
 node tests/pm.journey.test.mjs              # 纯 PM verb 的端到端旅程（10 项）
-node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（222 项）
+node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（229 项）
 node tests/pm.client.test.mjs               # 面板与共享 dock（291 项）
 ```
 

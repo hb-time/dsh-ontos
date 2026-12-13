@@ -2814,6 +2814,91 @@ function makeLocaleFace(active) {
       && findAll(singleTree, node => node.type === 'option').length === 0
       && findAll(singleTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline'] === 's-idle',
       `options=${JSON.stringify(topOptions)} board=${topBoardRoot} singleOptions=${findAll(singleTree, node => node.type === 'option').length}`)
+    // ── bounded cruise, emergency stop and attention routing ───────────────
+    const cruiseOf = tree => findAll(tree, node => node.props?.['data-pm-pipeline-cruise'] !== undefined)[0]
+    const stopOf = tree => findAll(tree, node => node.props?.['data-pm-pipeline-stop'] !== undefined)[0]
+    const attentionOf = tree => findAll(tree, node => node.props?.['data-pm-attention'] !== undefined)[0]
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ cruise: { enabled: true, sendBacks: 1, maxSendBacks: 2, stopped: null } })] })
+    drainTimers()
+    await flush()
+    const cruiseOnButton = cruiseOf(renderTools())
+    const callsBeforeCruise = calls.length
+    cruiseOnButton.props.onClick()
+    await flush()
+    const cruiseOffCall = calls.at(-1)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ cruise: { enabled: false, sendBacks: 1, maxSendBacks: 2, stopped: null } })] })
+    drainTimers()
+    await flush()
+    const cruiseOffButton = cruiseOf(renderTools())
+    const callsBeforeCruiseOn = calls.length
+    cruiseOffButton.props.onClick()
+    await flush()
+    const cruiseOnCall = calls.at(-1)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ cruise: { enabled: true, sendBacks: 2, maxSendBacks: 2, stopped: 'max auto send-backs reached (2)' } })] })
+    drainTimers()
+    await flush()
+    const stoppedCruise = cruiseOf(renderTools())
+    check('K214', cruiseOnButton?.props['data-pm-pipeline-cruise'] === 'on'
+      && cruiseOnButton.props['aria-pressed'] === true
+      && /^(Cruise 1\/2|pipeline\.cruiseOn)$/.test(textOf(cruiseOnButton))
+      && calls.length > callsBeforeCruise
+      && cruiseOffCall.body.args.uri === 'pm://dsh/pipeline/s-idle'
+      && cruiseOffCall.body.args.action === 'set_cruise'
+      && JSON.stringify(cruiseOffCall.body.args.args) === JSON.stringify({ enabled: false })
+      && cruiseOffButton?.props['data-pm-pipeline-cruise'] === 'off'
+      && cruiseOffButton.props['aria-pressed'] === false
+      && /^(Cruise off|pipeline\.cruiseOff)$/.test(textOf(cruiseOffButton))
+      && cruiseOnCall.body.args.action === 'set_cruise'
+      && JSON.stringify(cruiseOnCall.body.args.args) === JSON.stringify({ enabled: true })
+      && /max auto send-backs reached \(2\)|pipeline\.cruiseStopped/.test(String(stoppedCruise?.props.title)),
+      `on=${JSON.stringify(textOf(cruiseOnButton ?? {}))} off=${JSON.stringify(textOf(cruiseOffButton ?? {}))} stopTitle=${JSON.stringify(stoppedCruise?.props.title)} calls=${JSON.stringify([cruiseOffCall?.body.args, cruiseOnCall?.body.args])}`)
+    // Emergency stop needs a confirming second press and never fires twice.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const stopIdle = stopOf(renderTools())
+    const callsBeforeStop = calls.length
+    stopIdle.props.onClick()
+    await flush()
+    const stopConfirm = stopOf(renderTools())
+    const callsAfterFirstStop = calls.length
+    stopConfirm.props.onClick()
+    await flush()
+    const stopCalls = calls.slice(callsBeforeStop).filter(call => call.body.args?.action === 'terminate')
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ terminated: true })] })
+    drainTimers()
+    await flush()
+    const stopTerminated = stopOf(renderTools())
+    check('K215', stopIdle?.props['data-pm-pipeline-stop'] === 'idle'
+      && callsAfterFirstStop === callsBeforeStop
+      && stopConfirm?.props['data-pm-pipeline-stop'] === 'confirm'
+      && /^(Confirm stop|pipeline\.stopConfirm)$/.test(textOf(stopConfirm))
+      && stopCalls.length === 1
+      && stopCalls[0].body.args.uri === 'pm://dsh/pipeline/s-idle'
+      && JSON.stringify(stopCalls[0].body.args.args) === JSON.stringify({ reason: 'emergency stop', interrupt: true })
+      && stopTerminated?.props.disabled === true,
+      `stop=${JSON.stringify(textOf(stopConfirm ?? {}))} invoke=${JSON.stringify(stopCalls.map(call => call.body.args))} disabled=${stopTerminated?.props.disabled}`)
+    // Attention routing: blocked health or a pending decision means human.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'blocked' }, stages: { HUMAN: { state: 'idle', pending: [], artifacts: [] } } })] })
+    drainTimers()
+    await flush()
+    const blockedAttention = attentionOf(renderTools())?.props['data-pm-attention']
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'ok' }, stages: { HUMAN: { state: 'idle', pending: [], artifacts: [] } } })] })
+    drainTimers()
+    await flush()
+    const okAttention = attentionOf(renderTools())?.props['data-pm-attention']
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'ok' }, stages: { HUMAN: { state: 'waiting', artifacts: [], pending: [
+      { id: 'apr-attention', session: 's-run', kind: 'tool', askedAt: Date.now() - 60000 },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    const pendingTree = renderTools()
+    const pendingAttention = attentionOf(pendingTree)?.props['data-pm-attention']
+    check('K216', blockedAttention === 'human' && okAttention === 'none' && pendingAttention === 'human'
+      && cruiseOf(pendingTree) !== undefined && stopOf(pendingTree) !== undefined
+      && findAll(pendingTree, node => node.props?.['data-pm-pipeline-pause'] !== undefined).length === 1
+      && findAll(pendingTree, node => node.props?.['data-pm-pipeline-terminate'] !== undefined).length === 1,
+      `blocked=${blockedAttention} ok=${okAttention} pending=${pendingAttention}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()

@@ -130,11 +130,17 @@ function fakeAgents(ids) {
 
 function fakeController() {
   const calls = []
+  const cancelled = []
   return {
     calls,
+    cancelled,
     async prompt(request, signal) {
       calls.push({ ...request, hasSignal: signal !== undefined })
       return { sessionId: request.sessionId, mode: request.mode }
+    },
+    async cancel(request) {
+      cancelled.push(request.sessionId)
+      return { accepted: true }
     },
   }
 }
@@ -1760,6 +1766,90 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     JSON.stringify(restored?.lastRun))
   reader.dispose()
   rmSync(dir, { recursive: true, force: true })
+}
+
+// ── 6q. bounded cruise and emergency interrupt ─────────────────────────────
+
+{
+  const t0 = 1797000000000
+  const sessions = fakeSessions({
+    root: [],
+    sub: [
+      { type: 'turn/start', time: t0 },
+      { type: 'tool/call', time: t0 + 1000, data: { name: 'bash' } },
+      { type: 'assistant/message', time: t0 + 2000, data: { usage: { totalTokens: 40 }, message: { role: 'assistant', content: [{ type: 'text', text: 'built' }] } } },
+      { type: 'turn/end', time: t0 + 3000 },
+    ],
+  })
+  const subagents = fakeSubagents()
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller, subagents, sessions }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const enabled = await scenario.pipelineProvider.actions.set_cruise(scenario.hub, matter.data, { enabled: true, maxSendBacks: 1 })
+  check('P133', enabled.ok === true && enabled.data.cruise.enabled === true && enabled.data.cruise.maxSendBacks === 1,
+    JSON.stringify(enabled.data))
+  const tick = await scenario.pipelineProvider.runCruise(scenario.hub, 'root')
+  const pipe = scenario.pipeProvider.get(scenario.hub, 'root').status
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P133b', tick.ok === true && tick.action === 'relay'
+    && pipe.messages.some(message => message.from === 'EXECUTE' && message.to === 'VALIDATE')
+    && subagents.activations.length === 1
+    && Number.isFinite(status.cruise.lastRelayAt)
+    && status.cruise.lastRelayAt > 0,
+    JSON.stringify({ tick, activations: subagents.activations.length, messages: pipe.messages.map(m => `${m.from}->${m.to}`) }))
+  // VALIDATE now has a live recruit: a second tick is idle (no loop).
+  const second = await scenario.pipelineProvider.runCruise(scenario.hub, 'root')
+  check('P133c', second.ok === true && second.action === 'idle', JSON.stringify(second))
+  scenario.dispose()
+}
+
+{
+  // Cruise stops at the bounded send-back count.
+  const subagents = fakeSubagents()
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub', 'val']), sessionController: controller, subagents }), [
+    sessionMatter('root', { title: 'Root' }), agentMatter('root'),
+    sessionMatter('sub', { title: 'Sub', origin: 'subagent', parentSession: 'root' }), agentMatter('sub', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+    sessionMatter('val', { title: 'Validator' }), agentMatter('val'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'val' })
+  await scenario.pipelineProvider.actions.set_cruise(scenario.hub, matter.data, { enabled: true, maxSendBacks: 1 })
+  const pipelineMatter = () => scenario.pipelineProvider.get(scenario.hub, 'root')
+  await scenario.pipelineProvider.actions.verdict(scenario.hub, pipelineMatter(), { verdict: 'send_back', note: 'fix it' })
+  const first = await scenario.pipelineProvider.runCruise(scenario.hub, 'root')
+  const firstStatus = pipelineMatter().status
+  check('P134', first.ok === true && first.action === 'send_back'
+    && firstStatus.cruise.sendBacks === 1 && firstStatus.cruise.handledRound === 1
+    && firstStatus.cruise.enabled === true,
+    JSON.stringify({ first, cruise: firstStatus.cruise }))
+  await scenario.pipelineProvider.actions.verdict(scenario.hub, pipelineMatter(), { verdict: 'send_back', note: 'again' })
+  const second = await scenario.pipelineProvider.runCruise(scenario.hub, 'root')
+  const secondStatus = pipelineMatter().status
+  check('P134b', second.ok === true && second.stopped === 'max-sendbacks'
+    && secondStatus.cruise.enabled === false && /max auto send-backs/.test(secondStatus.cruise.stopped ?? ''),
+    JSON.stringify({ second, cruise: secondStatus.cruise }))
+  scenario.dispose()
+}
+
+{
+  // Emergency interrupt cancels active turns of live members.
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const paused = await scenario.pipelineProvider.actions.pause(scenario.hub, matter.data, { reason: 'stop', interrupt: true })
+  check('P135', paused.ok === true && paused.data.interrupted === 2
+    && controller.cancelled.includes('root') && controller.cancelled.includes('sub'),
+    JSON.stringify({ paused: paused.data, cancelled: controller.cancelled }))
+  const terminated = await scenario.pipelineProvider.actions.terminate(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { reason: 'emergency', interrupt: true })
+  check('P135b', terminated.ok === true && terminated.data.terminated === true
+    && terminated.data.interrupted === 2,
+    JSON.stringify(terminated.data))
+  scenario.dispose()
 }
 
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────

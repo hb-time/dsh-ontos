@@ -214,6 +214,9 @@
 - **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed`/`toolCallsUsed` 由会话事件计量（同一遍增量扫描 `assistant/message.data.usage` 与 `tool/call`）——通过 `ctx.get('sessions')` 对管道已知会话（含已退役成员，`state.knownSessions` 上限 500，溢出按 FIFO 淘汰并记 `knownSessionsDropped`）做增量扫描，累加 `assistant/message.data.usage`（优先 `totalTokens`，否则 input+output），按 `parentSession` 归因到管道根并在读取时增量刷新、防抖落盘；每会话的 `{seq,tokens,toolCalls}` 水位线随状态文件持久化（`meters` 字段，上限 500 条），重载后从上次计数的事件继续扫描而不是重放整段日志。它是**累计计费 token**（每一步都包含重复 prompt），不是上下文占用；`knownSessions` 让执行体退役后其历史 token 仍计入预算。
 - **高价值动作立即落盘**：`verdict`、`artifact.commit`、`terminate`、`assign/release`、`set_goal/set_budget/set_contract/set_policy`、`pause/resume`、artifact `write/discard` 都在返回前同步原子写状态文件（临时文件 + rename），不等 120ms 防抖；写失败时动作仍生效，并在 `warnings` 里说明未持久化。
 - **三档硬预算**：`maxTurns`/`maxTokens`/`maxToolCalls` 任一耗尽都会拦住 `advance` 与 `recruit`（`CONFLICT`，`details` 带三类当前用量）；`onExceeded:'terminate'` 时第一次超限即终止并记录 `turn/token/tool-call budget exhausted (used/max)`。
+- **有界巡航（Cruise，默认关闭）**：`set_cruise {enabled, maxSendBacks(1–5), reset}`。开启后由派生读取路径驱动（无独立守护进程）：EXECUTE 完成一轮且 VALIDATE 无 live 成员时自动「记录并投递 EXECUTE→VALIDATE + recruit 只读验证体 + 推进 VALIDATE」；VALIDATE `send_back` 未处理时自动打回 EXECUTE，**受 `maxSendBacks` 上限约束**（默认 2）。遇到验证通过进入 HUMAN、待人工审批、预算达 80%、暂停/终止立即停并在 `status.cruise.stopped` 写明原因；`enabled:false` 或 `reset:true` 恢复手动模式。
+- **急停（Emergency Stop）**：`terminate {interrupt:true}`（或 `pause {interrupt:true}`）在终止/暂停的同时调用 Host `controller.cancel({sessionId})` 中断所有 live 成员当前回合（保留 inbox），返回 `interrupted/cancelled/failures`；面板的红色 `急停` 按钮两次确认后发送该动作。
+- **分级提醒**：面板根元素 `data-pm-attention=human|none` 聚合所有管道——存在待决审批或 health=blocked 时为 `human`，并在页面失焦时闪烁浏览器标题；正常执行不打扰。
 - **推进重试**：全部 live 成员都拒绝 prompt 时不再直接失败：记 `status.pendingAdvance{stage,text,attempts,at,lastError}`，按 `advanceRetryDelayMs`（默认 1500ms）最多重试 `advanceRetryAttempts`（默认 2）次；成功后清除，暂停/终止/dispose 时取消。
 - **阶段执行策略**：`set_policy {stage, preset}`（R1，持久化）给阶段钉一个 agent preset；面板 VALIDATE 门禁条内自带 preset 编辑入口（`data-pm-stage-policy-edit/input/save/clear`，Enter 保存），无需进 Console；`recruit` 时以 `agentPreset` 传给 `subagents.startActivation`（显式 `preset` 参数优先），VALIDATE 可用只读 preset 实现真正的只读验证者；后端不支持 preset 时自动回退为父级组装并回 `warnings`。
 - **验证只读**：`set_policy {stage:'VALIDATE', preset:'readonly'}` 后，`recruit` 的 VALIDATE 子智能体会挂该 preset，从而在 Host 层去掉 `write/edit/apply_patch` 与 shell 工具。仓库自带可安装示例 [`examples/readonly-preset/`](examples/readonly-preset/README.md)：`plugin_manager { action: install_bundle, target: '<repo>/examples/readonly-preset' }` 安装后即可使用。实机已验证：子智能体 `agentPreset=readonly`、`request/header` 工具表无写工具、被要求创建探针文件时回 `NO-WRITE-TOOL` 且文件不存在。手工 assign 的验证者仍受自身 preset 约束，PM 只能保证分配独立性。
@@ -237,7 +240,7 @@
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 222/222（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 229/229（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

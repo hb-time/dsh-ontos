@@ -104,6 +104,15 @@ window.__ModuleLoader__.load({
       'pipeline.relaySent': 'Hand-off message delivered',
       'pipeline.cardDigestTools': '{count} calls',
       'pipeline.cardDigestTokens': '{tokens} tok',
+      'pipeline.cruiseOff': 'Cruise off',
+      'pipeline.cruiseOn': 'Cruise {used}/{max}',
+      'pipeline.cruiseToggled': 'Cruise toggled',
+      'pipeline.cruiseHint': 'Bounded auto hand-off: EXECUTE→VALIDATE relay and auto send-back, capped and stopped by human/R2/pass/budget',
+      'pipeline.cruiseStopped': 'Cruise stopped: {reason}',
+      'pipeline.stop': 'Stop',
+      'pipeline.stopConfirm': 'Confirm stop',
+      'pipeline.stopHint': 'Emergency stop: terminate and cancel active turns of all live members',
+      'pipeline.stopped': 'Pipeline stopped and active turns cancelled',
       'pipeline.inspectorClose': 'Close inspector',
       'pipeline.inspectorState': 'State',
       'pipeline.inspectorModel': 'Model',
@@ -531,6 +540,15 @@ window.__ModuleLoader__.load({
       'pipeline.relaySent': '交接消息已投递',
       'pipeline.cardDigestTools': '{count} 次调用',
       'pipeline.cardDigestTokens': '{tokens} tok',
+      'pipeline.cruiseOff': '巡航关',
+      'pipeline.cruiseOn': '巡航 {used}/{max}',
+      'pipeline.cruiseToggled': '巡航已切换',
+      'pipeline.cruiseHint': '有界半自动：EXECUTE→VALIDATE 自动接力 + 自动打回，受上限约束并在人工/R2/通过/预算处停下',
+      'pipeline.cruiseStopped': '巡航已停止：{reason}',
+      'pipeline.stop': '急停',
+      'pipeline.stopConfirm': '确认急停',
+      'pipeline.stopHint': '急停：终止管道并中断所有 live 成员的运行中回合',
+      'pipeline.stopped': '管道已急停，运行中回合已中断',
       'pipeline.inspectorClose': '关闭检视',
       'pipeline.inspectorState': '状态',
       'pipeline.inspectorModel': '模型',
@@ -3446,6 +3464,7 @@ window.__ModuleLoader__.load({
         const [inspectorPrompt, setInspectorPrompt] = ReactRef.useState('')
         const [templateBusy, setTemplateBusy] = ReactRef.useState(false)
         const [templateMenuOpen, setTemplateMenuOpen] = ReactRef.useState(false)
+        const [confirmStop, setConfirmStop] = ReactRef.useState(false)
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -4768,6 +4787,50 @@ window.__ModuleLoader__.load({
                   : null,
               ].filter(Boolean)),
             (() => {
+              const cruise = asRecord(pipeline.cruise)
+              const enabled = cruise.enabled === true
+              const stopped = asText(cruise.stopped)
+              const sendBacks = Number(cruise.sendBacks) || 0
+              const maxSendBacks = Number(cruise.maxSendBacks) || 2
+              return h('button', {
+                key: 'cruise', type: 'button',
+                'data-pm-pipeline-cruise': enabled ? 'on' : 'off',
+                'aria-pressed': enabled,
+                title: stopped === undefined
+                  ? translate('pipeline.cruiseHint')
+                  : translate('pipeline.cruiseStopped', { reason: stopped }),
+                style: {
+                  ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, flex: 'none',
+                  color: enabled ? 'var(--dsw-alias-state-success-primary)' : undefined,
+                  borderColor: enabled ? 'var(--dsw-alias-state-success-primary)' : undefined,
+                },
+                onClick: () => pipelineAction('cruise', 'set_cruise', { enabled: !enabled }, translate('pipeline.cruiseToggled')),
+              }, enabled
+                ? translate('pipeline.cruiseOn', { used: sendBacks, max: maxSendBacks })
+                : translate('pipeline.cruiseOff'))
+            })(),
+            noteFor('cruise'),
+            (() => {
+              const confirming = confirmStop === true
+              return h('button', {
+                key: 'stop', type: 'button',
+                'data-pm-pipeline-stop': confirming ? 'confirm' : 'idle',
+                disabled: pipelineTerminated,
+                title: translate('pipeline.stopHint'),
+                style: withDisabled({
+                  ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, flex: 'none',
+                  color: 'var(--dsw-alias-state-error-primary)',
+                  borderColor: 'var(--dsw-alias-state-error-primary)',
+                }, pipelineTerminated),
+                onClick: () => {
+                  if (!confirming) { setConfirmStop(true); return }
+                  setConfirmStop(false)
+                  pipelineAction('stop', 'terminate', { reason: 'emergency stop', interrupt: true }, translate('pipeline.stopped'))
+                },
+              }, confirming ? translate('pipeline.stopConfirm') : translate('pipeline.stop'))
+            })(),
+            noteFor('stop'),
+            (() => {
               const health = asRecord(pipeline.health)
               const state = asText(health.state)
               if (state === undefined) return null
@@ -5982,6 +6045,7 @@ window.__ModuleLoader__.load({
                       h('button', {
                         key: 'pass', type: 'button', 'data-pm-stage-pass': '1',
                         disabled: busy !== '' || pipelineTerminated,
+                        title: pipelineTerminated ? translate('pipeline.terminated') : translate('pipeline.gatePass'),
                         style: withDisabled({
                           ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
                           color: 'var(--dsw-alias-state-success-primary)',
@@ -5994,6 +6058,7 @@ window.__ModuleLoader__.load({
                       h('button', {
                         key: 'sendback', type: 'button', 'data-pm-stage-sendback': '1',
                         disabled: busy !== '' || pipelineTerminated,
+                        title: pipelineTerminated ? translate('pipeline.terminated') : translate('pipeline.gateSendBack'),
                         style: withDisabled({
                           ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
                           color: 'var(--dsw-alias-state-warn-primary)',
@@ -6316,6 +6381,26 @@ window.__ModuleLoader__.load({
         // the live agents, so the panel never goes blank mid-upgrade.
         const onScreen = onScreenSession(ctx)
         const pipelineStatuses = asArray(asRecord(lanes.value).pipelines)
+        const humanAttention = pipelineStatuses.some(entry => {
+          const pipelineRecord = asRecord(entry) ?? {}
+          if (pipelineRecord.terminated === true) return false
+          const health = asRecord(pipelineRecord.health) ?? {}
+          const stages = asRecord(pipelineRecord.stages) ?? {}
+          const human = asRecord(stages.HUMAN) ?? {}
+          const pending = asArray(human.pending)
+          return pending.length > 0 || asText(health.state) === 'blocked'
+        })
+        ReactRef.useEffect(() => {
+          if (typeof document === 'undefined') return undefined
+          if (humanAttention !== true) return undefined
+          const original = String(document.title ?? '')
+          let on = false
+          const timer = setInterval(() => {
+            on = !on
+            document.title = on ? `● ${original}` : original
+          }, 1200)
+          return () => { clearInterval(timer); document.title = original }
+        }, [humanAttention])
         // Workspace split: group pipelines by their workspace registration so the
         // panel can be read one workspace at a time. Pipelines without a
         // workspace fall into the unassigned group.
@@ -7120,6 +7205,7 @@ window.__ModuleLoader__.load({
         return h('div', {
           key: 'tools',
           'data-pm-tools': 'lanes',
+          'data-pm-attention': humanAttention ? 'human' : 'none',
           // Full height: the lane list scrolls inside, the dock is a footer that
           // follows the body width (no viewport-fixed positioning).
           style: { position: 'relative', display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0, height: '100%' },

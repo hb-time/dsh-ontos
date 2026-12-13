@@ -64,6 +64,7 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   set_goal: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_budget: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_policy: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_cruise: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   terminate: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   draft_artifact: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
@@ -242,6 +243,7 @@ function stateSnapshot(runtime) {
       tokensUsed: intOf(state.tokensUsed),
       toolCallsUsed: intOf(state.toolCallsUsed),
       pendingAdvance: state.pendingAdvance ?? null,
+      cruise: state.cruise ?? null,
       stagePolicies: state.stagePolicies ?? {},
       terminated: state.terminated === true,
       terminatedReason: typeof state.terminatedReason === 'string' ? state.terminatedReason : null,
@@ -374,6 +376,21 @@ function loadRuntimeState(runtime) {
       turnsUsed: intOf(entry.turnsUsed),
       tokensUsed: intOf(entry.tokensUsed),
       toolCallsUsed: intOf(entry.toolCallsUsed),
+      cruise: (() => {
+        const raw = entry.cruise
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+          return { enabled: false, maxSendBacks: 2, sendBacks: 0, handledRound: 0, lastAutoAt: null, lastRelayAt: null, stopped: null }
+        }
+        return {
+          enabled: raw.enabled === true,
+          maxSendBacks: Math.max(1, Math.min(5, intOf(raw.maxSendBacks, 2))),
+          sendBacks: Math.max(0, intOf(raw.sendBacks)),
+          handledRound: Math.max(0, intOf(raw.handledRound)),
+          lastAutoAt: Number.isFinite(raw.lastAutoAt) ? raw.lastAutoAt : null,
+          lastRelayAt: Number.isFinite(raw.lastRelayAt) ? raw.lastRelayAt : null,
+          stopped: typeof raw.stopped === 'string' ? raw.stopped.slice(0, 120) : null,
+        }
+      })(),
       pendingAdvance: entry.pendingAdvance !== null && typeof entry.pendingAdvance === 'object'
         && stageOf(entry.pendingAdvance.stage) !== undefined
         ? {
@@ -717,6 +734,16 @@ function ensurePipelineState(runtime, rootSessionId) {
       stagePolicies: {},
       /** A refused advance is retried a bounded number of times. */
       pendingAdvance: null,
+      /** Bounded semi-automatic hand-off ("cruise"): off by default. */
+      cruise: {
+        enabled: false,
+        maxSendBacks: 2,
+        sendBacks: 0,
+        handledRound: 0,
+        lastAutoAt: null,
+        lastRelayAt: null,
+        stopped: null,
+      },
       terminated: false,
       terminatedReason: null,
       /** stage → { input, output, acceptance, updatedAt } */
@@ -1398,6 +1425,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     pendingAdvance: state.pendingAdvance === null || state.pendingAdvance === undefined
       ? null
       : { ...state.pendingAdvance },
+    cruise: state.cruise === null || state.cruise === undefined ? null : { ...state.cruise },
     sessions: {
       known: Array.isArray(state.knownSessions) ? state.knownSessions.length : 0,
       dropped: intOf(state.knownSessionsDropped),
@@ -1420,6 +1448,135 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     stages,
     note: runtime.notes.length > 0 ? runtime.notes.join('; ') : null,
   })
+}
+
+/**
+ * Emergency stop: cancel active turns of every live pipeline member through the
+ * Host controller. Cancellation keeps inboxes; it only aborts the current turn.
+ */
+async function cancelLiveMembers(runtime, env, hub, rootSessionId) {
+  const controller = env.controller
+  if (controller === undefined || typeof controller.cancel !== 'function') {
+    return { ok: false, code: 'NOT_SUPPORTED', message: 'the Host session controller does not expose cancel; cannot interrupt running turns', cancelled: [], failures: [] }
+  }
+  const observation = observeStore(hub)
+  const ids = new Set([
+    rootSessionId,
+    ...stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation),
+    ...stageIds(runtime, rootSessionId, 'EXECUTE', observation),
+    ...stageIds(runtime, rootSessionId, 'VALIDATE', observation),
+  ])
+  const cancelled = []
+  const failures = []
+  for (const sessionId of ids) {
+    if (!observation.liveSessions.has(sessionId)) continue
+    try {
+      await controller.cancel({ sessionId })
+      cancelled.push(sessionId)
+    } catch (error) {
+      failures.push({ sessionId, message: String(error?.message ?? error) })
+    }
+  }
+  return { ok: true, cancelled, failures }
+}
+
+/**
+ * Stop cruise automation with a human-readable reason and persist it.
+ */
+function stopCruise(runtime, state, reason) {
+  if (state.cruise === undefined || state.cruise === null) return
+  state.cruise.enabled = false
+  state.cruise.stopped = String(reason).slice(0, 120)
+  touchPipeline(runtime, state)
+  persistNow(runtime)
+}
+
+/**
+ * One bounded cruise tick for a pipeline. Called from the derived list path
+ * (there is no background daemon): it may relay EXECUTE→VALIDATE once, or nudge
+ * a send-back EXECUTE once, then stops at explicit human/R2/pass/budget gates.
+ */
+async function runCruise(runtime, env, hub, rootSessionId) {
+  if (runtime.disposed === true) return { ok: false, code: 'NOT_SUPPORTED', message: 'runtime disposed' }
+  const state = runtime.pipelines.get(rootSessionId)
+  if (state === undefined || state.cruise === undefined || state.cruise.enabled !== true) {
+    return { ok: true, skipped: 'disabled' }
+  }
+  if (state.terminated === true) { stopCruise(runtime, state, 'pipeline terminated'); return { ok: true, stopped: 'terminated' } }
+  if (state.paused === true) { stopCruise(runtime, state, 'pipeline paused'); return { ok: true, stopped: 'paused' } }
+  const observation = observeStore(hub)
+  const status = pipelineStatus(runtime, rootSessionId, observation)
+  if (status.validation?.verdict === 'pass') { stopCruise(runtime, state, 'validation passed — hand to human'); return { ok: true, stopped: 'passed' } }
+  if (arrayOf(status.stages.HUMAN.pending).length > 0) { stopCruise(runtime, state, 'human decision pending'); return { ok: true, stopped: 'human' } }
+  const budgetRatios = [
+    Number(state.budget?.maxTurns) > 0 ? Number(state.turnsUsed) / Number(state.budget.maxTurns) : 0,
+    Number(state.budget?.maxTokens) > 0 ? tokenTotal(runtime, state, rootSessionId) / Number(state.budget.maxTokens) : 0,
+    Number(state.budget?.maxToolCalls) > 0 ? toolCallTotal(runtime, state) / Number(state.budget.maxToolCalls) : 0,
+  ]
+  if (budgetRatios.some(ratio => ratio >= 0.8)) { stopCruise(runtime, state, 'budget at 80% — hand to human'); return { ok: true, stopped: 'budget' } }
+  const liveIdsOf = stage => stageIds(runtime, rootSessionId, stage, observation).filter(id => observation.liveSessions.has(id))
+  const executeLive = liveIdsOf('EXECUTE')
+  const validateLive = liveIdsOf('VALIDATE')
+  const round = Number(status.validation?.round) || 0
+  // 1) An unhandled send_back: nudge EXECUTE once, bounded by maxSendBacks.
+  if (status.validation?.verdict === 'send_back' && round > intOf(state.cruise.handledRound)) {
+    if (intOf(state.cruise.sendBacks) >= intOf(state.cruise.maxSendBacks)) {
+      stopCruise(runtime, state, `max auto send-backs reached (${state.cruise.maxSendBacks})`)
+      return { ok: true, stopped: 'max-sendbacks' }
+    }
+    const note = textOf(status.validation?.note) ?? 'cruise: revise per validation'
+    const appended = appendPipeMessage(runtime, rootSessionId, { from: 'VALIDATE', to: 'EXECUTE', text: note })
+    if (appended.ok === true) deliverPipeMessages(runtime, env, hub, rootSessionId, appended.message.seq)
+    if (executeLive.length === 0) {
+      const recruited = await recruitStage(runtime, env, hub, rootSessionId, 'EXECUTE', { instruction: note })
+      if (recruited.ok !== true) { stopCruise(runtime, state, `cruise recruit failed: ${recruited.message}`); return recruited }
+    }
+    const nudged = await performAdvance(runtime, env, hub, rootSessionId, 'EXECUTE', note)
+    state.cruise.handledRound = round
+    state.cruise.sendBacks = intOf(state.cruise.sendBacks) + 1
+    state.cruise.lastAutoAt = runtime.now()
+    touchPipeline(runtime, state)
+    persistNow(runtime)
+    return {
+      ok: true,
+      action: 'send_back',
+      nudged: nudged.ok === true,
+      advanced: nudged.ok === true ? nudged.advanced ?? [] : [],
+      warnings: nudged.ok === true ? nudged.warnings ?? [] : [nudged.message],
+    }
+  }
+  // 2) EXECUTE finished a turn since the last relay: hand off to VALIDATE.
+  const lastRunAt = Math.max(0, ...status.stages.EXECUTE.sessions.map(member => Number(member.lastRun?.at) || 0))
+  const lastRelayAt = Number(state.cruise.lastRelayAt) || 0
+  if (executeLive.length > 0 && validateLive.length === 0 && lastRunAt > lastRelayAt) {
+    const appended = appendPipeMessage(runtime, rootSessionId, {
+      from: 'EXECUTE',
+      to: 'VALIDATE',
+      text: 'cruise: EXECUTE finished a round; validate the latest deliverable.',
+    })
+    if (appended.ok !== true) return appended
+    deliverPipeMessages(runtime, env, hub, rootSessionId, appended.message.seq)
+    const recruited = await recruitStage(runtime, env, hub, rootSessionId, 'VALIDATE', { instruction: 'Validate the latest EXECUTE deliverable and record a verdict.' })
+    if (recruited.ok !== true) { stopCruise(runtime, state, `cruise recruit failed: ${recruited.message}`); return recruited }
+    const nudged = await performAdvance(runtime, env, hub, rootSessionId, 'VALIDATE', 'Validate the latest deliverable and record a verdict.')
+    state.cruise.lastRelayAt = runtime.now()
+    state.cruise.lastAutoAt = runtime.now()
+    touchPipeline(runtime, state)
+    persistNow(runtime)
+    return { ok: true, action: 'relay', advanced: nudged.ok === true ? nudged.advanced ?? [] : [], warnings: nudged.ok === true ? nudged.warnings ?? [] : [nudged.message] }
+  }
+  return { ok: true, action: 'idle' }
+}
+
+function scheduleCruise(runtime, env, hub) {
+  if (runtime.disposed === true) return
+  const now = runtime.now()
+  if (now - (runtime.cruiseTickAt ?? 0) < 1000) return
+  runtime.cruiseTickAt = now
+  for (const [rootSessionId, state] of runtime.pipelines) {
+    if (state.cruise === undefined || state.cruise.enabled !== true) continue
+    runCruise(runtime, env, hub, rootSessionId).catch(() => { /* cruise is best effort */ })
+  }
 }
 
 function toPipelineMatter(runtime, rootSessionId, observation) {
@@ -1787,12 +1944,18 @@ function pipelineProvider(env) {
     traits: ['Describable'],
     exact: true,
     actionSpecs: PIPELINE_ACTION_SPECS,
+    /** Test/diagnostic seam: run one bounded cruise tick for a pipeline root. */
+    runCruise(hub, rootSessionId) {
+      return runCruise(runtime, env, hub, rootSessionId)
+    },
 
     list(hub) {
       try {
         if (runtime.disposed === true) return []
         const observation = observeStore(hub)
-        return topLevelSessionIds(observation).map(rootSessionId => toPipelineMatter(runtime, rootSessionId, observation))
+        const matters = topLevelSessionIds(observation).map(rootSessionId => toPipelineMatter(runtime, rootSessionId, observation))
+        scheduleCruise(runtime, env, hub)
+        return matters
       } catch {
         return []
       }
@@ -1873,6 +2036,15 @@ function pipelineProvider(env) {
             },
             description: 'Set non-negative turn/token/tool-call budgets (meters) of the pipeline and what an exhausted budget does: block advance/recruit or terminate the pipeline.',
           },
+          set_cruise: {
+            ...PIPELINE_ACTION_SPECS.set_cruise,
+            args: {
+              enabled: { type: 'bool' },
+              maxSendBacks: { type: 'int' },
+              reset: { type: 'bool' },
+            },
+            description: 'Toggle bounded cruise: auto relay EXECUTE→VALIDATE and auto nudge send_back, capped by maxSendBacks (1-5) and stopped by human/R2/pass/budget.',
+          },
           set_policy: {
             ...PIPELINE_ACTION_SPECS.set_policy,
             args: {
@@ -1882,7 +2054,7 @@ function pipelineProvider(env) {
             },
             description: 'Pin a stage execution policy. VALIDATE can pin a read-only agent preset used by recruit; clear restores the parent composition.',
           },
-          terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' } } },
+          terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' }, interrupt: { type: 'bool' } } },
           recruit: {
             ...PIPELINE_ACTION_SPECS.recruit,
             args: {
@@ -1896,8 +2068,8 @@ function pipelineProvider(env) {
           },
           pause: {
             ...PIPELINE_ACTION_SPECS.pause,
-            args: { reason: { type: 'string' } },
-            description: 'Soft hold: refuse advance until resume (nothing is terminated).',
+            args: { reason: { type: 'string' }, interrupt: { type: 'bool' } },
+            description: 'Soft hold: refuse advance until resume; interrupt:true also cancels active turns.',
           },
           resume: { ...PIPELINE_ACTION_SPECS.resume, args: {} },
           draft_artifact: {
@@ -2186,6 +2358,39 @@ function pipelineProvider(env) {
         }, { uri: m.uri })
       },
 
+      async set_cruise(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_cruise')
+        if (readOnly !== undefined) return readOnly
+        const state = ensurePipelineState(runtime, rootSessionId)
+        if (args?.enabled !== undefined && typeof args.enabled !== 'boolean') {
+          return fail('INVALID_ARGUMENT', 'enabled must be a boolean')
+        }
+        if (args?.maxSendBacks !== undefined) {
+          if (!Number.isInteger(args.maxSendBacks) || args.maxSendBacks < 1 || args.maxSendBacks > 5) {
+            return fail('OUT_OF_RANGE', 'maxSendBacks must be an integer between 1 and 5', { details: { maxSendBacks: args.maxSendBacks } })
+          }
+          state.cruise.maxSendBacks = args.maxSendBacks
+        }
+        if (args?.enabled !== undefined) {
+          state.cruise.enabled = args.enabled
+          if (args.enabled === true) {
+            state.cruise.stopped = null
+          }
+        }
+        if (args?.reset === true) {
+          state.cruise.sendBacks = 0
+          state.cruise.handledRound = 0
+          state.cruise.stopped = null
+        }
+        touchPipeline(runtime, state)
+        persistNow(runtime)
+        return ok({ cruise: { ...state.cruise } }, { uri: m.uri })
+      },
+
       async set_policy(hub, m, args = {}) {
         const blocked = ensureRuntimeUsable(runtime)
         if (blocked !== undefined) return blocked
@@ -2223,6 +2428,7 @@ function pipelineProvider(env) {
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
         const state = ensurePipelineState(runtime, rootSessionId)
         const alreadyTerminated = state.terminated === true
+        if (state.cruise !== undefined) stopCruise(runtime, state, 'pipeline terminated')
         if (!alreadyTerminated) {
           state.terminated = true
           state.terminatedReason = noteText(args?.reason) ?? null
@@ -2231,7 +2437,23 @@ function pipelineProvider(env) {
           touchPipeline(runtime, state)
           persistNow(runtime)
         }
-        return ok({ terminated: true, terminatedReason: state.terminatedReason, alreadyTerminated }, { uri: m.uri })
+        const interrupted = args?.interrupt === true
+          ? await cancelLiveMembers(runtime, env, hub, rootSessionId)
+          : undefined
+        const payload = {
+          terminated: true,
+          terminatedReason: state.terminatedReason,
+          alreadyTerminated,
+          ...interrupted === undefined ? {} : {
+            interrupted: interrupted.ok === true ? interrupted.cancelled.length : 0,
+            cancelled: interrupted.cancelled ?? [],
+            failures: interrupted.failures ?? [],
+          },
+        }
+        return ok(payload, {
+          uri: m.uri,
+          ...interrupted !== undefined && interrupted.ok !== true ? { warnings: [interrupted.message] } : {},
+        })
       },
 
       async pause(hub, m, args = {}) {
@@ -2249,10 +2471,27 @@ function pipelineProvider(env) {
           state.pausedReason = noteText(args?.reason) ?? null
           state.pendingAdvance = null
           clearPendingAdvance(runtime)
+          if (state.cruise !== undefined) stopCruise(runtime, state, 'pipeline paused')
           touchPipeline(runtime, state)
           persistNow(runtime)
         }
-        return ok({ paused: true, pausedReason: state.pausedReason, alreadyPaused: already }, { uri: m.uri })
+        const interrupted = args?.interrupt === true
+          ? await cancelLiveMembers(runtime, env, hub, rootSessionId)
+          : undefined
+        const payload = {
+          paused: true,
+          pausedReason: state.pausedReason,
+          alreadyPaused: already,
+          ...interrupted === undefined ? {} : {
+            interrupted: interrupted.ok === true ? interrupted.cancelled.length : 0,
+            cancelled: interrupted.cancelled ?? [],
+            failures: interrupted.failures ?? [],
+          },
+        }
+        return ok(payload, {
+          uri: m.uri,
+          ...interrupted !== undefined && interrupted.ok !== true ? { warnings: [interrupted.message] } : {},
+        })
       },
 
       async resume(hub, m) {
