@@ -1,0 +1,50 @@
+# Read-only VALIDATE preset for ProgramMatter pipelines.
+#
+# Install from this directory with:
+#   plugin_manager { action: "install_bundle", target: "<abs path>/examples/readonly-preset" }
+# Then pin it to a pipeline's VALIDATE stage:
+#   call pm://dsh/pipeline/<root> set_policy stage=VALIDATE preset=readonly
+# Recruited validators then mount this preset instead of the parent composition:
+# read-only filesystem discovery/reads and compaction only — no write, edit,
+# apply_patch, bash or any other mutation tool is contributed.
+- insert:
+    - id: preset-readonly
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: readonly
+        name: Read only
+        description: Validates deliverables with read-only filesystem tools; cannot modify files or run commands.
+        order: 30
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are a read-only validator. You can inspect files and search
+                them, but you have no tools that create, modify, delete or run
+                anything. Judge the deliverable from evidence you can read and
+                report PASS or SEND BACK with reasons.
+              complete: true
+              includeRuntimeContext: false
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'

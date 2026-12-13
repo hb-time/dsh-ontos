@@ -14,7 +14,7 @@
 | 保留聊天栏（共享 dock）形式 | 无标题行半宽页脚 dock：Focus 卡片浮出、4 行输入、模式/模型/思考深度、▲/▼ 触发器、紧凑发送键五态、mention/命令/IME 原生行为；三件事映射为推进/提供信息/移出 | K20–K59（dock/mention/命令/IME/locale）、K73–K76（抽屉/dock 动作）、K132（dock 阶段 chip） |
 | 泳道管道作为唯一界面 | 主界面即五列管道；执行记录/控制台/概览收进工具栏菜单抽屉覆盖层；无 tab 栏 | K19（tabs→pipeline/drawers）、K73 |
 | 编排：预算与终止 | `budget{maxTurns,maxTokens,maxToolCalls,onExceeded}`；`advance`/`recruit` 的 turn+token+tool-call 三档预算闸门；`tokensUsed/toolCallsUsed` 从会话事件增量计量并持久化；推进拒绝有界重试（`pendingAdvance`）；`pause/resume` 软暂停；`terminate` 只读归档 | P46/P105–P110h、P111–P111d、P119–P126；K119–K126、K188–K191 |
-| 硬化：持久化与交接完整性 | 高价值动作同步原子落盘；管道环只淘汰已投递消息并记 `overflow` 审计；VALIDATE 自审拦截；`set_policy` + `agentPreset` 只读验证者（含面板内联 preset 编辑器）；Console DSL 引号参数与 `k:=<urlencoded-json>` 结构化 payload；knownSessions 上限 500 的 FIFO 淘汰与 `meters` 增量水位线持久化 | P119–P128、C52–C54、K192 |
+| 硬化：持久化与交接完整性 | 高价值动作同步原子落盘；管道环只淘汰已投递消息并记 `overflow` 审计；VALIDATE 自审拦截；`set_policy` + `agentPreset` 只读验证者（含面板内联 preset 编辑器与可安装示例 `examples/readonly-preset/`，实机验证只读工具表/NO-WRITE-TOOL）；Console DSL 引号参数与 `k:=<urlencoded-json>` 结构化 payload；knownSessions 上限 500 的 FIFO 淘汰与 `meters` 增量水位线持久化 | P119–P128、C52–C54、K192 |
 | 验证：独立校验、放行/打回 | VALIDATE 阶段 `verdict{pass|send_back,note?,advance?}`；打回路由 EXECUTE 且可同调用 nudge；判定持久化并显示轮次 | P100–P104e；K79/K80/K97–K101、K128/K152 |
 | 人工：HITL 审批、工件归档、版本化写入 | `dsh/approval` 决定队列；`dsh/artifact` 版本链 + humanOnly commit；HUMAN 汇总/历史/内容预览 | 审批套件；P77/P111；K86/K106–K109/K127–K131/K154–K156 |
 | 阶段契约与活动可观测 | `contracts{input,output,acceptance}` 随 advance 注入；`health`、`lastAdvancedAt`、`lastMessageAt`、in/out 计数 | P49–P99e、P108–P108c、P109–P109d；K90/K91/K112/K113/K119–K122 |
