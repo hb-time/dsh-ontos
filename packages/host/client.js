@@ -94,6 +94,21 @@ window.__ModuleLoader__.load({
       'pipeline.paused': 'paused',
       'pipeline.pausedOk': 'Pipeline paused',
       'pipeline.resumed': 'Pipeline resumed',
+      'pipeline.advanceCount': 'Advance ({count})',
+      'pipeline.advanceBlocked': 'No live idle member to advance',
+      'pipeline.advanceHint': 'Advance {count} live idle member(s)',
+      'pipeline.breakdownRun': '{count} run',
+      'pipeline.breakdownIdle': '{count} idle',
+      'pipeline.breakdownWaiting': '{count} wait',
+      'pipeline.stageWaiting': 'waiting',
+      'pipeline.laneUndelivered': '{count} undelivered',
+      'pipeline.contractEmpty': '+ Add stage contract',
+      'pipeline.gateLabel': 'Verdict gate',
+      'pipeline.gateAuto': 'auto advance',
+      'pipeline.gateNeedMember': 'assign a validator to record a verdict',
+      'pipeline.budgetEdit': 'Edit turn budget',
+      'pipeline.toolServersEmpty': 'No MCP / sandbox servers',
+      'pipeline.recentCalls': 'Recent calls',
       'pipeline.healthLabel': 'Health',
       'pipeline.health.ok': 'ok',
       'pipeline.health.blocked': 'blocked',
@@ -448,6 +463,21 @@ window.__ModuleLoader__.load({
       'pipeline.paused': '已暂停',
       'pipeline.pausedOk': '管道已暂停',
       'pipeline.resumed': '管道已恢复',
+      'pipeline.advanceCount': '推进 ({count})',
+      'pipeline.advanceBlocked': '没有可推进的 live 空闲成员',
+      'pipeline.advanceHint': '推进 {count} 个 live 空闲成员',
+      'pipeline.breakdownRun': '{count} 运行',
+      'pipeline.breakdownIdle': '{count} 空闲',
+      'pipeline.breakdownWaiting': '{count} 等待',
+      'pipeline.stageWaiting': '等待',
+      'pipeline.laneUndelivered': '未投递 {count}',
+      'pipeline.contractEmpty': '+ 添加阶段契约',
+      'pipeline.gateLabel': '验证门禁',
+      'pipeline.gateAuto': '自动推进',
+      'pipeline.gateNeedMember': '分配验证会话后可记录判定',
+      'pipeline.budgetEdit': '编辑回合预算',
+      'pipeline.toolServersEmpty': '未接入 MCP / Sandbox 服务',
+      'pipeline.recentCalls': '最近调用',
       'pipeline.healthLabel': '健康',
       'pipeline.health.ok': '正常',
       'pipeline.health.blocked': '阻塞',
@@ -1966,6 +1996,9 @@ window.__ModuleLoader__.load({
     const STAGES = ['ORCHESTRATE', 'EXECUTE', 'TOOLS', 'VALIDATE', 'HUMAN']
     /** Stages a session may be assigned to (TOOLS/HUMAN are derived surfaces). */
     const ASSIGNABLE_STAGES = ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']
+    // Asymmetric lane widths: EXECUTE and HUMAN carry far more rows than the
+    // others, so a strict 5-way split truncates them too early.
+    const STAGE_WIDTHS = { ORCHESTRATE: 0.9, EXECUTE: 1.3, TOOLS: 1, VALIDATE: 1, HUMAN: 1.2 }
     const STAGE_COLORS = {
       ORCHESTRATE: 'var(--dsw-alias-brand-primary)',
       EXECUTE: 'var(--dsw-alias-state-business-primary)',
@@ -3229,6 +3262,11 @@ window.__ModuleLoader__.load({
         // Inline goal editing in the pipeline header.
         const [goalEditing, setGoalEditing] = ReactRef.useState(false)
         const [goalText, setGoalText] = ReactRef.useState('')
+        // Inline budget editing in the pipeline header.
+        const [budgetEditing, setBudgetEditing] = ReactRef.useState(false)
+        const [budgetDraft, setBudgetDraft] = ReactRef.useState('')
+        // VALIDATE gate: send_back also nudges/recruits EXECUTE when checked.
+        const [gateAutoAdvance, setGateAutoAdvance] = ReactRef.useState(true)
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -4314,6 +4352,12 @@ window.__ModuleLoader__.load({
 
         /** Pipeline header: goal, budget, termination state. */
         function renderPipelineHeader() {
+          const saveBudget = () => {
+            const parsed = Number.parseInt(budgetDraft, 10)
+            if (!Number.isFinite(parsed) || parsed < 0) return
+            setBudgetEditing(false)
+            pipelineAction('set-budget', 'set_budget', { maxTurns: parsed }, translate('pipeline.advanced'))
+          }
           const goal = asText(pipeline.goal)
           const turnsUsed = Number(asRecord(pipeline.budget).turnsUsed) || 0
           const maxTurns = Number(asRecord(pipeline.budget).maxTurns) || 0
@@ -4362,7 +4406,7 @@ window.__ModuleLoader__.load({
                   key: 'root', 'data-pm-pipeline-select': '1', 'aria-label': translate('pipeline.title'),
                   value: pipelineRoot,
                   onChange: event => setRootOverride(event.target.value),
-                  style: { ...inputStyle, maxWidth: 190, padding: '1px 4px', fontSize: 11, flex: 'none' },
+                  style: { ...inputStyle, maxWidth: 280, minWidth: 170, padding: '1px 4px', fontSize: 11, flex: 'none' },
                 }, groups)
               })()
               : null,
@@ -4391,8 +4435,16 @@ window.__ModuleLoader__.load({
               ])
               : h('span', {
                 key: 'goal', 'data-pm-pipeline-goal-text': '1',
-                title: goal ?? '',
-                style: { flex: 1, minWidth: 120, fontSize: 12, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                role: 'button', tabIndex: 0,
+                title: translate('pipeline.goal') + (goal === undefined ? '' : `: ${goal}`),
+                style: { flex: 1, minWidth: 120, fontSize: 12, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' },
+                onClick: () => { setGoalText(goal ?? ''); setGoalEditing(true) },
+                onKeyDown: event => {
+                  if (event?.key !== 'Enter' && event?.key !== ' ') return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  setGoalText(goal ?? '')
+                  setGoalEditing(true)
+                },
               }, goal ?? translate('pipeline.noGoal')),
             goalEditing
               ? null
@@ -4402,8 +4454,49 @@ window.__ModuleLoader__.load({
                 style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11, flex: 'none' },
                 onClick: () => { setGoalText(goal ?? ''); setGoalEditing(true) },
               }, '✎'),
-            h('span', { key: 'budget', 'data-pm-pipeline-budget': `${turnsUsed}/${maxTurns}`, style: captionStyle },
-              `${translate('pipeline.budget')} · ${budgetText}`),
+            budgetEditing
+              ? h('span', { key: 'budget-edit', style: { display: 'flex', alignItems: 'center', gap: 4, flex: 'none' } }, [
+                h('input', {
+                  key: 'input', type: 'number', min: 0, step: 1, value: budgetDraft,
+                  'data-pm-pipeline-budget-input': '1', 'aria-label': translate('pipeline.budget'),
+                  onChange: event => setBudgetDraft(event.target.value),
+                  onKeyDown: event => { if (event.key === 'Enter') saveBudget() },
+                  style: { ...inputStyle, width: 64, padding: '1px 4px', fontSize: 11 },
+                }),
+                h('button', {
+                  key: 'save', type: 'button', 'data-pm-pipeline-budget-save': '1',
+                  style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 },
+                  onClick: saveBudget,
+                }, translate('pipeline.save')),
+              ])
+              : h('span', {
+                key: 'budget', 'data-pm-pipeline-budget': `${turnsUsed}/${maxTurns}`,
+                role: 'button', tabIndex: 0,
+                title: translate('pipeline.budgetEdit'),
+                style: { ...captionStyle, display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none', cursor: 'pointer' },
+                onClick: () => { setBudgetDraft(String(maxTurns || 0)); setBudgetEditing(true) },
+                onKeyDown: event => {
+                  if (event?.key !== 'Enter' && event?.key !== ' ') return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  setBudgetDraft(String(maxTurns || 0))
+                  setBudgetEditing(true)
+                },
+              }, [
+                `${translate('pipeline.budget')} · ${budgetText}`,
+                maxTurns > 0
+                  ? h('span', {
+                    key: 'bar', 'data-pm-pipeline-budget-bar': '1',
+                    style: { display: 'inline-block', width: 48, height: 4, borderRadius: 2, background: 'var(--dsw-alias-border-l1)', overflow: 'hidden', flex: 'none' },
+                  }, [h('span', {
+                    key: 'fill',
+                    style: {
+                      display: 'block', height: '100%',
+                      width: `${Math.min(100, Math.round((turnsUsed / maxTurns) * 100))}%`,
+                      background: turnsUsed >= maxTurns ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-brand-primary)',
+                    },
+                  })])
+                  : null,
+              ].filter(Boolean)),
             (() => {
               const health = asRecord(pipeline.health)
               const state = asText(health.state)
@@ -4430,6 +4523,35 @@ window.__ModuleLoader__.load({
                 style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-state-warn-primary)', fontWeight: 600 },
               }, translate('pipeline.paused'))
               : null,
+            // Stop-loss controls live next to the health badge, not in a menu.
+            pipelineTerminated
+              ? null
+              : h('button', {
+                key: 'pause', type: 'button', 'data-pm-pipeline-pause': '1',
+                title: translate(pipelinePaused ? 'pipeline.resume' : 'pipeline.pause'),
+                style: { ...buttonStyle, minHeight: 22, padding: '1px 7px', fontSize: 11, flex: 'none' },
+                onClick: () => invoke(
+                  pipelinePaused ? 'pipeline-resume' : 'pipeline-pause',
+                  pipelineUri(), pipelinePaused ? 'resume' : 'pause',
+                  pipelinePaused ? {} : { reason: 'panel' },
+                  translate(pipelinePaused ? 'pipeline.resumed' : 'pipeline.pausedOk'),
+                ),
+              }, translate(pipelinePaused ? 'pipeline.resume' : 'pipeline.pause')),
+            pipelineTerminated
+              ? null
+              : h('button', {
+                key: 'terminate', type: 'button', 'data-pm-pipeline-terminate': '1',
+                title: translate('pipeline.terminate'),
+                style: {
+                  ...buttonStyle, minHeight: 22, padding: '1px 7px', fontSize: 11, flex: 'none',
+                  color: 'var(--dsw-alias-state-error-primary)',
+                  borderColor: 'var(--dsw-alias-state-error-primary)',
+                },
+                onClick: () => {
+                  if (confirmTerminate !== true) { setConfirmTerminate(true); return }
+                  invoke('pipeline-terminate', pipelineUri(), 'terminate', { reason: 'panel' }, translate('pipeline.terminated'))
+                },
+              }, confirmTerminate ? translate('pipeline.terminateConfirm') : translate('pipeline.terminate')),
             // Rejected pause/resume calls surface in the pipeline header.
             noteFor('pipeline-pause'),
             noteFor('pipeline-resume'),
@@ -4457,8 +4579,12 @@ window.__ModuleLoader__.load({
             className: 'pmv2-pipe',
             style: {
               display: 'flex', flexDirection: 'column', gap: 3,
-              padding: '5px 8px', border: '1px solid var(--dsw-alias-border-l1)',
+              // Empty pipes collapse to a single compact bar instead of eating
+              // two rows of the first screen.
+              padding: messages.length === 0 ? '3px 8px' : '5px 8px',
+              border: '1px solid var(--dsw-alias-border-l1)',
               borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-layer-1, transparent)',
             },
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
@@ -4467,6 +4593,9 @@ window.__ModuleLoader__.load({
               undelivered > 0
                 ? h('span', { key: 'undelivered', 'data-pm-pipe-undelivered-badge': String(undelivered), style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } },
                   translate('pipeline.undelivered', { count: undelivered }))
+                : null,
+              messages.length === 0
+                ? h('span', { key: 'empty', 'data-pm-pipe-empty': '1', style: { ...captionStyle, flex: 1 } }, translate('pipeline.pipeEmpty'))
                 : null,
               h('div', { key: 'spacer', style: { flex: 1 } }),
               messages.length > 5
@@ -4487,7 +4616,7 @@ window.__ModuleLoader__.load({
                 : null,
             ].filter(Boolean)),
             messages.length === 0
-              ? h('span', { key: 'empty', style: captionStyle }, translate('pipeline.pipeEmpty'))
+              ? null
               : h('div', {
                 key: 'list',
                 'data-pm-pipe-list': expanded ? 'expanded' : 'recent',
@@ -4506,7 +4635,17 @@ window.__ModuleLoader__.load({
                   role: target === undefined ? undefined : 'button',
                   tabIndex: target === undefined ? undefined : 0,
                   title: target === undefined ? '' : `${translate('pipeline.to')} ${target.title}`,
-                  style: { display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0, cursor: target === undefined ? 'default' : 'pointer' },
+                  'data-pm-pipe-delivered': asRecord(message).delivered === true ? '1' : '0',
+                  style: {
+                    display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0,
+                    cursor: target === undefined ? 'default' : 'pointer',
+                    padding: '2px 6px', borderRadius: 'var(--dsw-radius-sm)',
+                    border: '1px solid var(--dsw-alias-border-l1)',
+                    borderLeft: `2px solid ${asRecord(message).delivered === true
+                      ? 'var(--dsw-alias-state-success-primary)'
+                      : 'var(--dsw-alias-state-warn-primary)'}`,
+                    background: 'var(--dsw-alias-bg-layer-2, transparent)',
+                  },
                   onClick: event => {
                     if (target === undefined) return
                     const clicked = event?.target
@@ -4534,60 +4673,89 @@ window.__ModuleLoader__.load({
           ])
         }
 
-        /** TOOLS stage: active tool calls and the MCP/sandbox servers. */
+        /** TOOLS stage: MCP/sandbox services first, then recent tool calls. */
         function renderToolsStage(meta) {
           const active = asArray(asRecord(meta).active)
           const servers = asArray(asRecord(meta).servers)
-          if (active.length === 0 && servers.length === 0) {
-            return h('div', { key: 'none', 'data-pm-tool-empty': '1', style: captionStyle }, translate('pipeline.noTools'))
-          }
-          return h('div', { key: 'tools-stage', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
-            active.length === 0 ? null : h('div', { key: 'a-title', style: captionStyle }, translate('pipeline.toolActive')),
-            ...active.slice(0, 8).map((call, index) => h('div', {
-              key: `a-${index}`,
-              'data-pm-tool-active': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
-              style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)' },
-            }, [
-              h('span', { key: 'tool', style: { fontWeight: 600, flex: 'none' } }, asText(asRecord(call).toolName) ?? 'tool'),
-              h('span', { key: 'session', style: { ...captionStyle, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, asText(asRecord(call).sessionId) ?? ''),
-              h('span', { key: 'age', style: captionStyle }, waitingAge(asRecord(call).at)),
-            ])),
-            servers.length === 0 ? null : h('div', { key: 's-title', style: captionStyle }, translate('pipeline.toolServers')),
-            ...servers.slice(0, 8).map((server, index) => {
-              const serverId = asText(asRecord(server).id)
-              const serverUri = serverId === undefined ? undefined : `pm://dsh/mcp/${encodeURIComponent(serverId)}`
-              return h('div', {
-                key: `s-${index}`,
-                style: { display: 'flex', flexDirection: 'column', gap: 2 },
-              }, [h('div', {
-                key: 'row',
-                'data-pm-tool-server': serverId ?? '',
-                style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '2px 5px' },
+          const empty = active.length === 0 && servers.length === 0
+          const serverColor = state => state === 'ready' ? 'var(--dsw-alias-state-success-primary)'
+            : state === 'fault' ? 'var(--dsw-alias-state-error-primary)'
+              : 'var(--dsw-alias-state-warn-primary)'
+          return h('div', {
+            key: 'tools-stage', 'data-pm-tool-empty': empty ? '1' : undefined,
+            style: { display: 'flex', flexDirection: 'column', gap: 8 },
+          }, [
+            // Upper zone: the tool runtime itself, always visible.
+            h('div', { key: 'servers', style: { display: 'flex', flexDirection: 'column', gap: 3 } }, [
+              h('div', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.toolServers')),
+              servers.length === 0
+                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.8 } }, translate('pipeline.toolServersEmpty'))
+                : null,
+              ...servers.slice(0, 8).map((server, index) => {
+                const serverId = asText(asRecord(server).id)
+                const serverUri = serverId === undefined ? undefined : `pm://dsh/mcp/${encodeURIComponent(serverId)}`
+                const serverState = asText(asRecord(server).state) ?? ''
+                return h('div', {
+                  key: `s-${index}`,
+                  style: { display: 'flex', flexDirection: 'column', gap: 2 },
+                }, [h('div', {
+                  key: 'row',
+                  'data-pm-tool-server': serverId ?? '',
+                  style: {
+                    display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '3px 6px',
+                    border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                  },
+                }, [
+                  h('span', {
+                    key: 'dot', 'aria-hidden': 'true',
+                    style: { width: 7, height: 7, borderRadius: 999, flex: 'none', background: serverColor(serverState) },
+                  }),
+                  h('span', { key: 'label', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    asText(asRecord(server).label) ?? serverId ?? 'server'),
+                  h('span', { key: 'state', style: { ...captionStyle, flex: 'none' } }, serverState),
+                  serverUri === undefined ? null : h('button', {
+                    key: 'probe', type: 'button', 'data-pm-tool-server-action': 'probe', 'data-pm-tool-server-id': serverId,
+                    disabled: busy !== '',
+                    title: translate('pipeline.probe'),
+                    style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
+                    onClick: () => invoke(`mcp-probe-${serverId}`, serverUri, 'probe', {}, translate('pipeline.probed')),
+                  }, translate('pipeline.probe')),
+                  serverUri === undefined ? null : h('button', {
+                    key: 'restart', type: 'button', 'data-pm-tool-server-action': 'restart', 'data-pm-tool-server-id': serverId,
+                    disabled: busy !== '',
+                    title: translate('pipeline.restart'),
+                    style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
+                    onClick: () => invoke(`mcp-restart-${serverId}`, serverUri, 'restart', {}, translate('pipeline.restarted')),
+                  }, translate('pipeline.restart')),
+                ].filter(Boolean)),
+                // A rejected probe/restart surfaces inside the TOOLS column.
+                serverUri === undefined ? null : noteFor(`mcp-probe-${serverId}`),
+                serverUri === undefined ? null : noteFor(`mcp-restart-${serverId}`),
+                ].filter(Boolean))
+              }),
+            ]),
+            // Lower zone: recent calls (bounded ring, max 8 rows).
+            h('div', { key: 'active', style: { display: 'flex', flexDirection: 'column', gap: 3 } }, [
+              h('div', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.recentCalls')),
+              active.length === 0
+                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.8 } }, translate('pipeline.noTools'))
+                : null,
+              ...active.slice(0, 8).map((call, index) => h('div', {
+                key: `a-${index}`,
+                'data-pm-tool-active': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
+                style: {
+                  display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '3px 6px',
+                  border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                },
               }, [
-                h('span', { key: 'label', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                  asText(asRecord(server).label) ?? serverId ?? 'server'),
-                h('span', { key: 'state', style: captionStyle }, asText(asRecord(server).state) ?? ''),
-                serverUri === undefined ? null : h('button', {
-                  key: 'probe', type: 'button', 'data-pm-tool-server-action': 'probe', 'data-pm-tool-server-id': serverId,
-                  disabled: busy !== '',
-                  title: translate('pipeline.probe'),
-                  style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
-                  onClick: () => invoke(`mcp-probe-${serverId}`, serverUri, 'probe', {}, translate('pipeline.probed')),
-                }, translate('pipeline.probe')),
-                serverUri === undefined ? null : h('button', {
-                  key: 'restart', type: 'button', 'data-pm-tool-server-action': 'restart', 'data-pm-tool-server-id': serverId,
-                  disabled: busy !== '',
-                  title: translate('pipeline.restart'),
-                  style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
-                  onClick: () => invoke(`mcp-restart-${serverId}`, serverUri, 'restart', {}, translate('pipeline.restarted')),
-                }, translate('pipeline.restart')),
-              ].filter(Boolean)),
-              // A rejected probe/restart surfaces inside the TOOLS column.
-              serverUri === undefined ? null : noteFor(`mcp-probe-${serverId}`),
-              serverUri === undefined ? null : noteFor(`mcp-restart-${serverId}`),
-              ].filter(Boolean))
-            }),
-          ].filter(Boolean))
+                h('span', {
+                  key: 'tool', style: { fontWeight: 600, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
+                }, asText(asRecord(call).toolName) ?? 'tool'),
+                h('span', { key: 'session', style: { ...captionStyle, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, asText(asRecord(call).sessionId) ?? ''),
+                h('span', { key: 'age', style: { ...captionStyle, flex: 'none' } }, waitingAge(asRecord(call).at)),
+              ])),
+            ]),
+          ])
         }
 
         /** HUMAN stage: pending approvals and versioned artifacts. */
@@ -5005,6 +5173,32 @@ window.__ModuleLoader__.load({
             : stage === 'TOOLS'
               ? asArray(meta.active).length + asArray(meta.servers).length
               : stage === 'HUMAN' ? asArray(meta.pending).length + artifactRows.length : entries.length
+          // Compact right-aligned state breakdown instead of the tutorial hint.
+          const breakdownCounts = { running: 0, waiting: 0, idle: 0 }
+          for (const entry of entries) {
+            const memberState = asText(entry.state) ?? 'idle'
+            if (breakdownCounts[memberState] !== undefined) breakdownCounts[memberState] += 1
+          }
+          let memberBreakdown = entries.length === 0
+            ? ''
+            : [
+              breakdownCounts.running > 0 ? translate('pipeline.breakdownRun', { count: breakdownCounts.running }) : undefined,
+              breakdownCounts.waiting > 0 ? translate('pipeline.breakdownWaiting', { count: breakdownCounts.waiting }) : undefined,
+              breakdownCounts.idle > 0 ? translate('pipeline.breakdownIdle', { count: breakdownCounts.idle }) : undefined,
+            ].filter(Boolean).join(' · ')
+          if (stage === 'HUMAN') {
+            const humanPendingIds = new Set(asArray(meta.pending).map(entry => asText(asRecord(entry).id)))
+            const oldestAsked = approvalRows
+              .filter(entry => humanPendingIds.size === 0 || humanPendingIds.has(asText(asRecord(entry).id)))
+              .map(entry => Date.parse(String(asText(asRecord(entry).askedAt) ?? '')))
+              .filter(value => Number.isFinite(value))
+              .sort((left, right) => left - right)[0]
+            memberBreakdown = Number.isFinite(oldestAsked)
+              ? `${translate('pipeline.stageWaiting')} ${waitingAge(oldestAsked)}`
+              : ''
+          }
+          const laneUndelivered = pipeMessages.filter(message =>
+            asText(asRecord(message).to) === stage && asRecord(message).delivered !== true).length
           const actions = []
           if (ASSIGNABLE_STAGES.includes(stage)) {
             actions.push(h('button', {
@@ -5013,33 +5207,25 @@ window.__ModuleLoader__.load({
               style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, pipelineTerminated),
               onClick: () => setAssignStage(current => current === stage ? null : stage),
             }, translate('pipeline.assign')))
+            const advancable = entries.filter(entry =>
+              entry.live !== false && entry.state !== 'running' && entry.state !== 'waiting').length
+            const advanceDisabled = busy !== '' || pipelineTerminated || pipelinePaused || entries.length === 0
+            const advanceStyle = advanceDisabled
+              ? withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11 }, true)
+              : advancable > 0
+                ? { ...primaryButtonStyle, minHeight: 22, padding: '1px 10px', fontSize: 11 }
+                : { ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11 }
             actions.push(h('button', {
               key: 'advance', type: 'button', 'data-pm-stage-advance': stage,
-              disabled: busy !== '' || pipelineTerminated || entries.length === 0,
-              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated || entries.length === 0),
+              disabled: advanceDisabled,
+              title: advanceDisabled
+                ? pipelineTerminated ? translate('pipeline.terminated')
+                  : pipelinePaused ? translate('pipeline.paused')
+                    : translate('pipeline.advanceBlocked')
+                : translate('pipeline.advanceHint', { count: advancable }),
+              style: advanceStyle,
               onClick: () => stageAction(`advance-${stage}`, stage, 'advance', {}, translate('pipeline.advanced')),
-            }, translate('pipeline.advance')))
-          }
-          if (stage === 'VALIDATE' && entries.length > 0) {
-            actions.push(h('button', {
-              key: 'pass', type: 'button', 'data-pm-stage-pass': '1',
-              disabled: busy !== '' || pipelineTerminated,
-              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
-              onClick: async () => {
-                await stageAction('gate-pass', 'VALIDATE', 'verdict', { verdict: 'pass' }, translate('pipeline.verdictPass'))
-              },
-            }, translate('pipeline.gatePass')))
-            actions.push(h('button', {
-              key: 'sendback', type: 'button', 'data-pm-stage-sendback': '1',
-              disabled: busy !== '' || pipelineTerminated,
-              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated),
-              onClick: async () => {
-                // One call records the verdict and nudges EXECUTE; the host keeps
-                // the gate result even if the nudge is budget-blocked.
-                await stageAction('gate-sendback', 'VALIDATE', 'verdict',
-                  { verdict: 'send_back', advance: true, recruit: true }, translate('pipeline.verdictSendBack'))
-              },
-            }, translate('pipeline.gateSendBack')))
+            }, advancable > 0 ? translate('pipeline.advanceCount', { count: advancable }) : translate('pipeline.advance')))
           }
           const hasLiveMember = entries.some(entry => entry.live !== false)
           if ((stage === 'EXECUTE' || stage === 'VALIDATE') && hasLiveMember === false) {
@@ -5066,20 +5252,35 @@ window.__ModuleLoader__.load({
               },
             }, translate('pipeline.contract')))
           }
-          actions.push(h('button', {
-            key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
-            style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
-            onClick: () => setProvide({ from: stage, to: stage === 'HUMAN' ? 'ORCHESTRATE' : 'HUMAN', text: '' }),
-          }, translate('pipeline.provide')))
+          if (stage !== 'TOOLS') {
+            actions.push(h('button', {
+              key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
+              style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
+              onClick: () => setProvide({ from: stage, to: stage === 'HUMAN' ? 'ORCHESTRATE' : 'HUMAN', text: '' }),
+            }, translate('pipeline.provide')))
+          }
           return h('div', {
             key: stage,
             'data-pm-stage': stage,
             'data-pm-stage-state': state,
             'data-pm-stage-count': String(count),
-            style: { display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, position: 'relative' },
+            'data-pm-lane-surface': stage,
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, position: 'relative',
+              // A full-height lane surface: the five columns read as tracks
+              // instead of floating text over the page background.
+              minHeight: 320, height: '100%', padding: 6,
+              background: 'var(--dsw-alias-bg-layer-1, transparent)',
+              border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-md)',
+            },
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 5, padding: '4px 2px', borderBottom: `2px solid ${STAGE_COLORS[stage]}` } }, [
-              h('span', { key: 'name', style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', flex: 'none' } }, stageLabel(stage)),
+              h('span', {
+                key: 'name', title: stageHint(stage, state, meta),
+                'data-pm-stage-hint': stageHint(stage, state, meta),
+                style: { fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', flex: 'none' },
+              }, stageLabel(stage)),
               h('span', {
                 key: 'count', 'data-pm-stage-state-chip': state, className: 'pmv2-count',
                 title: entries.length === 0 ? undefined : entries.map(entry => entry.title).join(' · '),
@@ -5091,10 +5292,104 @@ window.__ModuleLoader__.load({
                   h('span', { key: 'in', 'data-pm-stage-in': String(inbound) }, translate('pipeline.pipeIn', { count: inbound })),
                   h('span', { key: 'out', 'data-pm-stage-out': String(outbound) }, translate('pipeline.pipeOut', { count: outbound })),
                 ]),
-              h('span', { key: 'hint', style: { ...captionStyle, flex: 1, minWidth: 0, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                stageHint(stage, state, meta)),
+              h('span', {
+                key: 'right',
+                style: { marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' },
+              }, [
+                memberBreakdown === '' ? null : h('span', {
+                  key: 'members', 'data-pm-stage-members': memberBreakdown, style: captionStyle,
+                }, memberBreakdown),
+                laneUndelivered === 0 ? null : h('button', {
+                  key: 'undelivered', type: 'button', 'data-pm-stage-undelivered': String(laneUndelivered),
+                  title: translate('pipeline.laneUndelivered', { count: laneUndelivered }),
+                  style: {
+                    ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10, flex: 'none',
+                    color: 'var(--dsw-alias-state-warn-primary)',
+                    borderColor: 'var(--dsw-alias-state-warn-primary)',
+                  },
+                  onClick: () => pipeAction(`lane-deliver-${stage}`, 'deliver', {}, translate('pipeline.provided')),
+                }, translate('pipeline.laneUndelivered', { count: laneUndelivered })),
+              ].filter(Boolean)),
             ]),
             h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
+            stage === 'VALIDATE'
+              ? (() => {
+                const validation = asRecord(stageObject.verdict ?? pipeline.validation)
+                const verdict = asText(validation.verdict)
+                const round = Number(validation.round) || 0
+                const verdictLabel = verdict === undefined ? translate('pipeline.gateNeedMember')
+                  : verdict === 'pass' ? translate('pipeline.verdictPass') : translate('pipeline.verdictSendBack')
+                return h('div', {
+                  key: 'gate', 'data-pm-stage-gate': '1',
+                  style: {
+                    display: 'flex', flexDirection: 'column', gap: 5, padding: '5px 7px',
+                    border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                    background: 'var(--dsw-alias-bg-layer-2, transparent)',
+                  },
+                }, [
+                  h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+                    h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.gateLabel')),
+                    h('span', { key: 'round', 'data-pm-stage-gate-round': String(round), style: { ...captionStyle, flex: 'none' } },
+                      translate('pipeline.verdictRound', { count: round })),
+                    h('span', {
+                      key: 'last', 'data-pm-stage-gate-last': verdict ?? 'none',
+                      title: asText(validation.note) ?? '',
+                      style: {
+                        ...captionStyle, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        color: verdict === undefined ? 'var(--dsw-alias-label-secondary)'
+                          : verdict === 'pass' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)',
+                      },
+                    }, verdictLabel),
+                    h('label', {
+                      key: 'auto', title: translate('pipeline.gateAuto'),
+                      style: { ...captionStyle, display: 'inline-flex', alignItems: 'center', gap: 3, flex: 'none' },
+                    }, [
+                      h('input', {
+                        key: 'cb', type: 'checkbox', 'data-pm-stage-gate-auto': '1',
+                        checked: gateAutoAdvance,
+                        onChange: event => setGateAutoAdvance(event.target.checked),
+                      }),
+                      translate('pipeline.gateAuto'),
+                    ]),
+                  ]),
+                  entries.length === 0
+                    ? null
+                    : h('div', { key: 'buttons', style: { display: 'flex', gap: 5 } }, [
+                      h('button', {
+                        key: 'pass', type: 'button', 'data-pm-stage-pass': '1',
+                        disabled: busy !== '' || pipelineTerminated,
+                        style: withDisabled({
+                          ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
+                          color: 'var(--dsw-alias-state-success-primary)',
+                          borderColor: 'var(--dsw-alias-state-success-primary)',
+                        }, busy !== '' || pipelineTerminated),
+                        onClick: async () => {
+                          await stageAction('gate-pass', 'VALIDATE', 'verdict', { verdict: 'pass' }, translate('pipeline.verdictPass'))
+                        },
+                      }, translate('pipeline.gatePass')),
+                      h('button', {
+                        key: 'sendback', type: 'button', 'data-pm-stage-sendback': '1',
+                        disabled: busy !== '' || pipelineTerminated,
+                        style: withDisabled({
+                          ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
+                          color: 'var(--dsw-alias-state-warn-primary)',
+                          borderColor: 'var(--dsw-alias-state-warn-primary)',
+                        }, busy !== '' || pipelineTerminated),
+                        onClick: async () => {
+                          // One call records the verdict and (optionally) nudges or
+                          // recruits EXECUTE; the host keeps the gate result even
+                          // when the nudge is budget-blocked.
+                          await stageAction('gate-sendback', 'VALIDATE', 'verdict', {
+                            verdict: 'send_back',
+                            advance: gateAutoAdvance,
+                            recruit: gateAutoAdvance,
+                          }, translate('pipeline.verdictSendBack'))
+                        },
+                      }, translate('pipeline.gateSendBack')),
+                    ]),
+                ])
+              })()
+              : null,
             (stage === 'EXECUTE' || stage === 'VALIDATE') ? noteFor(`recruit-${stage}`) : null,
             (() => {
               const contract = asRecord(stageObject.contract ?? asRecord(pipeline.contracts)[stage])
@@ -5102,7 +5397,6 @@ window.__ModuleLoader__.load({
                 asText(contract.output) === undefined ? undefined : `${translate('pipeline.contractOutput')}: ${asText(contract.output)}`,
                 asText(contract.acceptance) === undefined ? undefined : `${translate('pipeline.contractAcceptance')}: ${asText(contract.acceptance)}`,
               ].filter(Boolean)
-              if (parts.length === 0) return null
               const editContract = () => {
                 const current = asRecord(asRecord(stageObjectOf(stage)?.contract ?? asRecord(pipeline.contracts)[stage]))
                 setContractForm({
@@ -5113,6 +5407,28 @@ window.__ModuleLoader__.load({
                 })
               }
               const readOnly = pipelineTerminated
+              // The contract is the stage's operating spec: keep it visible.
+              // Empty contracts become a dashed slot that opens the editor.
+              if (parts.length === 0) {
+                if (!ASSIGNABLE_STAGES.includes(stage)) return null
+                return h('div', {
+                  key: 'contract-empty', 'data-pm-stage-contract-empty': stage,
+                  role: readOnly ? undefined : 'button', tabIndex: readOnly ? undefined : 0,
+                  title: readOnly ? translate('pipeline.readOnly') : translate('pipeline.contract'),
+                  style: {
+                    ...captionStyle, padding: '3px 6px', borderRadius: 'var(--dsw-radius-sm)',
+                    border: '1px dashed var(--dsw-alias-border-l1)', minWidth: 0,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    cursor: readOnly ? 'default' : 'pointer', opacity: readOnly ? 0.7 : 0.85,
+                  },
+                  onClick: readOnly ? undefined : editContract,
+                  onKeyDown: readOnly ? undefined : event => {
+                    if (event?.key !== 'Enter' && event?.key !== ' ') return
+                    if (typeof event.preventDefault === 'function') event.preventDefault()
+                    editContract()
+                  },
+                }, translate('pipeline.contractEmpty'))
+              }
               return h('div', {
                 key: 'contract-summary', 'data-pm-stage-contract-summary': stage,
                 'data-pm-stage-contract-chip': stage,
@@ -5157,7 +5473,25 @@ window.__ModuleLoader__.load({
             ...(derived
               ? [stage === 'TOOLS' ? renderToolsStage(meta) : renderHumanStage(meta)]
               : (entries.length === 0
-                ? [h('div', { key: 'empty', style: captionStyle }, translate(`pipeline.empty.${stage.toLowerCase()}`))]
+                ? [h('div', {
+                  key: 'empty', 'data-pm-stage-empty': stage,
+                  style: {
+                    display: 'flex', flexDirection: 'column', gap: 5, padding: 8,
+                    border: '1px dashed var(--dsw-alias-border-l1)',
+                    borderRadius: 'var(--dsw-radius-sm)',
+                    ...captionStyle,
+                  },
+                }, [
+                  h('span', { key: 'text' }, translate(`pipeline.empty.${stage.toLowerCase()}`)),
+                  ASSIGNABLE_STAGES.includes(stage)
+                    ? h('button', {
+                      key: 'assign', type: 'button', 'data-pm-stage-empty-assign': stage,
+                      disabled: pipelineTerminated,
+                      style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 8px', fontSize: 10, alignSelf: 'flex-start' }, pipelineTerminated),
+                      onClick: () => setAssignStage(stage),
+                    }, translate('pipeline.assign'))
+                    : null,
+                ].filter(Boolean))]
                 : entries.map((entry, index) => entry.agent === undefined
                   ? h('div', {
                     key: entry.sessionId, 'data-pm-stage-card': stage, 'data-pm-session': entry.sessionId,
@@ -5220,8 +5554,16 @@ window.__ModuleLoader__.load({
               focusAgent(agent)
             },
             ref: node => registerCard(id, node),
+            'data-pm-card-retired': pipelineMember?.live === false ? '1' : undefined,
             className: `pmv2-card${focusedCard ? ' pmv2-card-focused' : ''}${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
-            style: { ...laneCardStyle, cursor: 'pointer', animationDelay: `${Math.min(Number(index), 6) * 24}ms` },
+            style: {
+              ...laneCardStyle,
+              cursor: 'pointer',
+              animationDelay: `${Math.min(Number(index), 6) * 24}ms`,
+              ...(pipelineMember?.live === false
+                ? { borderStyle: 'dashed', opacity: 0.62, background: 'transparent' }
+                : {}),
+            },
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('span', {
@@ -6035,9 +6377,9 @@ window.__ModuleLoader__.load({
             'data-pm-stages': '1',
             style: {
               display: 'grid',
-              gridTemplateColumns: `repeat(${activeStages.length}, minmax(200px, 1fr))`,
+              gridTemplateColumns: activeStages.map(name => `minmax(200px, ${STAGE_WIDTHS[name] ?? 1}fr)`).join(' '),
               gap: 10,
-              alignItems: 'start',
+              alignItems: 'stretch',
               minWidth: activeStages.length * 200 + Math.max(0, activeStages.length - 1) * 10,
             },
           }, activeStages.map(stage => renderStage(stage)))]),

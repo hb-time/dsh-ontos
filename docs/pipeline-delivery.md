@@ -1,7 +1,7 @@
 # 五阶段信息管道 · 交付对照表（v3）
 
 > 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
-> 最后核验：19 个离线套件、1086 项检查全绿；面板 bundle rev `44ac2d49c04c`（338782 字节，线上与仓库逐字节一致）。
+> 最后核验：19 个离线套件、1101 项检查全绿；面板 bundle rev `49a0cc3c3ffa`（358830 字节，线上与仓库逐字节一致）。
 
 ## 1. 设计目标 → 实现
 
@@ -21,13 +21,13 @@
 ## 2. 验证方式
 
 ```bash
-node scripts/run-tests.mjs                  # 19/19 套件，1086 项检查
+node scripts/run-tests.mjs                  # 19/19 套件，1101 项检查
 node tests/pm.journey.test.mjs              # 纯 PM verb 的端到端旅程（10 项）
-node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（166 项）
+node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（173 项）
 node tests/pm.client.test.mjs               # 面板与共享 dock（291 项）
 ```
 
-- 线上 bundle：`/pm/status` → `client.rev = 44ac2d49c04c`，服务端字节与仓库一致。
+- 线上 bundle：`/pm/status` → `client.rev = 49a0cc3c3ffa`，服务端字节与仓库一致。
 - 线上对象：`pm/status` kinds 32 类（含 `dsh/pipeline|stage|pipe|artifact`）；根会话 5 个 stage 对象与 pipeline 快照 state/count 一致；`pipe.undelivered` 与消息标记一致。
 - 已知限制：`tokensUsed` 未计量（仅 turns）；`advance` 只对 live 且空闲会话有效（运行中的会话会被 Host controller 拒绝，已用 `PRECONDITION_FAILED` 显式暴露）；assign 选择器只列 live agent；HUMAN 终端消息不进入未投递计数；live 环境暂无 terminated 管道，只读归档由 P111–P111d 离线覆盖；live 无 MCP server，probe/restart 仅离线覆盖。
 - 已修复（round 26）：子智能体退役后 `send_back` 闭环断裂——新增 `stage.recruit` 与 `verdict{..., recruit:true}`（Spawn-on-Advance，经 `ctx.subagents` 派生接替执行体，契约+未读消息进 prompt；面板「打回」默认带 recruit，空阶段出现「派新成员」按钮）。

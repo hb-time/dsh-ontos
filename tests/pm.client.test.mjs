@@ -1733,6 +1733,290 @@ function makeLocaleFace(active) {
     await flush()
   }
 
+  // ── structural UI pass: lane surfaces, member breakdown, header controls ──
+  {
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const structTree = renderTools()
+    const surfaces = stageColumns(structTree).map(column => ({
+      stage: column.props['data-pm-stage'],
+      surface: column.props['data-pm-lane-surface'],
+      style: column.props.style,
+    }))
+    const structGrid = findAll(structTree, node => node.props?.['data-pm-stages'] !== undefined)[0]
+    const structWrap = findAll(structTree, node => node.props?.['data-pm-stages-wrap'] !== undefined)[0]
+    const gridColumns = String(structGrid?.props.style?.gridTemplateColumns ?? '')
+    check('K165', surfaces.length === 5 && surfaces.every(entry => entry.surface === entry.stage)
+      && surfaces.every(entry => entry.style?.minHeight === 320
+        && String(entry.style?.border ?? '').includes('border-l1')
+        && String(entry.style?.background ?? '').includes('bg-layer-1'))
+      && gridColumns.includes('minmax(200px, 0.9fr)')
+      && gridColumns.includes('minmax(200px, 1.3fr)')
+      && gridColumns.includes('minmax(200px, 1.2fr)')
+      && structGrid?.props.style?.alignItems === 'stretch'
+      && String(structWrap?.props.style?.overflowX) === 'auto',
+      `grid=${gridColumns}`)
+    const hintSpans = findAll(structTree, node => node.props?.['data-pm-stage-hint'] !== undefined)
+    const orchHint = hintSpans[0]
+    check('K166', hintSpans.length === 5
+      && orchHint?.props['data-pm-stage-hint'] === 'intent · plan · route · summarize'
+      && orchHint.props.title === orchHint.props['data-pm-stage-hint']
+      && textOf(orchHint) === 'Orchestrate'
+      && /intent · plan · route · summarize/.test(textOf(structTree)) === false,
+      `hint=${JSON.stringify(orchHint?.props['data-pm-stage-hint'])}`)
+    // Member breakdown: run/wait/idle counts replace the visible tutorial hint.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+      ORCHESTRATE: { state: 'idle', sessions: [] },
+      EXECUTE: { state: 'running', sessions: [
+        { sessionId: 's-run', title: 'Running session', state: 'running', origin: 'root' },
+        { sessionId: 's-sub', title: 'Child', state: 'idle', origin: 'root' },
+      ] },
+      VALIDATE: { state: 'idle', sessions: [
+        { sessionId: 's-wait2', title: 'Waiting session 2', state: 'idle', origin: 'root' },
+      ] },
+    } })] })
+    drainTimers()
+    await flush()
+    const breakdownTree = renderTools()
+    const membersOf = stage => findAll(stageColumn(breakdownTree, stage) ?? {},
+      node => node.props?.['data-pm-stage-members'] !== undefined)[0]
+    check('K167', textOf(membersOf('EXECUTE')) === '1 run · 1 idle'
+      && textOf(membersOf('VALIDATE')) === '1 idle'
+      && membersOf('ORCHESTRATE') === undefined,
+      `exec=${JSON.stringify(textOf(membersOf('EXECUTE') ?? {}))} validate=${JSON.stringify(textOf(membersOf('VALIDATE') ?? {}))}`)
+    // Primary advance: an idle live member makes Advance primary and counted.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const advanceButtons = findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] !== undefined)
+    const execAdvance = advanceButtons.find(node => node.props['data-pm-stage-advance'] === 'EXECUTE')
+    const emptyAdvance = advanceButtons.find(node => node.props['data-pm-stage-advance'] === 'VALIDATE')
+    check('K168', textOf(execAdvance) === 'Advance (1)' && execAdvance?.props.disabled === false
+      && execAdvance?.props.style?.background === 'var(--dsw-alias-brand-primary)'
+      && emptyAdvance?.props.disabled === true
+      && emptyAdvance?.props.title === 'No live idle member to advance',
+      `advance=${JSON.stringify(textOf(execAdvance ?? {}))} emptyTitle=${JSON.stringify(emptyAdvance?.props.title)}`)
+    // Goal inline edit: the goal text opens a prefilled input.
+    const goalTextOf = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-goal-text'] !== undefined)[0]
+    goalTextOf().props.onClick()
+    await flush()
+    const goalInput = findAll(renderTools(), node => node.props?.['data-pm-pipeline-goal-input'] !== undefined)[0]
+    goalInput.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+    await flush()
+    check('K169', goalInput !== undefined && goalInput.props.value === 'Ship the pipeline'
+      && goalTextOf() !== undefined && goalInput !== undefined,
+      `goalInput=${JSON.stringify(goalInput?.props.value)}`)
+    // Budget inline edit: the budget chip opens an input whose Save posts
+    // set_budget; a positive maxTurns keeps the budget bar visible.
+    const budgetChip = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const budgetBar = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-bar'] !== undefined)[0]
+    const barBeforeEdit = budgetBar() !== undefined
+    budgetChip().props.onClick()
+    await flush()
+    const budgetInput = findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-input'] !== undefined)[0]
+    budgetInput.props.onChange({ target: { value: '7' } })
+    const callsBeforeBudget = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-save'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K170', barBeforeEdit && budgetInput !== undefined
+      && calls.length === callsBeforeBudget + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_budget'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ maxTurns: 7 })
+      && findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-input'] !== undefined).length === 0,
+      `${JSON.stringify(bodyOf().args)} bar=${barBeforeEdit}`)
+    // Header stop-loss: pause/resume toggle on the same control.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const stopButton = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-pause'] !== undefined)[0]
+    const callsBeforePause = calls.length
+    await stopButton().props.onClick()
+    await flush()
+    const pauseCall = calls.at(-1)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ paused: true })] })
+    drainTimers()
+    await flush()
+    const resumeLabel = textOf(stopButton())
+    const callsBeforeResume = calls.length
+    await stopButton().props.onClick()
+    await flush()
+    check('K171', calls.length === callsBeforeResume + 1
+      && pauseCall.body.args.uri === 'pm://dsh/pipeline/s-idle' && pauseCall.body.args.action === 'pause'
+      && JSON.stringify(pauseCall.body.args.args) === JSON.stringify({ reason: 'panel' })
+      && resumeLabel === 'Resume'
+      && calls.at(-1).body.args.action === 'resume'
+      && JSON.stringify(calls.at(-1).body.args.args) === '{}',
+      `pause=${JSON.stringify(pauseCall.body.args)} resume=${JSON.stringify(calls.at(-1).body.args)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const terminateButton = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-terminate'] !== undefined)[0]
+    const callsBeforeConfirm = calls.length
+    terminateButton().props.onClick()
+    await flush()
+    const confirmLabel = textOf(terminateButton())
+    const noCallOnFirstClick = calls.length === callsBeforeConfirm
+    terminateButton().props.onClick()
+    await flush()
+    const terminateCall = calls.at(-1)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ terminated: true })] })
+    drainTimers()
+    await flush()
+    check('K172', noCallOnFirstClick && confirmLabel === 'Terminate again'
+      && terminateCall.body.args.uri === 'pm://dsh/pipeline/s-idle' && terminateCall.body.args.action === 'terminate'
+      && JSON.stringify(terminateCall.body.args.args) === JSON.stringify({ reason: 'panel' })
+      && findAll(renderTools(), node => node.props?.['data-pm-pipeline-pause'] !== undefined).length === 0
+      && terminateButton() === undefined,
+      `confirm=${JSON.stringify(confirmLabel)} call=${JSON.stringify(terminateCall.body.args)}`)
+    // Empty pipe strip collapses to one compact bar.
+    states.tools[0] = laneState({ pipes: [] })
+    drainTimers()
+    await flush()
+    const emptyPipeTree = renderTools()
+    const emptyPipeSection = findAll(emptyPipeTree, node => node.props?.['data-pm-pipe'] !== undefined)[0]
+    const emptyPipeNote = findAll(emptyPipeTree, node => node.props?.['data-pm-pipe-empty'] !== undefined)[0]
+    check('K173', emptyPipeNote !== undefined
+      && emptyPipeSection?.props.style?.padding === '3px 8px'
+      && findAll(emptyPipeTree, node => node.props?.['data-pm-pipe-message'] !== undefined).length === 0
+      && /No messages between stages yet/.test(textOf(emptyPipeNote)),
+      `padding=${emptyPipeSection?.props.style?.padding}`)
+    // Lane undelivered badge: per-stage count delivers the whole pipe.
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 1, undelivered: 1, messages: [
+      { seq: 1, from: 'ORCHESTRATE', to: 'EXECUTE', kind: 'info', text: 'handoff', at: timelineNow - 1000, delivered: false },
+    ] }] })
+    drainTimers()
+    await flush()
+    const laneUndelivered = findAll(renderTools(), node => node.props?.['data-pm-stage-undelivered'] !== undefined)[0]
+    const callsBeforeLaneDeliver = calls.length
+    await laneUndelivered.props.onClick()
+    await flush()
+    check('K174', laneUndelivered?.props['data-pm-stage-undelivered'] === '1'
+      && textOf(laneUndelivered) === '1 undelivered'
+      && calls.length === callsBeforeLaneDeliver + 1
+      && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'deliver'
+      && JSON.stringify(bodyOf().args.args) === '{}',
+      `badge=${JSON.stringify(textOf(laneUndelivered ?? {}))} ${JSON.stringify(bodyOf().args)}`)
+    // Contract empty slot: every assignable stage without a contract opens the
+    // editor; TOOLS/HUMAN have no contract slot.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const contractEmptyTree = renderTools()
+    const contractEmptyStages = findAll(contractEmptyTree, node => node.props?.['data-pm-stage-contract-empty'] !== undefined)
+      .map(node => node.props['data-pm-stage-contract-empty'])
+    const execContractEmpty = findAll(contractEmptyTree, node => node.props?.['data-pm-stage-contract-empty'] === 'EXECUTE')[0]
+    execContractEmpty.props.onClick()
+    await flush()
+    const contractEmptyForm = findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    button(contractEmptyForm, 'Cancel').props.onClick()
+    await flush()
+    check('K175', contractEmptyStages.join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
+      && textOf(execContractEmpty) === '+ Add stage contract'
+      && contractEmptyForm?.props['data-pm-contract-form'] === 'EXECUTE'
+      && findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined).length === 0,
+      `stages=${contractEmptyStages.join(',')}`)
+    // TOOLS two-zone surface: servers zone stays visible when empty, TOOLS has
+    // no provide action, and seeded servers keep their action buttons.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: { state: 'idle', active: [], servers: [] } } })] })
+    drainTimers()
+    await flush()
+    const emptyToolsTree = renderTools()
+    const toolsZone = findAll(emptyToolsTree, node => node.props?.['data-pm-tool-empty'] !== undefined)[0]
+    const provideStages = findAll(emptyToolsTree, node => node.props?.['data-pm-stage-provide'] !== undefined)
+      .map(node => node.props['data-pm-stage-provide'])
+    const twoZone = toolsZone !== undefined
+      && /MCP \/ sandbox/.test(textOf(toolsZone))
+      && /No MCP \/ sandbox servers/.test(textOf(toolsZone))
+      && /Recent calls/.test(textOf(toolsZone))
+      && /No tool activity/.test(textOf(toolsZone))
+      && provideStages.includes('TOOLS') === false
+      && provideStages.includes('EXECUTE') && provideStages.includes('HUMAN')
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: {
+      state: 'running', active: [], servers: [{ id: 'files', label: 'Files', state: 'ready' }],
+    } } })] })
+    drainTimers()
+    await flush()
+    const servedToolsTree = renderTools()
+    check('K176', twoZone
+      && findAll(servedToolsTree, node => node.props?.['data-pm-tool-server'] === 'files').length === 1
+      && findAll(servedToolsTree, node => node.props?.['data-pm-tool-server-action'] === 'probe').length === 1
+      && findAll(servedToolsTree, node => node.props?.['data-pm-tool-server-action'] === 'restart').length === 1,
+      `provide=${provideStages.join(',')} twoZone=${twoZone}`)
+    // VALIDATE gate strip: round/last/auto row plus the two verdict buttons;
+    // auto-advance off sends advance:false/recruit:false.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { VALIDATE: { state: 'running', sessions: [
+      { sessionId: 's-wait2', title: 'Waiting session 2', state: 'running', origin: 'root' },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    const gateTree = renderTools()
+    const gateStrip = findAll(gateTree, node => node.props?.['data-pm-stage-gate'] !== undefined)[0]
+    const gateAuto = findAll(gateStrip ?? {}, node => node.props?.['data-pm-stage-gate-auto'] !== undefined)[0]
+    const autoWasChecked = gateAuto?.props.checked === true
+    gateAuto.props.onChange({ target: { checked: false } })
+    await flush()
+    const callsBeforeGate = calls.length
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-sendback'] !== undefined)[0].props.onClick()
+    await flush()
+    const gateCall = calls.at(-1)
+    const gateCheckbox = () => findAll(renderTools(), node => node.props?.['data-pm-stage-gate-auto'] !== undefined)[0]
+    gateCheckbox().props.onChange({ target: { checked: true } })
+    await flush()
+    check('K177', gateStrip !== undefined
+      && findAll(gateStrip, node => node.props?.['data-pm-stage-gate-round'] !== undefined).length === 1
+      && findAll(gateStrip, node => node.props?.['data-pm-stage-gate-last'] !== undefined).length === 1
+      && autoWasChecked
+      && findAll(gateTree, node => node.props?.['data-pm-stage-pass'] !== undefined).length === 1
+      && findAll(gateTree, node => node.props?.['data-pm-stage-sendback'] !== undefined).length === 1
+      && calls.length === callsBeforeGate + 1
+      && gateCall.body.args.uri === 'pm://dsh/stage/s-idle%3AVALIDATE'
+      && JSON.stringify(gateCall.body.args.args) === JSON.stringify({ verdict: 'send_back', advance: false, recruit: false }),
+      `${JSON.stringify(gateCall.body.args)}`)
+    // Retired members read as archived cards: dashed border + data attribute.
+    const structRetiredItems = [...items, { id: 's-old', status: { lane: 'IDLE', title: 'Old', origin: 'root', queue: {} } }]
+    states.tools[0] = laneState({ items: structRetiredItems, total: structRetiredItems.length,
+      pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
+        { sessionId: 's-old', title: 'Old', state: 'idle', live: false },
+        { sessionId: 's-run', title: 'Running session', state: 'running' },
+      ] } } })] })
+    drainTimers()
+    await flush()
+    const retiredTree = renderTools()
+    const retiredCardNode = findAll(retiredTree, node => node.props?.['data-pm-session'] === 's-old'
+      && node.props?.['data-pm-lane-card'] !== undefined)[0]
+    const liveCardNode = findAll(retiredTree, node => node.props?.['data-pm-session'] === 's-run'
+      && node.props?.['data-pm-lane-card'] !== undefined)[0]
+    check('K178', retiredCardNode?.props['data-pm-card-retired'] === '1'
+      && retiredCardNode?.props.style?.borderStyle === 'dashed'
+      && liveCardNode !== undefined && liveCardNode.props['data-pm-card-retired'] === undefined,
+      `retired=${retiredCardNode?.props['data-pm-card-retired']} live=${liveCardNode?.props['data-pm-card-retired']}`)
+    // Empty stage slot offers an assign action that opens the picker.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'idle', sessions: [] },
+      VALIDATE: { state: 'idle', sessions: [] },
+    } })] })
+    drainTimers()
+    await flush()
+    const emptySlotTree = renderTools()
+    const emptySlot = findAll(emptySlotTree, node => node.props?.['data-pm-stage-empty'] !== undefined)[0]
+    const emptyAssign = findAll(emptySlotTree, node => node.props?.['data-pm-stage-empty-assign'] !== undefined)[0]
+    emptyAssign.props.onClick()
+    await flush()
+    const slotPicker = findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    check('K179', emptySlot?.props['data-pm-stage-empty'] === 'EXECUTE'
+      && /No executor assigned/.test(textOf(emptySlot))
+      && emptyAssign?.props['data-pm-stage-empty-assign'] === 'EXECUTE'
+      && slotPicker?.props['data-pm-stage-assign-picker'] === 'EXECUTE'
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined).length === 0,
+      `slot=${emptySlot?.props['data-pm-stage-empty']} picker=${slotPicker?.props['data-pm-stage-assign-picker']}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+  }
+
   // The shared dock carries the chat surface: focusing a card opens it.
   const focus = async (sessionId) => {
     cardOf(renderTools(), sessionId).props.onClick({ target: {} })
@@ -1985,7 +2269,8 @@ function makeLocaleFace(active) {
     check('K56b', approvalOf(tree, 'apr-human-question') === undefined
       && !/Which approach\?/.test(textOf(tree))
       && humanColumn?.props['data-pm-stage-count'] === '3'
-      && /approvals · artifacts · commit · waiting 2min/.test(textOf(humanColumn)),
+      && /waiting 2min/.test(textOf(humanColumn))
+      && findAll(humanColumn ?? {}, node => node.props?.['data-pm-stage-members'] !== undefined).length === 1,
       `count=${humanColumn?.props['data-pm-stage-count']} text=${textOf(humanColumn ?? {}).trim().slice(0, 120)}`)
     // Direct approval from the HUMAN stage: same invoke payload, optimistic hide.
     const callsBeforeHuman = calls.length
@@ -2202,8 +2487,8 @@ function makeLocaleFace(active) {
     // decided here, but the seeded pipeline metadata still lists it).
     const stillWaiting = stageColumn(renderTools(), 'HUMAN')
     const waitingChip = findAll(stillWaiting ?? {}, node => node.props?.['data-pm-stage-state-chip'] !== undefined)[0]
-    check('K59', /3 · waiting/.test(textOf(waitingChip)) && /waiting 2min/.test(textOf(stillWaiting)),
-      textOf(waitingChip ?? {}).slice(0, 80))
+    check('K59', /3 · waiting/.test(textOf(waitingChip)),
+      `chip=${textOf(waitingChip ?? {}).slice(0, 40)}`)
     // A quiet HUMAN stage: no count suffix on the idle chip, the purposeful
     // empty copy for decisions, and the artifact empty text.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { HUMAN: { state: 'idle', pending: [], artifacts: [] } } })] })
