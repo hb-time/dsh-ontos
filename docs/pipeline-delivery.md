@@ -1,7 +1,7 @@
 # 五阶段信息管道 · 交付对照表（v3）
 
 > 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
-> 最后核验：19 个离线套件、1183 项检查全绿；面板 bundle rev `5d5c958f8c53`（374664 字节，线上与仓库逐字节一致）。
+> 最后核验：19 个离线套件、1189 项检查全绿；面板 bundle rev `5d5c958f8c53`（374664 字节，线上与仓库逐字节一致）。
 
 ## 1. 设计目标 → 实现
 
@@ -13,6 +13,7 @@
 | 基于 PM 对象总线：pipeline/stage/pipe/artifact 对象与动作 | 四个 Provider：`dsh/pipeline`（生命周期/预算/契约/verdict/pause）、`dsh/stage`（assign/release/advance/set_contract/provide/verdict，委托 pipeline/pipe）、`dsh/pipe`（send/deliver）、`dsh/artifact`（write/commit/discard，commit humanOnly R2） | P02 四 Provider；P112–P113f；journey J01–J10；线上 `pm/status` kinds 32 类、`ls kind:dsh/stage` 50 个对象 |
 | 保留聊天栏（共享 dock）形式 | 无标题行半宽页脚 dock：Focus 卡片浮出、4 行输入、模式/模型/思考深度、▲/▼ 触发器、紧凑发送键五态、mention/命令/IME 原生行为；三件事映射为推进/提供信息/移出 | K20–K59（dock/mention/命令/IME/locale）、K73–K76（抽屉/dock 动作）、K132（dock 阶段 chip） |
 | 泳道管道作为唯一界面 | 主界面即五列管道；执行记录/控制台/概览收进工具栏菜单抽屉覆盖层；无 tab 栏 | K19（tabs→pipeline/drawers）、K73 |
+| 客户端：P3 检视与模板 | 右侧滑出检视抽屉（会话事件瀑布+排队指令、工件内容/编辑/提交、工具调用元数据）、空管道一键模板初始化 | K207–K210 |
 | 客户端：P0/P1/P2 面板修订 | 主按钮固定高对比；预算按回合/token/调用拆分并按最高占比染色进度条；工作区 tab 收进工具栏+活动呼吸点；成员管理移入成员区头部；VALIDATE 门禁固定列底；TOOLS/HUMAN 统一子容器；成员卡两行计量 + hover 查看/移出；管道条常驻发送 | P130–P130c；K198–K206 |
 | 客户端：按工作区切分 | 管道状态派生 `workspaceId/workspaceTitle/workspacePath/workspaceOrder`（根会话归属，session 无 workspaceId 时回退 workspace 行 `sessionIds`）；面板工作区标签页过滤管道选择器/泳道、新建会话按工作区落地、管道头 workspace chip | P129–P129d；K193–K197 |
 | 编排：预算与终止 | `budget{maxTurns,maxTokens,maxToolCalls,onExceeded}`；`advance`/`recruit` 的 turn+token+tool-call 三档预算闸门；`tokensUsed/toolCallsUsed` 从会话事件增量计量并持久化；推进拒绝有界重试（`pendingAdvance`）；`pause/resume` 软暂停；`terminate` 只读归档 | P46/P105–P110h、P111–P111d、P119–P126；K119–K126、K188–K191 |
@@ -24,7 +25,7 @@
 ## 2. 验证方式
 
 ```bash
-node scripts/run-tests.mjs                  # 19/19 套件，1183 项检查
+node scripts/run-tests.mjs                  # 19/19 套件，1189 项检查
 node tests/pm.journey.test.mjs              # 纯 PM verb 的端到端旅程（10 项）
 node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（218 项）
 node tests/pm.client.test.mjs               # 面板与共享 dock（291 项）

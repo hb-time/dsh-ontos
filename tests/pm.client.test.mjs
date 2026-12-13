@@ -2493,6 +2493,11 @@ function makeLocaleFace(active) {
     const removeCall = calls.at(-1)
     inspectButton.props.onClick({ stopPropagation() {} })
     await flush()
+    const inspectorTree = renderTools()
+    const sessionInspector = findAll(inspectorTree, node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const openInspector = findAll(sessionInspector ?? {}, node => node.props?.['data-pm-inspector-open'] !== undefined)[0]
+    openInspector.props.onClick()
+    await flush()
     const inspectDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
     check('K203', liveStats?.props['data-pm-card-stats'] === 'live' && /running/.test(textOf(liveStats))
       && inspectButton?.props['data-pm-card-inspect'] === 's-sub'
@@ -2501,8 +2506,11 @@ function makeLocaleFace(active) {
       && removeCall.body.args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
       && removeCall.body.args.action === 'release'
       && JSON.stringify(removeCall.body.args.args) === JSON.stringify({ sessionId: 's-sub' })
-      && inspectDock?.props['data-pm-dock'] === 's-sub',
-      `stats=${JSON.stringify(textOf(liveStats ?? {}))} remove=${JSON.stringify(removeCall.body.args)} dock=${inspectDock?.props['data-pm-dock']}`)
+      && sessionInspector?.props['data-pm-inspector'] === 'session'
+      && openInspector?.props['data-pm-inspector-open'] === 's-sub'
+      && inspectDock?.props['data-pm-dock'] === 's-sub'
+      && findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined).length === 0,
+      `stats=${JSON.stringify(textOf(liveStats ?? {}))} remove=${JSON.stringify(removeCall.body.args)} drawer=${sessionInspector?.props['data-pm-inspector']} dock=${inspectDock?.props['data-pm-dock']}`)
     findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
       .props.onClick({ target: { closest: () => null } })
     await flush()
@@ -2585,6 +2593,128 @@ function makeLocaleFace(active) {
       && String(waitActivity.props.className).includes('pmv2-dot-run') === false
       && idleActivity === undefined,
       `run=${runActivity?.props['data-pm-workspace-activity']} wait=${waitActivity?.props['data-pm-workspace-activity']} idle=${idleActivity !== undefined}`)
+    // ── P3 inspector drawer: session / artifact / tool + template scaffold ──
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
+      { sessionId: 's-sub', title: 'Child', state: 'running', live: true, tokens: 12400, toolCalls: 3 },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-card-inspect'] === 's-sub')[0]
+      .props.onClick({ stopPropagation() {} })
+    await flush()
+    const sessionDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const sessionDrawerText = textOf(sessionDrawer)
+    const drawerPrompt = findAll(sessionDrawer ?? {}, node => node.props?.['data-pm-inspector-prompt'] !== undefined)[0]
+    drawerPrompt.props.onChange({ target: { value: 'please continue' } })
+    await flush()
+    const callsBeforeInspectorSend = calls.length
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-send'] !== undefined)[0].props.onClick()
+    await flush()
+    const inspectorSendCall = calls.at(-1)
+    const clearedPrompt = findAll(renderTools(), node => node.props?.['data-pm-inspector-prompt'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    const drawerClosedTree = renderTools()
+    check('K207', sessionDrawer?.props['data-pm-inspector'] === 'session'
+      && /Child/.test(sessionDrawerText)
+      && /12\.4k tok · 3 calls/.test(sessionDrawerText)
+      && /state: running|running/i.test(sessionDrawerText)
+      && findAll(sessionDrawer ?? {}, node => node.props?.['data-pm-inspector-timeline'] !== undefined).length === 1
+      && inspectorSendCall.body.args.uri === 'pm://dsh/session/s-sub'
+      && inspectorSendCall.body.args.action === 'prompt'
+      && inspectorSendCall.body.args.args.text === 'please continue'
+      && inspectorSendCall.body.args.args.mode === 'queue'
+      && calls.slice(callsBeforeInspectorSend).filter(call => call.body.args?.action === 'prompt').length === 1
+      && clearedPrompt?.props.value === ''
+      && findAll(drawerClosedTree, node => node.props?.['data-pm-inspector'] !== undefined).length === 0
+      && stageColumns(drawerClosedTree).length === 5,
+      `kind=${sessionDrawer?.props['data-pm-inspector']} text=${JSON.stringify(sessionDrawerText.slice(0, 160))} send=${JSON.stringify(inspectorSendCall.body.args)}`)
+    // Artifact inspector: content + edit/commit (committed artifacts stay put).
+    states.tools[0] = laneState({ artifacts: [
+      { id: 'art-drawer', rootSessionId: 's-idle', title: 'Drawer draft', version: 2, state: 'draft', content: 'Drawer body text' },
+      { id: 'art-done', rootSessionId: 's-idle', title: 'Committed', version: 1, state: 'committed', content: 'Committed body text' },
+    ] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-artifact-inspect'] === 'art-drawer')[0]
+      .props.onClick({ stopPropagation() {} })
+    await flush()
+    const artifactDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const artifactContent = findAll(artifactDrawer ?? {}, node => node.props?.['data-pm-inspector-artifact'] !== undefined)[0]
+    const artifactEdit = findAll(artifactDrawer ?? {}, node => node.props?.['data-pm-inspector-artifact-edit'] !== undefined)[0]
+    const artifactCommit = findAll(artifactDrawer ?? {}, node => node.props?.['data-pm-inspector-artifact-commit'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-artifact-inspect'] === 'art-done')[0]
+      .props.onClick({ stopPropagation() {} })
+    await flush()
+    const committedDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    check('K208', artifactDrawer?.props['data-pm-inspector'] === 'artifact'
+      && artifactContent?.props['data-pm-inspector-artifact'] === 'art-drawer'
+      && /Drawer body text/.test(textOf(artifactContent))
+      && artifactEdit?.props['data-pm-inspector-artifact-edit'] === 'art-drawer'
+      && artifactCommit?.props['data-pm-inspector-artifact-commit'] === 'art-drawer'
+      && committedDrawer?.props['data-pm-inspector'] === 'artifact'
+      && findAll(committedDrawer ?? {}, node => node.props?.['data-pm-inspector-artifact-commit'] !== undefined).length === 0
+      && findAll(committedDrawer ?? {}, node => node.props?.['data-pm-inspector-artifact-edit'] !== undefined).length === 0,
+      `draft=${artifactDrawer?.props['data-pm-inspector']} content=${JSON.stringify(textOf(artifactContent ?? {}))} committedCommit=${findAll(committedDrawer ?? {}, node => node.props?.['data-pm-inspector-artifact-commit'] !== undefined).length}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    // Tool inspector: redacted call details and a jump to its session.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: { state: 'running', servers: [], active: [
+      { sessionId: 's-run', toolName: 'bash', phase: 'start', at: Date.now() - 5000, callId: 'c1' },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-tool-active'] === 's-run:bash')[0].props.onClick()
+    await flush()
+    const toolDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const toolDrawerText = textOf(toolDrawer)
+    const sessionSwitch = findAll(toolDrawer ?? {}, node => node.props?.['data-pm-inspector-tool-session'] !== undefined)[0]
+    check('K209', toolDrawer?.props['data-pm-inspector'] === 'tool'
+      && /bash/.test(toolDrawerText) && /s-run/.test(toolDrawerText)
+      && /start/.test(toolDrawerText) && /c1/.test(toolDrawerText)
+      && /[Rr]edact/.test(toolDrawerText)
+      && sessionSwitch?.props['data-pm-inspector-tool-session'] === 's-run',
+      `kind=${toolDrawer?.props['data-pm-inspector']} text=${JSON.stringify(toolDrawerText.slice(0, 160))}`)
+    sessionSwitch.props.onClick()
+    await flush()
+    const switchedDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    check('K209b', switchedDrawer?.props['data-pm-inspector'] === 'session'
+      && /Running session/.test(textOf(switchedDrawer)),
+      `kind=${switchedDrawer?.props['data-pm-inspector']} text=${JSON.stringify(textOf(switchedDrawer ?? {}).slice(0, 80))}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    // Empty pipelines offer a template scaffold: goal + two contracts + budget.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: '', contracts: {}, budget: {} })] })
+    drainTimers()
+    await flush()
+    const templateButton = findAll(renderTools(), node => node.props?.['data-pm-pipeline-template'] !== undefined)[0]
+    const callsBeforeTemplate = calls.length
+    templateButton.props.onClick()
+    await flush(160)
+    const templateCalls = calls.slice(callsBeforeTemplate)
+    const templateActions = templateCalls.map(call => call.body.args?.action)
+    const templateArgs = templateCalls.map(call => call.body.args?.args)
+    check('K210', templateButton !== undefined
+      && templateActions.join(',') === 'set_goal,set_contract,set_contract,set_budget'
+      && templateCalls.every(call => call.body.args?.uri === 'pm://dsh/pipeline/s-idle')
+      && typeof templateArgs[0]?.text === 'string' && templateArgs[0].text.length > 0
+      && templateArgs[1]?.stage === 'EXECUTE' && templateArgs[1].output.length > 0 && templateArgs[1].acceptance.length > 0
+      && templateArgs[2]?.stage === 'VALIDATE' && templateArgs[2].input.length > 0
+      && templateArgs[2].output.length > 0 && templateArgs[2].acceptance.length > 0
+      && JSON.stringify(templateArgs[3]) === JSON.stringify({ maxTurns: 20 }),
+      `actions=${templateActions.join(',')} args=${JSON.stringify(templateArgs)}`)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: 'Has goal', contracts: {}, budget: {} })] })
+    drainTimers()
+    await flush()
+    const goalTemplateCount = findAll(renderTools(), node => node.props?.['data-pm-pipeline-template'] !== undefined).length
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: '', contracts: { EXECUTE: { output: 'x', acceptance: 'y' } }, budget: {} })] })
+    drainTimers()
+    await flush()
+    const contractTemplateCount = findAll(renderTools(), node => node.props?.['data-pm-pipeline-template'] !== undefined).length
+    check('K210b', goalTemplateCount === 0 && contractTemplateCount === 0,
+      `goal=${goalTemplateCount} contract=${contractTemplateCount}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()

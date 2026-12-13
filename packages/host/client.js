@@ -91,6 +91,27 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTerminate': 'terminate on excess',
       'pipeline.workspaceAll': 'All workspaces',
       'pipeline.workspaceUnassigned': 'Unassigned workspace',
+      'pipeline.templateInit': 'Scaffold',
+      'pipeline.templateHint': 'Fill the goal, EXECUTE/VALIDATE contracts and a 20-turn budget for an empty pipeline',
+      'pipeline.templateBusy': 'Scaffolding…',
+      'pipeline.templateApplied': 'Template applied',
+      'pipeline.inspectorClose': 'Close inspector',
+      'pipeline.inspectorState': 'State',
+      'pipeline.inspectorModel': 'Model',
+      'pipeline.inspectorCwd': 'CWD',
+      'pipeline.inspectorMeters': 'Usage',
+      'pipeline.inspectorPromptHint': 'Queue an instruction for this session',
+      'pipeline.inspectorSend': 'Send',
+      'pipeline.inspectorSent': 'Instruction queued',
+      'pipeline.inspectorNoEvents': 'No events for this session yet',
+      'pipeline.inspectorContent': 'Content',
+      'pipeline.inspectorNoContent': 'No content yet',
+      'pipeline.inspectorSession': 'Session',
+      'pipeline.inspectorPhase': 'Phase',
+      'pipeline.inspectorAge': 'Age',
+      'pipeline.inspectorRedacted': 'Tool arguments are redacted by the Host event bridge; open the session to inspect the full log.',
+      'pipeline.inspectorOpenSession': 'Open session',
+      'pipeline.inspectorOpen': 'Open inspector',
       'pipeline.toolsShared': 'shared',
       'pipeline.toolsSharedHint': 'Runtime observation shared by the whole pipeline, not a hand-off stage.',
       'pipeline.pipeSend': 'send',
@@ -488,6 +509,27 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTerminate': '超限终止',
       'pipeline.workspaceAll': '全部工作区',
       'pipeline.workspaceUnassigned': '未归属工作区',
+      'pipeline.templateInit': '模板初始化',
+      'pipeline.templateHint': '为空管道填入目标、EXECUTE/VALIDATE 契约与 20 回合预算',
+      'pipeline.templateBusy': '初始化中…',
+      'pipeline.templateApplied': '模板已应用',
+      'pipeline.inspectorClose': '关闭检视',
+      'pipeline.inspectorState': '状态',
+      'pipeline.inspectorModel': '模型',
+      'pipeline.inspectorCwd': '目录',
+      'pipeline.inspectorMeters': '用量',
+      'pipeline.inspectorPromptHint': '给该会话排队一条指令',
+      'pipeline.inspectorSend': '发送',
+      'pipeline.inspectorSent': '指令已入队',
+      'pipeline.inspectorNoEvents': '该会话还没有事件',
+      'pipeline.inspectorContent': '内容',
+      'pipeline.inspectorNoContent': '暂无内容',
+      'pipeline.inspectorSession': '会话',
+      'pipeline.inspectorPhase': '阶段',
+      'pipeline.inspectorAge': '时间',
+      'pipeline.inspectorRedacted': '工具入参已被 Host 事件桥脱敏；打开会话可查看完整日志。',
+      'pipeline.inspectorOpenSession': '打开会话',
+      'pipeline.inspectorOpen': '打开检视',
       'pipeline.toolsShared': '共享',
       'pipeline.toolsSharedHint': '全管道共享的运行时观测列，不是交接阶段。',
       'pipeline.pipeSend': '发送',
@@ -2067,6 +2109,18 @@ window.__ModuleLoader__.load({
     // Asymmetric lane widths: EXECUTE and HUMAN carry far more rows than the
     // others, so a strict 5-way split truncates them too early.
     const STAGE_WIDTHS = { ORCHESTRATE: 0.9, EXECUTE: 1.3, TOOLS: 1, VALIDATE: 1, HUMAN: 1.2 }
+    // One-click scaffold for an empty pipeline: goal + stage contracts + budget.
+    const PIPELINE_TEMPLATES = [
+      {
+        id: 'code',
+        goal: '实现并验证当前工作区的变更',
+        contracts: {
+          EXECUTE: { output: '可运行的变更与变更说明', acceptance: '构建/测试通过，无回归' },
+          VALIDATE: { input: '执行体的交付物与证据', output: '放行或打回理由', acceptance: '独立验证，不得自审' },
+        },
+        maxTurns: 20,
+      },
+    ]
     const STAGE_COLORS = {
       ORCHESTRATE: 'var(--dsw-alias-brand-primary)',
       EXECUTE: 'var(--dsw-alias-state-business-primary)',
@@ -3344,6 +3398,10 @@ window.__ModuleLoader__.load({
         // VALIDATE execution policy (agent preset used by recruits).
         const [policyEditing, setPolicyEditing] = ReactRef.useState(false)
         const [policyDraft, setPolicyDraft] = ReactRef.useState('')
+        // Right-hand slide-over inspector: session / artifact / tool call.
+        const [inspector, setInspector] = ReactRef.useState(null)
+        const [inspectorPrompt, setInspectorPrompt] = ReactRef.useState('')
+        const [templateBusy, setTemplateBusy] = ReactRef.useState(false)
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -4465,6 +4523,26 @@ window.__ModuleLoader__.load({
             : ''
           // Turn and token/tool budgets are different units: label them
           // separately instead of folding every meter into "turns".
+          const contractsEmpty = Object.keys(asRecord(pipeline.contracts)).length === 0
+          const pipelineEmpty = (goal === undefined || goal === '') && contractsEmpty
+          const applyTemplate = async () => {
+            const template = PIPELINE_TEMPLATES[0]
+            if (template === undefined || templateBusy === true) return
+            setTemplateBusy(true)
+            try {
+              if (goal === undefined || goal === '') {
+                await invoke('template', pipelineUri(), 'set_goal', { text: template.goal }, translate('pipeline.templateApplied'))
+              }
+              for (const [stage, contract] of Object.entries(template.contracts)) {
+                await invoke('template', pipelineUri(), 'set_contract', { stage, ...contract }, translate('pipeline.templateApplied'))
+              }
+              if ((Number(asRecord(pipeline.budget).maxTurns) || 0) === 0) {
+                await invoke('template', pipelineUri(), 'set_budget', { maxTurns: template.maxTurns }, translate('pipeline.templateApplied'))
+              }
+            } finally {
+              setTemplateBusy(false)
+            }
+          }
           const budgetText = (maxTurns > 0
             ? translate('pipeline.budgetTurns', { used: turnsUsed, max: maxTurns })
             : translate('pipeline.budgetUnlimited')) + policy + tokenText + toolText
@@ -4567,6 +4645,16 @@ window.__ModuleLoader__.load({
                   setGoalEditing(true)
                 },
               }, goal ?? translate('pipeline.noGoal')),
+            pipelineEmpty
+              ? h('button', {
+                key: 'template', type: 'button', 'data-pm-pipeline-template': '1',
+                disabled: templateBusy === true || busy !== '',
+                title: translate('pipeline.templateHint'),
+                style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, flex: 'none' }, templateBusy === true || busy !== ''),
+                onClick: applyTemplate,
+              }, templateBusy === true ? translate('pipeline.templateBusy') : translate('pipeline.templateInit'))
+              : null,
+            noteFor('template'),
             budgetEditing
               ? h('span', { key: 'budget-edit', style: { display: 'flex', alignItems: 'center', gap: 4, flex: 'none' } }, [
                 h('input', {
@@ -4897,8 +4985,16 @@ window.__ModuleLoader__.load({
               ...active.slice(0, 8).map((call, index) => h('div', {
                 key: `a-${index}`,
                 'data-pm-tool-active': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
+                role: 'button', tabIndex: 0,
+                title: translate('pipeline.inspectorOpen'),
+                onClick: () => setInspector({ kind: 'tool', call }),
+                onKeyDown: event => {
+                  if (event?.key !== 'Enter' && event?.key !== ' ') return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  setInspector({ kind: 'tool', call })
+                },
                 style: {
-                  display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '3px 6px',
+                  display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '3px 6px', cursor: 'pointer',
                   border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
                 },
               }, [
@@ -5087,6 +5183,15 @@ window.__ModuleLoader__.load({
                   style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 }, busy !== '' || pipelineTerminated),
                   onClick: () => invoke(`commit-${artifactId}`, `pm://dsh/artifact/${encodeURIComponent(`${pipelineRoot}:${artifactId}`)}`, 'commit', {}, translate('pipeline.committed')),
                 }, translate('pipeline.commit')),
+                h('button', {
+                  key: 'inspect', type: 'button', 'data-pm-artifact-inspect': artifactId,
+                  title: translate('pipeline.inspectorOpen'),
+                  style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10 },
+                  onClick: event => {
+                    if (typeof event?.stopPropagation === 'function') event.stopPropagation()
+                    setInspector({ kind: 'artifact', id: artifactId })
+                  },
+                }, '↗'),
               ].filter(Boolean)))
               if (expanded) {
                 const preview = (asText(artifact.content) ?? asText(artifact.preview) ?? '').trim()
@@ -5818,6 +5923,137 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        /** Right slide-over inspector: deep-dive without leaving the five lanes. */
+        function renderInspector() {
+          if (inspector === null) return null
+          const close = () => setInspector(null)
+          const header = title => h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8, flex: 'none' } }, [
+            h('span', { key: 'title', style: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, title),
+            h('button', {
+              key: 'close', type: 'button', 'data-pm-inspector-close': '1',
+              'aria-label': translate('pipeline.inspectorClose'),
+              style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11, flex: 'none' },
+              onClick: close,
+            }, '✕'),
+          ])
+          const body = []
+          if (inspector.kind === 'session') {
+            const id = inspector.id
+            const agent = agentById.get(id)
+            const status = asRecord(agent?.status)
+            const member = [...ASSIGNABLE_STAGES]
+              .map(name => stageSessions(name).find(entry => entry.sessionId === id))
+              .find(entry => entry !== undefined)
+            const rows = timelineRows(eventsOfSession(sessionEvents, id))
+            body.push(header(asText(status.title) ?? id))
+            body.push(h('div', { key: 'meta', style: { display: 'flex', flexDirection: 'column', gap: 2, ...captionStyle, flex: 'none' } }, [
+              h('span', { key: 'id', style: { fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' } }, id),
+              h('span', { key: 'state' }, `${translate('pipeline.inspectorState')}: ${asText(member?.state) ?? asText(status.lane) ?? 'unknown'}`),
+              h('span', { key: 'model' }, `${translate('pipeline.inspectorModel')}: ${asText(status.model) ?? '—'}`),
+              h('span', { key: 'cwd' }, `${translate('pipeline.inspectorCwd')}: ${asText(status.cwd) ?? '—'}`),
+              h('span', { key: 'meters' }, `${translate('pipeline.inspectorMeters')}: ${formatTokens(Number(member?.tokens) || 0)} tok · ${Number(member?.toolCalls) || 0} calls`),
+            ]))
+            body.push(h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap', flex: 'none' } }, [
+              h('button', {
+                key: 'open', type: 'button', 'data-pm-inspector-open': id,
+                style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 },
+                onClick: () => { focusAgent(agent ?? { id }); close() },
+              }, translate('pipeline.cardInspect')),
+              member?.stage === undefined || member.stage === 'ORCHESTRATE'
+                ? null
+                : h('button', {
+                  key: 'release', type: 'button', 'data-pm-inspector-release': id,
+                  style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 },
+                  onClick: () => stageAction(`release-${id}`, member.stage, 'release', { sessionId: id }, translate('pipeline.released')),
+                }, translate('pipeline.release')),
+            ].filter(Boolean)))
+            body.push(h('div', { key: 'prompt', style: { display: 'flex', gap: 4, flex: 'none' } }, [
+              h('input', {
+                key: 'input', type: 'text', value: inspectorPrompt,
+                'data-pm-inspector-prompt': '1',
+                placeholder: translate('pipeline.inspectorPromptHint'),
+                onChange: event => setInspectorPrompt(event.target.value),
+                onKeyDown: event => { if (event.key === 'Enter') sendInspectorPrompt(id) },
+                style: { ...inputStyle, flex: 1, fontSize: 11 },
+              }),
+              h('button', {
+                key: 'send', type: 'button', 'data-pm-inspector-send': id,
+                disabled: inspectorPrompt.trim() === '' || busy !== '',
+                style: withDisabled(primaryButtonStyle, inspectorPrompt.trim() === '' || busy !== ''),
+                onClick: () => sendInspectorPrompt(id),
+              }, translate('pipeline.inspectorSend')),
+            ]))
+            body.push(h('div', {
+              key: 'timeline', 'data-pm-inspector-timeline': '1',
+              style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 2 },
+            }, [rows.length === 0
+              ? h('span', { key: 'empty', style: captionStyle }, translate('pipeline.inspectorNoEvents'))
+              : renderWaterfall(rows)]))
+          } else if (inspector.kind === 'artifact') {
+            const artifact = artifactRows.find(entry => asText(entry.id) === inspector.id)
+            const artifactId = inspector.id
+            const state = asText(artifact?.state) ?? 'draft'
+            const version = Number(artifact?.version) || 0
+            const preview = (asText(artifact?.content) ?? asText(artifact?.preview) ?? '').trim()
+            body.push(header(`${asText(artifact?.title) ?? artifactId} · v${version}`))
+            body.push(h('div', { key: 'meta', style: { ...captionStyle, flex: 'none' } },
+              `${state} · ${artifactId}`))
+            body.push(h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap', flex: 'none' } }, [
+              state === 'committed' ? null : h('button', {
+                key: 'edit', type: 'button', 'data-pm-inspector-artifact-edit': artifactId,
+                style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 },
+                onClick: () => setArtifactForm({ mode: 'edit', artifactId, title: asText(artifact?.title) ?? artifactId, content: asText(artifact?.content) ?? '' }),
+              }, translate('pipeline.edit')),
+              state === 'committed' ? null : h('button', {
+                key: 'commit', type: 'button', 'data-pm-inspector-artifact-commit': artifactId,
+                style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 },
+                onClick: () => invoke(`commit-${artifactId}`, `pm://dsh/artifact/${encodeURIComponent(`${pipelineRoot}:${artifactId}`)}`, 'commit', {}, translate('pipeline.committed')),
+              }, translate('pipeline.commit')),
+            ].filter(Boolean)))
+            body.push(h('div', {
+              key: 'content', 'data-pm-inspector-artifact': artifactId,
+              style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 },
+            }, [
+              h('div', { key: 'label', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.inspectorContent')),
+              h('div', { key: 'preview', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, preview === '' ? translate('pipeline.inspectorNoContent') : preview),
+            ]))
+          } else if (inspector.kind === 'tool') {
+            const call = asRecord(inspector.call)
+            body.push(header(`${asText(call.toolName) ?? 'tool'} · ${asText(call.sessionId) ?? ''}`))
+            body.push(h('div', { key: 'meta', style: { display: 'flex', flexDirection: 'column', gap: 3, ...captionStyle, flex: 'none' } }, [
+              h('span', { key: 'session' }, `${translate('pipeline.inspectorSession')}: ${asText(call.sessionId) ?? '—'}`),
+              h('span', { key: 'phase' }, `${translate('pipeline.inspectorPhase')}: ${asText(call.phase) ?? '—'}`),
+              h('span', { key: 'age' }, `${translate('pipeline.inspectorAge')}: ${waitingAge(call.at)}`),
+              h('span', { key: 'call' }, `callId: ${asText(call.callId) ?? '—'}`),
+              h('span', { key: 'note', style: { opacity: 0.75 } }, translate('pipeline.inspectorRedacted')),
+            ]))
+            body.push(h('div', { key: 'actions', style: { display: 'flex', gap: 4, flex: 'none' } }, [
+              h('button', {
+                key: 'session', type: 'button', 'data-pm-inspector-tool-session': asText(call.sessionId) ?? '',
+                style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 },
+                onClick: () => setInspector({ kind: 'session', id: asText(call.sessionId) ?? '' }),
+              }, translate('pipeline.inspectorOpenSession')),
+            ]))
+          }
+          return h('aside', {
+            key: 'inspector', 'data-pm-inspector': inspector.kind,
+            style: {
+              position: 'absolute', top: 0, right: 0, bottom: 0, width: 460, maxWidth: '62%', zIndex: 45,
+              display: 'flex', flexDirection: 'column', gap: 8, padding: 10, overflow: 'hidden',
+              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+              borderLeft: '1px solid var(--dsw-alias-border-l1)',
+              boxShadow: '0 18px 48px rgba(0, 0, 0, 0.32)',
+            },
+          }, body)
+        }
+
+        function sendInspectorPrompt(sessionId) {
+          const text = inspectorPrompt.trim()
+          if (text === '' || sessionId === '') return
+          setInspectorPrompt('')
+          invoke(`inspector-prompt-${sessionId}`, `pm://dsh/session/${encodeURIComponent(sessionId)}`, 'prompt', { text, mode: 'queue' }, translate('pipeline.inspectorSent'))
+        }
+
         function renderCard(agent, index = 0, stage) {
           const id = asText(agent.id) ?? ''
           const status = asRecord(agent.status)
@@ -5919,7 +6155,7 @@ window.__ModuleLoader__.load({
                     style: { ...buttonStyle, minHeight: 16, padding: '0 4px', fontSize: 9 },
                     onClick: event => {
                       if (typeof event?.stopPropagation === 'function') event.stopPropagation()
-                      focusAgent(agent)
+                      setInspector({ kind: 'session', id })
                     },
                   }, '↗'),
                   stage !== undefined && stage !== 'ORCHESTRATE'
@@ -6860,6 +7096,7 @@ window.__ModuleLoader__.load({
           artifactForm === null ? null : renderArtifactForm(),
           contractForm === null ? null : renderContractForm(),
           ]),
+          renderInspector(),
           renderDock(),
         ].filter(Boolean))
       }
