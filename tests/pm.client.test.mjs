@@ -2086,6 +2086,78 @@ function makeLocaleFace(active) {
     await flush()
   }
 
+  // ── host hardening: pipe overflow, VALIDATE policy, call budget, retry ─────
+  {
+    // Pipe-ring overflow chip reports evictions/rejections and the last reason.
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 0, undelivered: 0, messages: [],
+      overflow: { evicted: 1, rejected: 2, lastReason: 'the ring was full' } }] })
+    drainTimers()
+    await flush()
+    const overflowChip = findAll(renderTools(), node => node.props?.['data-pm-pipe-overflow'] !== undefined)[0]
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 0, undelivered: 0, messages: [],
+      overflow: { evicted: 0, rejected: 0 } }] })
+    drainTimers()
+    await flush()
+    check('K188', overflowChip !== undefined && overflowChip.props['data-pm-pipe-overflow'] === '1/2'
+      && overflowChip.props.title === 'the ring was full'
+      && textOf(overflowChip) === 'ring 1 evict / 2 reject'
+      && findAll(renderTools(), node => node.props?.['data-pm-pipe-overflow'] !== undefined).length === 0,
+      `chip=${overflowChip?.props['data-pm-pipe-overflow']} reason=${JSON.stringify(overflowChip?.props.title)}`)
+    // VALIDATE execution policy preset chip lives inside the gate strip.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stagePolicies: { VALIDATE: { preset: 'read-only' } } })] })
+    drainTimers()
+    await flush()
+    const policyTree = renderTools()
+    const gateStrip = findAll(stageColumn(policyTree, 'VALIDATE') ?? {}, node => node.props?.['data-pm-stage-gate'] !== undefined)[0]
+    const policyChip = findAll(gateStrip ?? {}, node => node.props?.['data-pm-stage-policy'] !== undefined)[0]
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    check('K189', policyChip !== undefined && policyChip.props['data-pm-stage-policy'] === 'read-only'
+      && textOf(policyChip) === 'preset: read-only'
+      && /^Stage execution policy pinned/.test(String(policyChip.props.title))
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-policy'] !== undefined).length === 0,
+      `policy=${JSON.stringify(textOf(policyChip ?? {}))} title=${JSON.stringify(policyChip?.props.title)}`)
+    // Budget text appends the tool-call budget only when maxToolCalls is set.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      budget: { maxTurns: 5, maxTokens: 0, turnsUsed: 1, maxToolCalls: 20, toolCallsUsed: 3 },
+    })] })
+    drainTimers()
+    await flush()
+    const callsBudget = findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const callsBudgetText = textOf(callsBudget)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      budget: { maxTurns: 5, maxTokens: 0, turnsUsed: 1 },
+    })] })
+    drainTimers()
+    await flush()
+    const plainBudgetText = textOf(findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0])
+    check('K190', /1\/5 turns/.test(callsBudgetText) && /3\/20 calls/.test(callsBudgetText)
+      && /1\/5 turns/.test(plainBudgetText) && /calls/.test(plainBudgetText) === false
+      && /tok/.test(plainBudgetText) === false,
+      `withTools=${JSON.stringify(callsBudgetText)} plain=${JSON.stringify(plainBudgetText)}`)
+    // A pending (refused) advance flips the advance tooltip to retry wording.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      pendingAdvance: { stage: 'EXECUTE', text: '', attempts: 2, at: Date.now(), lastError: 'busy' },
+    })] })
+    drainTimers()
+    await flush()
+    const retryAdvance = findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'EXECUTE')[0]
+    const otherAdvance = findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'ORCHESTRATE')[0]
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const plainAdvance = findAll(renderTools(), node => node.props?.['data-pm-stage-advance'] === 'EXECUTE')[0]
+    check('K191', /retrying \(attempt 2\)/.test(String(retryAdvance?.props.title))
+      && /retrying \(attempt/.test(String(otherAdvance?.props.title)) === false
+      && /retrying \(attempt/.test(String(plainAdvance?.props.title)) === false
+      && /live idle member/.test(String(plainAdvance?.props.title)),
+      `retry=${JSON.stringify(retryAdvance?.props.title)} other=${JSON.stringify(otherAdvance?.props.title)} plain=${JSON.stringify(plainAdvance?.props.title)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+  }
+
   // The shared dock carries the chat surface: focusing a card opens it.
   const focus = async (sessionId) => {
     cardOf(renderTools(), sessionId).props.onClick({ target: {} })

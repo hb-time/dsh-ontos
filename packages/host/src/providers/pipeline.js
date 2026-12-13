@@ -35,6 +35,8 @@ export const MAX_PIPE_TEXT = 8000
 const MAX_ACTIVE_TOOLS = 8
 /** Maximum accepted length of one contract field (input/output/acceptance). */
 const MAX_CONTRACT_FIELD = 2000
+/** A stage policy preset id is short by construction; cap the accepted string. */
+const MAX_PRESET_CHARS = 120
 /** Maximum accepted verdict note length. */
 const MAX_VERDICT_NOTE = 1000
 /** Instruction used when a recruit request carries no explicit guidance. */
@@ -58,6 +60,7 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   provide: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_goal: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_budget: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_policy: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   terminate: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   draft_artifact: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
@@ -227,10 +230,14 @@ function stateSnapshot(runtime) {
       budget: {
         maxTurns: intOf(state.budget?.maxTurns),
         maxTokens: intOf(state.budget?.maxTokens),
+        maxToolCalls: intOf(state.budget?.maxToolCalls),
         onExceeded: state.budget?.onExceeded === 'terminate' ? 'terminate' : 'block',
       },
       turnsUsed: intOf(state.turnsUsed),
       tokensUsed: intOf(state.tokensUsed),
+      toolCallsUsed: intOf(state.toolCallsUsed),
+      pendingAdvance: state.pendingAdvance ?? null,
+      stagePolicies: state.stagePolicies ?? {},
       terminated: state.terminated === true,
       terminatedReason: typeof state.terminatedReason === 'string' ? state.terminatedReason : null,
       createdAt: intOf(state.createdAt),
@@ -244,6 +251,7 @@ function stateSnapshot(runtime) {
       assignments: runtime.assignments.get(root) ?? {},
       messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
       seq: pipe === undefined ? 0 : intOf(pipe.seq),
+      pipeOverflow: pipe === undefined ? null : { ...pipe.overflow },
       artifacts: [...runtime.artifacts.values()]
         .filter(record => record.rootSessionId === root)
         .map(record => ({ ...record })),
@@ -337,10 +345,32 @@ function loadRuntimeState(runtime) {
       budget: {
         maxTurns: intOf(entry.budget?.maxTurns),
         maxTokens: intOf(entry.budget?.maxTokens),
+        maxToolCalls: intOf(entry.budget?.maxToolCalls),
         onExceeded: entry.budget?.onExceeded === 'terminate' ? 'terminate' : 'block',
       },
       turnsUsed: intOf(entry.turnsUsed),
       tokensUsed: intOf(entry.tokensUsed),
+      toolCallsUsed: intOf(entry.toolCallsUsed),
+      pendingAdvance: entry.pendingAdvance !== null && typeof entry.pendingAdvance === 'object'
+        && stageOf(entry.pendingAdvance.stage) !== undefined
+        ? {
+          stage: entry.pendingAdvance.stage,
+          text: typeof entry.pendingAdvance.text === 'string' ? entry.pendingAdvance.text.slice(0, MAX_PIPE_TEXT) : '',
+          attempts: intOf(entry.pendingAdvance.attempts),
+          at: Number.isFinite(entry.pendingAdvance.at) ? entry.pendingAdvance.at : at,
+          lastError: typeof entry.pendingAdvance.lastError === 'string' ? entry.pendingAdvance.lastError.slice(0, 300) : null,
+        }
+        : null,
+      stagePolicies: (() => {
+        if (entry.stagePolicies === null || typeof entry.stagePolicies !== 'object' || Array.isArray(entry.stagePolicies)) return {}
+        const policies = {}
+        for (const [stage, policy] of Object.entries(entry.stagePolicies)) {
+          if (!STAGES.includes(stage) || policy === null || typeof policy !== 'object') continue
+          const preset = textOf(policy.preset)
+          if (preset !== undefined && preset.length > 0) policies[stage] = { preset: preset.slice(0, 120) }
+        }
+        return policies
+      })(),
       terminated: entry.terminated === true,
       terminatedReason: typeof entry.terminatedReason === 'string' ? entry.terminatedReason : null,
       contracts,
@@ -381,7 +411,17 @@ function loadRuntimeState(runtime) {
         .slice(-runtime.pipeCapacity)
       : []
     const seq = Math.max(intOf(entry.seq), ...messages.map(message => intOf(message.seq)))
-    if (messages.length > 0 || seq > 0) runtime.pipes.set(root, { seq, messages })
+    if (messages.length > 0 || seq > 0) {
+      const overflow = entry.pipeOverflow !== null && typeof entry.pipeOverflow === 'object'
+        ? {
+          evicted: intOf(entry.pipeOverflow.evicted),
+          rejected: intOf(entry.pipeOverflow.rejected),
+          lastAt: Number.isFinite(entry.pipeOverflow.lastAt) ? entry.pipeOverflow.lastAt : null,
+          lastReason: typeof entry.pipeOverflow.lastReason === 'string' ? entry.pipeOverflow.lastReason.slice(0, 200) : null,
+        }
+        : { evicted: 0, rejected: 0, lastAt: null, lastReason: null }
+      runtime.pipes.set(root, { seq, messages, overflow })
+    }
     if (Array.isArray(entry.artifacts)) {
       for (const artifact of entry.artifacts) {
         if (artifact === null || typeof artifact !== 'object') continue
@@ -412,6 +452,7 @@ function loadRuntimeState(runtime) {
 function disposeRuntime(runtime) {
   if (runtime.disposed === true) return
   try { runtime.offSessionEvent?.() } catch { /* teardown only */ }
+  clearPendingAdvance(runtime)
   if (runtime.saveTimer !== undefined) {
     clearTimeout(runtime.saveTimer)
     runtime.saveTimer = undefined
@@ -470,6 +511,7 @@ function pullTokenUsage(runtime, state, rootSessionId) {
   }
   const known = new Set([rootSessionId, ...(Array.isArray(state?.knownSessions) ? state.knownSessions : [])])
   let total = 0
+  let toolCalls = 0
   for (const sessionId of known) {
     let session
     try {
@@ -478,7 +520,7 @@ function pullTokenUsage(runtime, state, rootSessionId) {
       session = undefined
     }
     if (session === undefined || session === null) continue
-    const cache = runtime.tokenCache.get(sessionId) ?? { seq: 0, tokens: 0 }
+    const cache = runtime.tokenCache.get(sessionId) ?? { seq: 0, tokens: 0, toolCalls: 0 }
     let end = Number(session.seq)
     if (!Number.isFinite(end)) end = cache.seq
     if (end > cache.seq && typeof session.snapshotEvents === 'function') {
@@ -489,23 +531,37 @@ function pullTokenUsage(runtime, state, rootSessionId) {
         events = []
       }
       for (const event of events) {
-        if (event?.type !== 'assistant/message') continue
         // Session events keep the projected payload under `data`; older seeded
         // shapes may expose `usage` directly.
-        cache.tokens += tokensOfUsage(event.data?.usage ?? event.usage)
+        if (event?.type === 'assistant/message') cache.tokens += tokensOfUsage(event.data?.usage ?? event.usage)
+        // Tool-call meter: one `tool/call` per dispatched tool invocation, so a
+        // maxToolCalls budget can stop a runaway loop between advances.
+        else if (event?.type === 'tool/call') cache.toolCalls += 1
       }
       cache.seq = end
       runtime.tokenCache.set(sessionId, cache)
     }
     total += cache.tokens
+    toolCalls += cache.toolCalls
   }
   const metered = Math.max(total, runtime.tokensByRoot?.get(rootSessionId) ?? 0, intOf(state?.tokensUsed))
-  if (state !== undefined && state !== null && state.tokensUsed !== metered) {
-    state.tokensUsed = metered
-    // Persist the meter lazily through the same debounced write-through.
-    markDirty(runtime)
+  if (state !== undefined && state !== null) {
+    if (state.tokensUsed !== metered) {
+      state.tokensUsed = metered
+      // Persist the meter lazily through the same debounced write-through.
+      markDirty(runtime)
+    }
+    if (intOf(state.toolCallsUsed) !== toolCalls) {
+      state.toolCallsUsed = toolCalls
+      markDirty(runtime)
+    }
   }
   return metered
+}
+
+/** Tool calls metered so far for one pipeline root. */
+function toolCallTotal(runtime, state) {
+  return Math.max(intOf(state?.toolCallsUsed), 0)
 }
 
 /** Tokens metered so far for one pipeline root. */
@@ -538,9 +594,14 @@ function ensurePipelineState(runtime, rootSessionId) {
     const at = runtime.now()
     state = {
       goal: '',
-      budget: { maxTurns: 0, maxTokens: 0, onExceeded: 'block' },
+      budget: { maxTurns: 0, maxTokens: 0, maxToolCalls: 0, onExceeded: 'block' },
       turnsUsed: 0,
       tokensUsed: 0,
+      toolCallsUsed: 0,
+      /** Per-stage execution policy (VALIDATE can pin a read-only agent preset). */
+      stagePolicies: {},
+      /** A refused advance is retried a bounded number of times. */
+      pendingAdvance: null,
       terminated: false,
       terminatedReason: null,
       /** stage → { input, output, acceptance, updatedAt } */
@@ -808,6 +869,26 @@ function formatContractText(contract) {
  * `verdict{send_back, advance:true}` nudge. Returns a plain outcome object so
  * both callers can shape their own envelope/warnings.
  */
+function clearPendingAdvance(runtime) {
+  if (runtime.advanceRetryTimer !== undefined) {
+    clearTimeout(runtime.advanceRetryTimer)
+    runtime.advanceRetryTimer = undefined
+  }
+}
+
+/** Retry a refused advance once the short backoff elapses. */
+function scheduleAdvanceRetry(runtime, env, hub, rootSessionId, stage, text) {
+  if (runtime.advanceRetryTimer !== undefined || runtime.disposed === true) return
+  runtime.advanceRetryTimer = setTimeout(() => {
+    runtime.advanceRetryTimer = undefined
+    if (runtime.disposed === true) return
+    const state = runtime.pipelines.get(rootSessionId)
+    if (state?.pendingAdvance === null || state?.pendingAdvance === undefined) return
+    performAdvance(runtime, env, hub, rootSessionId, stage, text).catch(() => {})
+  }, runtime.advanceRetryDelayMs)
+  runtime.advanceRetryTimer.unref?.()
+}
+
 async function performAdvance(runtime, env, hub, rootSessionId, stage, requestedText) {
   if (runtime.disposed === true) return { ok: false, code: 'NOT_SUPPORTED', message: 'the pipeline runtime was disposed' }
   if (stage === undefined) {
@@ -822,31 +903,39 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
   }
   const turnsUsed = Number(state.turnsUsed) || 0
   const maxTurns = Number(state.budget?.maxTurns) || 0
-  const metersUsed = { turns: turnsUsed, tokens: tokenTotal(runtime, state, rootSessionId) }
-  const limits = { turns: maxTurns, tokens: Number(state.budget?.maxTokens) || 0 }
-  const exhausted = ['turns', 'tokens'].find(kind => limits[kind] > 0 && metersUsed[kind] >= limits[kind])
+  const metersUsed = { turns: turnsUsed, tokens: tokenTotal(runtime, state, rootSessionId), tools: toolCallTotal(runtime, state) }
+  const limits = {
+    turns: maxTurns,
+    tokens: Number(state.budget?.maxTokens) || 0,
+    tools: Number(state.budget?.maxToolCalls) || 0,
+  }
+  const exhausted = ['turns', 'tokens', 'tools'].find(kind => limits[kind] > 0 && metersUsed[kind] >= limits[kind])
   if (exhausted !== undefined) {
-    const detail = exhausted === 'turns'
-      ? `turn budget is exhausted (${metersUsed.turns}/${limits.turns})`
-      : `token budget is exhausted (${metersUsed.tokens}/${limits.tokens} tokens)`
+    const label = exhausted === 'turns' ? 'turn' : exhausted === 'tokens' ? 'token' : 'tool-call'
+    const unit = exhausted === 'tokens' ? ' tokens' : exhausted === 'tools' ? ' calls' : ''
+    const detail = `${label} budget is exhausted (${metersUsed[exhausted]}/${limits[exhausted]}${unit})`
+    const budgetDetails = {
+      maxTurns, maxTokens: limits.tokens, maxToolCalls: limits.tools,
+      turnsUsed: metersUsed.turns, tokensUsed: metersUsed.tokens, toolCallsUsed: metersUsed.tools,
+    }
     if (state.budget?.onExceeded === 'terminate') {
       if (state.terminated !== true) {
         state.terminated = true
-        state.terminatedReason = `${exhausted === 'turns' ? 'turn' : 'token'} budget exhausted (${metersUsed[exhausted]}/${limits[exhausted]})`
+        state.terminatedReason = `${label} budget exhausted (${metersUsed[exhausted]}/${limits[exhausted]})`
         touchPipeline(runtime, state)
       }
       return {
         ok: false,
         code: 'CONFLICT',
         message: `the pipeline was terminated: ${detail}`,
-        details: { maxTurns, maxTokens: limits.tokens, turnsUsed: metersUsed.turns, tokensUsed: metersUsed.tokens, terminated: true, terminatedReason: state.terminatedReason },
+        details: { ...budgetDetails, terminated: true, terminatedReason: state.terminatedReason },
       }
     }
     return {
       ok: false,
       code: 'CONFLICT',
       message: `the pipeline ${detail}; raise the budget with set_budget or terminate`,
-      details: { maxTurns, maxTokens: limits.tokens, turnsUsed: metersUsed.turns, tokensUsed: metersUsed.tokens },
+      details: budgetDetails,
     }
   }
   if (env.agents === undefined) return { ok: false, code: 'NOT_SUPPORTED', message: 'the agents service is not mounted; advance is unavailable' }
@@ -878,10 +967,39 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
       failures.push({ sessionId, message: String(error?.message ?? error) })
     }
   }
+  if (advanced.length > 0) {
+    state.pendingAdvance = null
+    if (runtime.advanceRetryTimer !== undefined) {
+      clearTimeout(runtime.advanceRetryTimer)
+      runtime.advanceRetryTimer = undefined
+    }
+  }
   state.turnsUsed += advanced.length
   if (advanced.length > 0) state.lastAdvancedAt = runtime.now()
-  touchPipeline(runtime, state)
   if (advanced.length === 0) {
+    // A busy/rejecting target is retried a bounded number of times instead of
+    // failing the hand-off outright.
+    const attempts = intOf(state.pendingAdvance?.attempts)
+    if (attempts < runtime.advanceRetryAttempts) {
+      state.pendingAdvance = {
+        stage,
+        text: requested,
+        attempts: attempts + 1,
+        at: runtime.now(),
+        lastError: failures[0]?.message ?? null,
+      }
+      touchPipeline(runtime, state)
+      scheduleAdvanceRetry(runtime, env, hub, rootSessionId, stage, requested)
+      return {
+        ok: true,
+        stage,
+        advanced: [],
+        failures,
+        warnings: [`no live session accepted the advance prompt; retrying (attempt ${attempts + 1}/${runtime.advanceRetryAttempts})`],
+      }
+    }
+    state.pendingAdvance = null
+    touchPipeline(runtime, state)
     return { ok: false, code: 'PRECONDITION_FAILED', message: 'no live session accepted the advance prompt', details: { stage, failures } }
   }
   return {
@@ -928,11 +1046,16 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   const maxTurns = Number(state.budget?.maxTurns) || 0
   const tokensUsedNow = tokenTotal(runtime, state, rootSessionId)
   const maxTokens = Number(state.budget?.maxTokens) || 0
+  const toolCallsUsedNow = toolCallTotal(runtime, state)
+  const maxToolCalls = Number(state.budget?.maxToolCalls) || 0
   if (maxTurns > 0 && turnsUsed >= maxTurns) {
     return { ok: false, code: 'CONFLICT', message: `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`, details: { maxTurns, turnsUsed } }
   }
   if (maxTokens > 0 && tokensUsedNow >= maxTokens) {
     return { ok: false, code: 'CONFLICT', message: `the pipeline token budget is exhausted (${tokensUsedNow}/${maxTokens}); raise maxTokens with set_budget or terminate`, details: { maxTokens, tokensUsed: tokensUsedNow } }
+  }
+  if (maxToolCalls > 0 && toolCallsUsedNow >= maxToolCalls) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline tool-call budget is exhausted (${toolCallsUsedNow}/${maxToolCalls}); raise maxToolCalls with set_budget or terminate`, details: { maxToolCalls, toolCallsUsed: toolCallsUsedNow } }
   }
   const observation = observeStore(hub)
   const ids = stageIds(runtime, rootSessionId, stage, observation)
@@ -963,10 +1086,12 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
     ? options.instruction.trim()
     : DEFAULT_RECRUIT_INSTRUCTION
   const prompt = recruitPromptText(runtime, rootSessionId, stage, instruction)
-  let activation
-  try {
+  // A stage policy can pin a read-only agent preset for VALIDATE recruits; an
+  // explicit recruit preset wins over the persisted policy.
+  const requestedPreset = textOf(options.preset) ?? textOf(state.stagePolicies?.[stage]?.preset)
+  const startRecruit = async presetId => {
     const signal = new AbortController().signal
-    activation = await subagents.startActivation({
+    return subagents.startActivation({
       provider: typeof options.provider === 'string' && options.provider.trim() !== '' ? options.provider : 'spawn',
       label: `pipeline ${stage} recruit`,
       // startActivation takes ContentBlock[], exactly like a model message.
@@ -974,13 +1099,35 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
       parent,
       signal,
       delivery: 'caller',
+      ...presetId === undefined ? {} : { agentPreset: presetId },
     })
+  }
+  let activation
+  const warnings = []
+  try {
+    activation = await startRecruit(requestedPreset)
   } catch (error) {
-    return {
-      ok: false,
-      code: 'UNAVAILABLE',
-      message: `no subagent backend accepted the recruit: ${String(error?.message ?? error)}`,
-      details: { stage },
+    if (requestedPreset !== undefined) {
+      // Backends that do not support preset selection reject the option; fall
+      // back to the parent's composition but keep the intent visible.
+      try {
+        activation = await startRecruit(undefined)
+        warnings.push(`agent preset "${requestedPreset}" was not accepted; recruited without a stage preset`)
+      } catch (retryError) {
+        return {
+          ok: false,
+          code: 'UNAVAILABLE',
+          message: `no subagent backend accepted the recruit: ${String(retryError?.message ?? retryError)}`,
+          details: { stage, preset: requestedPreset },
+        }
+      }
+    } else {
+      return {
+        ok: false,
+        code: 'UNAVAILABLE',
+        message: `no subagent backend accepted the recruit: ${String(error?.message ?? error)}`,
+        details: { stage },
+      }
     }
   }
   const childId = textOf(activation?.childId)
@@ -997,7 +1144,12 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   state.turnsUsed += 1
   state.lastAdvancedAt = runtime.now()
   touchPipeline(runtime, state)
-  return { ok: true, recruited: { sessionId: childId, stage }, prompt }
+  return {
+    ok: true,
+    recruited: { sessionId: childId, stage, preset: requestedPreset ?? null },
+    prompt,
+    ...warnings.length === 0 ? {} : { warnings },
+  }
 }
 
 function pipelineStatus(runtime, rootSessionId, observation) {
@@ -1067,10 +1219,16 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     budget: {
       maxTurns: state.budget.maxTurns,
       maxTokens: state.budget.maxTokens,
+      maxToolCalls: intOf(state.budget.maxToolCalls),
       onExceeded: state.budget.onExceeded,
       turnsUsed: state.turnsUsed,
       tokensUsed: tokenTotal(runtime, state, rootSessionId),
+      toolCallsUsed: toolCallTotal(runtime, state),
     },
+    pendingAdvance: state.pendingAdvance === null || state.pendingAdvance === undefined
+      ? null
+      : { ...state.pendingAdvance },
+    stagePolicies: state.stagePolicies ?? {},
     terminated,
     terminatedReason: state.terminatedReason ?? null,
     paused: state.paused === true,
@@ -1121,9 +1279,10 @@ function toPipelineMatter(runtime, rootSessionId, observation) {
 function pipeStateOf(runtime, rootSessionId) {
   let pipe = runtime.pipes.get(rootSessionId)
   if (pipe === undefined) {
-    pipe = { seq: 0, messages: [] }
+    pipe = { seq: 0, messages: [], overflow: { evicted: 0, rejected: 0, lastAt: null, lastReason: null } }
     runtime.pipes.set(rootSessionId, pipe)
   }
+  if (pipe.overflow === undefined) pipe.overflow = { evicted: 0, rejected: 0, lastAt: null, lastReason: null }
   return pipe
 }
 
@@ -1139,7 +1298,16 @@ function toPipeMatter(runtime, rootSessionId) {
     tags: ['dsh', 'pipe', undelivered > 0 ? 'undelivered' : 'drained'],
     traits: ['Describable'],
     spec: {},
-    status: { rootSessionId, count: messages.length, undelivered, messages },
+    status: {
+      rootSessionId,
+      count: messages.length,
+      undelivered,
+      capacity: runtime.pipeCapacity,
+      // Ring pressure/audit: evicted entries were already delivered; rejected
+      // sends were refused because only undelivered messages were present.
+      overflow: { ...pipe.overflow },
+      messages,
+    },
     meta: meta('dsh-pipe', { version: 1, lifecycle: undelivered > 0 ? 'busy' : 'ready' }),
     relations: [
       { role: 'belongs_to', uri: makeUri('session', rootSessionId) },
@@ -1243,15 +1411,26 @@ function appendPipeMessage(runtime, rootSessionId, args) {
   if (pipe.messages.length >= runtime.pipeCapacity) {
     const evictable = pipe.messages.findIndex(message => message.delivered === true)
     if (evictable === -1) {
+      pipe.overflow.rejected += 1
+      pipe.overflow.lastAt = runtime.now()
+      pipe.overflow.lastReason = 'the ring was full of undelivered messages'
+      markDirty(runtime)
       return {
         ok: false,
         envelope: fail('CONFLICT', 'the pipe ring is full of undelivered messages; deliver them before sending more', {
           retryable: true,
-          details: { capacity: runtime.pipeCapacity, undelivered: pipe.messages.length },
+          details: {
+            capacity: runtime.pipeCapacity,
+            undelivered: pipe.messages.length,
+            overflow: { ...pipe.overflow },
+          },
         }),
       }
     }
     pipe.messages.splice(evictable, 1)
+    pipe.overflow.evicted += 1
+    pipe.overflow.lastAt = runtime.now()
+    pipe.overflow.lastReason = 'evicted an already delivered message'
   }
   pipe.seq += 1
   // HUMAN is the terminal lane: its "target" is the operator reading the
@@ -1269,7 +1448,6 @@ function appendPipeMessage(runtime, rootSessionId, args) {
     deliveredAt: terminal ? runtime.now() : null,
   }
   pipe.messages.push(message)
-  while (pipe.messages.length > runtime.pipeCapacity) pipe.messages.shift()
   markDirty(runtime)
   return {
     ok: true,
@@ -1511,9 +1689,19 @@ function pipelineProvider(env) {
             args: {
               maxTurns: { type: 'int' },
               maxTokens: { type: 'int' },
+              maxToolCalls: { type: 'int' },
               onExceeded: { type: 'string', enum: ['block', 'terminate'] },
             },
-            description: 'Set non-negative turn/token budgets (meters) of the pipeline and what an exhausted turn budget does: block advance or terminate the pipeline.',
+            description: 'Set non-negative turn/token/tool-call budgets (meters) of the pipeline and what an exhausted budget does: block advance/recruit or terminate the pipeline.',
+          },
+          set_policy: {
+            ...PIPELINE_ACTION_SPECS.set_policy,
+            args: {
+              stage: { type: 'string', enum: [...STAGES], required: true },
+              preset: { type: 'string' },
+              clear: { type: 'bool' },
+            },
+            description: 'Pin a stage execution policy. VALIDATE can pin a read-only agent preset used by recruit; clear restores the parent composition.',
           },
           terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' } } },
           recruit: {
@@ -1522,6 +1710,7 @@ function pipelineProvider(env) {
               stage: { type: 'string', enum: ['EXECUTE', 'VALIDATE'], required: true },
               instruction: { type: 'string' },
               force: { type: 'bool' },
+              preset: { type: 'string' },
               provider: { type: 'string' },
             },
             description: 'Spawn-on-advance: recruit a fresh subagent into an empty EXECUTE/VALIDATE stage using the Host subagent service; the prompt carries the stage contract and unread stage messages.',
@@ -1588,6 +1777,7 @@ function pipelineProvider(env) {
         }
         runtime.assignments.set(rootSessionId, overrides)
         touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
+        persistNow(runtime)
         return ok({ stage, sessionId, sessions: stageIds(runtime, rootSessionId, stage, observeStore(hub)) }, { uri: m.uri })
       },
 
@@ -1614,6 +1804,7 @@ function pipelineProvider(env) {
         overrides[stage] = next
         runtime.assignments.set(rootSessionId, overrides)
         touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
+        persistNow(runtime)
         return ok({ stage, sessionId, removed: next.length !== current.length, sessions: next }, { uri: m.uri })
       },
 
@@ -1666,6 +1857,7 @@ function pipelineProvider(env) {
         const state = ensurePipelineState(runtime, rootSessionId)
         state.goal = args.text.trim()
         touchPipeline(runtime, state)
+        persistNow(runtime)
         return ok({ goal: state.goal }, { uri: m.uri })
       },
 
@@ -1684,6 +1876,7 @@ function pipelineProvider(env) {
         if (args?.clear === true) {
           delete state.contracts[stage]
           touchPipeline(runtime, state)
+          persistNow(runtime)
           return ok({ stage, contract: null }, { uri: m.uri })
         }
         const patch = {}
@@ -1701,6 +1894,7 @@ function pipelineProvider(env) {
         }
         state.contracts[stage] = clean({ ...state.contracts[stage] ?? {}, ...patch, updatedAt: runtime.now() })
         touchPipeline(runtime, state)
+        persistNow(runtime)
         return ok({ stage, contract: state.contracts[stage] }, { uri: m.uri })
       },
 
@@ -1778,7 +1972,7 @@ function pipelineProvider(env) {
         const rootSessionId = rootIdOf(m)
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
         const patch = {}
-        for (const field of ['maxTurns', 'maxTokens']) {
+        for (const field of ['maxTurns', 'maxTokens', 'maxToolCalls']) {
           if (args?.[field] === undefined) continue
           const value = args[field]
           if (typeof value !== 'number' || !Number.isInteger(value)) {
@@ -1793,21 +1987,54 @@ function pipelineProvider(env) {
           }
           patch.onExceeded = args.onExceeded
         }
-        if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns, maxTokens and/or onExceeded')
+        if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns, maxTokens, maxToolCalls and/or onExceeded')
         const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_budget')
         if (readOnly !== undefined) return readOnly
         const state = ensurePipelineState(runtime, rootSessionId)
         Object.assign(state.budget, patch)
         touchPipeline(runtime, state)
+        persistNow(runtime)
         return ok({
           budget: {
             maxTurns: state.budget.maxTurns,
             maxTokens: state.budget.maxTokens,
+            maxToolCalls: intOf(state.budget.maxToolCalls),
             onExceeded: state.budget.onExceeded,
             turnsUsed: state.turnsUsed,
             tokensUsed: tokenTotal(runtime, state, rootSessionId),
+            toolCallsUsed: toolCallTotal(runtime, state),
           },
         }, { uri: m.uri })
+      },
+
+      async set_policy(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const stage = stageOf(args?.stage)
+        if (stage === undefined) {
+          return fail('INVALID_ARGUMENT', `stage must be one of ${STAGES.join(', ')}`, { details: { available: [...STAGES] } })
+        }
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_policy')
+        if (readOnly !== undefined) return readOnly
+        const state = ensurePipelineState(runtime, rootSessionId)
+        if (args?.clear === true) {
+          if (state.stagePolicies !== undefined) delete state.stagePolicies[stage]
+        } else {
+          const preset = noteText(args?.preset)
+          if (preset === undefined) {
+            return fail('INVALID_ARGUMENT', 'set_policy requires a non-empty preset or clear:true', { details: { stage } })
+          }
+          if (preset.length > MAX_PRESET_CHARS) {
+            return fail('OUT_OF_RANGE', `preset exceeds ${MAX_PRESET_CHARS} characters`, { details: { maxLength: MAX_PRESET_CHARS } })
+          }
+          if (state.stagePolicies === undefined) state.stagePolicies = {}
+          state.stagePolicies[stage] = { preset: preset.slice(0, MAX_PRESET_CHARS) }
+        }
+        touchPipeline(runtime, state)
+        persistNow(runtime)
+        return ok({ stage, policy: state.stagePolicies?.[stage] ?? null, stagePolicies: state.stagePolicies ?? {} }, { uri: m.uri })
       },
 
       async terminate(hub, m, args = {}) {
@@ -1820,6 +2047,8 @@ function pipelineProvider(env) {
         if (!alreadyTerminated) {
           state.terminated = true
           state.terminatedReason = noteText(args?.reason) ?? null
+          state.pendingAdvance = null
+          clearPendingAdvance(runtime)
           touchPipeline(runtime, state)
           persistNow(runtime)
         }
@@ -1839,7 +2068,10 @@ function pipelineProvider(env) {
         if (!already) {
           state.paused = true
           state.pausedReason = noteText(args?.reason) ?? null
+          state.pendingAdvance = null
+          clearPendingAdvance(runtime)
           touchPipeline(runtime, state)
+          persistNow(runtime)
         }
         return ok({ paused: true, pausedReason: state.pausedReason, alreadyPaused: already }, { uri: m.uri })
       },
@@ -1855,6 +2087,7 @@ function pipelineProvider(env) {
           state.paused = false
           state.pausedReason = null
           touchPipeline(runtime, state)
+          persistNow(runtime)
         }
         return ok({ paused: false, wasPaused }, { uri: m.uri })
       },
@@ -1868,6 +2101,7 @@ function pipelineProvider(env) {
           instruction: args?.instruction,
           force: args?.force === true,
           provider: args?.provider,
+          preset: args?.preset,
         })
         if (result.ok !== true) {
           return fail(result.code, result.message, {
@@ -1875,7 +2109,10 @@ function pipelineProvider(env) {
             ...result.details === undefined ? {} : { details: result.details },
           })
         }
-        return ok({ stage: result.recruited.stage, recruited: result.recruited.sessionId }, { uri: m.uri })
+        return ok(
+          { stage: result.recruited.stage, recruited: result.recruited.sessionId, preset: result.recruited.preset ?? null },
+          { uri: m.uri, ...result.warnings === undefined ? {} : { warnings: result.warnings } },
+        )
       },
 
       async draft_artifact(hub, m, args = {}, exec = {}) {
@@ -2112,7 +2349,7 @@ function artifactProvider(env) {
         record.state = 'draft'
         record.updatedAt = runtime.now()
         record.history.push(clean({ version: record.version, state: 'draft', at: record.updatedAt, by: actorLabel(exec), note }))
-        markDirty(runtime)
+        persistNow(runtime)
         return ok({ id: record.id, rootSessionId: record.rootSessionId, version: record.version, state: 'draft' }, { uri: m.uri })
       },
 
@@ -2158,7 +2395,7 @@ function artifactProvider(env) {
           return fail('CONFLICT', 'a committed artifact is read-only and cannot be discarded', { retryable: false, details: { state: record.state } })
         }
         runtime.artifacts.delete(artifactKey(record.rootSessionId, record.id))
-        markDirty(runtime)
+        persistNow(runtime)
         return ok({ id: record.id, rootSessionId: record.rootSessionId, discarded: true }, { uri: m.uri })
       },
     },
@@ -2378,6 +2615,8 @@ export function createPipelineProviders(ctx, options = {}) {
   runtime.lineageRoots = new Map()
   runtime.tokenCache = new Map()
   runtime.sessions = sessions
+  runtime.advanceRetryDelayMs = Number.isFinite(options.advanceRetryDelayMs) ? Math.max(1, Number(options.advanceRetryDelayMs)) : 1500
+  runtime.advanceRetryAttempts = Number.isFinite(options.advanceRetryAttempts) ? Math.max(1, Math.min(5, Number(options.advanceRetryAttempts))) : 2
   const env = { runtime, agents, controller, sessions, ctx }
   /**
    * Test/diagnostic seam: feed one synthetic `assistant/message` into the

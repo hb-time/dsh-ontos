@@ -75,15 +75,30 @@ export function tokenize(text) {
       continue
     }
     let value = ''
-    while (index < text.length && !/[\s;{}()#]/.test(text[index])) { value += text[index]; index += 1 }
+    while (index < text.length && !/[\s;{}()#]/.test(text[index]) && text[index] !== '"' && text[index] !== "'") { value += text[index]; index += 1 }
     if (value.length > 0) push('word', value)
   }
   return tokens
 }
 
-/** Parse a `k=v` word into a pair, or return undefined for positional words. */
+/**
+ * Parse a `k=v` word into a pair, or return undefined for positional words.
+ *
+ * `k:=<urlencoded-json>` is the escape hatch for structured payloads (the
+ * console DSL only carries words and quoted strings): the value is
+ * percent-decoded and JSON-parsed, so actions like `set_contract` or `verdict`
+ * can take nested objects from a single line.
+ */
 function pairOf(token) {
   if (token?.type !== 'word') return undefined
+  const jsonEq = token.value.indexOf(':=')
+  if (jsonEq > 0) {
+    const key = token.value.slice(0, jsonEq)
+    const raw = token.value.slice(jsonEq + 2)
+    let decoded
+    try { decoded = decodeURIComponent(raw) } catch { decoded = raw }
+    try { return { key, value: JSON.parse(decoded) } } catch { return { key, value: decoded } }
+  }
   const eq = token.value.indexOf('=')
   if (eq <= 0) return undefined
   return { key: token.value.slice(0, eq), value: unquoteScalar(stripQuotes(token.value.slice(eq + 1))) }
@@ -211,6 +226,10 @@ export function parseScript(text) {
       while (peek() !== undefined && peek().type !== 'newline' && peek().type !== '}' && peek().type !== ')') {
         const token = take()
         if (token.type === 'word') {
+          if (token.value.endsWith('=') && peek()?.type === 'string') {
+            pairs[token.value.slice(0, -1)] = take().value
+            continue
+          }
           const pair = pairOf(token)
           if (pair !== undefined) { pairs[pair.key] = pair.value; continue }
         }

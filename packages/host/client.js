@@ -91,6 +91,11 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTerminate': 'terminate on excess',
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
+      'pipeline.budgetTools': '{used}/{max} calls',
+      'pipeline.overflow': 'ring {evicted} evict / {rejected} reject',
+      'pipeline.policyPreset': 'preset: {preset}',
+      'pipeline.policyHint': 'Stage execution policy pinned by set_policy (used for recruits).',
+      'pipeline.advanceRetry': 'A refused advance is retrying (attempt {count}).',
       'pipeline.pause': 'Pause',
       'pipeline.resume': 'Resume',
       'pipeline.paused': 'paused',
@@ -462,6 +467,11 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTerminate': '超限终止',
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
+      'pipeline.budgetTools': '{used}/{max} 次调用',
+      'pipeline.overflow': '环 {evicted} 淘汰 / {rejected} 拒绝',
+      'pipeline.policyPreset': '预设：{preset}',
+      'pipeline.policyHint': '由 set_policy 固定的阶段执行策略（用于招募）。',
+      'pipeline.advanceRetry': '推进被拒绝，正在重试（第 {count} 次）。',
       'pipeline.pause': '暂停',
       'pipeline.resume': '恢复',
       'pipeline.paused': '已暂停',
@@ -4389,14 +4399,19 @@ window.__ModuleLoader__.load({
           const policy = asText(asRecord(pipeline.budget).onExceeded) === 'terminate'
             ? ` · ${translate('pipeline.budgetTerminate')}`
             : ''
+          const maxToolCalls = Number(asRecord(pipeline.budget).maxToolCalls) || 0
+          const toolCallsUsed = Number(asRecord(pipeline.budget).toolCallsUsed) || 0
           const tokenText = maxTokens > 0
             ? ` · ${translate('pipeline.budgetTokens', { used: formatTokens(tokensUsed), max: formatTokens(maxTokens) })}`
             : tokensUsed > 0
               ? ` · ${translate('pipeline.budgetTokensUsed', { used: formatTokens(tokensUsed) })}`
               : ''
+          const toolText = maxToolCalls > 0
+            ? ` · ${translate('pipeline.budgetTools', { used: toolCallsUsed, max: maxToolCalls })}`
+            : ''
           const budgetText = (maxTurns > 0
             ? translate('pipeline.budgetTurns', { used: turnsUsed, max: maxTurns })
-            : translate('pipeline.budgetUnlimited')) + policy + tokenText
+            : translate('pipeline.budgetUnlimited')) + policy + tokenText + toolText
           return h('section', {
             key: 'pipeline-head',
             'data-pm-pipeline': pipelineRoot,
@@ -4624,6 +4639,18 @@ window.__ModuleLoader__.load({
                 ? h('span', { key: 'undelivered', 'data-pm-pipe-undelivered-badge': String(undelivered), style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } },
                   translate('pipeline.undelivered', { count: undelivered }))
                 : null,
+              (() => {
+                const overflow = asRecord(pipeStatus?.overflow)
+                const evicted = Number(overflow.evicted) || 0
+                const rejected = Number(overflow.rejected) || 0
+                if (evicted === 0 && rejected === 0) return null
+                return h('span', {
+                  key: 'overflow',
+                  'data-pm-pipe-overflow': `${evicted}/${rejected}`,
+                  title: asText(overflow.lastReason) ?? '',
+                  style: { ...captionStyle, color: 'var(--dsw-alias-label-secondary)', flex: 'none' },
+                }, translate('pipeline.overflow', { evicted, rejected }))
+              })(),
               messages.length === 0
                 ? h('span', { key: 'empty', 'data-pm-pipe-empty': '1', style: { ...captionStyle, flex: 1 } }, translate('pipeline.pipeEmpty'))
                 : null,
@@ -5318,7 +5345,10 @@ window.__ModuleLoader__.load({
                 ? pipelineTerminated ? translate('pipeline.terminated')
                   : pipelinePaused ? translate('pipeline.paused')
                     : translate('pipeline.advanceBlocked')
-                : translate('pipeline.advanceHint', { count: advancable }),
+                : pipeline.pendingAdvance !== null && pipeline.pendingAdvance !== undefined
+                  && asText(asRecord(pipeline.pendingAdvance).stage) === stage
+                  ? translate('pipeline.advanceRetry', { count: Number(asRecord(pipeline.pendingAdvance).attempts) || 1 })
+                  : translate('pipeline.advanceHint', { count: advancable }),
               style: advanceStyle,
               onClick: () => stageAction(`advance-${stage}`, stage, 'advance', {}, translate('pipeline.advanced')),
             }, advancable > 0 ? translate('pipeline.advanceCount', { count: advancable }) : translate('pipeline.advance')))
@@ -5416,6 +5446,17 @@ window.__ModuleLoader__.load({
                     h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.gateLabel')),
                     h('span', { key: 'round', 'data-pm-stage-gate-round': String(round), style: { ...captionStyle, flex: 'none' } },
                       translate('pipeline.verdictRound', { count: round })),
+                    (() => {
+                      const preset = asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset)
+                      return preset === undefined
+                        ? null
+                        : h('span', {
+                          key: 'policy',
+                          'data-pm-stage-policy': preset,
+                          title: translate('pipeline.policyHint'),
+                          style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
+                        }, translate('pipeline.policyPreset', { preset }))
+                    })(),
                     h('span', {
                       key: 'last', 'data-pm-stage-gate-last': verdict ?? 'none',
                       title: asText(validation.note) ?? '',

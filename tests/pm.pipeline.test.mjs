@@ -1368,6 +1368,176 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   rmSync(dir, { recursive: true, force: true })
 }
 
+// ── 6m. hardening: tool-call budget, ring audit, presets, retry, write-through ─
+
+{
+  // Tool-call meter shares the session-event pull with token metering.
+  const sessions = fakeSessions({
+    root: [assistantEvent({ totalTokens: 50 }), { type: 'tool/call', data: { name: 'bash' } }, { type: 'tool/call', data: { name: 'read' } }],
+    sub: [{ type: 'tool/call', data: { name: 'bash' } }, { type: 'tool/call', data: { name: 'edit' } }, { type: 'tool/call', data: { name: 'grep' } }],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const statusOf = () => scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P122', statusOf().budget.toolCallsUsed === 5 && statusOf().budget.maxToolCalls === 0,
+    JSON.stringify(statusOf().budget))
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxToolCalls: 5 })
+  const blocked = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P122b', blocked.ok === false && blocked.code === 'CONFLICT'
+    && /tool-call budget/.test(blocked.message) && blocked.details?.toolCallsUsed === 5
+    && blocked.details?.maxToolCalls === 5,
+    JSON.stringify({ code: blocked.code, details: blocked.details }))
+  const raised = await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxToolCalls: 10 })
+  const allowed = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P122c', raised.ok === true && raised.data.budget.maxToolCalls === 10
+    && allowed.ok === true && allowed.data.advanced.length === 1,
+    JSON.stringify({ budget: raised.data.budget, advanced: allowed.data?.advanced }))
+  scenario.dispose()
+}
+
+{
+  // Pipe ring audit: rejections and evictions are counted and persisted.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipe-audit-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), [
+    sessionMatter('root'), agentMatter('root'),
+  ], { pipeCapacity: 2, stateFile: statePath })
+  await scenario.hub.sync({}, { force: true })
+  const pipeUri = makeUri('pipe', 'root')
+  const send = text => scenario.hub.invoke(pipeUri, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text }, { actor: 'ai' })
+  await send('one')
+  await send('two')
+  const rejected = await send('three')
+  const afterReject = scenario.pipeProvider.get(scenario.hub, 'root').status
+  check('P123', rejected.ok === false
+    && afterReject.overflow.rejected === 1 && afterReject.overflow.evicted === 0
+    && afterReject.capacity === 2 && /undelivered/.test(afterReject.overflow.lastReason ?? ''),
+    JSON.stringify(afterReject.overflow))
+  await scenario.hub.invoke(pipeUri, 'deliver', {}, { actor: 'ai' })
+  const sent = await send('three')
+  const afterEvict = scenario.pipeProvider.get(scenario.hub, 'root').status
+  check('P123b', sent.ok === true && afterEvict.overflow.evicted === 1 && afterEvict.overflow.rejected === 1,
+    JSON.stringify(afterEvict.overflow))
+  scenario.flush()
+  scenario.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root']) }), [
+    sessionMatter('root'), agentMatter('root'),
+  ], { pipeCapacity: 2, stateFile: statePath })
+  const restored = reader.pipeProvider.get(reader.hub, 'root').status
+  check('P123c', restored.overflow.rejected === 1 && restored.overflow.evicted === 1,
+    JSON.stringify(restored.overflow))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // Stage policy pins a preset for VALIDATE recruits; explicit and clear wins.
+  const subagents = fakeSubagents()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), subagents }), [
+    sessionMatter('root'), agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const policy = await scenario.pipelineProvider.actions.set_policy(scenario.hub, matter.data,
+    { stage: 'VALIDATE', preset: 'read-only' })
+  check('P124', policy.ok === true && policy.data.stagePolicies?.VALIDATE?.preset === 'read-only',
+    JSON.stringify(policy.data))
+  const recruited = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE' })
+  check('P124b', recruited.ok === true && recruited.data.preset === 'read-only'
+    && subagents.activations[0]?.agentPreset === 'read-only',
+    JSON.stringify({ preset: recruited.data?.preset, activation: subagents.activations[0]?.agentPreset }))
+  const explicit = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', preset: 'strict', force: true })
+  check('P124c', explicit.ok === true && explicit.data.preset === 'strict'
+    && subagents.activations[1]?.agentPreset === 'strict',
+    JSON.stringify({ preset: explicit.data?.preset, activation: subagents.activations[1]?.agentPreset }))
+  await scenario.pipelineProvider.actions.set_policy(scenario.hub, matter.data, { stage: 'VALIDATE', clear: true })
+  const cleared = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', force: true })
+  check('P124d', cleared.ok === true && cleared.data.preset === null
+    && subagents.activations[2]?.agentPreset === undefined,
+    JSON.stringify({ preset: cleared.data?.preset, activation: subagents.activations[2]?.agentPreset }))
+  scenario.dispose()
+
+  // A backend that rejects presets falls back with a warning instead of failing.
+  const rejecting = {
+    activations: [],
+    async startActivation(spec) {
+      if (spec.agentPreset !== undefined) throw new Error('agentPreset is not supported')
+      rejecting.activations.push(spec)
+      return { childId: 'fallback-1', name: 'fallback-1', messageId: 'm1', result: Promise.resolve({ ok: true }), dispose: async () => {} }
+    },
+  }
+  const fallback = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), subagents: rejecting }), [
+    sessionMatter('root'), agentMatter('root'),
+  ])
+  await fallback.hub.sync({}, { force: true })
+  const fallbackMatter = await fallback.hub.get(makeUri('pipeline', 'root'))
+  await fallback.pipelineProvider.actions.set_policy(fallback.hub, fallbackMatter.data, { stage: 'VALIDATE', preset: 'read-only' })
+  const fallbackRecruit = await fallback.pipelineProvider.actions.recruit(fallback.hub,
+    fallback.pipelineProvider.get(fallback.hub, 'root'), { stage: 'VALIDATE' })
+  check('P124e', fallbackRecruit.ok === true && fallbackRecruit.data.recruited === 'fallback-1'
+    && fallbackRecruit.warnings?.some(warning => /not accepted/.test(warning))
+    && rejecting.activations[0]?.agentPreset === undefined,
+    JSON.stringify({ warnings: fallbackRecruit.warnings }))
+  fallback.dispose()
+}
+
+{
+  // A refused advance is retried after the short backoff, then succeeds.
+  const controller = fakeController()
+  const original = controller.prompt.bind(controller)
+  let failuresLeft = 1
+  controller.prompt = async (request, signal) => {
+    if (failuresLeft > 0) {
+      failuresLeft -= 1
+      controller.calls.push({ ...request, failed: true })
+      throw new Error('session is busy')
+    }
+    return original(request, signal)
+  }
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller }), mainSeeds, { advanceRetryDelayMs: 5 })
+  await scenario.hub.sync({}, { force: true })
+  const first = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P125', first.ok === true && first.data.advanced.length === 0
+    && first.warnings?.some(warning => /retrying/.test(warning))
+    && scenario.pipelineProvider.get(scenario.hub, 'root').status.pendingAdvance?.attempts === 1,
+    JSON.stringify({ warnings: first.warnings, pending: scenario.pipelineProvider.get(scenario.hub, 'root').status.pendingAdvance }))
+  await new Promise(resolve => setTimeout(resolve, 80))
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P125b', controller.calls.length === 2 && status.pendingAdvance === null
+    && Number.isFinite(status.lastAdvancedAt),
+    JSON.stringify({ calls: controller.calls.length, pending: status.pendingAdvance, lastAdvancedAt: status.lastAdvancedAt }))
+  scenario.dispose()
+}
+
+{
+  // assign / set_goal / set_budget / set_contract / pause write through immediately.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-writethrough-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
+  await scenario.hub.sync({}, { force: true })
+  const readState = () => JSON.parse(readFileSync(statePath, 'utf8')).pipelines.root
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.set_goal(scenario.hub, matter.data, { text: 'ship the hardening' })
+  check('P126', readState().goal === 'ship the hardening', JSON.stringify(readState().goal))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxToolCalls: 7 })
+  check('P126b', readState().budget.maxToolCalls === 7, JSON.stringify(readState().budget))
+  await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', output: 'patched build' })
+  check('P126c', readState().contracts?.EXECUTE?.output === 'patched build', JSON.stringify(readState().contracts))
+  await scenario.pipelineProvider.actions.pause(scenario.hub, matter.data, { reason: 'human review' })
+  check('P126d', readState().paused === true && readState().pausedReason === 'human review',
+    JSON.stringify({ paused: readState().paused, reason: readState().pausedReason }))
+  scenario.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {

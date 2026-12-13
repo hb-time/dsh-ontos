@@ -305,6 +305,21 @@ check('C47', versionRun.status === 0 && versionRun.stdout.trim().startsWith('pmc
 const missingToken = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--token-file', join(tokenDir, 'missing'), 'status'], { encoding: 'utf8' })
 check('C48', missingToken.status === 1 && /no console token/i.test(missingToken.stdout), missingToken.stdout.trim().slice(0, 80))
 
+// ── quoted arguments and JSON payloads ──────────────────────────────────────
+const quotedStmt = parseScript('call pm://dsh/ui/theme update note="hello world" text=\'single quoted\'')[0]
+check('C52', quotedStmt.args.note === 'hello world' && quotedStmt.args.text === 'single quoted',
+  JSON.stringify(quotedStmt.args))
+
+const jsonStmt = parseScript('call pm://dsh/ui/theme update payload:=%7B%22a%22%3A1%2C%22b%22%3A%5B2%2C3%5D%7D')[0]
+check('C53', jsonStmt.args.payload?.a === 1 && jsonStmt.args.payload?.b?.join(',') === '2,3',
+  JSON.stringify(jsonStmt.args))
+
+reset()
+await executeScript(stubHub, 'call pm://dsh/ui/theme update note="two words"', {})
+const quotedCall = calls.find(entry => entry[0] === 'invoke')
+check('C54', quotedCall !== undefined && quotedCall[3].note === 'two words',
+  JSON.stringify(quotedCall?.[3]))
+
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length
 assert.equal(passed, results.length, `${results.length - passed} console checks failed`)

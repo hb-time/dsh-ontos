@@ -205,10 +205,14 @@
 - **预算闸门**：`advance` 在 `maxTurns > 0 && turnsUsed >= maxTurns` 或 `maxTokens > 0 && tokensUsed >= maxTokens` 时返回 `CONFLICT`（`details.maxTurns/maxTokens/turnsUsed/tokensUsed`，提示先 `set_budget` 或 `terminate`），不产生任何 prompt；`maxTurns = 0`/`maxTokens = 0` 为无上限。策略为 `terminate` 时第一次超限就把管道置为 terminated（`details.terminated:true`，原因 `turn budget exhausted (used/max)` 或 `token budget exhausted (used/max)`），后续一切动作按已终止处理；`recruit` 同样受两类预算闸门约束。
 - **验证判定**：`status.validation = { verdict, note, at, round }`；`verdict` 动作同时把判定作为管道路由（pass→HUMAN / send_back→EXECUTE），面板 VALIDATE 列显示「验证结果: 放行/已打回 · 第 N 轮」。
 - **阶段契约**：`status.contracts[stage] = { input, output, acceptance, updatedAt }`；`advance` 会把非空字段渲染成 `[stage contract]\ninput: …\noutput: …\nacceptance: …` 追加在请求文本后，因此每个拿到推进的智能体都收到明确契约。
-- **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed` 由会话事件计量——通过 `ctx.get('sessions')` 对管道已知会话（含已退役成员，`state.knownSessions` 最多保留 200 个）做增量扫描，累加 `assistant/message.data.usage`（优先 `totalTokens`，否则 input+output），按 `parentSession` 归因到管道根并在读取时增量刷新、防抖落盘。它是**累计计费 token**（每一步都包含重复 prompt），不是上下文占用；`knownSessions` 让执行体退役后其历史 token 仍计入预算。
-- **高价值动作立即落盘**：`verdict`、`artifact.commit`、`terminate` 在返回前同步原子写状态文件（临时文件 + rename），不等 120ms 防抖；写失败时动作仍生效，并在 `warnings` 里说明未持久化。
+- **预算**：`turnsUsed` 每次 `advance` 递增；`tokensUsed`/`toolCallsUsed` 由会话事件计量（同一遍增量扫描 `assistant/message.data.usage` 与 `tool/call`）——通过 `ctx.get('sessions')` 对管道已知会话（含已退役成员，`state.knownSessions` 最多保留 200 个）做增量扫描，累加 `assistant/message.data.usage`（优先 `totalTokens`，否则 input+output），按 `parentSession` 归因到管道根并在读取时增量刷新、防抖落盘。它是**累计计费 token**（每一步都包含重复 prompt），不是上下文占用；`knownSessions` 让执行体退役后其历史 token 仍计入预算。
+- **高价值动作立即落盘**：`verdict`、`artifact.commit`、`terminate`、`assign/release`、`set_goal/set_budget/set_contract/set_policy`、`pause/resume`、artifact `write/discard` 都在返回前同步原子写状态文件（临时文件 + rename），不等 120ms 防抖；写失败时动作仍生效，并在 `warnings` 里说明未持久化。
+- **三档硬预算**：`maxTurns`/`maxTokens`/`maxToolCalls` 任一耗尽都会拦住 `advance` 与 `recruit`（`CONFLICT`，`details` 带三类当前用量）；`onExceeded:'terminate'` 时第一次超限即终止并记录 `turn/token/tool-call budget exhausted (used/max)`。
+- **推进重试**：全部 live 成员都拒绝 prompt 时不再直接失败：记 `status.pendingAdvance{stage,text,attempts,at,lastError}`，按 `advanceRetryDelayMs`（默认 1500ms）最多重试 `advanceRetryAttempts`（默认 2）次；成功后清除，暂停/终止/dispose 时取消。
+- **阶段执行策略**：`set_policy {stage, preset}`（R1，持久化）给阶段钉一个 agent preset；`recruit` 时以 `agentPreset` 传给 `subagents.startActivation`（显式 `preset` 参数优先），VALIDATE 可用只读 preset 实现真正的只读验证者；后端不支持 preset 时自动回退为父级组装并回 `warnings`。
+- **验证只读**：`set_policy {stage:'VALIDATE', preset:'read-only'}` 后，`recruit` 的 VALIDATE 子智能体会挂该 preset（工具集由 Host preset 定义），从而在 Host 层真正只读；手工 assign 的验证者仍受自身 preset 约束，PM 只能保证分配独立性。
 - **验证独立性**：把当前 EXECUTE 成员分配给 VALIDATE 会被拒绝（`CONFLICT`，`details.allowSelfReview:true`），需要独立验证者；显式传 `allowSelfReview:true` 可绕过。已 release 的会话不再算 EXECUTE 成员，可以验证。
-- **管道环保护**：环满时只淘汰**已投递**消息；环里全是未投递消息时 `send` 返回可重试 `CONFLICT`（`details.capacity/undelivered`），不会静默丢掉阶段交接；投递后才允许复用槽位。
+- **管道环保护与审计**：环满时只淘汰**已投递**消息；环里全是未投递消息时 `send` 返回可重试 `CONFLICT`（`details.capacity/undelivered`），不会静默丢掉阶段交接；投递后才允许复用槽位。`pipe.status.overflow{evicted,rejected,lastAt,lastReason}` 记录淘汰/拒绝计数并随状态文件持久化，面板管道条显示 `ring X evict / Y reject`。
 - **工件**：`discard` 直接移除工件，后续操作返回 `NOT_FOUND`；`commit` 返回 `committedBy: 'human'` 且为 R2 humanOnly；`draft_artifact` 返回 `{ artifact: { id, rootSessionId, uri, version } }`，工件 URI 的 id 段是 `<root>:<art-N>`（编码后 `%3A`），`status.id` 是裸 `art-N`。
 - **降级字段**：pipeline `status.note` 为 `null` 或降级原因；各阶段统一带 `sessions` 数组；TOOLS 活动条目另带 `callId`。
 - **pipe**：环容量 100；`send` 返回 `{ message, count, undelivered }`；`deliver` 返回 `{ delivered, undelivered }`。
@@ -220,13 +224,13 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `4faa5b70b794`（362256 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `639e69174838`（364922 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 191/191（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 208/208（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

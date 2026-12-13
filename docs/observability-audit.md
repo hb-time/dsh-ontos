@@ -122,7 +122,7 @@ pmctl 'history limit=10'
 | **Workspace 注册表** | `dsh/workspace` 行对象（path/title/会话归属/顺序/归档/pin）+ `pm://dsh/workspace/registry` 板；动作 `create`/`rename`/`delete`/`reorder`/`move_session`/`archive_session`/`unarchive_session`/`pin_session`/`unpin_session`/`resolve_path`，其中归档/删除/创建为 `humanOnly`；原「会话 cwd」独立为 `dsh/cwd` | 线上 2 个对象：1 行「插件开发」（5 会话、行内 3 归档）+ 板（1 顺序、6 全局归档）；`pm.observe` O01–O18 |
 | **会话全量详情** | `dsh/session` 从 9 个 live 会话扩到 **全部持久化会话（线上 48 个，含冷会话）**；status 增 `live/archived/pinned/workspaceId/title/model/queue/context{pressureTokens,contextWindow,percent}/goal/createdAt/parent/delegationDepth/formatStatus`；`get`/`tail` 支持冷会话，新增 R0 `events` 时间线 | 线上 live 会话读到 `model=opencode-go/deepseek-v4.1-flash`、`context 351623/1000000 (35%)`、`goal phase=complete`；`pm.observe` O19–O27 |
 | **Host 事件桥** | 29 个精选 DSH 事件 → `dsh/event` 有界环（200），即时 `store.upsert` 推上 SSE/遥测；waterfall 事件**透传 `next()`** 并记 `start/end + durationMs/ok/error`；只投影脱敏身份事实 | 线上 `dshEvents{bridged:29, byName:{tools/execute,session/flush,…}}`；一次 bash 调用 `durationMs=28`、一次 `pm` 调用 `795ms`；`pm.observe` O28–O47 |
-| **对话时间线（瀑布）** | 面板点泳道卡片 → `data-pm-waterfall` 展示该会话事件流（start/end 配对、耗时横条、running 脉冲、偏移时间）；Console `events <target> [limit=N]` 打印同源文本 | `pm.client` K40–K42（86/86）、`pm.console` C55–C59（54/54）；线上 Console 实测输出偏移时间线 |
+| **对话时间线（瀑布）** | 面板点泳道卡片 → `data-pm-waterfall` 展示该会话事件流（start/end 配对、耗时横条、running 脉冲、偏移时间）；Console `events <target> [limit=N]` 打印同源文本 | `pm.client` K40–K42（86/86）、`pm.console` C55–C59（57/57）；线上 Console 实测输出偏移时间线 |
 
 > 事故发生与修复记录：事件桥首版把 `tools/execute` 当普通监听器（未 `return next()`），导致工具结果变 `undefined`、全工具管线不可用；修复为透传 + start/end 计时，并新增 O42–O45 回归测试锁住「waterfall 监听器必须原样返回下游结果」。
 
@@ -131,7 +131,7 @@ pmctl 'history limit=10'
 ## 7. 验证证据
 
 - 新增测试 `tests/pm.monitor.test.mjs`：**26 项**（快照派生、告警、Provider、HTTP 探针/指标、关联 id、runtime/tool/channel/console 记录、非活跃 bad 对象不影响就绪）。
-- 当前 **17/17 全绿**：conformance 76、client 86、controls 70、registry 69、pack 65、console 54、lanes 48、observe 47、executions 37、MCP 27、monitor 26、takeover 26、http 20、binding 18、telemetry 8，另加 2 个 smoke。
+- 当前 **17/17 全绿**：conformance 76、client 86、controls 70、registry 69、pack 65、console 57、lanes 48、observe 47、executions 37、MCP 27、monitor 26、takeover 26、http 20、binding 18、telemetry 8，另加 2 个 smoke。
 - 线上重载后（HTTP 实测）：`/pm/healthz` 200、`/pm/readyz` 200（`ready:true`、`reasons:[]`）、`/pm/monitor` 200（health/metrics/alerts/events）、`/pm/metrics` 200；`pm get pm://dsh/monitor/self view=status` 返回同一快照；`/pm/objects` 中出现 `dsh/monitor` 与 78 条 `dsh/execution`。
 - 实测抓到的真实告警：`PM_EXECUTION_FAILED`（最近 40 条中 6 条失败：NOT_SUPPORTED×3、NOT_FOUND×3），以及 1 个 disabled 可选插件 bundle 的 `quality=bad`（按设计不阻断就绪，仅出现在指标里）。
 - 执行记录关联 id 实测：`/pm/executions` 条目带 `callId`（如 `callId:"test-1"`）；`traceId/requestId` 仅在调用方提供时出现。
@@ -148,7 +148,7 @@ pmctl 'history limit=10'
 
 | Provider | 单次耗时 | 原因 |
 |---|---:|---|
-| `dsh/subagent` | 500–1127ms | 对 9 个 agent 逐个 `subagents.listDescendants()` 遍历会话树 |
+| `dsh/subagent` | 500–1151ms | 对 9 个 agent 逐个 `subagents.listDescendants()` 遍历会话树 |
 | `dsh/plugin` | ~160ms | `pluginManager.listBundles()` |
 | `dsh/session` | 100–220ms | 持久化会话目录扫描（2s TTL 过期后）|
 | `dsh/fs` | 40–55ms | 目录 listing + 每项 stat |
@@ -205,7 +205,7 @@ pmctl 'history limit=10'
 - 表达面：聊天框仍是 textarea（透明文本 + 对齐层），命令/技能 token 渲染为**纯文字 chip**（`data-pm-ref-token`，无图标），文件/文件夹/会话渲染为 **14px 图标 + 名称 chip**，`title` = 显示名；claim 命令选中后插入**本地化 token chip** 并显示原生灰色参数提示（`data-pm-dock-hint`），发送前把 token 回译成规范名（`/目标` → `/goal`）；无参数命令选中即执行并消费 token。
 - 已知偏差：textarea 方案下 chip 的可见宽度被原始 token 的字符宽度约束（原生 chip 宽度参与排版），因此长路径/会话 mention 的 chip 与后续文字之间会出现原生没有的空白；命令/技能 token 的宽度与显示完全一致，无此问题。若要做到像素级一致，下一步需要把 composer 换成 contenteditable（原生就是 Lexical）。
 
-验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 19 个离线套件 1127 项检查全绿；线上 bundle rev `4faa5b70b794`、362256 字节，与仓库逐字节一致。
+验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 19 个离线套件 1151 项检查全绿；线上 bundle rev `639e69174838`、364922 字节，与仓库逐字节一致。
 
 ## 11. 面板文案固定英文，不跟随 DSH 语言
 
@@ -221,7 +221,7 @@ pmctl 'history limit=10'
 3. 新增 `useLocaleRefresh(ctx)`：在**状态栏 StatusDock** 与**全局面板 GlobalPanel** 里订阅 locale 快照，切换语言时 bump 一次渲染；单词表按调用读 active 语言，重渲染即可全量更新（mention 菜单下次打开也立即是新语言）。hooks 追加在既有 hook 之后，不改变原有槽位。
 4. 激活时序仍兜底：`ctx.inject(['locale'])` 等迟到服务 + 组件挂载时重读（K55h/K55i）。
 
-验证：K55d 用真实形状的 locale face（快照对象 + `bind`）断言 `mention.section.add === '添加'`、`mention.cmd.goal.label === '目标'`；K55e 在同一个模块里把 active 切到 `en` 后再次 `translate` 立即得到 `Add`/`Goal`（无需重新注册）；K55f 覆盖没有 `bind()` 的精简组合；K55g 断言两个组件都调用 `useLocaleRefresh` 且不依赖 `boundTranslate`；K55h/K55i 覆盖激活时序——apply 时 locale 服务尚未 provide，可选 `ctx.inject(['locale'])` 在服务出现后完成绑定，翻译从英文回退切到中文；K55j 覆盖注册被宿主拒绝的情形，断言仍渲染本地字典而不是 i18n key。client 322/322、19 套件 1127 项全绿（含 pm.pipeline 191/191、pm.journey 10/10）。
+验证：K55d 用真实形状的 locale face（快照对象 + `bind`）断言 `mention.section.add === '添加'`、`mention.cmd.goal.label === '目标'`；K55e 在同一个模块里把 active 切到 `en` 后再次 `translate` 立即得到 `Add`/`Goal`（无需重新注册）；K55f 覆盖没有 `bind()` 的精简组合；K55g 断言两个组件都调用 `useLocaleRefresh` 且不依赖 `boundTranslate`；K55h/K55i 覆盖激活时序——apply 时 locale 服务尚未 provide，可选 `ctx.inject(['locale'])` 在服务出现后完成绑定，翻译从英文回退切到中文；K55j 覆盖注册被宿主拒绝的情形，断言仍渲染本地字典而不是 i18n key。client 326/326、19 套件 1151 项全绿（含 pm.pipeline 208/208、pm.journey 10/10）。
 
 ## 12. APPROVE 泳道永远是空的
 
@@ -274,6 +274,6 @@ pmctl 'history limit=10'
 - 验证门 `verdict` 守卫线上生效：VALIDATE 无会话时 `INVALID_ARGUMENT`（`send_back advance:true` 同样被守卫），`status.validation` 保持 null；
 - 阶段契约 `set_contract` 线上生效并落盘：`status.contracts.EXECUTE = {output:"模块A", acceptance:"测试全绿"}`，状态文件同值；
 - 运行时状态持久化：`set_goal live-persistence-probe` 后完整重载插件，`status.goal` 恢复；状态文件 `$DSH_HOME/programmatter/pipeline-state.json`（version 1、原子写、损坏/未来版本忽略、dispose flush）；
-- 面板 bundle rev `4faa5b70b794`（362256 字节）与仓库逐字节一致，刷新后五泳道主界面可用。
+- 面板 bundle rev `639e69174838`（364922 字节）与仓库逐字节一致，刷新后五泳道主界面可用。
 
-**离线验证**：`pm.pipeline.test.mjs` 191/191、`pm.client.test.mjs` 322/322；全套 19/19 套件 1127 项绿。
+**离线验证**：`pm.pipeline.test.mjs` 208/208、`pm.client.test.mjs` 326/326；全套 19/19 套件 1151 项绿。
