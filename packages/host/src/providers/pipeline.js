@@ -563,8 +563,14 @@ function pullTokenUsage(runtime, state, rootSessionId) {
     } catch {
       session = undefined
     }
-    if (session === undefined || session === null) continue
     const cache = runtime.tokenCache.get(sessionId) ?? { seq: 0, tokens: 0, toolCalls: 0 }
+    if (session === undefined || session === null) {
+      // A retired/cold session may no longer be readable; its persisted meter
+      // still counts toward the pipeline budget.
+      total += cache.tokens
+      toolCalls += cache.toolCalls
+      continue
+    }
     let end = Number(session.seq)
     if (!Number.isFinite(end)) end = cache.seq
     if (end > cache.seq && typeof session.snapshotEvents === 'function') {
@@ -1232,7 +1238,11 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   const orchestrateIds = stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation)
   const executeIds = stageIds(runtime, rootSessionId, 'EXECUTE', observation)
   const validateIds = stageIds(runtime, rootSessionId, 'VALIDATE', observation)
-  const membersOf = ids => ids.map(id => memberOf(recordFor(observation, id), rootSessionId))
+  const membersOf = ids => ids.map(id => ({
+    ...memberOf(recordFor(observation, id), rootSessionId),
+    tokens: runtime.tokenCache.get(id)?.tokens ?? 0,
+    toolCalls: runtime.tokenCache.get(id)?.toolCalls ?? 0,
+  }))
   const orchestrate = membersOf(orchestrateIds)
   const execute = membersOf(executeIds)
   const validate = membersOf(validateIds)
@@ -1633,6 +1643,8 @@ function toStageMatter(runtime, rootSessionId, stage, observation, status) {
     sessionId: member.sessionId,
     title: member.title,
     state: member.state,
+    tokens: member.tokens,
+    toolCalls: member.toolCalls,
   }))
   const assignable = ASSIGNABLE_STAGES.includes(stage)
   return {

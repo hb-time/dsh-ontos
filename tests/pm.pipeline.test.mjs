@@ -1659,6 +1659,31 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   bare.dispose()
 }
 
+// ── 6o. stage member rows expose per-session meters ────────────────────────
+
+{
+  const sessions = fakeSessions({
+    root: [assistantEvent({ totalTokens: 40 }), { type: 'tool/call', data: { name: 'bash' } }],
+    sub: [assistantEvent({ totalTokens: 120 }), { type: 'tool/call', data: { name: 'bash' } }, { type: 'tool/call', data: { name: 'read' } }],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const executeMember = status.stages.EXECUTE.sessions.find(member => member.sessionId === 'sub')
+  check('P130', executeMember?.tokens === 120 && executeMember?.toolCalls === 2,
+    JSON.stringify(executeMember))
+  const stage = scenario.stageProvider.get(scenario.hub, 'root:EXECUTE').status
+  check('P130b', stage.sessions.find(member => member.sessionId === 'sub')?.tokens === 120
+    && stage.sessions.find(member => member.sessionId === 'sub')?.toolCalls === 2,
+    JSON.stringify(stage.sessions))
+  // A session that goes cold keeps its persisted meter in the budget total.
+  sessions.events.delete('sub')
+  const cold = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P130c', cold.budget.tokensUsed === 160 && cold.budget.toolCallsUsed === 3,
+    JSON.stringify(cold.budget))
+  scenario.dispose()
+}
+
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
 
 {
