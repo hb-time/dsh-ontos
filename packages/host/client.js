@@ -89,6 +89,8 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} turns',
       'pipeline.budgetUnlimited': 'unlimited',
       'pipeline.budgetTerminate': 'terminate on excess',
+      'pipeline.budgetTokens': '{used}/{max} tok',
+      'pipeline.budgetTokensUsed': '{used} tok',
       'pipeline.pause': 'Pause',
       'pipeline.resume': 'Resume',
       'pipeline.paused': 'paused',
@@ -458,6 +460,8 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} 回合',
       'pipeline.budgetUnlimited': '无上限',
       'pipeline.budgetTerminate': '超限终止',
+      'pipeline.budgetTokens': '{used}/{max} tok',
+      'pipeline.budgetTokensUsed': '{used} tok',
       'pipeline.pause': '暂停',
       'pipeline.resume': '恢复',
       'pipeline.paused': '已暂停',
@@ -4193,6 +4197,15 @@ window.__ModuleLoader__.load({
          * lane card the operator is not looking at — the queue is always at the
          * top of the lanes view, and the APPROVE surface stays reachable.
          */
+        /** Format a token count compactly (1.2k / 3.4M / 1.2B). */
+        function formatTokens(value) {
+          const count = Number(value) || 0
+          if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1)}B`
+          if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`
+          if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`
+          return String(count)
+        }
+
         function waitingAge(at) {
           // Pipe/tracker times arrive as epoch ms, locale-ish strings as ISO.
           const parsed = typeof at === 'number' && Number.isFinite(at) ? at : Date.parse(String(at ?? ''))
@@ -4371,12 +4384,19 @@ window.__ModuleLoader__.load({
           const goal = asText(pipeline.goal)
           const turnsUsed = Number(asRecord(pipeline.budget).turnsUsed) || 0
           const maxTurns = Number(asRecord(pipeline.budget).maxTurns) || 0
+          const tokensUsed = Number(asRecord(pipeline.budget).tokensUsed) || 0
+          const maxTokens = Number(asRecord(pipeline.budget).maxTokens) || 0
           const policy = asText(asRecord(pipeline.budget).onExceeded) === 'terminate'
             ? ` · ${translate('pipeline.budgetTerminate')}`
             : ''
+          const tokenText = maxTokens > 0
+            ? ` · ${translate('pipeline.budgetTokens', { used: formatTokens(tokensUsed), max: formatTokens(maxTokens) })}`
+            : tokensUsed > 0
+              ? ` · ${translate('pipeline.budgetTokensUsed', { used: formatTokens(tokensUsed) })}`
+              : ''
           const budgetText = (maxTurns > 0
             ? translate('pipeline.budgetTurns', { used: turnsUsed, max: maxTurns })
-            : translate('pipeline.budgetUnlimited')) + policy
+            : translate('pipeline.budgetUnlimited')) + policy + tokenText
           return h('section', {
             key: 'pipeline-head',
             'data-pm-pipeline': pipelineRoot,

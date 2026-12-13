@@ -139,6 +139,34 @@ function fakeController() {
   }
 }
 
+function fakeSessions(initial = {}) {
+  const events = new Map(Object.entries(initial).map(([id, list]) => [id, [...list]]))
+  return {
+    events,
+    push(id, event) {
+      if (!events.has(id)) events.set(id, [])
+      events.get(id).push(event)
+    },
+    get(id) {
+      const list = events.get(id)
+      if (list === undefined) return undefined
+      return {
+        id,
+        get seq() { return list.length },
+        snapshotEvents(from = 0, to = list.length) { return list.slice(from, to) },
+      }
+    },
+    list() { return [...events.keys()] },
+  }
+}
+
+function assistantEvent({ inputTokens = 0, outputTokens = 0, totalTokens } = {}) {
+  return {
+    type: 'assistant/message',
+    data: { usage: totalTokens === undefined ? { inputTokens, outputTokens } : { inputTokens, outputTokens, totalTokens } },
+  }
+}
+
 function fakeSubagents() {
   const activations = []
   return {
@@ -691,7 +719,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), subagents }), mainSeeds)
   await scenario.hub.sync({}, { force: true })
   const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
-  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
   await scenario.pipelineProvider.actions.release(scenario.hub,
     scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'sub' })
   const sentBack = await scenario.pipelineProvider.actions.verdict(scenario.hub,
@@ -828,7 +856,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   await scenario.hub.sync({}, { force: true })
   const pipelineUri = makeUri('pipeline', 'root')
   const matter = await scenario.hub.get(pipelineUri)
-  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
 
   const passAdjacent = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
     { verdict: 'pass', advance: true })
@@ -875,7 +903,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   check('P100', noValidator.ok === false && noValidator.code === 'INVALID_ARGUMENT'
     && /VALIDATE has no sessions/.test(noValidator.message), noValidator.message)
 
-  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
   const badVerdict = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data, { verdict: 'maybe' })
   check('P100b', badVerdict.ok === false && badVerdict.code === 'INVALID_ARGUMENT', badVerdict.code)
   const longNote = await scenario.pipelineProvider.actions.verdict(scenario.hub, matter.data,
@@ -918,7 +946,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds, { stateFile: statePath })
   await writer.hub.sync({}, { force: true })
   const writerMatter = await writer.hub.get(pipelineUri)
-  await writer.pipelineProvider.actions.assign(writer.hub, writerMatter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  await writer.pipelineProvider.actions.assign(writer.hub, writerMatter.data, { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
   await writer.pipelineProvider.actions.verdict(writer.hub, writerMatter.data,
     { verdict: 'send_back', note: 'not yet' })
   writer.flush()
@@ -1121,7 +1149,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
 
   // VALIDATE stages expose the recorded verdict; TOOLS/HUMAN are not assignable.
   const validateAssign = await scenario.pipelineProvider.actions.assign(scenario.hub,
-    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', sessionId: 'sub' })
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
   const verdictCall = await scenario.pipelineProvider.actions.verdict(scenario.hub,
     scenario.pipelineProvider.get(scenario.hub, 'root'), { verdict: 'send_back', note: 'redo' })
   const validate = { data: scenario.stageProvider.get(scenario.hub, 'root:VALIDATE') }
@@ -1176,7 +1204,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   const nonValidate = await scenario.stageProvider.actions.verdict(scenario.hub, execute, { verdict: 'pass' })
   check('P113d', nonValidate.ok === false && nonValidate.code === 'INVALID_ARGUMENT', nonValidate.code)
   await scenario.pipelineProvider.actions.assign(scenario.hub,
-    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', sessionId: 'sub' })
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
   const validate = stageOf('VALIDATE')
   const passed = await scenario.stageProvider.actions.verdict(scenario.hub, validate, { verdict: 'pass' })
   check('P113e', passed.ok === true && passed.data.validation.verdict === 'pass'
@@ -1191,6 +1219,153 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     && controller.calls.length >= 1,
     JSON.stringify({ validation: sentBack.data?.validation, advanced: sentBack.data?.advanced }))
   scenario.dispose()
+}
+
+// ── 6k. hardening: self-review guard and durable high-value writes ─────────
+
+{
+  // Same session cannot validate its own EXECUTE work unless explicitly allowed.
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const rejected = await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data,
+    { stage: 'VALIDATE', sessionId: 'sub' })
+  check('P119', rejected.ok === false && rejected.code === 'CONFLICT'
+    && rejected.details?.allowSelfReview === true && /independent session/.test(rejected.message),
+    JSON.stringify({ code: rejected.code, details: rejected.details }))
+  const stageRejected = await scenario.stageProvider.actions.assign(scenario.hub,
+    scenario.stageProvider.get(scenario.hub, 'root:VALIDATE'), { sessionId: 'sub' })
+  check('P119b', stageRejected.ok === false && stageRejected.code === 'CONFLICT', stageRejected.code)
+  const allowed = await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data,
+    { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
+  check('P119c', allowed.ok === true && allowed.data.sessions.includes('sub'), JSON.stringify(allowed.data))
+  // A released executor is no longer a current EXECUTE member and may validate.
+  const released = await scenario.pipelineProvider.actions.release(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'sub' })
+  const freshMatter = scenario.pipelineProvider.get(scenario.hub, 'root')
+  const reAssigned = await scenario.pipelineProvider.actions.assign(scenario.hub, freshMatter,
+    { stage: 'VALIDATE', sessionId: 'sub' })
+  check('P119d', released.ok === true && reAssigned.ok === true,
+    JSON.stringify({ released: released.ok, reassigned: reAssigned.code }))
+  scenario.dispose()
+}
+
+{
+  // verdict / artifact.commit / terminate write through immediately, before the
+  // 120ms debounce or any dispose flush.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-durable-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const scenario = buildHub(
+    fakeCtx({ agents: fakeAgents(['root', 'sub', 'val']), sessionController: fakeController() }),
+    [
+      sessionMatter('root', { title: 'Root' }), agentMatter('root'),
+      sessionMatter('sub', { title: 'Sub', origin: 'subagent', parentSession: 'root' }),
+      agentMatter('sub', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+      sessionMatter('val', { title: 'Validator' }), agentMatter('val'),
+    ],
+    { stateFile: statePath },
+  )
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data,
+    { stage: 'VALIDATE', sessionId: 'val' })
+  const readState = () => JSON.parse(readFileSync(statePath, 'utf8')).pipelines.root
+
+  const verdict = await scenario.pipelineProvider.actions.verdict(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { verdict: 'pass' })
+  check('P120', verdict.ok === true && readState().validation?.verdict === 'pass',
+    JSON.stringify(readState().validation))
+
+  const drafted = await scenario.pipelineProvider.actions.draft_artifact(scenario.hub, matter.data,
+    { title: 'Durable report', content: 'v1' })
+  const artifactMatter = await scenario.hub.get(makeUri('artifact', `root:${drafted.data.artifact.id}`))
+  const committed = await scenario.artifactProvider.actions.commit(scenario.hub, artifactMatter.data, {})
+  check('P120b', committed.ok === true && readState().artifacts[0]?.state === 'committed',
+    JSON.stringify(readState().artifacts.map(record => record.state)))
+
+  const terminated = await scenario.pipelineProvider.actions.terminate(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { reason: 'shipped' })
+  check('P120c', terminated.ok === true && readState().terminated === true
+    && readState().terminatedReason === 'shipped',
+    JSON.stringify({ terminated: readState().terminated, reason: readState().terminatedReason }))
+  scenario.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+// ── 6l. token metering from session/event usage + maxTokens gate ───────────
+
+{
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const statusOf = () => scenario.pipelineProvider.get(scenario.hub, 'root').status
+  scenario.recordSessionEvent({ id: 'root', header: {} },
+    { name: 'assistant/message', usage: { inputTokens: 100, outputTokens: 20 } })
+  check('P121', statusOf().budget.tokensUsed === 120, JSON.stringify(statusOf().budget))
+  scenario.recordSessionEvent({ id: 'sub', header: { parentSession: 'root' } },
+    { name: 'assistant/message', usage: { totalTokens: 1000 } })
+  check('P121b', statusOf().budget.tokensUsed === 1120, JSON.stringify(statusOf().budget))
+  // Unrelated events and empty usage are ignored; totalTokens wins over input+output.
+  scenario.recordSessionEvent({ id: 'sub', header: { parentSession: 'root' } }, { name: 'tools/execute', usage: { totalTokens: 5 } })
+  scenario.recordSessionEvent({ id: 'root', header: {} }, { name: 'assistant/message', usage: { inputTokens: 0, outputTokens: 0 } })
+  scenario.recordSessionEvent({ id: 'root', header: {} }, { name: 'assistant/message', usage: { inputTokens: 9, outputTokens: 1, totalTokens: 7 } })
+  check('P121c', statusOf().budget.tokensUsed === 1127, JSON.stringify(statusOf().budget))
+
+  // maxTokens gates advance like maxTurns; terminate policy also applies.
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTokens: 1000 })
+  const blocked = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P121d', blocked.ok === false && blocked.code === 'CONFLICT'
+    && /token budget/.test(blocked.message) && blocked.details?.tokensUsed === 1127,
+    JSON.stringify({ code: blocked.code, details: blocked.details }))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data,
+    { maxTokens: 1000, onExceeded: 'terminate' })
+  const terminated = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P121e', terminated.ok === false && terminated.code === 'CONFLICT'
+    && terminated.details?.terminated === true
+    && scenario.pipelineProvider.get(scenario.hub, 'root').status.terminated === true,
+    JSON.stringify({ code: terminated.code, details: terminated.details }))
+  scenario.dispose()
+}
+
+{
+  // Real hosts are metered by pulling usage from the sessions service; each
+  // event is counted once (sequence watermark) and non-usage events are ignored.
+  const sessions = fakeSessions({
+    root: [assistantEvent({ inputTokens: 100, outputTokens: 20 })],
+    sub: [assistantEvent({ totalTokens: 90 })],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const statusOf = () => scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P121f', statusOf().budget.tokensUsed === 210, JSON.stringify(statusOf().budget))
+  sessions.push('root', assistantEvent({ inputTokens: 10, outputTokens: 5 }))
+  sessions.push('root', { type: 'tools/execute', usage: { totalTokens: 999 } })
+  check('P121g', statusOf().budget.tokensUsed === 225, JSON.stringify(statusOf().budget))
+  // Repeated reads must not double count.
+  check('P121g2', statusOf().budget.tokensUsed === 225, JSON.stringify(statusOf().budget))
+  scenario.dispose()
+}
+
+{
+  // Metering persists: reload recovers the token total from the state file.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-tokens-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }),
+    mainSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  writer.recordSessionEvent({ id: 'root', header: {} },
+    { name: 'assistant/message', usage: { totalTokens: 321 } })
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }),
+    mainSeeds, { stateFile: statePath })
+  check('P121h', reader.pipelineProvider.get(reader.hub, 'root').status.budget.tokensUsed === 321,
+    JSON.stringify(reader.pipelineProvider.get(reader.hub, 'root').status.budget))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
 }
 
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
@@ -1269,14 +1444,27 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   ], { pipeCapacity: 2 })
   await small.hub.sync({}, { force: true })
   const smallPipe = makeUri('pipe', 'root')
-  for (const text of ['one', 'two', 'three']) {
-    await small.hub.invoke(smallPipe, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text }, { actor: 'ai' })
-  }
+  const send = text => small.hub.invoke(smallPipe, 'send', { from: 'EXECUTE', to: 'ORCHESTRATE', text }, { actor: 'ai' })
+  await send('one')
+  await send('two')
+  const blocked = await send('three')
   const ring = small.pipeProvider.get(small.hub, 'root')
-  check('P68', ring.status.count === 2
-    && ring.status.messages.map(message => message.text).join(',') === 'two,three'
-    && ring.status.messages.map(message => message.seq).join(',') === '2,3',
-    JSON.stringify({ count: ring.status.count, seqs: ring.status.messages.map(message => message.seq) }))
+  check('P68', blocked.ok === false && blocked.code === 'CONFLICT'
+    && ring.status.count === 2
+    && ring.status.messages.map(message => message.text).join(',') === 'one,two'
+    && ring.status.messages.map(message => message.seq).join(',') === '1,2',
+    JSON.stringify({ code: blocked.code, count: ring.status.count, seqs: ring.status.messages.map(message => message.seq) }))
+  // Once delivered, a message is evictable: the next send reuses the slot.
+  await small.hub.invoke(smallPipe, 'deliver', {}, { actor: 'ai' })
+  const afterDeliver = small.pipeProvider.get(small.hub, 'root').status
+  check('P68b', afterDeliver.undelivered === 0 && afterDeliver.count === 2,
+    JSON.stringify({ undelivered: afterDeliver.undelivered, count: afterDeliver.count }))
+  const third = await send('three')
+  const reused = small.pipeProvider.get(small.hub, 'root').status
+  check('P68c', third.ok === true && reused.count === 2
+    && reused.messages.map(message => message.text).join(',') === 'two,three'
+    && reused.messages.map(message => message.seq).join(',') === '2,3',
+    JSON.stringify({ count: reused.count, seqs: reused.messages.map(message => message.seq) }))
 }
 
 // ── 8. artifact: draft → write → commit (human only) → discard ─────────────
@@ -1521,7 +1709,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   await first.pipelineProvider.actions.set_goal(first.hub, matter.data, { text: 'Persisted goal' })
   await first.pipelineProvider.actions.set_budget(first.hub, matter.data, { maxTurns: 7, maxTokens: 42 })
   await first.pipelineProvider.actions.advance(first.hub, matter.data, { stage: 'EXECUTE' })
-  await first.pipelineProvider.actions.assign(first.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  await first.pipelineProvider.actions.assign(first.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub', allowSelfReview: true })
   const pipeMatter = await first.hub.get(pipeUri)
   await first.pipeProvider.actions.send(first.hub, pipeMatter.data, { from: 'EXECUTE', to: 'ORCHESTRATE', text: 'persisted message' })
   await first.pipelineProvider.actions.draft_artifact(first.hub, matter.data, { title: 'Persisted artifact', content: 'body v1' })

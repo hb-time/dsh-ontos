@@ -99,7 +99,7 @@ const statusOf = async () => (await hub.get(pipelineUri)).data.status
   const contract = await invoke(stageUri('EXECUTE'), 'set_contract', {
     output: 'module A', acceptance: 'tests green',
   })
-  const validateAssigned = await invoke(stageUri('VALIDATE'), 'assign', { sessionId: 'sub' })
+  const validateAssigned = await invoke(stageUri('VALIDATE'), 'assign', { sessionId: 'sub', allowSelfReview: true })
   check('J02', goal.ok === true && assigned.ok === true
     && assigned.data.stage === 'EXECUTE' && assigned.data.sessions.includes('sub')
     && contract.ok === true && contract.data.contract.acceptance === 'tests green'

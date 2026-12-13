@@ -240,6 +240,7 @@ function stateSnapshot(runtime) {
       lastAdvancedAt: Number.isFinite(state.lastAdvancedAt) ? state.lastAdvancedAt : null,
       paused: state.paused === true,
       pausedReason: typeof state.pausedReason === 'string' ? state.pausedReason : null,
+      knownSessions: Array.isArray(state.knownSessions) ? state.knownSessions.filter(id => typeof id === 'string') : [],
       assignments: runtime.assignments.get(root) ?? {},
       messages: pipe === undefined ? [] : pipe.messages.map(message => ({ ...message })),
       seq: pipe === undefined ? 0 : intOf(pipe.seq),
@@ -264,6 +265,24 @@ function flushRuntimeState(runtime) {
     writeFileSync(temporary, json, 'utf8')
     renameSync(temporary, runtime.stateFile)
     return { ok: true, file: runtime.stateFile }
+  } catch (error) {
+    return { ok: false, code: 'INTERNAL', message: String(error?.message ?? error) }
+  }
+}
+
+/**
+ * Force an immediate atomic write, bypassing the debounce. High-value
+ * transitions (verdict, artifact commit, termination) must not sit in the
+ * 120ms window where a killed process would lose them.
+ */
+function persistNow(runtime) {
+  if (runtime.stateFile === undefined) return { ok: true, skipped: true }
+  if (runtime.saveTimer !== undefined) {
+    clearTimeout(runtime.saveTimer)
+    runtime.saveTimer = undefined
+  }
+  try {
+    return flushRuntimeState(runtime)
   } catch (error) {
     return { ok: false, code: 'INTERNAL', message: String(error?.message ?? error) }
   }
@@ -328,6 +347,9 @@ function loadRuntimeState(runtime) {
       lastAdvancedAt: Number.isFinite(entry.lastAdvancedAt) ? entry.lastAdvancedAt : null,
       paused: entry.paused === true,
       pausedReason: typeof entry.pausedReason === 'string' ? entry.pausedReason : null,
+      knownSessions: Array.isArray(entry.knownSessions)
+        ? entry.knownSessions.filter(id => typeof id === 'string').slice(0, 200)
+        : [],
       validation: entry.validation !== null && typeof entry.validation === 'object'
         && (entry.validation.verdict === 'pass' || entry.validation.verdict === 'send_back')
         ? {
@@ -389,6 +411,7 @@ function loadRuntimeState(runtime) {
 
 function disposeRuntime(runtime) {
   if (runtime.disposed === true) return
+  try { runtime.offSessionEvent?.() } catch { /* teardown only */ }
   if (runtime.saveTimer !== undefined) {
     clearTimeout(runtime.saveTimer)
     runtime.saveTimer = undefined
@@ -405,6 +428,89 @@ function disposeRuntime(runtime) {
 
 function ensureRuntimeUsable(runtime) {
   return runtime.disposed === true ? fail('NOT_SUPPORTED', 'the pipeline runtime was disposed') : undefined
+}
+
+/** Tokens carried by one usage record (totalTokens wins; 0 when unusable). */
+function tokensOfUsage(usage) {
+  if (usage === null || typeof usage !== 'object') return 0
+  const total = Number(usage.totalTokens)
+  if (Number.isFinite(total) && total > 0) return Math.round(total)
+  const input = Number(usage.inputTokens)
+  const output = Number(usage.outputTokens)
+  const summed = (Number.isFinite(input) ? input : 0) + (Number.isFinite(output) ? output : 0)
+  return Number.isFinite(summed) && summed > 0 ? Math.round(summed) : 0
+}
+
+/** Remember pipeline member sessions so retired executors keep their tokens. */
+function rememberSessions(runtime, state, ids) {
+  if (state === undefined || state === null) return
+  const known = new Set(Array.isArray(state.knownSessions) ? state.knownSessions : [])
+  let changed = false
+  for (const id of ids) {
+    if (typeof id !== 'string' || id === '' || known.has(id)) continue
+    if (known.size >= 200) break
+    known.add(id)
+    changed = true
+  }
+  if (changed) {
+    state.knownSessions = [...known]
+    markDirty(runtime)
+  }
+}
+
+/**
+ * Pull token usage from the sessions service: every known member session's
+ * `assistant/message` events carry provider usage. Scanning is incremental via
+ * a per-session sequence watermark, so each event is counted once.
+ */
+function pullTokenUsage(runtime, state, rootSessionId) {
+  const sessions = runtime.sessions
+  if (sessions === undefined || sessions === null || typeof sessions.get !== 'function') {
+    return Math.max(intOf(state?.tokensUsed), runtime.tokensByRoot?.get(rootSessionId) ?? 0)
+  }
+  const known = new Set([rootSessionId, ...(Array.isArray(state?.knownSessions) ? state.knownSessions : [])])
+  let total = 0
+  for (const sessionId of known) {
+    let session
+    try {
+      session = sessions.get(sessionId)
+    } catch {
+      session = undefined
+    }
+    if (session === undefined || session === null) continue
+    const cache = runtime.tokenCache.get(sessionId) ?? { seq: 0, tokens: 0 }
+    let end = Number(session.seq)
+    if (!Number.isFinite(end)) end = cache.seq
+    if (end > cache.seq && typeof session.snapshotEvents === 'function') {
+      let events = []
+      try {
+        events = session.snapshotEvents(cache.seq, end) ?? []
+      } catch {
+        events = []
+      }
+      for (const event of events) {
+        if (event?.type !== 'assistant/message') continue
+        // Session events keep the projected payload under `data`; older seeded
+        // shapes may expose `usage` directly.
+        cache.tokens += tokensOfUsage(event.data?.usage ?? event.usage)
+      }
+      cache.seq = end
+      runtime.tokenCache.set(sessionId, cache)
+    }
+    total += cache.tokens
+  }
+  const metered = Math.max(total, runtime.tokensByRoot?.get(rootSessionId) ?? 0, intOf(state?.tokensUsed))
+  if (state !== undefined && state !== null && state.tokensUsed !== metered) {
+    state.tokensUsed = metered
+    // Persist the meter lazily through the same debounced write-through.
+    markDirty(runtime)
+  }
+  return metered
+}
+
+/** Tokens metered so far for one pipeline root. */
+function tokenTotal(runtime, state, rootSessionId) {
+  return pullTokenUsage(runtime, state, rootSessionId)
 }
 
 /** True when the pipeline was explicitly terminated (no state creation). */
@@ -446,6 +552,8 @@ function ensurePipelineState(runtime, rootSessionId) {
       /** Soft hold: advances are refused until resume; nothing is terminated. */
       paused: false,
       pausedReason: null,
+      /** Sessions ever seen in this pipeline (token attribution survives retire). */
+      knownSessions: [],
       createdAt: at,
       updatedAt: at,
     }
@@ -714,34 +822,38 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
   }
   const turnsUsed = Number(state.turnsUsed) || 0
   const maxTurns = Number(state.budget?.maxTurns) || 0
-  if (maxTurns > 0 && turnsUsed >= maxTurns) {
+  const metersUsed = { turns: turnsUsed, tokens: tokenTotal(runtime, state, rootSessionId) }
+  const limits = { turns: maxTurns, tokens: Number(state.budget?.maxTokens) || 0 }
+  const exhausted = ['turns', 'tokens'].find(kind => limits[kind] > 0 && metersUsed[kind] >= limits[kind])
+  if (exhausted !== undefined) {
+    const detail = exhausted === 'turns'
+      ? `turn budget is exhausted (${metersUsed.turns}/${limits.turns})`
+      : `token budget is exhausted (${metersUsed.tokens}/${limits.tokens} tokens)`
     if (state.budget?.onExceeded === 'terminate') {
-      // Policy: an exhausted turn budget terminates the pipeline instead of
-      // leaving it blocked forever. The termination is recorded once and the
-      // advance is refused like any other terminated advance.
       if (state.terminated !== true) {
         state.terminated = true
-        state.terminatedReason = `turn budget exhausted (${turnsUsed}/${maxTurns})`
+        state.terminatedReason = `${exhausted === 'turns' ? 'turn' : 'token'} budget exhausted (${metersUsed[exhausted]}/${limits[exhausted]})`
         touchPipeline(runtime, state)
       }
       return {
         ok: false,
         code: 'CONFLICT',
-        message: `the pipeline was terminated: turn budget exhausted (${turnsUsed}/${maxTurns})`,
-        details: { maxTurns, turnsUsed, terminated: true, terminatedReason: state.terminatedReason },
+        message: `the pipeline was terminated: ${detail}`,
+        details: { maxTurns, maxTokens: limits.tokens, turnsUsed: metersUsed.turns, tokensUsed: metersUsed.tokens, terminated: true, terminatedReason: state.terminatedReason },
       }
     }
     return {
       ok: false,
       code: 'CONFLICT',
-      message: `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`,
-      details: { maxTurns, turnsUsed },
+      message: `the pipeline ${detail}; raise the budget with set_budget or terminate`,
+      details: { maxTurns, maxTokens: limits.tokens, turnsUsed: metersUsed.turns, tokensUsed: metersUsed.tokens },
     }
   }
   if (env.agents === undefined) return { ok: false, code: 'NOT_SUPPORTED', message: 'the agents service is not mounted; advance is unavailable' }
   if (env.controller === undefined) return { ok: false, code: 'NOT_SUPPORTED', message: 'the Host session controller is not mounted; advance is unavailable' }
   const observation = observeStore(hub)
   const ids = stageIds(runtime, rootSessionId, stage, observation)
+  rememberSessions(runtime, state, [rootSessionId, ...ids])
   if (ids.length === 0) return { ok: false, code: 'INVALID_ARGUMENT', message: `stage ${stage} has no sessions`, details: { stage } }
   const liveIds = ids.filter(id => observation.liveSessions.has(id))
   if (liveIds.length === 0) {
@@ -814,11 +926,17 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   if (state.paused === true) return { ok: false, code: 'CONFLICT', message: 'the pipeline is paused; resume it before recruiting', details: { paused: true } }
   const turnsUsed = Number(state.turnsUsed) || 0
   const maxTurns = Number(state.budget?.maxTurns) || 0
+  const tokensUsedNow = tokenTotal(runtime, state, rootSessionId)
+  const maxTokens = Number(state.budget?.maxTokens) || 0
   if (maxTurns > 0 && turnsUsed >= maxTurns) {
     return { ok: false, code: 'CONFLICT', message: `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`, details: { maxTurns, turnsUsed } }
   }
+  if (maxTokens > 0 && tokensUsedNow >= maxTokens) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline token budget is exhausted (${tokensUsedNow}/${maxTokens}); raise maxTokens with set_budget or terminate`, details: { maxTokens, tokensUsed: tokensUsedNow } }
+  }
   const observation = observeStore(hub)
   const ids = stageIds(runtime, rootSessionId, stage, observation)
+  rememberSessions(runtime, state, [rootSessionId, ...ids])
   const liveIds = ids.filter(id => observation.liveSessions.has(id))
   if (liveIds.length > 0 && options.force !== true) {
     return {
@@ -894,6 +1012,9 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   // The root session always belongs to its pipeline, even when ORCHESTRATE was
   // reassigned: its tool activity and pending decisions still need a lane.
   const memberIds = new Set([rootSessionId, ...orchestrateIds, ...executeIds, ...validateIds])
+  rememberSessions(runtime, state, [...memberIds])
+  // Refresh the persisted token meter on every derived read (incremental).
+  pullTokenUsage(runtime, state, rootSessionId)
   const terminated = state.terminated === true
   // A tool start with no end from a retired session is history, not activity:
   // keep only calls whose session is still live (hosts without a session
@@ -948,7 +1069,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       maxTokens: state.budget.maxTokens,
       onExceeded: state.budget.onExceeded,
       turnsUsed: state.turnsUsed,
-      tokensUsed: state.tokensUsed,
+      tokensUsed: tokenTotal(runtime, state, rootSessionId),
     },
     terminated,
     terminatedReason: state.terminatedReason ?? null,
@@ -1116,6 +1237,22 @@ function appendPipeMessage(runtime, rootSessionId, args) {
     }
   }
   const pipe = pipeStateOf(runtime, rootSessionId)
+  // Protect undelivered messages: eviction may only drop an already delivered
+  // message. When the ring is full of undelivered messages the caller must
+  // deliver them first, instead of silently losing stage hand-offs.
+  if (pipe.messages.length >= runtime.pipeCapacity) {
+    const evictable = pipe.messages.findIndex(message => message.delivered === true)
+    if (evictable === -1) {
+      return {
+        ok: false,
+        envelope: fail('CONFLICT', 'the pipe ring is full of undelivered messages; deliver them before sending more', {
+          retryable: true,
+          details: { capacity: runtime.pipeCapacity, undelivered: pipe.messages.length },
+        }),
+      }
+    }
+    pipe.messages.splice(evictable, 1)
+  }
   pipe.seq += 1
   // HUMAN is the terminal lane: its "target" is the operator reading the
   // pipeline, so a message addressed there is delivered by construction. Any
@@ -1430,6 +1567,17 @@ function pipelineProvider(env) {
         const sessionId = textOf(args?.sessionId)
         if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'assign requires a non-empty sessionId')
         const observation = observeStore(hub)
+        // Independent validation: a session that is currently an EXECUTE member
+        // of this pipeline must not also validate its own work.
+        if (stage === 'VALIDATE' && args?.allowSelfReview !== true) {
+          const executeIds = stageIds(runtime, rootSessionId, 'EXECUTE', observation)
+          if (executeIds.includes(sessionId)) {
+            return fail('CONFLICT', `session ${sessionId} is an EXECUTE member of this pipeline; validate with an independent session or pass allowSelfReview:true`, {
+              retryable: false,
+              details: { sessionId, stage: 'VALIDATE', allowSelfReview: true },
+            })
+          }
+        }
         const overrides = runtime.assignments.get(rootSessionId) ?? {}
         if (stage === 'ORCHESTRATE') {
           overrides.ORCHESTRATE = [sessionId]
@@ -1591,6 +1739,8 @@ function pipelineProvider(env) {
         state.validation = clean({ verdict, note: note ?? null, at: runtime.now(), round })
         touchPipeline(runtime, state)
         const warnings = appended.ok === true ? [] : [appended.envelope.message]
+        const persisted = persistNow(runtime)
+        if (persisted.ok !== true) warnings.push(`verdict was recorded in memory but not persisted: ${persisted.message ?? persisted.code}`)
         const payload = {
           verdict,
           validation: state.validation,
@@ -1655,7 +1805,7 @@ function pipelineProvider(env) {
             maxTokens: state.budget.maxTokens,
             onExceeded: state.budget.onExceeded,
             turnsUsed: state.turnsUsed,
-            tokensUsed: state.tokensUsed,
+            tokensUsed: tokenTotal(runtime, state, rootSessionId),
           },
         }, { uri: m.uri })
       },
@@ -1671,6 +1821,7 @@ function pipelineProvider(env) {
           state.terminated = true
           state.terminatedReason = noteText(args?.reason) ?? null
           touchPipeline(runtime, state)
+          persistNow(runtime)
         }
         return ok({ terminated: true, terminatedReason: state.terminatedReason, alreadyTerminated }, { uri: m.uri })
       },
@@ -1981,14 +2132,19 @@ function artifactProvider(env) {
         record.committedBy = 'human'
         record.updatedAt = runtime.now()
         record.history.push(clean({ version: record.version, state: 'committed', at: record.updatedAt, by: 'human', note }))
-        markDirty(runtime)
+        const committedPersisted = persistNow(runtime)
         return ok({
           id: record.id,
           rootSessionId: record.rootSessionId,
           version: record.version,
           state: 'committed',
           committedBy: 'human',
-        }, { uri: m.uri })
+        }, {
+          uri: m.uri,
+          ...committedPersisted.ok === true ? {} : {
+            warnings: [`artifact committed in memory but not persisted: ${committedPersisted.message ?? committedPersisted.code}`],
+          },
+        })
       },
 
       async discard(hub, m) {
@@ -2215,11 +2371,48 @@ export function createPipelineProviders(ctx, options = {}) {
   const controller = controllerOf(ctx)
   const runtime = createRuntime(options)
   runtime.notes = degradationNotes(ctx, { agents, sessions, controller })
-  const env = { runtime, agents, controller, ctx }
+  // Token accounting is fed by the Host's `session/event` stream (assembled
+  // assistant messages carry provider usage). Totals are attributed to the
+  // pipeline root so they keep counting after an executor retires.
+  runtime.tokensByRoot = new Map()
+  runtime.lineageRoots = new Map()
+  runtime.tokenCache = new Map()
+  runtime.sessions = sessions
+  const env = { runtime, agents, controller, sessions, ctx }
+  /**
+   * Test/diagnostic seam: feed one synthetic `assistant/message` into the
+   * meter. Real hosts use pull-based metering (below) because `session/event`
+   * is dispatched inside the session's scope, not to sibling plugins.
+   */
+  const recordSessionEvent = (session, event) => {
+    if (runtime.disposed === true) return
+    if (session === null || typeof session !== 'object') return
+    if (event === null || typeof event !== 'object' || event.name !== 'assistant/message') return
+    const tokens = tokensOfUsage(event.usage)
+    if (tokens === 0) return
+    const sessionId = textOf(session.id)
+    if (sessionId === undefined) return
+    const directParent = textOf(session.header?.parentSession)
+    let root = runtime.lineageRoots.get(sessionId)
+    if (root === undefined) {
+      root = directParent === undefined || directParent === sessionId
+        ? sessionId
+        : (runtime.lineageRoots.get(directParent) ?? directParent)
+      runtime.lineageRoots.set(sessionId, root)
+    }
+    runtime.tokensByRoot.set(root, (runtime.tokensByRoot.get(root) ?? 0) + tokens)
+    const state = runtime.pipelines.get(root)
+    if (state !== undefined) {
+      state.tokensUsed = Math.max(intOf(state.tokensUsed), runtime.tokensByRoot.get(root))
+      touchPipeline(runtime, state)
+    }
+  }
   const pipeline = pipelineProvider(env)
   const pipe = pipeProvider(env)
   return {
     providers: [pipeline, pipe, artifactProvider(env), stageProvider(env, pipeline, pipe)],
+    /** Test/diagnostic seam: feed one Host session event into the token meter. */
+    recordSessionEvent,
     /** Absolute state path used by this runtime, or undefined for memory-only. */
     stateFile: runtime.stateFile,
     /** Force one synchronous write (tests, diagnostics, graceful shutdown). */
