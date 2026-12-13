@@ -1402,6 +1402,66 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // Recruit: EXECUTE/VALIDATE with no live member can spawn a fresh subagent;
+    // stages with a live member offer nothing, and terminated/paused runs
+    // disable the control.
+    const retiredOnlyItems = [...items, { id: 's-old', status: { lane: 'IDLE', title: 'Old', origin: 'root', queue: {} } }]
+    const retiredStages = () => ({
+      EXECUTE: { state: 'idle', sessions: [{ sessionId: 's-old', title: 'Old', state: 'idle', live: false }] },
+      VALIDATE: { state: 'idle', sessions: [] },
+    })
+    const recruitOf = stage => findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] === stage)[0]
+    states.tools[0] = laneState({ items: retiredOnlyItems, total: retiredOnlyItems.length,
+      pipelines: [pipelineOf({ stages: retiredStages() })] })
+    drainTimers()
+    await flush()
+    const recruitButton = recruitOf('EXECUTE')
+    const callsBeforeRecruit = calls.length
+    await recruitButton.props.onClick()
+    await flush()
+    check('K161', recruitButton !== undefined && textOf(recruitButton) === 'Recruit'
+      && recruitButton.props.title === 'Spawn a fresh subagent for this empty stage using its contract and unread messages'
+      && calls.length === callsBeforeRecruit + 1 && bodyOf().verb === 'invoke'
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'recruit'
+      && JSON.stringify(bodyOf().args.args) === '{}',
+      `${JSON.stringify(bodyOf().args)}`)
+    // A rejected recruit surfaces the host error inside the stage column.
+    const recruitFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ ok: true, value: { ok: false, code: 'CONFLICT', message: 'already has live sessions' } }),
+    })
+    await findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    check('K164', /CONFLICT: already has live sessions/.test(textOf(stageColumn(renderTools(), 'EXECUTE') ?? {})),
+      textOf(stageColumn(renderTools(), 'EXECUTE') ?? {}).slice(0, 160))
+    globalThis.fetch = recruitFetch
+    states.tools[0] = laneState({ items: retiredOnlyItems, total: retiredOnlyItems.length,
+      pipelines: [pipelineOf({ stages: {
+        EXECUTE: { state: 'running', sessions: [{ sessionId: 's-run', title: 'Running session', state: 'running', live: true }] },
+        VALIDATE: { state: 'running', sessions: [{ sessionId: 's-old', title: 'Old', state: 'running' }] },
+      } })] })
+    drainTimers()
+    await flush()
+    check('K162', findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] !== undefined).length === 0,
+      `recruit buttons=${findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] !== undefined).length}`)
+    states.tools[0] = laneState({ items: retiredOnlyItems, total: retiredOnlyItems.length,
+      pipelines: [pipelineOf({ terminated: true, stages: retiredStages() })] })
+    drainTimers()
+    await flush()
+    const terminatedRecruit = recruitOf('EXECUTE')
+    const terminatedDisabled = terminatedRecruit?.props.disabled === true
+      && terminatedRecruit?.props.style?.opacity === 0.55
+    states.tools[0] = laneState({ items: retiredOnlyItems, total: retiredOnlyItems.length,
+      pipelines: [pipelineOf({ paused: true, stages: retiredStages() })] })
+    drainTimers()
+    await flush()
+    check('K163', terminatedDisabled && recruitOf('EXECUTE')?.props.disabled === true,
+      `terminated=${terminatedDisabled} paused=${recruitOf('EXECUTE')?.props.disabled}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Provide overlay from a stage button: target + text → pipe send; the
     // overlay closes on success and a Cancel never invokes anything.
     const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]
@@ -1491,7 +1551,7 @@ function makeLocaleFace(active) {
     const sendBackCalls = calls.slice(callsBeforeSendBack)
     check('K80', sendBackCalls.length === 1
       && sendBackCalls[0].body.args.uri === 'pm://dsh/stage/s-idle%3AVALIDATE' && sendBackCalls[0].body.args.action === 'verdict'
-      && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ verdict: 'send_back', advance: true }),
+      && JSON.stringify(sendBackCalls[0].body.args.args) === JSON.stringify({ verdict: 'send_back', advance: true, recruit: true }),
       JSON.stringify(sendBackCalls.map(call => [call.body.args.action, call.body.args.args])))
     states.tools[0] = laneState()
     drainTimers()

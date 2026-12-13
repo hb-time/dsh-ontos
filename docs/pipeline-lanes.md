@@ -71,6 +71,7 @@
 | `verdict` | R1 | `{ verdict: 'pass' \| 'send_back', note?, advance? }`：验证门判定。要求 VALIDATE 阶段有会话；pass 发 `VALIDATE→HUMAN` 管道消息并记录 `status.validation`（round 不变），send_back 发 `VALIDATE→EXECUTE` 并把 round+1；`advance:true` 时 send_back 在同一次调用内尽力推进 EXECUTE（预算闸门拒绝则降级为 warning，判定仍留痕）；终止后 `CONFLICT` |
 | `set_budget` | R1 | `{ maxTurns?, maxTokens?, onExceeded? }`：设置预算（≥0 整数）与超限策略：`block`（默认，拒绝 advance）或 `terminate`（第一次超限即终止管道，原因记为 turn budget exhausted） |
 | `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
+| `recruit` | R2 | `{ stage, instruction?, force?, provider? }`：Spawn-on-Advance——阶段没有 live 成员时，用 `ctx.subagents.startActivation`（provider `spawn`，parent=根 Agent，delivery `caller`）派生新子智能体并钉到该阶段；prompt = 阶段契约 + 未读阶段消息 + instruction；EXECUTE/VALIDATE 可用，ORCHESTRATE 拒绝；预算/暂停/终止闸门同样生效 |
 | `pause` | R1 | `{ reason? }`：软暂停——`advance` 返回 `CONFLICT`（`details.paused:true`），不终止也不丢状态；幂等（`alreadyPaused`）；已终止管道拒绝 |
 | `resume` | R1 | `{}`：解除暂停（`wasPaused` 表示是否真的暂停过） |
 
@@ -136,6 +137,7 @@
 - **管道头**：目标、预算（turns/tokens 用量对上限）、**健康徽标**（`health.state`：ok / blocked[待决或预算耗尽] / attention[阶段 waiting] / terminated，reasons 作为 title）、终止状态、`终止` 动作。
 - **阶段流动计数**：每列头部显示该阶段的 `in N` / `out N`（按管道消息 from/to 统计），无消息的阶段不显示；阶段计数 chip 的 tooltip 列出该阶段成员会话标题；
 - **编排活动**：ORCHESTRATE 列显示 `last advance {age}`（来自 `status.lastAdvancedAt`，null 不显示）；
+- **Spawn-on-Advance（闭环续推）**：`stage.recruit` 或 `verdict{send_back, advance:true, recruit:true}` 在 EXECUTE 没有 live 成员时派生接替执行体（契约+未读打回消息自动进 prompt）；派新成功计入 `turnsUsed`，新成员自动 assign 到该阶段；空阶段列会显示「派新成员」按钮。
 - **面板动作寻址**：阶段作用域的动作全部发往 `pm://dsh/stage/<root>:<STAGE>`——assign/release `{sessionId}`、advance `{}`、set_contract `{input?,output?,acceptance?,clear?}`、provide `{to,text,deliver?}`（from 固定为该 stage）、VALIDATE 的 verdict `{verdict,note?,advance?}`；pipeline URI 只保留 goal/budget/terminate/pause/resume/draft_artifact 等管道级动作。
 - **线上一致性**：根会话 5 个 stage 对象与 pipeline 快照的 state/count 完全一致，pipe undelivered 与消息标记一致（2026-12 实测）；
 - **端到端离线旅程**：`tests/pm.journey.test.mjs` 只用 PM verbs 走完 goal/契约 → stage.assign → stage.advance（契约注入）→ stage.provide（投递）→ send_back+nudge → artifact draft/write/commit(humanVerified) → pass → terminate/只读归档。
@@ -200,17 +202,18 @@
 
 ### 线上验证（2026-12-13）
 
-重载插件后 `pm/status` 的 kinds 中出现 `dsh/pipeline`、`dsh/pipe`、`dsh/artifact`；live 环境产出 11 个 pipeline 对象（每个 live 会话一个）。对当前根会话：
+重载插件后 `pm/status` 的 kinds 中出现 `dsh/pipeline`、`dsh/stage`、`dsh/pipe`、`dsh/artifact`；live 环境产出 11 个 pipeline 对象（每个 live 会话一个）。对当前根会话：
 
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `d0d4877d6beb`（337476 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `44ac2d49c04c`（338782 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 166/166（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 173/173（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

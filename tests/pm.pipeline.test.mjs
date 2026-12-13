@@ -139,6 +139,25 @@ function fakeController() {
   }
 }
 
+function fakeSubagents() {
+  const activations = []
+  return {
+    activations,
+    async startActivation(spec) {
+      if (spec.provider !== 'spawn') throw new Error(`unknown provider ${spec.provider}`)
+      activations.push(spec)
+      const childId = `recruit-${activations.length}`
+      return {
+        childId,
+        name: childId,
+        messageId: `msg-${activations.length}`,
+        result: Promise.resolve({ ok: true }),
+        dispose: async () => {},
+      }
+    },
+  }
+}
+
 /** Build a hub: seed the store, register the three providers, reconcile once. */
 function buildHub(ctx, seeds = [], options = {}) {
   const hub = new PmHub(ctx)
@@ -579,6 +598,112 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     JSON.stringify(runningSub.sessions))
   scenario.dispose()
   liveStatus.dispose()
+}
+
+// ── 5e. spawn-on-advance: recruit a fresh stage member ─────────────────────
+
+{
+  const subagents = fakeSubagents()
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: fakeController(), subagents }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelineUri = makeUri('pipeline', 'root')
+  const matter = await scenario.hub.get(pipelineUri)
+
+  // Live members block recruiting unless forced.
+  const busy = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  check('P115', busy.ok === false && busy.code === 'CONFLICT' && subagents.activations.length === 0,
+    JSON.stringify({ code: busy.code, details: busy.details }))
+
+  // Prepare a hot send-back: retire the executor, leave an unread message to EXECUTE.
+  await scenario.pipelineProvider.actions.release(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'sub' })
+  const pipeMatter = await scenario.hub.get(makeUri('pipe', 'root'))
+  await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'VALIDATE', to: 'EXECUTE', text: 'module B failed the acceptance check' })
+  await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', output: 'module B fixed', acceptance: 'tests green' })
+  const recruited = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', instruction: 'fix module B' })
+  const activation = subagents.activations[0]
+  check('P115b', recruited.ok === true && recruited.data.recruited === 'recruit-1'
+    && recruited.data.stage === 'EXECUTE'
+    && activation.provider === 'spawn' && activation.delivery === 'caller'
+    && activation.parent.id === 'root'
+    && activation.label === 'pipeline EXECUTE recruit'
+    && Array.isArray(activation.prompt) && activation.prompt[0]?.type === 'text'
+    && /\[stage contract\]/.test(activation.prompt[0].text)
+    && /module B fixed/.test(activation.prompt[0].text)
+    && /tests green/.test(activation.prompt[0].text)
+    && /\[unread stage messages\]/.test(activation.prompt[0].text)
+    && /module B failed the acceptance check/.test(activation.prompt[0].text)
+    && /fix module B$/.test(activation.prompt[0].text),
+    JSON.stringify({ data: recruited.data, prompt: activation?.prompt?.[0]?.text?.slice(0, 220) }))
+  const statusAfter = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P115c', statusAfter.stages.EXECUTE.sessions.some(member => member.sessionId === 'recruit-1')
+    && statusAfter.budget.turnsUsed === 1 && Number.isFinite(statusAfter.lastAdvancedAt),
+    JSON.stringify({ execute: statusAfter.stages.EXECUTE.sessions, turnsUsed: statusAfter.budget.turnsUsed }))
+
+  // Shape guards: ORCHESTRATE and unknown stages are refused by the pipeline
+  // action; the stage object cannot recruit ORCHESTRATE either.
+  const orchestrate = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'ORCHESTRATE' })
+  const nope = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'NOPE' })
+  check('P115d', orchestrate.ok === false && orchestrate.code === 'INVALID_ARGUMENT'
+    && nope.ok === false && nope.code === 'INVALID_ARGUMENT',
+    `${orchestrate.code}/${nope.code}`)
+
+  // Budget and lifecycle gates apply to recruiting too.
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTurns: 1 })
+  const overBudget = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', force: true })
+  await scenario.pipelineProvider.actions.pause(scenario.hub, matter.data, { reason: 'hold' })
+  const paused = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  await scenario.pipelineProvider.actions.resume(scenario.hub, matter.data)
+  await scenario.pipelineProvider.actions.terminate(scenario.hub, matter.data, { reason: 'done' })
+  const terminated = await scenario.pipelineProvider.actions.recruit(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  check('P115e', overBudget.ok === false && overBudget.code === 'CONFLICT'
+    && paused.ok === false && paused.code === 'CONFLICT'
+    && terminated.ok === false && terminated.code === 'CONFLICT'
+    && subagents.activations.length === 1,
+    JSON.stringify({ overBudget: overBudget.code, paused: paused.code, terminated: terminated.code, activations: subagents.activations.length }))
+  scenario.dispose()
+}
+
+{
+  // Without the subagent service, recruit degrades to NOT_SUPPORTED.
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.release(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'sub' })
+  const degraded = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, { stage: 'EXECUTE' })
+  check('P115f', degraded.ok === false && degraded.code === 'NOT_SUPPORTED', degraded.code)
+  scenario.dispose()
+}
+
+{
+  // A send_back with advance:recruit closes the loop when the executor pool is empty.
+  const subagents = fakeSubagents()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), subagents }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'sub' })
+  await scenario.pipelineProvider.actions.release(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'sub' })
+  const sentBack = await scenario.pipelineProvider.actions.verdict(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'),
+    { verdict: 'send_back', note: 'redo module B', advance: true, recruit: true })
+  check('P115g', sentBack.ok === true && sentBack.data.validation.round === 1
+    && sentBack.data.recruited?.sessionId === 'recruit-1'
+    && sentBack.data.recruited?.stage === 'EXECUTE'
+    && subagents.activations.length === 1
+    && /redo module B/.test(subagents.activations[0].prompt[0].text),
+    JSON.stringify({ validation: sentBack.data?.validation, recruited: sentBack.data?.recruited, warnings: sentBack.warnings }))
+  scenario.dispose()
 }
 
 // ── 6. set_goal, set_budget and terminate idempotence ──────────────────────

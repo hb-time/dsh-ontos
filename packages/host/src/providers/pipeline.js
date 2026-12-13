@@ -37,6 +37,8 @@ const MAX_ACTIVE_TOOLS = 8
 const MAX_CONTRACT_FIELD = 2000
 /** Maximum accepted verdict note length. */
 const MAX_VERDICT_NOTE = 1000
+/** Instruction used when a recruit request carries no explicit guidance. */
+const DEFAULT_RECRUIT_INSTRUCTION = 'Continue this stage: make concrete progress on the stage contract and report what changed.'
 /** On-disk state document version; a mismatch means "start fresh". */
 const STATE_VERSION = 1
 /** Debounce for write-through persistence (assignments, pipes, artifacts). */
@@ -62,6 +64,7 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   verdict: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   pause: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   resume: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  recruit: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const PIPE_ACTION_SPECS = Object.freeze({
@@ -76,6 +79,7 @@ const STAGE_ACTION_SPECS = Object.freeze({
   set_contract: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   provide: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   verdict: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  recruit: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const ARTIFACT_ACTION_SPECS = Object.freeze({
@@ -778,6 +782,106 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
   }
 }
 
+/** Prompt text for a recruited stage member: contract + unread stage messages + instruction. */
+function recruitPromptText(runtime, rootSessionId, stage, instruction) {
+  const state = ensurePipelineState(runtime, rootSessionId)
+  const lines = [`You are the ${stage} stage of the pipeline rooted at ${rootSessionId}.`]
+  const contract = formatContractText(state.contracts?.[stage])
+  if (contract !== '') lines.push('', contract)
+  const pipe = runtime.pipes.get(rootSessionId)
+  const pending = (pipe?.messages ?? []).filter(message => message.to === stage && message.delivered !== true)
+  if (pending.length > 0) {
+    lines.push('', '[unread stage messages]')
+    for (const message of pending) lines.push(`- ${message.from} → ${stage}: ${message.text}`)
+  }
+  lines.push('', instruction)
+  return lines.join('\n')
+}
+
+/**
+ * Spawn-on-advance: recruit a fresh subagent into a stage that has no live
+ * member (retired executors cannot be woken). Uses the Host subagent service
+ * (`ctx.subagents`, provider "spawn"); the child starts from a self-contained
+ * prompt (stage contract + unread stage messages + instruction) and is pinned
+ * to the stage. Delivery is `caller`: the parent conversation is not notified.
+ */
+async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {}) {
+  if (runtime.disposed === true) return { ok: false, code: 'NOT_SUPPORTED', message: 'the pipeline runtime was disposed' }
+  if (stage === undefined) return { ok: false, code: 'INVALID_ARGUMENT', message: `recruit requires stage to be one of ${ASSIGNABLE_STAGES.join(', ')}`, details: { available: [...ASSIGNABLE_STAGES] } }
+  if (stage === 'ORCHESTRATE') return { ok: false, code: 'INVALID_ARGUMENT', message: 'ORCHESTRATE is the root session and cannot be recruited; assign or replace it instead', details: { stage } }
+  const state = ensurePipelineState(runtime, rootSessionId)
+  if (state.terminated === true) return { ok: false, code: 'CONFLICT', message: 'the pipeline is terminated; recruit is closed', details: { terminatedReason: state.terminatedReason ?? null } }
+  if (state.paused === true) return { ok: false, code: 'CONFLICT', message: 'the pipeline is paused; resume it before recruiting', details: { paused: true } }
+  const turnsUsed = Number(state.turnsUsed) || 0
+  const maxTurns = Number(state.budget?.maxTurns) || 0
+  if (maxTurns > 0 && turnsUsed >= maxTurns) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`, details: { maxTurns, turnsUsed } }
+  }
+  const observation = observeStore(hub)
+  const ids = stageIds(runtime, rootSessionId, stage, observation)
+  const liveIds = ids.filter(id => observation.liveSessions.has(id))
+  if (liveIds.length > 0 && options.force !== true) {
+    return {
+      ok: false,
+      code: 'CONFLICT',
+      message: `stage ${stage} already has ${liveIds.length} live session(s); release them or pass force:true`,
+      details: { stage, live: liveIds },
+    }
+  }
+  const subagents = serviceOf(env.ctx, 'subagents')
+  if (subagents === undefined || typeof subagents.startActivation !== 'function') {
+    return { ok: false, code: 'NOT_SUPPORTED', message: 'the subagent service is not mounted; recruit is unavailable' }
+  }
+  let parent
+  try {
+    parent = env.agents?.get?.(rootSessionId)
+  } catch {
+    parent = undefined
+  }
+  if (parent === undefined) {
+    return { ok: false, code: 'CONFLICT', message: 'the pipeline root session is not live; open its conversation before recruiting', details: { rootSessionId } }
+  }
+  const instruction = typeof options.instruction === 'string' && options.instruction.trim().length > 0
+    ? options.instruction.trim()
+    : DEFAULT_RECRUIT_INSTRUCTION
+  const prompt = recruitPromptText(runtime, rootSessionId, stage, instruction)
+  let activation
+  try {
+    const signal = new AbortController().signal
+    activation = await subagents.startActivation({
+      provider: typeof options.provider === 'string' && options.provider.trim() !== '' ? options.provider : 'spawn',
+      label: `pipeline ${stage} recruit`,
+      // startActivation takes ContentBlock[], exactly like a model message.
+      prompt: [{ type: 'text', text: prompt }],
+      parent,
+      signal,
+      delivery: 'caller',
+    })
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'UNAVAILABLE',
+      message: `no subagent backend accepted the recruit: ${String(error?.message ?? error)}`,
+      details: { stage },
+    }
+  }
+  const childId = textOf(activation?.childId)
+  if (childId === undefined) return { ok: false, code: 'INTERNAL', message: 'the subagent service returned no child session id' }
+  // Fire-and-forget: the child runs on its own; the pipeline observes it.
+  try {
+    activation?.result?.catch?.(() => {})
+  } catch { /* teardown only */ }
+  const overrides = runtime.assignments.get(rootSessionId) ?? {}
+  const current = stageIds(runtime, rootSessionId, stage, observation)
+  if (!current.includes(childId)) current.push(childId)
+  overrides[stage] = current
+  runtime.assignments.set(rootSessionId, overrides)
+  state.turnsUsed += 1
+  state.lastAdvancedAt = runtime.now()
+  touchPipeline(runtime, state)
+  return { ok: true, recruited: { sessionId: childId, stage }, prompt }
+}
+
 function pipelineStatus(runtime, rootSessionId, observation) {
   const state = ensurePipelineState(runtime, rootSessionId)
   const orchestrateIds = stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation)
@@ -1250,6 +1354,7 @@ function pipelineProvider(env) {
               verdict: { type: 'string', enum: ['pass', 'send_back'], required: true },
               note: { type: 'string' },
               advance: { type: 'bool', description: 'send_back only: also advance EXECUTE (best effort, budget gated).' },
+              recruit: { type: 'bool', description: 'send_back + advance: when no live executor accepts the nudge, recruit a fresh subagent.' },
             },
             description: 'Record the VALIDATE gate result: pass routes VALIDATE→HUMAN, send_back routes VALIDATE→EXECUTE and increments the round; advance:true nudges EXECUTE in the same call.',
           },
@@ -1274,6 +1379,16 @@ function pipelineProvider(env) {
             description: 'Set non-negative turn/token budgets (meters) of the pipeline and what an exhausted turn budget does: block advance or terminate the pipeline.',
           },
           terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' } } },
+          recruit: {
+            ...PIPELINE_ACTION_SPECS.recruit,
+            args: {
+              stage: { type: 'string', enum: ['EXECUTE', 'VALIDATE'], required: true },
+              instruction: { type: 'string' },
+              force: { type: 'bool' },
+              provider: { type: 'string' },
+            },
+            description: 'Spawn-on-advance: recruit a fresh subagent into an empty EXECUTE/VALIDATE stage using the Host subagent service; the prompt carries the stage contract and unread stage messages.',
+          },
           pause: {
             ...PIPELINE_ACTION_SPECS.pause,
             args: { reason: { type: 'string' } },
@@ -1456,6 +1571,9 @@ function pipelineProvider(env) {
         if (args?.advance !== undefined && typeof args.advance !== 'boolean') {
           return fail('INVALID_ARGUMENT', 'advance must be a boolean')
         }
+        if (args?.recruit !== undefined && typeof args.recruit !== 'boolean') {
+          return fail('INVALID_ARGUMENT', 'recruit must be a boolean')
+        }
         if (typeof args?.note === 'string' && args.note.length > MAX_VERDICT_NOTE) {
           return fail('OUT_OF_RANGE', `note exceeds ${MAX_VERDICT_NOTE} characters`, { details: { maxLength: MAX_VERDICT_NOTE } })
         }
@@ -1488,6 +1606,17 @@ function pipelineProvider(env) {
             if (nudged.warnings.length > 0) warnings.push(...nudged.warnings)
           } else {
             warnings.push(`advance skipped: ${nudged.message}`)
+          }
+          // Spawn-on-advance: when no live executor accepted the nudge, recruit
+          // a fresh one from the contract + unread send-back message. The
+          // verdict is already recorded, so a failed recruit is only a warning.
+          if (args?.recruit === true && (nudged.ok !== true || nudged.advanced.length === 0)) {
+            const recruited = await recruitStage(runtime, env, hub, rootSessionId, 'EXECUTE', { instruction: note ?? undefined })
+            if (recruited.ok === true) {
+              payload.recruited = recruited.recruited
+            } else {
+              warnings.push(`recruit skipped: ${recruited.message}`)
+            }
           }
         }
         return ok(payload, { uri: m.uri, ...warnings.length > 0 ? { warnings } : {} })
@@ -1577,6 +1706,25 @@ function pipelineProvider(env) {
           touchPipeline(runtime, state)
         }
         return ok({ paused: false, wasPaused }, { uri: m.uri })
+      },
+
+      async recruit(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const result = await recruitStage(runtime, env, hub, rootSessionId, stageOf(args?.stage), {
+          instruction: args?.instruction,
+          force: args?.force === true,
+          provider: args?.provider,
+        })
+        if (result.ok !== true) {
+          return fail(result.code, result.message, {
+            ...result.code === 'CONFLICT' || result.code === 'NOT_SUPPORTED' ? { retryable: false } : { retryable: result.code === 'UNAVAILABLE' },
+            ...result.details === undefined ? {} : { details: result.details },
+          })
+        }
+        return ok({ stage: result.recruited.stage, recruited: result.recruited.sessionId }, { uri: m.uri })
       },
 
       async draft_artifact(hub, m, args = {}, exec = {}) {
@@ -1949,8 +2097,13 @@ function stageProvider(env, pipeline, pipe) {
           },
           verdict: {
             ...STAGE_ACTION_SPECS.verdict,
-            args: { verdict: { type: 'string', enum: ['pass', 'send_back'], required: true }, note: { type: 'string' }, advance: { type: 'bool' } },
-            description: 'VALIDATE only: record the gate verdict (pass routes to HUMAN, send_back routes to EXECUTE); other stages return INVALID_ARGUMENT.',
+            args: { verdict: { type: 'string', enum: ['pass', 'send_back'], required: true }, note: { type: 'string' }, advance: { type: 'bool' }, recruit: { type: 'bool' } },
+            description: 'VALIDATE only: record the gate verdict (pass routes to HUMAN, send_back routes to EXECUTE and may recruit a fresh executor); other stages return INVALID_ARGUMENT.',
+          },
+          recruit: {
+            ...STAGE_ACTION_SPECS.recruit,
+            args: { instruction: { type: 'string' }, force: { type: 'bool' }, provider: { type: 'string' } },
+            description: 'Spawn-on-advance: recruit a fresh subagent into this stage (EXECUTE/VALIDATE) when no live member can be woken.',
           },
         },
         lifecycle: { states: ['cold', 'idle', 'running', 'waiting', 'done'] },
@@ -2009,6 +2162,12 @@ function stageProvider(env, pipeline, pipe) {
         return { ...result, uri: m.uri }
       },
 
+      async recruit(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        return run(hub, m, 'recruit', args)
+      },
+
       async verdict(hub, m, args = {}) {
         const blocked = ensureRuntimeUsable(runtime)
         if (blocked !== undefined) return blocked
@@ -2056,7 +2215,7 @@ export function createPipelineProviders(ctx, options = {}) {
   const controller = controllerOf(ctx)
   const runtime = createRuntime(options)
   runtime.notes = degradationNotes(ctx, { agents, sessions, controller })
-  const env = { runtime, agents, controller }
+  const env = { runtime, agents, controller, ctx }
   const pipeline = pipelineProvider(env)
   const pipe = pipeProvider(env)
   return {

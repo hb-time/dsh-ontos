@@ -124,6 +124,9 @@ window.__ModuleLoader__.load({
       'pipeline.assign': 'Assign',
       'pipeline.release': 'Remove',
       'pipeline.advance': 'Advance',
+      'pipeline.recruit': 'Recruit',
+      'pipeline.recruitHint': 'Spawn a fresh subagent for this empty stage using its contract and unread messages',
+      'pipeline.recruited': 'Recruited a fresh stage member',
       'pipeline.provide': 'Provide info',
       'pipeline.send': 'Send',
       'pipeline.from': 'From',
@@ -475,6 +478,9 @@ window.__ModuleLoader__.load({
       'pipeline.assign': '分配',
       'pipeline.release': '移出',
       'pipeline.advance': '推进',
+      'pipeline.recruit': '派新成员',
+      'pipeline.recruitHint': '该阶段没有 live 成员：按契约与未读消息派生一个新的子智能体',
+      'pipeline.recruited': '已派新阶段成员',
       'pipeline.provide': '提供信息',
       'pipeline.send': '发送',
       'pipeline.from': '来自',
@@ -5030,9 +5036,20 @@ window.__ModuleLoader__.load({
               onClick: async () => {
                 // One call records the verdict and nudges EXECUTE; the host keeps
                 // the gate result even if the nudge is budget-blocked.
-                await stageAction('gate-sendback', 'VALIDATE', 'verdict', { verdict: 'send_back', advance: true }, translate('pipeline.verdictSendBack'))
+                await stageAction('gate-sendback', 'VALIDATE', 'verdict',
+                  { verdict: 'send_back', advance: true, recruit: true }, translate('pipeline.verdictSendBack'))
               },
             }, translate('pipeline.gateSendBack')))
+          }
+          const hasLiveMember = entries.some(entry => entry.live !== false)
+          if ((stage === 'EXECUTE' || stage === 'VALIDATE') && hasLiveMember === false) {
+            actions.push(h('button', {
+              key: 'recruit', type: 'button', 'data-pm-stage-recruit': stage,
+              disabled: busy !== '' || pipelineTerminated || pipelinePaused,
+              title: translate('pipeline.recruitHint'),
+              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 }, busy !== '' || pipelineTerminated || pipelinePaused),
+              onClick: () => stageAction(`recruit-${stage}`, stage, 'recruit', {}, translate('pipeline.recruited')),
+            }, translate('pipeline.recruit')))
           }
           if (ASSIGNABLE_STAGES.includes(stage)) {
             actions.push(h('button', {
@@ -5078,6 +5095,7 @@ window.__ModuleLoader__.load({
                 stageHint(stage, state, meta)),
             ]),
             h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
+            (stage === 'EXECUTE' || stage === 'VALIDATE') ? noteFor(`recruit-${stage}`) : null,
             (() => {
               const contract = asRecord(stageObject.contract ?? asRecord(pipeline.contracts)[stage])
               const parts = [
