@@ -136,7 +136,11 @@
 - **暂停/恢复**：工具栏菜单里有「暂停/恢复」项（`pause {reason:"panel"}` / `resume`）；暂停时管道头显示 `paused` 徽标（title=原因），health 变为 `blocked`，`advance` 被拒绝但状态全部保留。
 - **管道头**：目标与预算均为行内可点编辑（预算有微型进度条）；**健康徽标**（`health.state`：ok / blocked[待决或预算耗尽] / attention[阶段 waiting] / terminated，reasons 作为 title）、`暂停/恢复` 与红字 `终止归档`（二次确认）直接放在健康徽标旁，不必进菜单。
 - **阶段流动计数**：每列头部显示该阶段的 `in N` / `out N`（按管道消息 from/to 统计），无消息的阶段不显示；阶段计数 chip 的 tooltip 列出该阶段成员会话标题；
+- **待决警示**：HUMAN 列有待决审批时整列带琥珀呼吸边框（`data-pm-lane-alert` + `pmv2-lane-alert`），空闲即恢复；卡片 dot 另有 APPROVE 状态琥珀脉冲（`pmv2-dot-waiting`）。
+- **编排卡**：ORCHESTRATE 根卡内嵌「最近推进 {age}」（`data-pm-stage-last-advance`），列头不再单独占行。
+- **工件 Markdown 预览**：展开工件时，含标题/列表/代码块的正文轻量渲染为块（`data-pm-preview-heading|li|code`，容器 `data-pm-artifact-preview-md="1"`）；纯文本保持原样与 240 字截断。
 - **表头信息重排**：角色说明收进阶段名 tooltip（`data-pm-stage-hint`），右侧让位给成员状态细分（`1 run · 1 idle`，`data-pm-stage-members`）与本列未投递角标（`data-pm-stage-undelivered`，点击一键投递）；
+- **单一入口**：契约编辑器只从常驻契约条进入（不再有独立「阶段契约」按钮）；暂停/终止只保留管道头按钮（工具栏菜单不再重复）。
 - **主次动作**：`推进` 是主按钮（`data-pm-stage-advance`，显示可推进人数 `Advance (N)`，禁用时 title 说明原因），`分配/阶段契约/提供信息` 为次级；TOOLS 列不再提供「提供信息」；
 - **空态可操作**：空阶段是虚线槽 + `+ 分配` 按钮；无契约的可分配阶段显示虚线 `+ 添加阶段契约`（点击直接开编辑器），有契约则常驻 1–2 行摘要；
 - **验证门禁条**：VALIDATE 列常驻 `data-pm-stage-gate`（Round、最近判定、`自动推进` 勾选），放行/打回按钮在门禁条内；打回按勾选决定 `advance/recruit`；
@@ -213,7 +217,7 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `49a0cc3c3ffa`（358830 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `3d1ba5813329`（361148 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；

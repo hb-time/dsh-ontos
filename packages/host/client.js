@@ -1641,6 +1641,16 @@ window.__ModuleLoader__.load({
 .pmv2-count { display: inline-block; animation: pmv2-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .pmv2-approval { animation: pmv2-attention 1.2s ease-out 1; }
 .pmv2-dot-run { animation: pmv2-pulse 2s ease-in-out infinite; }
+.pmv2-dot-waiting { animation: pmv2-waiting-pulse 2s ease-in-out infinite; }
+.pmv2-lane-alert { animation: pmv2-lane-pulse 2.2s ease-in-out infinite; }
+@keyframes pmv2-waiting-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(230, 162, 60, 0); }
+  50% { box-shadow: 0 0 0 3px rgba(230, 162, 60, 0.28); }
+}
+@keyframes pmv2-lane-pulse {
+  0%, 100% { border-color: var(--dsw-alias-state-warn-primary); }
+  50% { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); }
+}
 .pmv2-waterfall-live { animation: pmv2-pulse 1.2s ease-in-out infinite; }
 .pmv2-waterfall-live:hover { animation-play-state: paused; }
 .pmv2-popover { animation: pmv2-popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -4758,6 +4768,59 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        /** Lightweight Markdown preview: headings, lists and fenced code only. */
+        function renderPreviewBlocks(text) {
+          const nodes = []
+          const lines = String(text).split('\n')
+          let index = 0
+          while (index < lines.length) {
+            const line = lines[index]
+            const trimmed = line.trim()
+            if (trimmed.startsWith('```')) {
+              const code = []
+              index += 1
+              while (index < lines.length && lines[index].trim().startsWith('```') === false) {
+                code.push(lines[index])
+                index += 1
+              }
+              index += 1
+              nodes.push(h('pre', {
+                key: `code-${index}`, 'data-pm-preview-code': '1',
+                style: {
+                  margin: 0, padding: '3px 5px', borderRadius: 'var(--dsw-radius-sm)',
+                  background: 'var(--dsw-alias-bg-layer-1, rgba(127, 127, 127, 0.12))',
+                  fontFamily: 'var(--dsw-alias-font-family-mono, monospace)', fontSize: 10,
+                  whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 48, overflow: 'hidden',
+                },
+              }, code.join('\n')))
+              continue
+            }
+            if (/^#{1,3}\s+/.test(trimmed)) {
+              nodes.push(h('div', {
+                key: `h-${index}`, 'data-pm-preview-heading': '1',
+                style: { fontWeight: 700, fontSize: 11 },
+              }, trimmed.replace(/^#{1,3}\s+/, '')))
+              index += 1
+              continue
+            }
+            if (/^[-*]\s+/.test(trimmed)) {
+              nodes.push(h('div', {
+                key: `li-${index}`, 'data-pm-preview-li': '1',
+                style: { display: 'flex', gap: 4, minWidth: 0 },
+              }, [
+                h('span', { key: 'bullet', style: { flex: 'none' } }, '•'),
+                h('span', { key: 'text', style: { minWidth: 0, overflowWrap: 'anywhere' } }, trimmed.replace(/^[-*]\s+/, '')),
+              ]))
+              index += 1
+              continue
+            }
+            if (trimmed === '') { index += 1; continue }
+            nodes.push(h('div', { key: `p-${index}`, style: { overflowWrap: 'anywhere' } }, trimmed))
+            index += 1
+          }
+          return nodes
+        }
+
         /** HUMAN stage: pending approvals and versioned artifacts. */
         function renderHumanStage(meta) {
           const pendingIds = new Set(asArray(asRecord(meta).pending).map(entry => asText(entry.id)))
@@ -4880,10 +4943,19 @@ window.__ModuleLoader__.load({
                   'data-pm-artifact-history': artifactId,
                   style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 5px', fontSize: 10, color: 'var(--dsw-alias-label-secondary)' },
                 }, [
-                  preview === '' ? null : h('div', {
-                    key: 'preview', 'data-pm-artifact-preview': artifactId,
-                    style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 64, overflow: 'hidden', opacity: 0.9 },
-                  }, preview.length > 240 ? `${preview.slice(0, 240)}…` : preview),
+                  preview === '' ? null : (() => {
+                    const clipped = preview.length > 240 ? `${preview.slice(0, 240)}…` : preview
+                    // Markdown-ish content renders as compact blocks; plain text
+                    // keeps the exact pre-wrap preview (and its truncation rules).
+                    const markdown = /(^|\n)\s*(#{1,3}\s|[-*]\s|```)/.test(clipped)
+                    return h('div', {
+                      key: 'preview', 'data-pm-artifact-preview': artifactId,
+                      'data-pm-artifact-preview-md': markdown ? '1' : '0',
+                      style: markdown
+                        ? { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 96, overflow: 'hidden', opacity: 0.9 }
+                        : { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 64, overflow: 'hidden', opacity: 0.9 },
+                    }, markdown ? renderPreviewBlocks(clipped) : [clipped])
+                  })(),
                   h('div', { key: 'title', style: { fontWeight: 600 } }, translate('pipeline.artifactHistory')),
                   ...history.map((item, index) => {
                     const entry = asRecord(item)
@@ -5199,6 +5271,10 @@ window.__ModuleLoader__.load({
           }
           const laneUndelivered = pipeMessages.filter(message =>
             asText(asRecord(message).to) === stage && asRecord(message).delivered !== true).length
+          // HUMAN with pending decisions gets an amber breathing border so the
+          // operator notices the blocking lane without reading every row.
+          const humanPendingCount = stage === 'HUMAN' ? asArray(meta.pending).length : 0
+          const laneAlert = stage === 'HUMAN' && humanPendingCount > 0
           const actions = []
           if (ASSIGNABLE_STAGES.includes(stage)) {
             actions.push(h('button', {
@@ -5237,21 +5313,6 @@ window.__ModuleLoader__.load({
               onClick: () => stageAction(`recruit-${stage}`, stage, 'recruit', {}, translate('pipeline.recruited')),
             }, translate('pipeline.recruit')))
           }
-          if (ASSIGNABLE_STAGES.includes(stage)) {
-            actions.push(h('button', {
-              key: 'contract', type: 'button', 'data-pm-stage-contract': stage,
-              style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
-              onClick: () => {
-                const current = asRecord(asRecord(stageObjectOf(stage)?.contract ?? asRecord(pipeline.contracts)[stage]))
-                setContractForm({
-                  stage,
-                  input: asText(current.input) ?? '',
-                  output: asText(current.output) ?? '',
-                  acceptance: asText(current.acceptance) ?? '',
-                })
-              },
-            }, translate('pipeline.contract')))
-          }
           if (stage !== 'TOOLS') {
             actions.push(h('button', {
               key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
@@ -5265,13 +5326,17 @@ window.__ModuleLoader__.load({
             'data-pm-stage-state': state,
             'data-pm-stage-count': String(count),
             'data-pm-lane-surface': stage,
+            'data-pm-lane-alert': laneAlert ? '1' : undefined,
+            className: laneAlert ? 'pmv2-lane-alert' : undefined,
             style: {
               display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, position: 'relative',
               // A full-height lane surface: the five columns read as tracks
               // instead of floating text over the page background.
               minHeight: 320, height: '100%', padding: 6,
               background: 'var(--dsw-alias-bg-layer-1, transparent)',
-              border: '1px solid var(--dsw-alias-border-l1)',
+              border: laneAlert
+                ? '1px solid var(--dsw-alias-state-warn-primary)'
+                : '1px solid var(--dsw-alias-border-l1)',
               borderRadius: 'var(--dsw-radius-md)',
             },
           }, [
@@ -5447,13 +5512,6 @@ window.__ModuleLoader__.load({
                 },
               }, parts.join(' · '))
             })(),
-            stage === 'ORCHESTRATE' && pipeline.lastAdvancedAt !== null && pipeline.lastAdvancedAt !== undefined
-              && Number.isFinite(Number(pipeline.lastAdvancedAt))
-              ? h('div', {
-                key: 'last-advance', 'data-pm-stage-last-advance': String(pipeline.lastAdvancedAt),
-                style: { ...captionStyle, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-              }, translate('pipeline.lastAdvance', { age: waitingAge(pipeline.lastAdvancedAt) }))
-              : null,
             (() => {
               if (stage !== 'VALIDATE') return null
               const validation = asRecord(stageObject.verdict ?? pipeline.validation)
@@ -5568,13 +5626,22 @@ window.__ModuleLoader__.load({
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('span', {
                 key: 'dot',
-                className: lane === 'RUN' ? 'pmv2-dot-run' : undefined,
+                'data-pm-card-lane': lane,
+                className: lane === 'RUN' ? 'pmv2-dot-run' : lane === 'APPROVE' ? 'pmv2-dot-waiting' : undefined,
                 style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' },
               }),
               h('span', { key: 'title', title, style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, title),
               subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
             ].filter(Boolean)),
             meta === '' ? null : h('div', { key: 'meta', style: captionStyle }, meta),
+            stage === 'ORCHESTRATE' && id === pipelineRoot
+              && pipeline.lastAdvancedAt !== null && pipeline.lastAdvancedAt !== undefined
+              && Number.isFinite(Number(pipeline.lastAdvancedAt))
+              ? h('div', {
+                key: 'advance', 'data-pm-stage-last-advance': String(pipeline.lastAdvancedAt),
+                style: { ...captionStyle, marginTop: 2 },
+              }, translate('pipeline.lastAdvance', { age: waitingAge(pipeline.lastAdvancedAt) }))
+              : null,
             activity,
             // Pending decisions live in the HUMAN stage, not on each card.
             timelineOpen ? renderWaterfall(rows) : null,
@@ -5756,19 +5823,6 @@ window.__ModuleLoader__.load({
             item('drawer-overview', translate('panel.tab.overview'), () => panelStore.set('overview')),
             item('drawer-executions', translate('panel.tab.executions'), () => panelStore.set('executions')),
             item('drawer-console', translate('panel.tab.console'), () => panelStore.set('console')),
-            pipelineTerminated
-              ? null
-              : item(pipelinePaused ? 'resume' : 'pause', pipelinePaused ? translate('pipeline.resume') : translate('pipeline.pause'), () => {
-                const action = pipelinePaused ? 'resume' : 'pause'
-                invoke(`pipeline-${action}`, pipelineUri(), action, action === 'pause' ? { reason: 'panel' } : {}, translate(pipelinePaused ? 'pipeline.resumed' : 'pipeline.pausedOk'))
-              }),
-            pipelineTerminated
-              ? null
-              : item('terminate', confirmTerminate ? translate('pipeline.terminateConfirm') : translate('pipeline.terminate'), () => {
-                if (confirmTerminate !== true) { setConfirmTerminate(true); return }
-                setConfirmTerminate(false)
-                invoke('pipeline-terminate', `pm://dsh/pipeline/${encodeURIComponent(pipelineRoot)}`, 'terminate', { reason: 'panel' }, translate('pipeline.terminated'))
-              }),
           ].filter(Boolean))
         }
 
