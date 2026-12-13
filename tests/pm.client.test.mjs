@@ -1364,6 +1364,44 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
+    // A retired pipeline member (dsh/session live:false) is IDLE even when the
+    // agent projection still says RUN; live members keep the RUN dot and pulse.
+    const retiredMember = { id: 's-old', status: { lane: 'RUN', title: 'Old', origin: 'root', queue: {} } }
+    const liveMember = { id: 's-live', status: { lane: 'RUN', title: 'Live', origin: 'root', queue: {} } }
+    const regressionItems = [...items, retiredMember, liveMember]
+    states.tools[0] = laneState({
+      items: regressionItems,
+      total: regressionItems.length,
+      pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
+        { sessionId: 's-old', title: 'Old', state: 'idle', live: false },
+        { sessionId: 's-live', title: 'Live', state: 'running', live: true },
+        { sessionId: 's-run', title: 'Running session', state: 'running' },
+      ] } } })],
+    })
+    drainTimers()
+    await flush()
+    const memberTree = renderTools()
+    const memberCard = id => findAll(memberTree, node => node.props?.['data-pm-session'] === id
+      && node.props?.['data-pm-lane-card'] !== undefined)[0]
+    const cardDot = card => findAll(card ?? {}, node => node.type === 'span' && node.props?.style?.width === 8)[0]
+    const runPulse = card => findAll(card ?? {}, node => String(node.props?.className ?? '').includes('pmv2-dot-run')).length
+    const retiredCard = memberCard('s-old')
+    const liveCard = memberCard('s-live')
+    const laneAbsentCard = memberCard('s-run')
+    check('K159', retiredCard !== undefined
+      && cardDot(retiredCard)?.props.style?.background === 'var(--dsw-alias-state-idle-primary)'
+      && runPulse(retiredCard) === 0,
+      `retired=${cardDot(retiredCard)?.props.style?.background} pulse=${runPulse(retiredCard)}`)
+    check('K160', liveCard !== undefined && laneAbsentCard !== undefined
+      && cardDot(liveCard)?.props.style?.background === 'var(--dsw-alias-state-business-primary)'
+      && runPulse(liveCard) === 1
+      && cardDot(laneAbsentCard)?.props.style?.background === 'var(--dsw-alias-state-business-primary)'
+      && runPulse(laneAbsentCard) === 1,
+      `live=${cardDot(liveCard)?.props.style?.background}/${runPulse(liveCard)} absent=${cardDot(laneAbsentCard)?.props.style?.background}/${runPulse(laneAbsentCard)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+
     // Provide overlay from a stage button: target + text → pipe send; the
     // overlay closes on success and a Cancel never invokes anything.
     const overlayOf = () => findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]

@@ -118,7 +118,7 @@
 
 ```json
 { "rootSessionId": "session-…", "stage": "EXECUTE", "state": "running|idle|waiting|cold|done",
-  "count": 1, "sessions": [ { "sessionId": "…", "title": "…", "state": "running" } ],
+  "count": 1, "sessions": [ { "sessionId": "…", "title": "…", "state": "running", "live": true } ],
   "assignable": true, "contract": { "output": "模块A", "acceptance": "测试全绿" },
   "verdict": null, "hint": null, "pipelineHealth": "ok", "pipelineTerminated": false }
 ```
@@ -162,6 +162,7 @@
 - **次级界面**：执行记录 / 控制台 / 概览收进工具栏菜单，以覆盖层抽屉打开，不再是主界面的 Tab。
 - 数据来源：`list kind=dsh/pipeline`、`list kind=dsh/stage`、`list kind=dsh/pipe`、`list kind=dsh/artifact`、`list kind=dsh/approval`、`list kind=dsh/agent`、`list kind=dsh/event`，全部为读动词；写动作走 `/pm-rpc` 的 `pm/verb invoke`。
 - **stage 对象优先**：面板有五列状态/计数/契约/判定的权威来源是 `dsh/stage` 对象（`lanes.stages`）；对象缺失时回退到 pipeline 快照。
+- **存活权威**：成员状态以 `dsh/session.status.live` 为准——子智能体回合结束后 Host 的 `dsh/agent.lane` 可能仍停在 `RUN`（滞后），此时成员按 `idle` 处理（`sessions[i].live:false`，卡片 dot 显示灰点），阶段聚合不再卡在 running；TOOLS 列只把 **live 会话**的进行中工具调用算作活动，退役会话的「只有 start」事件不再显示为 ghost 工具。
 
 ### 客户端 data 属性（供离线测试断言）
 
@@ -204,12 +205,12 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `9f9a71e0139e`（337026 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `d0d4877d6beb`（337476 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 163/163（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 166/166（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

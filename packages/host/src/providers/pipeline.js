@@ -488,6 +488,10 @@ function sessionRecord(id, session, agent, approvalPending) {
       ?? textOf(read(session, 'status.parentSessionId'))
       ?? textOf(read(session, 'status.parentSession')),
     lane: textOf(read(agent, 'status.lane')),
+    // dsh/session is the authority on liveness: the agent projection can keep
+    // lane=RUN after a subagent's turn ended (retired session), so member state
+    // must clamp to the session's live flag instead of trusting a stale lane.
+    live: session === undefined ? undefined : read(session, 'status.live') === true,
     pendingCount: pending.length + (approvalPending ? 1 : 0),
   }
 }
@@ -553,6 +557,10 @@ function recordFor(observation, id) {
 
 function memberState(record) {
   if (record.pendingCount > 0) return 'waiting'
+  // A retired session can still carry a stale agent lane=RUN; it is idle, not
+  // running. Only live sessions (or hosts without a session projection) keep
+  // the lane-derived state.
+  if (record.live === false) return 'idle'
   if (record.lane === 'RUN') return 'running'
   if (record.lane === undefined) return 'cold'
   return 'idle'
@@ -564,6 +572,7 @@ function memberOf(record, rootSessionId) {
     title: record.title ?? record.id,
     state: memberState(record),
     origin: record.origin ?? (record.id === rootSessionId ? 'root' : null),
+    ...record.live === undefined ? {} : { live: record.live },
   }
 }
 
@@ -782,7 +791,13 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   // reassigned: its tool activity and pending decisions still need a lane.
   const memberIds = new Set([rootSessionId, ...orchestrateIds, ...executeIds, ...validateIds])
   const terminated = state.terminated === true
-  const active = activeTools(observation.events, memberIds)
+  // A tool start with no end from a retired session is history, not activity:
+  // keep only calls whose session is still live (hosts without a session
+  // projection keep the event-derived rows).
+  const active = activeTools(observation.events, memberIds).filter(call => {
+    const session = observation.sessions.get(call.sessionId)
+    return session === undefined || read(session, 'status.live') === true
+  })
   const pending = humanPending(observation.approvals, memberIds)
   const root = recordFor(observation, rootSessionId)
   const stages = {

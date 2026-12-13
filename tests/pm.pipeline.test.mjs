@@ -532,6 +532,55 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   scenario.dispose()
 }
 
+// ── 5d. retired sessions: stale agent lane and ghost tool activity ─────────
+
+{
+  // A finished subagent can keep lane=RUN in dsh/agent while its session is no
+  // longer live. The pipeline must trust dsh/session: the member is idle, the
+  // stage is idle, and its stale tool-start events are not active work.
+  const scenario = buildHub(fakeCtx({
+    agents: fakeAgents(['root', 'sub', 'gone']),
+    sessionController: fakeController(),
+  }), [
+    sessionMatter('root', { title: 'Root' }),
+    agentMatter('root'),
+    sessionMatter('sub', { title: 'Sub', origin: 'subagent', parentSession: 'root' }),
+    agentMatter('sub', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+    sessionMatter('gone', { title: 'Retired', live: false, origin: 'subagent', parentSession: 'root' }),
+    agentMatter('gone', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+    eventMatter(1, 'gone', { toolName: 'bash' }),
+    eventMatter(2, 'root', { toolName: 'read' }),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  await scenario.pipelineProvider.actions.assign(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'gone' })
+  await scenario.pipelineProvider.actions.release(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'sub' })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const gone = status.stages.EXECUTE.sessions.find(member => member.sessionId === 'gone')
+  check('P114', gone !== undefined && gone.state === 'idle' && gone.live === false
+    && status.stages.EXECUTE.state === 'idle',
+    JSON.stringify({ gone, execute: status.stages.EXECUTE.state }))
+  const active = status.stages.TOOLS.active
+  check('P114b', active.length === 1 && active[0].sessionId === 'root'
+    && active[0].toolName === 'read',
+    JSON.stringify(active.map(call => `${call.sessionId}:${call.toolName}`)))
+
+  // A live session with the same stale flag keeps running (authority wins).
+  const liveStatus = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), [
+    sessionMatter('root', { title: 'Root' }),
+    agentMatter('root'),
+    sessionMatter('sub', { title: 'Sub', origin: 'subagent', parentSession: 'root' }),
+    agentMatter('sub', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+  ])
+  await liveStatus.hub.sync({}, { force: true })
+  const runningSub = liveStatus.pipelineProvider.get(liveStatus.hub, 'root').status.stages.EXECUTE
+  check('P114c', runningSub.state === 'running' && runningSub.sessions[0].live === true,
+    JSON.stringify(runningSub.sessions))
+  scenario.dispose()
+  liveStatus.dispose()
+}
+
 // ── 6. set_goal, set_budget and terminate idempotence ──────────────────────
 
 {

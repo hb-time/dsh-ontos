@@ -5154,8 +5154,13 @@ window.__ModuleLoader__.load({
           const id = asText(agent.id) ?? ''
           const status = asRecord(agent.status)
           // `lane` stays the agent's run lane (dot colour, RUN pulse); the
-          // pipeline stage is a separate label carried by the card.
-          const lane = laneOf(agent)
+          // pipeline stage is a separate label carried by the card. A session
+          // the pipeline knows is retired (member live:false) is idle even when
+          // the Host's agent projection still says RUN.
+          const pipelineMember = [...ASSIGNABLE_STAGES]
+            .map(name => stageSessions(name).find(entry => entry.sessionId === id))
+            .find(entry => entry !== undefined)
+          const lane = pipelineMember?.live === false ? 'IDLE' : laneOf(agent)
           const stageAttr = stage ?? lane
           const title = asText(status.title) ?? id
           const subagent = status.origin === 'subagent'
@@ -5284,6 +5289,7 @@ window.__ModuleLoader__.load({
               title: asText(asRecord(entry).title) ?? asText(asRecord(agentById.get(sessionId)?.status).title) ?? sessionId,
               state: asText(asRecord(entry).state) ?? 'idle',
               origin: asText(asRecord(entry).origin),
+              live: asRecord(entry).live === false ? false : undefined,
               agent: agentById.get(sessionId),
             }
           }).filter(entry => entry.sessionId !== '')
