@@ -3056,6 +3056,205 @@ function makeLocaleFace(active) {
       && calls.length === callsBeforeNoDock
       && stageColumns(noDockTree).length === 5,
       `dock=${findAll(noDockTree, node => node.props?.['data-pm-dock'] !== undefined).length} calls=${calls.length - callsBeforeNoDock}`)
+    // ── Tactical Obsidian Telemetry: accents, badges, materials, ports ─────
+    const uuidSession = '3f7785c5-9c1a-4d0e-8f7b-2d03282fe50f'
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const accentTree = renderTools()
+    const laneSurfaces = findAll(accentTree, node => node.props?.['data-pm-lane-surface'] !== undefined)
+    const accentOf = stage => laneSurfaces.find(node => node.props['data-pm-lane-surface'] === stage)?.props['data-pm-lane-accent']
+    check('K223', laneSurfaces.length === 5
+      && accentOf('ORCHESTRATE') === 'rgb(59, 130, 246)' && accentOf('EXECUTE') === 'rgb(6, 182, 212)'
+      && accentOf('TOOLS') === 'rgb(168, 85, 247)' && accentOf('VALIDATE') === 'rgb(16, 185, 129)'
+      && accentOf('HUMAN') === 'rgb(245, 158, 11)'
+      && laneSurfaces.every(node => String(node.props.className ?? '').split(' ').includes('pmv2-lane')),
+      `accents=${JSON.stringify(laneSurfaces.map(node => [node.props['data-pm-lane-surface'], node.props['data-pm-lane-accent']]))}`)
+    // Session badges: short tags, coloured dots and last-4 UUID tags.
+    const designItems = [...items, { id: uuidSession, status: { lane: 'IDLE', title: 'Uuid session', origin: 'root', queue: {} } }]
+    states.tools[0] = laneState({ items: designItems, total: designItems.length, pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'running', sessions: [
+        { sessionId: 's-sub', title: 'Child', state: 'idle', live: true },
+        { sessionId: uuidSession, title: 'Uuid session', state: 'idle', live: true },
+      ] },
+      TOOLS: { state: 'running', servers: [], active: [
+        { sessionId: 's-run', toolName: 'bash', phase: 'start', at: Date.now() - 1000, callId: 'c1' },
+        { sessionId: uuidSession, toolName: 'edit', phase: 'start', at: Date.now() - 500, callId: 'c2' },
+      ] },
+    } })] })
+    drainTimers()
+    await flush()
+    const badgeTree = renderTools()
+    const subBadge = findAll(cardOf(badgeTree, 's-sub') ?? {}, node => node.props?.['data-pm-session-badge'] !== undefined)[0]
+    const uuidBadge = findAll(cardOf(badgeTree, uuidSession) ?? {}, node => node.props?.['data-pm-session-badge'] !== undefined)[0]
+    const badgeDot = findAll(subBadge ?? {}, node => node.props?.['aria-hidden'] === 'true')[0]
+    const shortToolRow = findAll(badgeTree, node => node.props?.['data-pm-tool-active'] === 's-run:bash')[0]
+    const uuidToolRow = findAll(badgeTree, node => node.props?.['data-pm-tool-active'] === `${uuidSession}:edit`)[0]
+    check('K224', subBadge?.props['data-pm-session-badge'] === '#s-sub'
+      && badgeDot !== undefined && /rgb|var\(/.test(String(badgeDot.props.style?.background))
+      && /#s-run/.test(textOf(shortToolRow))
+      && uuidBadge?.props['data-pm-session-badge'] === '#e50f'
+      && /#e50f/.test(textOf(uuidToolRow)) && textOf(uuidToolRow).includes(uuidSession) === false,
+      `sub=${subBadge?.props['data-pm-session-badge']} uuid=${uuidBadge?.props['data-pm-session-badge']} tool=${JSON.stringify(textOf(shortToolRow))} uuidRow=${JSON.stringify(textOf(uuidToolRow))}`)
+    // Card titles strip seeded system prompts; real titles survive verbatim.
+    const promptTitle = 'You are the EXECUTE stage and must act.'
+    const blankPromptTitle = 'You are the EXECUTE stage.'
+    const titleItems = [...items,
+      { id: 's-strip', status: { lane: 'IDLE', title: promptTitle, queue: {} } },
+      { id: 's-blank', status: { lane: 'IDLE', title: blankPromptTitle, queue: {} } },
+    ]
+    states.tools[0] = laneState({ items: titleItems, total: titleItems.length, pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'idle', sessions: [
+        { sessionId: 's-strip', title: promptTitle, state: 'idle', live: true },
+        { sessionId: 's-sub', title: 'Child', state: 'idle', live: true },
+        { sessionId: 's-blank', title: blankPromptTitle, state: 'idle', live: true },
+      ] },
+    } })] })
+    drainTimers()
+    await flush()
+    const titleTree = renderTools()
+    const titleTextOf = (id, raw) => {
+      const card = cardOf(titleTree, id)
+      const span = findAll(card ?? {}, node => node.props?.title === raw)[0]
+      return textOf(span)
+    }
+    const strippedTitle = titleTextOf('s-strip', promptTitle)
+    const childTitle = titleTextOf('s-sub', 'Child')
+    const blankTitle = titleTextOf('s-blank', blankPromptTitle)
+    check('K225', /You are/.test(strippedTitle) === false && childTitle === 'Child'
+      && /^(Worker|pipeline\.cardRole) #\d+$/.test(blankTitle),
+      `stripped=${JSON.stringify(strippedTitle)} child=${JSON.stringify(childTitle)} blank=${JSON.stringify(blankTitle)}`)
+    // Material classes: active / retired / running cards.
+    const materialItems = [...items, { id: 's-old', status: { lane: 'RUN', title: 'Retired run', queue: {} } }]
+    states.tools[0] = laneState({ items: materialItems, total: materialItems.length, pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'running', sessions: [
+        { sessionId: 's-run', title: 'Running session', state: 'running', live: true },
+        { sessionId: 's-sub', title: 'Child', state: 'idle', live: true },
+        { sessionId: 's-old', title: 'Retired run', state: 'idle', live: false },
+      ] },
+    } })] })
+    drainTimers()
+    await flush()
+    const materialTree = renderTools()
+    const classOf = id => String(cardOf(materialTree, id)?.props.className ?? '')
+    check('K226', classOf('s-sub').split(' ').includes('pmv2-card-active')
+      && classOf('s-old').split(' ').includes('pmv2-card-retired')
+      && classOf('s-run').split(' ').includes('pmv2-card-running')
+      && cardOf(materialTree, 's-run')?.props['data-pm-card-running'] === '1'
+      && classOf('s-sub').split(' ').includes('pmv2-card-running') === false,
+      `run=${classOf('s-run')} sub=${classOf('s-sub')} old=${classOf('s-old')}`)
+    // Two-row lane header: meta row holds members/in-out, top row holds the
+    // state chip and the undelivered button.
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', messages: [
+      { seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: true, text: 'go' },
+      { seq: 2, from: 'TOOLS', to: 'EXECUTE', delivered: false, text: 'back' },
+    ] }] })
+    drainTimers()
+    await flush()
+    const headerTree = renderTools()
+    const laneOf = stage => findAll(headerTree, node => node.props?.['data-pm-lane-surface'] === stage)[0]
+    const rowOf = lane => findAll(lane ?? {}, node => node.props?.className === 'pmv2-lane-head-row')[0]
+    const metaOf = lane => findAll(lane ?? {}, node => node.props?.className === 'pmv2-lane-head-meta')[0]
+    const execLane = laneOf('EXECUTE')
+    const validateLane = laneOf('VALIDATE')
+    const execMeta = metaOf(execLane)
+    const execRow = rowOf(execLane)
+    const validateMeta = metaOf(validateLane)
+    check('K227', execMeta !== undefined && execRow !== undefined && validateMeta !== undefined
+      && findAll(execMeta, node => node.props?.['data-pm-stage-members'] !== undefined).length === 1
+      && findAll(execMeta, node => node.props?.['data-pm-stage-in'] !== undefined).length === 1
+      && findAll(execMeta, node => node.props?.['data-pm-stage-out'] !== undefined).length === 1
+      && findAll(validateMeta, node => node.props?.['data-pm-stage-in'] !== undefined).length === 1
+      && findAll(execRow, node => node.props?.['data-pm-stage-state-chip'] !== undefined).length === 1
+      && findAll(execRow, node => node.props?.['data-pm-stage-undelivered'] !== undefined).length === 1
+      && findAll(execMeta, node => node.props?.['data-pm-stage-undelivered'] !== undefined).length === 0,
+      `meta=${execMeta !== undefined} row=${execRow !== undefined} undelivered=${findAll(execRow ?? {}, node => node.props?.['data-pm-stage-undelivered'] !== undefined).length}`)
+    // Gate stacking: chips row + verdict row, equal-width verdict buttons.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stagePolicies: { VALIDATE: { preset: 'readonly' } }, stages: {
+      VALIDATE: { state: 'idle', sessions: [{ sessionId: 's-wait2', title: 'Waiting session 2', state: 'idle', live: true }] },
+    } })] })
+    drainTimers()
+    await flush()
+    const gateTree = renderTools()
+    const gate = findAll(gateTree, node => node.props?.['data-pm-stage-gate'] !== undefined)[0]
+    const chipsRow = findAll(gate ?? {}, node => node.props?.key === 'row-chips')[0]
+    const verdictRow = findAll(gate ?? {}, node => node.props?.key === 'row-verdict')[0]
+    const passButton = findAll(gate ?? {}, node => node.props?.['data-pm-stage-pass'] !== undefined)[0]
+    const sendbackButton = findAll(gate ?? {}, node => node.props?.['data-pm-stage-sendback'] !== undefined)[0]
+    const policyToggle = findAll(gate ?? {}, node => node.props?.['data-pm-stage-policy-edit'] !== undefined)[0]
+    check('K228', chipsRow !== undefined && verdictRow !== undefined
+      && findAll(chipsRow, node => node.props?.['data-pm-stage-gate-round'] !== undefined).length === 1
+      && findAll(chipsRow, node => node.props?.['data-pm-stage-policy'] !== undefined).length === 1
+      && findAll(verdictRow, node => node.props?.['data-pm-stage-gate-last'] !== undefined).length === 1
+      && findAll(verdictRow, node => node.props?.['data-pm-stage-gate-auto'] !== undefined).length === 1
+      && passButton?.props.style?.flex === 1 && sendbackButton?.props.style?.flex === 1
+      && textOf(policyToggle) === 'preset',
+      `chips=${chipsRow !== undefined} verdict=${verdictRow !== undefined} passFlex=${passButton?.props.style?.flex} sendbackFlex=${sendbackButton?.props.style?.flex}`)
+    // Motion toggle: full -> reduced -> full, mirrored on the panel root.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const rootMotionOf = tree => findAll(tree, node => node.props?.['data-pm-motion'] !== undefined)[0]
+    const fullTree = renderTools()
+    const fullToggle = findAll(fullTree, node => node.props?.['data-pm-motion-toggle'] !== undefined)[0]
+    const fullRoot = rootMotionOf(fullTree)
+    fullToggle.props.onClick()
+    await flush()
+    const reducedTree = renderTools()
+    const reducedToggle = findAll(reducedTree, node => node.props?.['data-pm-motion-toggle'] !== undefined)[0]
+    const reducedRoot = rootMotionOf(reducedTree)
+    reducedToggle.props.onClick()
+    await flush()
+    const restoredTree = renderTools()
+    const restoredRoot = rootMotionOf(restoredTree)
+    check('K229', fullToggle?.props['data-pm-motion-toggle'] === 'full'
+      && fullRoot?.props['data-pm-motion'] === 'full'
+      && String(fullRoot.props.className).includes('pmv2-motion-reduced') === false
+      && reducedToggle?.props['data-pm-motion-toggle'] === 'reduced'
+      && reducedRoot?.props['data-pm-motion'] === 'reduced'
+      && String(reducedRoot.props.className).includes('pmv2-motion-reduced')
+      && restoredRoot?.props['data-pm-motion'] === 'full'
+      && String(restoredRoot.props.className).includes('pmv2-motion-reduced') === false,
+      `full=${fullRoot?.props['data-pm-motion']} reduced=${reducedRoot?.props['data-pm-motion']} restored=${restoredRoot?.props['data-pm-motion']}`)
+    // Tabular numerals on the budget chip and card stats.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const tabularTree = renderTools()
+    const tabularBudgetChip = findAll(tabularTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const statsRows = findAll(tabularTree, node => node.props?.['data-pm-card-stats'] !== undefined)
+    check('K230', String(tabularBudgetChip?.props.className ?? '').split(' ').includes('pmv2-tabular')
+      && statsRows.length > 0
+      && statsRows.every(node => String(node.props.className ?? '').split(' ').includes('pmv2-tabular')),
+      `budget=${tabularBudgetChip?.props.className} stats=${statsRows.map(node => node.props.className).join('|')}`)
+    // Extracted motion CSS: responsive scroll-snap + reduced-motion + tokens.
+    const cssTree = renderPanel()
+    const cssNode = findAll(cssTree, node => node.props?.className === 'pmv2-motion')[0]
+    const css = textOf(cssNode)
+    check('K231', /@media \(max-width: 1023px\)/.test(css) && /\.pmv2-stages-grid/.test(css)
+      && /scroll-snap-type: x mandatory/.test(css) && /prefers-reduced-motion: reduce/.test(css)
+      && !/#[0-9a-f]{3,6}\b/i.test(css),
+      `cssChars=${css.length} media=${/@media \(max-width: 1023px\)/.test(css)}`)
+    // Link ports: cards, tool rows and pipe rows expose their anchors.
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', messages: [
+      { seq: 7, from: 'EXECUTE', to: 'VALIDATE', delivered: true, text: 'link' },
+    ] }] })
+    drainTimers()
+    await flush()
+    const portTree = renderTools()
+    const portCards = findAll(portTree, node => node.props?.['data-pm-lane-card'] !== undefined)
+    const toolPortRow = findAll(portTree, node => node.props?.['data-pm-tool-active'] !== undefined)[0]
+    const pipePortRow = findAll(portTree, node => node.props?.['data-pm-pipe-message'] !== undefined)[0]
+    check('K232', portCards.length > 0
+      && portCards.every(node => node.props['data-pm-card-port-left'] === node.props['data-pm-session']
+        && node.props['data-pm-card-port-right'] === node.props['data-pm-session'])
+      && toolPortRow?.props['data-pm-tool-port-left'] === 's-run'
+      && pipePortRow?.props['data-pm-pipe-port-down'] === '7'
+      && pipePortRow?.props['data-pm-pipe-port-up'] === '7',
+      `cards=${portCards.map(node => [node.props['data-pm-session'], node.props['data-pm-card-port-left'], node.props['data-pm-card-port-right']]).join('|')} pipe=${pipePortRow?.props['data-pm-pipe-port-down']}/${pipePortRow?.props['data-pm-pipe-port-up']}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
     // Normalise focus for the dock suite: a card click toggles focus, so the
     // pair of click-then-blur below clears whichever side of the toggle we are on.
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
@@ -3826,9 +4025,11 @@ function makeLocaleFace(active) {
       && middle !== undefined
       && (middle.children ?? []).flat(Infinity).filter(Boolean).length > 1
       && (middle.children ?? []).flat(Infinity).filter(Boolean).every(child => child?.props?.['data-pm-workspace-tabs'] !== undefined
-        || child?.props?.['data-pm-lane-width'] !== undefined)
+        || child?.props?.['data-pm-lane-width'] !== undefined
+        || child?.props?.['data-pm-motion-toggle'] !== undefined)
       && findAll(middle ?? {}, node => node.props?.['data-pm-workspace-tabs'] !== undefined).length === 1
       && findAll(middle ?? {}, node => node.props?.['data-pm-lane-width'] !== undefined).length === 1
+      && findAll(middle ?? {}, node => node.props?.['data-pm-motion-toggle'] !== undefined).length === 1
       && findAll(middle ?? {}, node => node.props?.['data-pm-toolbar-lane'] !== undefined).length === 0
       && /Multi-agent run lanes/.test(barText) === false
       && actionsToggle().props.className?.includes('pmv2-icon-button') === true

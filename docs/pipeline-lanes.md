@@ -217,6 +217,11 @@
 - **有界巡航（Cruise，默认关闭）**：`set_cruise {enabled, maxSendBacks(1–5), reset}`。开启后由派生读取路径驱动（无独立守护进程）：EXECUTE 完成一轮且 VALIDATE 无 live 成员时自动「记录并投递 EXECUTE→VALIDATE + recruit 只读验证体 + 推进 VALIDATE」；VALIDATE `send_back` 未处理时自动打回 EXECUTE，**受 `maxSendBacks` 上限约束**（默认 2）。遇到验证通过进入 HUMAN、待人工审批、预算达 80%、暂停/终止立即停并在 `status.cruise.stopped` 写明原因；`enabled:false` 或 `reset:true` 恢复手动模式。
 - **急停（Emergency Stop）**：`terminate {interrupt:true}`（或 `pause {interrupt:true}`）在终止/暂停的同时调用 Host `controller.cancel({sessionId})` 中断所有 live 成员当前回合（保留 inbox），返回 `interrupted/cancelled/failures`；面板的红色 `急停` 按钮两次确认后发送该动作。
 - **分级提醒**：面板根元素 `data-pm-attention=human|none` 聚合所有管道——存在待决审批或 health=blocked 时为 `human`，并在页面失焦时闪烁浏览器标题；已授权桌面通知时额外弹一条系统通知，未授权时工具栏出现 `开启通知` 按钮。
+- **视觉系统（Tactical Obsidian Telemetry）**：面板根 `.pmv2-panel` 使用 L0 深空点阵基板（24px 点阵 + 顶部冷色径向晕光）；每列 `.pmv2-lane` 是 L1 毛玻璃凹槽，顶部 2px 泳道主光条 + 16px 向下渐变光晕；活跃卡 `pmv2-card-active`（亮面深蓝灰 + 顶部内高光）与退役卡 `pmv2-card-retired`（哑光凹陷 + 虚线 + 55% 饱和）形成材质反差；五泳道光谱：编排 `rgb(59,130,246)`、执行 `rgb(6,182,212)`、工具 `rgb(168,85,247)`、验证 `rgb(16,185,129)`、人工 `rgb(245,158,11)`（`data-pm-lane-accent`）。运行中卡片有 1px conic 流光描边（`pmv2-card-running`）。
+- **会话色彩指纹**：同一 `sessionId` 的成员卡与 TOOLS 行使用同一枚短标（`data-pm-session-badge`，如 `#e50f` / `#s-run`），色相由 id 哈希稳定映射；执行卡标题自动剥离系统提示词前缀，卡片元数据（模型/目录）降为 11px 弱灰。
+- **紧凑布局**：泳道头改两行（第一行名称+状态+未投递角标，第二行 `1 运行 · 2 空闲 | 收1 发1`）；VALIDATE 门禁拆为 chips 行 + verdict/auto 行 + 等宽双按钮，杜绝裁切；所有计数使用 `pmv2-tabular` 等宽数字。
+- **动效开关与响应式**：工具栏 `data-pm-motion-toggle` 在完整/精简间切换（根 `data-pm-motion` + `pmv2-motion-reduced`，系统 `prefers-reduced-motion` 仍优先）；`<1024px` 时五列改为 240px 定宽 + 横向 scroll-snap 滚动。
+- **连线锚点预留**：成员卡 `data-pm-card-port-left/right`、工具行 `data-pm-tool-port-left`、管道消息 `data-pm-pipe-port-up/down` 已就位，供下一步 SVG 神经连线层直接取坐标；当前未开启任何连线绘制。
 - **任务状态条**：`data-pm-task-bar` 仅在 ≥2 条活跃管道时出现，每条只显示任务名、焦点阶段与红点（待人工/阻塞），点击即切换管道。
 - **对话区一键升级**：共享 dock 的 `转入泳道`（`data-pm-dock-upgrade`）把当前会话初始化为管道（目标取会话标题、套默认契约/预算/VALIDATE 只读策略）并打开面板，不需要手抄目标。
 - **泳道宽度可切换**：工具栏 `data-pm-lane-width` 在意图加权（0.9/1.3/1/1/1.2）与全等宽（1/1/1/1/1）之间切换。

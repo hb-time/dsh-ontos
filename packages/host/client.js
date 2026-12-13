@@ -116,6 +116,10 @@ window.__ModuleLoader__.load({
       'pipeline.laneWidthHint': 'Toggle lane widths between intent-weighted and equal columns',
       'pipeline.laneEqual': 'Equal lanes',
       'pipeline.laneWeights': 'Weighted lanes',
+      'pipeline.motionFull': 'Motion: full',
+      'pipeline.motionReduced': 'Motion: reduced',
+      'pipeline.motionHint': 'Toggle the optical motion layer (the OS reduced-motion preference still wins)',
+      'pipeline.cardRole': 'Worker',
       'pipeline.taskBar': 'Active tasks',
       'pipeline.notifyTitle': 'ProgramMatter needs you',
       'pipeline.notifyBody': 'A pipeline is waiting for a human decision or is blocked.',
@@ -564,6 +568,10 @@ window.__ModuleLoader__.load({
       'pipeline.laneWidthHint': '在意图加权与等宽泳道之间切换',
       'pipeline.laneEqual': '等宽',
       'pipeline.laneWeights': '加权宽',
+      'pipeline.motionFull': '动效：完整',
+      'pipeline.motionReduced': '动效：精简',
+      'pipeline.motionHint': '切换光学动效层（系统减少动效偏好仍然优先）',
+      'pipeline.cardRole': '执行体',
       'pipeline.taskBar': '活跃任务',
       'pipeline.notifyTitle': 'ProgramMatter 需要你',
       'pipeline.notifyBody': '有管道在等待人工决策或已阻塞。',
@@ -2156,6 +2164,87 @@ window.__ModuleLoader__.load({
   .pmv2-body button, .pmv2-body input, .pmv2-tabs button, .pmv2-dock button, .pmv2-dock input { transition: none; }
   .pmv2-body button:active:not(:disabled), .pmv2-dock button:active:not(:disabled) { transform: none; }
 }
+/* ── Tactical Obsidian Telemetry materials ─────────────────────────────── */
+.pmv2-panel {
+  --pmv2-l0: rgb(7, 9, 13);
+  --pmv2-l1: rgba(14, 18, 25, 0.82);
+  --pmv2-l2: rgb(19, 26, 38);
+  --pmv2-l2r: rgb(11, 14, 19);
+  --pmv2-line: rgba(255, 255, 255, 0.06);
+  --pmv2-line-strong: rgba(255, 255, 255, 0.12);
+  --pmv2-text-dim: rgba(230, 236, 245, 0.55);
+  position: relative;
+  background-color: var(--pmv2-l0);
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% -12%, rgba(59, 130, 246, 0.10), transparent 58%);
+  background-size: 24px 24px, 100% 100%;
+  border-radius: var(--dsw-radius-md);
+}
+.pmv2-lane {
+  background: var(--pmv2-l1) !important;
+  border: 1px solid var(--pmv2-line) !important;
+  overflow: hidden;
+}
+.pmv2-lane::before {
+  content: '';
+  position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: var(--pmv2-lane-color, var(--dsw-alias-border-l1));
+  pointer-events: none;
+}
+.pmv2-lane::after {
+  content: '';
+  position: absolute; inset: 0 0 auto 0; height: 16px;
+  background: linear-gradient(to bottom, var(--pmv2-lane-glow, transparent), transparent);
+  pointer-events: none;
+}
+.pmv2-card-active {
+  background: var(--pmv2-l2) !important;
+  border-color: var(--pmv2-line-strong) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+.pmv2-card-retired {
+  background: var(--pmv2-l2r) !important;
+  border-style: dashed !important;
+  opacity: 0.55;
+  filter: saturate(0.55);
+}
+.pmv2-tabular, .pmv2-tabular * { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+.pmv2-lane-head-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.pmv2-lane-head-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pmv2-session-badge { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+/* Runtime conic border tracer: only the card whose session is RUNning. */
+@property --pmv2-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+.pmv2-card-running { position: relative; }
+.pmv2-card-running::before {
+  content: '';
+  position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
+  background: conic-gradient(from var(--pmv2-angle), transparent 0%, var(--pmv2-lane-color, rgb(34, 211, 238)) 18%, transparent 34%, transparent 100%);
+  -webkit-mask: linear-gradient(rgb(0, 0, 0) 0 0) content-box, linear-gradient(rgb(0, 0, 0) 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: pmv2-border-trace 2.4s linear infinite;
+}
+@keyframes pmv2-border-trace { to { --pmv2-angle: 360deg; } }
+/* Motion mode: 精简 disables the optical layer; the OS preference wins too. */
+.pmv2-motion-reduced .pmv2-card-running::before,
+.pmv2-motion-reduced .pmv2-dot-run { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .pmv2-card-running::before, .pmv2-dot-run { animation: none !important; }
+  .pmv2-card { animation: none !important; }
+}
+/* Responsive: five columns stay on one row; narrow widths scroll-snap. */
+@media (max-width: 1023px) {
+  .pmv2-stages-grid {
+    grid-template-columns: repeat(5, 240px) !important;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 4px;
+  }
+  .pmv2-stages-grid > [data-pm-lane-surface] { scroll-snap-align: start; }
+}
+
 `
     const LANES = ['IDLE', 'RUN', 'APPROVE']
     /**
@@ -2206,12 +2295,74 @@ window.__ModuleLoader__.load({
         readonly: true,
       },
     ]
+    // Tactical Obsidian Telemetry: five-lane optical spectrum. L0/L1/L2/L3
+    // materials live in the panel stylesheet; these are the only lane hues.
     const STAGE_COLORS = {
-      ORCHESTRATE: 'var(--dsw-alias-brand-primary)',
-      EXECUTE: 'var(--dsw-alias-state-business-primary)',
-      TOOLS: 'var(--dsw-alias-label-secondary)',
-      VALIDATE: 'var(--dsw-alias-state-success-primary)',
-      HUMAN: 'var(--dsw-alias-state-warn-primary)',
+      ORCHESTRATE: 'rgb(59, 130, 246)',
+      EXECUTE: 'rgb(6, 182, 212)',
+      TOOLS: 'rgb(168, 85, 247)',
+      VALIDATE: 'rgb(16, 185, 129)',
+      HUMAN: 'rgb(245, 158, 11)',
+    }
+    const STAGE_ACCENTS = {
+      ORCHESTRATE: 'rgb(96, 165, 250)',
+      EXECUTE: 'rgb(34, 211, 238)',
+      TOOLS: 'rgb(192, 132, 252)',
+      VALIDATE: 'rgb(52, 211, 153)',
+      HUMAN: 'rgb(251, 191, 36)',
+    }
+    const STAGE_GLOWS = {
+      ORCHESTRATE: 'rgba(59, 130, 246, 0.14)',
+      EXECUTE: 'rgba(6, 182, 212, 0.14)',
+      TOOLS: 'rgba(168, 85, 247, 0.14)',
+      VALIDATE: 'rgba(16, 185, 129, 0.14)',
+      HUMAN: 'rgba(245, 158, 11, 0.14)',
+    }
+    // A stable colour fingerprint per session: the same badge colour is used on
+    // the member card and on every tool row that session produced.
+    const SESSION_TAG_COLORS = [
+      'rgb(34, 211, 238)', 'rgb(167, 139, 250)', 'rgb(52, 211, 153)', 'rgb(251, 191, 36)',
+      'rgb(244, 114, 182)', 'rgb(96, 165, 250)', 'rgb(251, 146, 60)', 'rgb(45, 212, 191)',
+    ]
+    const TABULAR = { fontVariantNumeric: 'tabular-nums', fontFeatureSettings: '"tnum"' }
+    function sessionTag(id) {
+      const raw = String(id ?? '').replace(/^session-/, '')
+      if (raw.length === 0) return '#0000'
+      if (raw.length <= 12) return `#${raw}`
+      return `#${raw.slice(-4)}`
+    }
+    function sessionTagColor(id) {
+      const clean = String(id ?? '').replace(/[^0-9a-fA-F]/g, '')
+      let hash = 0
+      for (const char of clean) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+      return SESSION_TAG_COLORS[hash % SESSION_TAG_COLORS.length]
+    }
+    function sessionBadge(id) {
+      return h('span', {
+        key: 'tag', 'data-pm-session-badge': sessionTag(id),
+        title: String(id ?? ''),
+        style: {
+          ...TABULAR, display: 'inline-flex', alignItems: 'center', gap: 3, flex: 'none',
+          fontSize: 10, letterSpacing: '0.02em', color: 'var(--dsw-alias-label-secondary)',
+        },
+      }, [
+        h('span', {
+          key: 'dot', 'aria-hidden': 'true',
+          style: { width: 6, height: 6, borderRadius: 999, background: sessionTagColor(id), flex: 'none' },
+        }),
+        sessionTag(id),
+      ])
+    }
+    /** Strip the seeded system prompt from a card title; keep real titles. */
+    function displayCardTitle(rawTitle, id, index) {
+      const raw = String(rawTitle ?? '').trim()
+      const stripped = raw
+        .replace(/^You are (?:the )?[A-Za-z ]{0,40}(?:stage|agent)[^.]*\.?\s*/i, '')
+        .replace(/^你(?:是|负责)[^。]{0,60}。?\s*/, '')
+        .trim()
+      if (stripped.length > 0 && stripped !== raw) return stripped
+      if (stripped.length > 0) return stripped
+      return `${translate('pipeline.cardRole')} #${Number(index) + 1}`
     }
     const DOCK_MODES = ['queue', 'steer', 'inject']
     const LANE_POLL_MS = 2000
@@ -3491,6 +3642,7 @@ window.__ModuleLoader__.load({
         const [templateMenuOpen, setTemplateMenuOpen] = ReactRef.useState(false)
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
         const [laneWidthMode, setLaneWidthMode] = ReactRef.useState('asymmetric')
+        const [motionMode, setMotionMode] = ReactRef.useState('full')
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -4822,6 +4974,7 @@ window.__ModuleLoader__.load({
               ])
               : h('span', {
                 key: 'budget', 'data-pm-pipeline-budget': `${turnsUsed}/${maxTurns}`,
+                className: 'pmv2-tabular',
                 role: 'button', tabIndex: 0,
                 title: translate('pipeline.budgetEdit'),
                 style: { ...captionStyle, display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none', cursor: 'pointer' },
@@ -5049,6 +5202,8 @@ window.__ModuleLoader__.load({
                 return h('div', {
                   key: `m-${String(seq ?? '')}`,
                   'data-pm-pipe-message': String(seq ?? ''),
+                  'data-pm-pipe-port-down': String(seq ?? ''),
+                  'data-pm-pipe-port-up': String(seq ?? ''),
                   'data-pm-pipe-from': asText(asRecord(message).from) ?? '',
                   'data-pm-pipe-to': to,
                   role: target === undefined ? undefined : 'button',
@@ -5179,6 +5334,7 @@ window.__ModuleLoader__.load({
               ...active.slice(0, 8).map((call, index) => h('div', {
                 key: `a-${index}`,
                 'data-pm-tool-active': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
+                'data-pm-tool-port-left': asText(asRecord(call).sessionId) ?? '',
                 role: 'button', tabIndex: 0,
                 title: translate('pipeline.inspectorOpen'),
                 onClick: () => setInspector({ kind: 'tool', call }),
@@ -5195,8 +5351,8 @@ window.__ModuleLoader__.load({
                 h('span', {
                   key: 'tool', style: { fontWeight: 600, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
                 }, asText(asRecord(call).toolName) ?? 'tool'),
-                h('span', { key: 'session', style: { ...captionStyle, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, asText(asRecord(call).sessionId) ?? ''),
-                h('span', { key: 'age', style: { ...captionStyle, flex: 'none' } }, waitingAge(asRecord(call).at)),
+                sessionBadge(asText(asRecord(call).sessionId) ?? ''),
+                h('span', { key: 'age', className: 'pmv2-tabular', style: { ...captionStyle, flex: 'none', marginLeft: 'auto' } }, waitingAge(asRecord(call).at)),
               ])),
             ]),
           ])
@@ -5829,7 +5985,8 @@ window.__ModuleLoader__.load({
             'data-pm-stage-count': String(count),
             'data-pm-lane-surface': stage,
             'data-pm-lane-alert': laneAlert ? '1' : undefined,
-            className: laneAlert ? 'pmv2-lane-alert' : undefined,
+            'data-pm-lane-accent': STAGE_COLORS[stage],
+            className: `pmv2-lane${laneAlert ? ' pmv2-lane-alert' : ''}`,
             style: {
               display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, position: 'relative',
               // A full-height lane surface: the five columns read as tracks
@@ -5840,9 +5997,12 @@ window.__ModuleLoader__.load({
                 ? '1px solid var(--dsw-alias-state-warn-primary)'
                 : '1px solid var(--dsw-alias-border-l1)',
               borderRadius: 'var(--dsw-radius-md)',
+              '--pmv2-lane-color': laneAlert ? 'var(--dsw-alias-state-warn-primary)' : STAGE_COLORS[stage],
+              '--pmv2-lane-glow': STAGE_GLOWS[stage],
             },
           }, [
-            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 5, padding: '4px 2px', borderBottom: `2px solid ${STAGE_COLORS[stage]}` } }, [
+            h('div', { key: 'head', style: { display: 'flex', flexDirection: 'column', gap: 3, padding: '4px 2px', borderBottom: `2px solid ${STAGE_COLORS[stage]}` } }, [
+              h('div', { key: 'row-top', className: 'pmv2-lane-head-row' }, [
               h('span', {
                 key: 'name', title: stageHint(stage, state, meta),
                 'data-pm-stage-hint': stageHint(stage, state, meta),
@@ -5864,19 +6024,10 @@ window.__ModuleLoader__.load({
                 title: entries.length === 0 ? undefined : entries.map(entry => entry.title).join(' · '),
                 style: { ...captionStyle, flex: 'none', color: stageStateColor(state) },
               }, state === 'idle' ? String(count) : `${count} · ${stageStateText(state)}`),
-              inbound === 0 && outbound === 0
-                ? null
-                : h('span', { key: 'flows', style: { ...captionStyle, flex: 'none', display: 'inline-flex', gap: 5 } }, [
-                  h('span', { key: 'in', 'data-pm-stage-in': String(inbound) }, translate('pipeline.pipeIn', { count: inbound })),
-                  h('span', { key: 'out', 'data-pm-stage-out': String(outbound) }, translate('pipeline.pipeOut', { count: outbound })),
-                ]),
               h('span', {
                 key: 'right',
                 style: { marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' },
               }, [
-                memberBreakdown === '' ? null : h('span', {
-                  key: 'members', 'data-pm-stage-members': memberBreakdown, style: captionStyle,
-                }, memberBreakdown),
                 laneUndelivered === 0 ? null : h('button', {
                   key: 'undelivered', type: 'button', 'data-pm-stage-undelivered': String(laneUndelivered),
                   title: translate('pipeline.laneUndelivered', { count: laneUndelivered }),
@@ -5887,6 +6038,18 @@ window.__ModuleLoader__.load({
                   },
                   onClick: () => pipeAction(`lane-deliver-${stage}`, 'deliver', {}, translate('pipeline.provided')),
                 }, translate('pipeline.laneUndelivered', { count: laneUndelivered })),
+              ].filter(Boolean)),
+              ]),
+              h('div', { key: 'row-meta', className: 'pmv2-lane-head-meta' }, [
+                memberBreakdown === '' ? null : h('span', {
+                  key: 'members', 'data-pm-stage-members': memberBreakdown, className: 'pmv2-tabular', style: captionStyle,
+                }, memberBreakdown),
+                inbound === 0 && outbound === 0
+                  ? null
+                  : h('span', { key: 'flows', className: 'pmv2-tabular', style: { ...captionStyle, flex: 'none', display: 'inline-flex', gap: 5 } }, [
+                    h('span', { key: 'in', 'data-pm-stage-in': String(inbound) }, translate('pipeline.pipeIn', { count: inbound })),
+                    h('span', { key: 'out', 'data-pm-stage-out': String(outbound) }, translate('pipeline.pipeOut', { count: outbound })),
+                  ]),
               ].filter(Boolean)),
             ]),
             h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
@@ -6005,7 +6168,8 @@ window.__ModuleLoader__.load({
                     background: 'var(--dsw-alias-bg-layer-2, transparent)',
                   },
                 }, [
-                  h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+                  h('div', { key: 'head', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+                  h('div', { key: 'row-chips', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
                     h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.gateLabel')),
                     h('span', { key: 'round', 'data-pm-stage-gate-round': String(round), style: { ...captionStyle, flex: 'none' } },
                       translate('pipeline.verdictRound', { count: round })),
@@ -6073,6 +6237,8 @@ window.__ModuleLoader__.load({
                       ].filter(Boolean))
                       : null,
                     noteFor('policy-VALIDATE'),
+                  ]),
+                  h('div', { key: 'row-verdict', style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } }, [
                     h('span', {
                       key: 'last', 'data-pm-stage-gate-last': verdict ?? 'none',
                       title: asText(validation.note) ?? '',
@@ -6109,15 +6275,16 @@ window.__ModuleLoader__.load({
                       translate('pipeline.gateAuto'),
                     ]),
                   ]),
+                  ]),
                   entries.length === 0
                     ? null
-                    : h('div', { key: 'buttons', style: { display: 'flex', gap: 5 } }, [
+                    : h('div', { key: 'buttons', style: { display: 'flex', gap: 5, marginTop: 2 } }, [
                       h('button', {
                         key: 'pass', type: 'button', 'data-pm-stage-pass': '1',
                         disabled: busy !== '' || pipelineTerminated,
                         title: pipelineTerminated ? translate('pipeline.terminated') : translate('pipeline.gatePass'),
                         style: withDisabled({
-                          ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
+                          ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11, flex: 1, justifyContent: 'center',
                           color: 'var(--dsw-alias-state-success-primary)',
                           borderColor: 'var(--dsw-alias-state-success-primary)',
                         }, busy !== '' || pipelineTerminated),
@@ -6130,7 +6297,7 @@ window.__ModuleLoader__.load({
                         disabled: busy !== '' || pipelineTerminated,
                         title: pipelineTerminated ? translate('pipeline.terminated') : translate('pipeline.gateSendBack'),
                         style: withDisabled({
-                          ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
+                          ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11, flex: 1, justifyContent: 'center',
                           color: 'var(--dsw-alias-state-warn-primary)',
                           borderColor: 'var(--dsw-alias-state-warn-primary)',
                         }, busy !== '' || pipelineTerminated),
@@ -6361,7 +6528,8 @@ window.__ModuleLoader__.load({
             .find(entry => entry !== undefined)
           const lane = pipelineMember?.live === false ? 'IDLE' : laneOf(agent)
           const stageAttr = stage ?? lane
-          const title = asText(status.title) ?? id
+          const rawTitle = asText(status.title) ?? id
+          const title = displayCardTitle(rawTitle, id, index)
           const subagent = status.origin === 'subagent'
           const queue = asRecord(status.queue)
           // A request decided here disappears at once; the next poll would
@@ -6402,7 +6570,10 @@ window.__ModuleLoader__.load({
             },
             ref: node => registerCard(id, node),
             'data-pm-card-retired': pipelineMember?.live === false ? '1' : undefined,
-            className: `pmv2-card${focusedCard ? ' pmv2-card-focused' : ''}${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
+            'data-pm-card-port-left': id,
+            'data-pm-card-port-right': id,
+            'data-pm-card-running': lane === 'RUN' ? '1' : undefined,
+            className: `pmv2-card ${pipelineMember?.live === false ? 'pmv2-card-retired' : 'pmv2-card-active'}${lane === 'RUN' ? ' pmv2-card-running' : ''}${focusedCard ? ' pmv2-card-focused' : ''}${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
             style: {
               ...laneCardStyle,
               cursor: 'pointer',
@@ -6419,10 +6590,11 @@ window.__ModuleLoader__.load({
                 className: lane === 'RUN' ? 'pmv2-dot-run' : lane === 'APPROVE' ? 'pmv2-dot-waiting' : undefined,
                 style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' },
               }),
-              h('span', { key: 'title', title, style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, title),
+              h('span', { key: 'title', title: rawTitle, style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, title),
+              sessionBadge(id),
               subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
             ].filter(Boolean)),
-            meta === '' ? null : h('div', { key: 'meta', style: captionStyle }, meta),
+            meta === '' ? null : h('div', { key: 'meta', style: { ...captionStyle, fontSize: 11, opacity: 0.55, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, meta),
             (() => {
               const lastRun = asRecord(pipelineMember?.lastRun)
               const at = Number(lastRun.at)
@@ -6438,7 +6610,7 @@ window.__ModuleLoader__.load({
               return h('div', {
                 key: 'digest', 'data-pm-card-digest': summary,
                 title: excerpt ?? '',
-                style: { ...captionStyle, display: 'flex', gap: 4, minWidth: 0, opacity: 0.9 },
+                style: { ...captionStyle, ...TABULAR, display: 'flex', gap: 4, minWidth: 0, opacity: 0.9 },
               }, [
                 h('span', { key: 'summary', style: { flex: 'none' } }, summary),
                 excerpt === undefined ? null : h('span', {
@@ -6460,6 +6632,7 @@ window.__ModuleLoader__.load({
               ].filter(Boolean).join(' · ')
               return h('div', {
                 key: 'stats', 'data-pm-card-stats': retired ? 'retired' : 'live',
+                className: 'pmv2-tabular',
                 style: { ...captionStyle, opacity: retired ? 0.8 : 1, display: 'flex', alignItems: 'center', gap: 4 },
               }, [
                 h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, stats),
@@ -7359,6 +7532,8 @@ window.__ModuleLoader__.load({
           key: 'tools',
           'data-pm-tools': 'lanes',
           'data-pm-attention': humanAttention ? 'human' : 'none',
+          'data-pm-motion': motionMode,
+          className: `pmv2-panel${motionMode === 'reduced' ? ' pmv2-motion-reduced' : ''}`,
           // Full height: the lane list scrolls inside, the dock is a footer that
           // follows the body width (no viewport-fixed positioning).
           style: { position: 'relative', display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0, height: '100%' },
@@ -7411,6 +7586,13 @@ window.__ModuleLoader__.load({
                 onClick: () => setLaneWidthMode(current => current === 'equal' ? 'asymmetric' : 'equal'),
                 style: { ...buttonStyle, minHeight: 22, padding: '1px 7px', fontSize: 10, flex: 'none' },
               }, laneWidthMode === 'equal' ? translate('pipeline.laneEqual') : translate('pipeline.laneWeights')),
+              h('button', {
+                key: 'motion-mode', type: 'button',
+                'data-pm-motion-toggle': motionMode,
+                title: translate('pipeline.motionHint'),
+                onClick: () => setMotionMode(current => current === 'full' ? 'reduced' : 'full'),
+                style: { ...buttonStyle, minHeight: 22, padding: '1px 7px', fontSize: 10, flex: 'none' },
+              }, motionMode === 'full' ? translate('pipeline.motionFull') : translate('pipeline.motionReduced')),
             ]),
             typeof Notification !== 'undefined' && Notification.permission === 'default' && humanAttention === true
               ? h('button', {
@@ -7459,6 +7641,7 @@ window.__ModuleLoader__.load({
           }, [h('div', {
             key: 'stages',
             'data-pm-stages': '1',
+            className: 'pmv2-stages-grid',
             style: {
               display: 'grid',
               gridTemplateColumns: activeStages
