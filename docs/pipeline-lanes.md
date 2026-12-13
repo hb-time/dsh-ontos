@@ -216,7 +216,11 @@
 - **三档硬预算**：`maxTurns`/`maxTokens`/`maxToolCalls` 任一耗尽都会拦住 `advance` 与 `recruit`（`CONFLICT`，`details` 带三类当前用量）；`onExceeded:'terminate'` 时第一次超限即终止并记录 `turn/token/tool-call budget exhausted (used/max)`。
 - **有界巡航（Cruise，默认关闭）**：`set_cruise {enabled, maxSendBacks(1–5), reset}`。开启后由派生读取路径驱动（无独立守护进程）：EXECUTE 完成一轮且 VALIDATE 无 live 成员时自动「记录并投递 EXECUTE→VALIDATE + recruit 只读验证体 + 推进 VALIDATE」；VALIDATE `send_back` 未处理时自动打回 EXECUTE，**受 `maxSendBacks` 上限约束**（默认 2）。遇到验证通过进入 HUMAN、待人工审批、预算达 80%、暂停/终止立即停并在 `status.cruise.stopped` 写明原因；`enabled:false` 或 `reset:true` 恢复手动模式。
 - **急停（Emergency Stop）**：`terminate {interrupt:true}`（或 `pause {interrupt:true}`）在终止/暂停的同时调用 Host `controller.cancel({sessionId})` 中断所有 live 成员当前回合（保留 inbox），返回 `interrupted/cancelled/failures`；面板的红色 `急停` 按钮两次确认后发送该动作。
-- **分级提醒**：面板根元素 `data-pm-attention=human|none` 聚合所有管道——存在待决审批或 health=blocked 时为 `human`，并在页面失焦时闪烁浏览器标题；正常执行不打扰。
+- **分级提醒**：面板根元素 `data-pm-attention=human|none` 聚合所有管道——存在待决审批或 health=blocked 时为 `human`，并在页面失焦时闪烁浏览器标题；已授权桌面通知时额外弹一条系统通知，未授权时工具栏出现 `开启通知` 按钮。
+- **任务状态条**：`data-pm-task-bar` 仅在 ≥2 条活跃管道时出现，每条只显示任务名、焦点阶段与红点（待人工/阻塞），点击即切换管道。
+- **对话区一键升级**：共享 dock 的 `转入泳道`（`data-pm-dock-upgrade`）把当前会话初始化为管道（目标取会话标题、套默认契约/预算/VALIDATE 只读策略）并打开面板，不需要手抄目标。
+- **泳道宽度可切换**：工具栏 `data-pm-lane-width` 在意图加权（0.9/1.3/1/1/1.2）与全等宽（1/1/1/1/1）之间切换。
+- **契约编辑入抽屉**：点击阶段契约条不再弹居中覆盖层，而是在右侧检视抽屉（`data-pm-inspector=contract`）内编辑 input/output/acceptance，关闭抽屉即清空草稿。
 - **推进重试**：全部 live 成员都拒绝 prompt 时不再直接失败：记 `status.pendingAdvance{stage,text,attempts,at,lastError}`，按 `advanceRetryDelayMs`（默认 1500ms）最多重试 `advanceRetryAttempts`（默认 2）次；成功后清除，暂停/终止/dispose 时取消。
 - **阶段执行策略**：`set_policy {stage, preset}`（R1，持久化）给阶段钉一个 agent preset；面板 VALIDATE 门禁条内自带 preset 编辑入口（`data-pm-stage-policy-edit/input/save/clear`，Enter 保存），无需进 Console；`recruit` 时以 `agentPreset` 传给 `subagents.startActivation`（显式 `preset` 参数优先），VALIDATE 可用只读 preset 实现真正的只读验证者；后端不支持 preset 时自动回退为父级组装并回 `warnings`。
 - **验证只读**：`set_policy {stage:'VALIDATE', preset:'readonly'}` 后，`recruit` 的 VALIDATE 子智能体会挂该 preset，从而在 Host 层去掉 `write/edit/apply_patch` 与 shell 工具。仓库自带可安装示例 [`examples/readonly-preset/`](examples/readonly-preset/README.md)：`plugin_manager { action: install_bundle, target: '<repo>/examples/readonly-preset' }` 安装后即可使用。实机已验证：子智能体 `agentPreset=readonly`、`request/header` 工具表无写工具、被要求创建探针文件时回 `NO-WRITE-TOOL` 且文件不存在。手工 assign 的验证者仍受自身 preset 约束，PM 只能保证分配独立性。

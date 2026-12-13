@@ -2899,6 +2899,171 @@ function makeLocaleFace(active) {
       && findAll(pendingTree, node => node.props?.['data-pm-pipeline-pause'] !== undefined).length === 1
       && findAll(pendingTree, node => node.props?.['data-pm-pipeline-terminate'] !== undefined).length === 1,
       `blocked=${blockedAttention} ok=${okAttention} pending=${pendingAttention}`)
+    // ── final usability: lane widths, task bar, drawer contract, notify, upgrade
+    const stagesOf = tree => findAll(tree, node => node.props?.['data-pm-stages'] !== undefined)[0]
+    const laneWidthOf = tree => findAll(tree, node => node.props?.['data-pm-lane-width'] !== undefined)[0]
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    const weightedWidthTree = renderTools()
+    const weightedButton = laneWidthOf(weightedWidthTree)
+    const weightedTemplate = String(stagesOf(weightedWidthTree)?.props.style?.gridTemplateColumns ?? '')
+    weightedButton.props.onClick()
+    await flush()
+    const equalWidthTree = renderTools()
+    const equalButton = laneWidthOf(equalWidthTree)
+    const equalTemplate = String(stagesOf(equalWidthTree)?.props.style?.gridTemplateColumns ?? '')
+    equalButton.props.onClick()
+    await flush()
+    const restoredButton = laneWidthOf(renderTools())
+    const restoredTemplate = String(stagesOf(renderTools())?.props.style?.gridTemplateColumns ?? '')
+    check('K217', weightedButton?.props['data-pm-lane-width'] === 'asymmetric'
+      && /0\.9fr/.test(weightedTemplate) && /1\.3fr/.test(weightedTemplate) && /1\.2fr/.test(weightedTemplate)
+      && equalButton?.props['data-pm-lane-width'] === 'equal'
+      && equalTemplate === Array.from({ length: 5 }, () => 'minmax(200px, 1fr)').join(' ')
+      && restoredButton?.props['data-pm-lane-width'] === 'asymmetric'
+      && restoredTemplate === weightedTemplate,
+      `weighted=${weightedTemplate} equal=${equalTemplate} restored=${restoredButton?.props['data-pm-lane-width']}`)
+    // Task bar: one chip per active pipeline, attention marker and selection.
+    states.tools[0] = laneState({ pipelines: [
+      pipelineOf({ rootSessionId: 's-idle', title: 'Idle session' }),
+      pipelineOf({ rootSessionId: 's-run', title: 'Running session', health: { state: 'blocked' } }),
+    ] })
+    drainTimers()
+    await flush()
+    const taskTree = renderTools()
+    const taskBar = findAll(taskTree, node => node.props?.['data-pm-task-bar'] !== undefined)[0]
+    const tasks = findAll(taskBar ?? {}, node => node.props?.['data-pm-task'] !== undefined)
+    const idleTask = tasks.find(node => node.props['data-pm-task'] === 's-idle')
+    const runTask = tasks.find(node => node.props['data-pm-task'] === 's-run')
+    runTask.props.onClick()
+    await flush()
+    const switchedTaskTree = renderTools()
+    const switchedTasks = findAll(switchedTaskTree, node => node.props?.['data-pm-task'] !== undefined)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ rootSessionId: 's-idle' })] })
+    drainTimers()
+    await flush()
+    const singleTaskBar = findAll(renderTools(), node => node.props?.['data-pm-task-bar'] !== undefined).length
+    const manyPipelines = Array.from({ length: 10 }, (unused, index) => pipelineOf({ rootSessionId: `ws-${index}`, title: `Task ${index}` }))
+    states.tools[0] = laneState({ pipelines: manyPipelines })
+    drainTimers()
+    await flush()
+    const cappedTasks = findAll(renderTools(), node => node.props?.['data-pm-task'] !== undefined)
+    check('K218', taskBar !== undefined && tasks.map(node => node.props['data-pm-task']).join(',') === 's-idle,s-run'
+      && idleTask?.props['aria-pressed'] === true && runTask?.props['aria-pressed'] === false
+      && idleTask?.props['data-pm-task-attention'] === 'none' && runTask?.props['data-pm-task-attention'] === 'human'
+      && findAll(switchedTaskTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline'] === 's-run'
+      && switchedTasks.find(node => node.props['data-pm-task'] === 's-run')?.props['aria-pressed'] === true
+      && singleTaskBar === 0 && cappedTasks.length === 8,
+      `tasks=${tasks.map(node => node.props['data-pm-task']).join(',')} switched=${findAll(switchedTaskTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']} single=${singleTaskBar} capped=${cappedTasks.length}`)
+    // Contract editor in the drawer: prefilled form, save, close clears state.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ contracts: {
+      EXECUTE: { input: 'tasks', output: 'module A', acceptance: 'tests green' },
+    } })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-stage-contract-chip'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    const contractDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const drawerContractForm = findAll(contractDrawer ?? {}, node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    const contractFieldOf = key => findAll(drawerContractForm ?? {}, node => node.props?.[`data-pm-contract-${key}`] !== undefined)[0]
+    contractFieldOf('output').props.onChange({ target: { value: 'module B' } })
+    await flush()
+    const callsBeforeDrawerSave = calls.length
+    findAll(renderTools(), node => node.props?.['data-pm-contract-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const drawerSaveCalls = calls.slice(callsBeforeDrawerSave)
+      .filter(call => call.body.verb === 'invoke' && call.body.args?.action === 'set_contract')
+    const afterDrawerSaveTree = renderTools()
+    const afterDrawerSaveInspector = findAll(afterDrawerSaveTree, node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    findAll(afterDrawerSaveTree, node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    const drawerClosed = renderTools()
+    findAll(drawerClosed, node => node.props?.['data-pm-stage-contract-chip'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    const reopenedForm = findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    check('K219', contractDrawer?.props['data-pm-inspector'] === 'contract'
+      && drawerContractForm?.props['data-pm-contract-form'] === 'EXECUTE'
+      && contractFieldOf('input')?.type === 'textarea' && contractFieldOf('output')?.type === 'textarea'
+      && contractFieldOf('acceptance')?.type === 'textarea'
+      && contractFieldOf('input').props.value === 'tasks' && contractFieldOf('output').props.value === 'module A'
+      && drawerSaveCalls.length === 1
+      && drawerSaveCalls[0].body.args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
+      && JSON.stringify(drawerSaveCalls[0].body.args.args) === JSON.stringify({ input: 'tasks', output: 'module B', acceptance: 'tests green' })
+      && afterDrawerSaveInspector?.props['data-pm-inspector'] === 'contract'
+      && findAll(afterDrawerSaveTree, node => node.props?.['data-pm-contract-form'] !== undefined).length === 0
+      && findAll(drawerClosed, node => node.props?.['data-pm-inspector'] !== undefined).length === 0
+      && findAll(reopenedForm ?? {}, node => node.props?.['data-pm-contract-output'] !== undefined)[0]?.props.value === 'module A',
+      `inspector=${contractDrawer?.props['data-pm-inspector']} save=${JSON.stringify(drawerSaveCalls.map(call => call.body.args))} reopened=${findAll(reopenedForm ?? {}, node => node.props?.['data-pm-contract-output'] !== undefined)[0]?.props.value}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0]?.props.onClick()
+    await flush()
+    // Desktop notification opt-in appears for human-attention, wired to the API.
+    const realNotification = globalThis.Notification
+    let permissionRequests = 0
+    globalThis.Notification = class { static permission = 'default'; static requestPermission() { permissionRequests += 1; return Promise.resolve('default') } }
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'blocked' }, stages: { HUMAN: { state: 'idle', pending: [], artifacts: [] } } })] })
+    drainTimers()
+    await flush()
+    const notifyButton = findAll(renderTools(), node => node.props?.['data-pm-attention-enable'] !== undefined)[0]
+    notifyButton.props.onClick()
+    await flush()
+    const permissionCalls = permissionRequests
+    globalThis.Notification = class { static permission = 'granted'; static requestPermission() { permissionRequests += 1; return Promise.resolve('granted') } }
+    let grantedTree = null
+    let grantedThrew = false
+    try { grantedTree = renderTools() } catch { grantedThrew = true }
+    const grantedAttention = grantedTree === null ? undefined : findAll(grantedTree, node => node.props?.['data-pm-attention'] !== undefined)[0]?.props['data-pm-attention']
+    const grantedButtonCount = grantedTree === null ? -1 : findAll(grantedTree, node => node.props?.['data-pm-attention-enable'] !== undefined).length
+    globalThis.Notification = realNotification
+    check('K220', notifyButton !== undefined && permissionCalls === 1
+      && grantedThrew === false && grantedAttention === 'human' && grantedButtonCount === 0,
+      `requests=${permissionCalls} attention=${grantedAttention} enabledButton=${grantedButtonCount} threw=${grantedThrew}`)
+    // Dock upgrade: probe the pipeline, scaffold missing pieces, open the panel.
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    const upgradeTree = renderTools()
+    const upgradeButton = findAll(upgradeTree, node => node.props?.['data-pm-dock-upgrade'] !== undefined)[0]
+    const callsBeforeUpgrade = calls.length
+    const selectedBeforeUpgrade = selected.length
+    upgradeButton.props.onClick()
+    await flush(300)
+    const upgradeCalls = calls.slice(callsBeforeUpgrade)
+    const upgradeGetCalls = upgradeCalls.filter(call => call.body.verb === 'get')
+    const upgradeInvokes = upgradeCalls.filter(call => call.body.verb === 'invoke')
+    const upgradeActions = upgradeInvokes.map(call => call.body.args?.action)
+    check('K221', upgradeButton?.props['data-pm-dock-upgrade'] === 'idle'
+      && upgradeGetCalls.length === 1 && upgradeGetCalls[0].body.args.uri === 'pm://dsh/pipeline/s-run'
+      && upgradeActions.join(',') === 'set_goal,set_contract,set_contract,set_budget,set_policy'
+      && upgradeInvokes.every(call => call.body.args.uri === 'pm://dsh/pipeline/s-run')
+      && JSON.stringify(upgradeInvokes[0].body.args.args) === JSON.stringify({ text: 's-run' })
+      && JSON.stringify(upgradeInvokes[3].body.args.args) === JSON.stringify({ maxTurns: 20 })
+      && JSON.stringify(upgradeInvokes[4].body.args.args) === JSON.stringify({ stage: 'VALIDATE', preset: 'readonly' })
+      && selected.length === selectedBeforeUpgrade + 1 && selected.at(-1) === 'programmatter',
+      `get=${JSON.stringify(upgradeGetCalls.map(call => call.body.args))} actions=${upgradeActions.join(',')} selected=${selected.at(-1)}`)
+    // Without a focused session there is no dock and no upgrade entry point:
+    // closing the dock must leave the stage columns intact and send nothing.
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
+      .props.onClick({ target: { closest: () => null } })
+    await flush()
+    drainTimers()
+    const callsBeforeNoDock = calls.length
+    const noDockTree = renderTools()
+    check('K222', findAll(noDockTree, node => node.props?.['data-pm-dock'] !== undefined).length === 0
+      && findAll(noDockTree, node => node.props?.['data-pm-dock-upgrade'] !== undefined).length === 0
+      && calls.length === callsBeforeNoDock
+      && stageColumns(noDockTree).length === 5,
+      `dock=${findAll(noDockTree, node => node.props?.['data-pm-dock'] !== undefined).length} calls=${calls.length - callsBeforeNoDock}`)
+    // Normalise focus for the dock suite: a card click toggles focus, so the
+    // pair of click-then-blur below clears whichever side of the toggle we are on.
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
+      .props.onClick({ target: { closest: () => null } })
+    await flush()
+    drainTimers()
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -3648,18 +3813,32 @@ function makeLocaleFace(active) {
 
     // One row, two buttons: the old Refresh / New session buttons moved inside
     // the left popover and only the two toggles remain on the bar.
+    states.tools[0] = laneState({ pipelines: [
+      pipelineOf({ rootSessionId: 's-idle', title: 'Idle session', workspaceId: 'ws-a', workspaceTitle: '插件开发', workspacePath: '/opt/dsh/Basic', workspaceOrder: 1 }),
+      pipelineOf({ rootSessionId: 's-run', title: 'Running session', workspaceId: 'ws-b', workspaceTitle: '文档', workspacePath: '/opt/dsh/docs', workspaceOrder: 2 }),
+    ] })
+    drainTimers()
+    await flush()
     const middle = findAll(renderTools(), node => node.props?.['data-pm-toolbar-middle'] !== undefined)[0]
     const barText = textOf(findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0])
     check('K43', actionsToggle() !== undefined && filterToggle() !== undefined
       && button(renderTools(), 'Refresh') === undefined && button(renderTools(), 'New session') === undefined
-      && middle !== undefined && (middle.children ?? []).flat(Infinity).filter(Boolean).every(child => child?.props?.['data-pm-workspace-tabs'] !== undefined)
+      && middle !== undefined
+      && (middle.children ?? []).flat(Infinity).filter(Boolean).length > 1
+      && (middle.children ?? []).flat(Infinity).filter(Boolean).every(child => child?.props?.['data-pm-workspace-tabs'] !== undefined
+        || child?.props?.['data-pm-lane-width'] !== undefined)
+      && findAll(middle ?? {}, node => node.props?.['data-pm-workspace-tabs'] !== undefined).length === 1
+      && findAll(middle ?? {}, node => node.props?.['data-pm-lane-width'] !== undefined).length === 1
       && findAll(middle ?? {}, node => node.props?.['data-pm-toolbar-lane'] !== undefined).length === 0
       && /Multi-agent run lanes/.test(barText) === false
       && actionsToggle().props.className?.includes('pmv2-icon-button') === true
       && filterToggle().props.className?.includes('pmv2-icon-button') === true
       && actionsToggle().props.style?.background === 'transparent'
       && filterToggle().props.style?.border === '1px solid transparent',
-      `middleChildren=${(middle?.children ?? []).filter(Boolean).length} ghost=${actionsToggle().props.style?.background}`)
+      `middleChildren=${(middle?.children ?? []).filter(Boolean).length} ghost=${actionsToggle().props.style?.background} laneWidth=${findAll(middle ?? {}, node => node.props?.['data-pm-lane-width'] !== undefined).length}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
     actionsToggle().props.onClick()
     await flush()
     const menu = findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined)[0]
@@ -3863,6 +4042,12 @@ function makeLocaleFace(active) {
   {
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
     await flush()
+    // The preceding dock tests can leave this session focused; a click then
+    // folds the dock away, so make sure the shell is actually open.
+    if (findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined).length === 0) {
+      cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+      await flush()
+    }
     const dockMode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0].props['data-pm-dock-mode']
     const modelSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
     const composer = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]

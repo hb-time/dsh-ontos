@@ -113,6 +113,18 @@ window.__ModuleLoader__.load({
       'pipeline.stopConfirm': 'Confirm stop',
       'pipeline.stopHint': 'Emergency stop: terminate and cancel active turns of all live members',
       'pipeline.stopped': 'Pipeline stopped and active turns cancelled',
+      'pipeline.laneWidthHint': 'Toggle lane widths between intent-weighted and equal columns',
+      'pipeline.laneEqual': 'Equal lanes',
+      'pipeline.laneWeights': 'Weighted lanes',
+      'pipeline.taskBar': 'Active tasks',
+      'pipeline.notifyTitle': 'ProgramMatter needs you',
+      'pipeline.notifyBody': 'A pipeline is waiting for a human decision or is blocked.',
+      'pipeline.notifyHint': 'Allow desktop notifications for human-attention pipelines',
+      'pipeline.notifyEnable': 'Notify me',
+      'tools.dockUpgrade': 'Run in pipeline',
+      'tools.dockUpgradeHint': 'Scaffold a pipeline from this conversation and open the board',
+      'tools.dockUpgradeNoSession': 'No focused session to upgrade',
+      'tools.dockUpgraded': 'Pipeline scaffolded',
       'pipeline.inspectorClose': 'Close inspector',
       'pipeline.inspectorState': 'State',
       'pipeline.inspectorModel': 'Model',
@@ -549,6 +561,18 @@ window.__ModuleLoader__.load({
       'pipeline.stopConfirm': '确认急停',
       'pipeline.stopHint': '急停：终止管道并中断所有 live 成员的运行中回合',
       'pipeline.stopped': '管道已急停，运行中回合已中断',
+      'pipeline.laneWidthHint': '在意图加权与等宽泳道之间切换',
+      'pipeline.laneEqual': '等宽',
+      'pipeline.laneWeights': '加权宽',
+      'pipeline.taskBar': '活跃任务',
+      'pipeline.notifyTitle': 'ProgramMatter 需要你',
+      'pipeline.notifyBody': '有管道在等待人工决策或已阻塞。',
+      'pipeline.notifyHint': '允许对需要人工介入的管道发送桌面通知',
+      'pipeline.notifyEnable': '开启通知',
+      'tools.dockUpgrade': '转入泳道',
+      'tools.dockUpgradeHint': '把这个对话初始化为管道并打开面板',
+      'tools.dockUpgradeNoSession': '没有可升级的聚焦会话',
+      'tools.dockUpgraded': '管道已初始化',
       'pipeline.inspectorClose': '关闭检视',
       'pipeline.inspectorState': '状态',
       'pipeline.inspectorModel': '模型',
@@ -3427,6 +3451,7 @@ window.__ModuleLoader__.load({
         const [dockMode, setDockMode] = ReactRef.useState('queue')
         const [catalog, setCatalog] = ReactRef.useState({ models: [], requested: false })
         const [dockMenuOpen, setDockMenuOpen] = ReactRef.useState(false)
+        const [upgradeBusy, setUpgradeBusy] = ReactRef.useState(false)
         const [sendPhase, setSendPhase] = ReactRef.useState('idle')
         const [switchPending, setSwitchPending] = ReactRef.useState('')
         const [commandCatalog, setCommandCatalog] = ReactRef.useState({ rows: [], tokens: new Set(), byToken: new Map() })
@@ -3465,6 +3490,7 @@ window.__ModuleLoader__.load({
         const [templateBusy, setTemplateBusy] = ReactRef.useState(false)
         const [templateMenuOpen, setTemplateMenuOpen] = ReactRef.useState(false)
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
+        const [laneWidthMode, setLaneWidthMode] = ReactRef.useState('asymmetric')
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -3510,6 +3536,44 @@ window.__ModuleLoader__.load({
           } catch { /* a timer is best effort */ }
         }
         let reportTimer
+        /** Turn the focused conversation into a scaffolding pipeline, then open the panel. */
+        const upgradeToPipeline = async () => {
+          const sessionId = asText(dock?.sessionId)
+          if (sessionId === undefined) { report('dock-upgrade', translate('tools.dockUpgradeNoSession'), true); return }
+          if (upgradeBusy === true) return
+          setUpgradeBusy(true)
+          try {
+            const uri = `pm://dsh/pipeline/${encodeURIComponent(sessionId)}`
+            const outcome = await callHost(ctx, 'pm/verb', { verb: 'get', args: { uri, view: 'status' } })
+            const envelope = asRecord(outcome.ok ? outcome.value : {})
+            const status = asRecord(asRecord(envelope.data).status) ?? {}
+            const invoke = (action, args) => callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri, action, args } })
+            const template = PIPELINE_TEMPLATES[0]
+            if (template !== undefined) {
+              if (asText(status.goal) === undefined) {
+                const title = asText(status.title) ?? sessionId
+                await invoke('set_goal', { text: title.slice(0, 500) })
+              }
+              if (Object.keys(asRecord(status.contracts)).length === 0) {
+                for (const [stage, contract] of Object.entries(template.contracts)) {
+                  await invoke('set_contract', { stage, ...contract })
+                }
+              }
+              if ((Number(asRecord(status.budget).maxTurns) || 0) === 0) {
+                await invoke('set_budget', { maxTurns: template.maxTurns })
+              }
+              if (asText(asRecord(asRecord(status.stagePolicies).VALIDATE).preset) === undefined) {
+                await invoke('set_policy', { stage: 'VALIDATE', preset: 'readonly' })
+              }
+            }
+            showPanel(ctx, 'pipeline')
+            report('dock-upgrade', translate('tools.dockUpgraded'), false)
+          } catch (error) {
+            report('dock-upgrade', String(error?.message ?? error), true)
+          } finally {
+            setUpgradeBusy(false)
+          }
+        }
         const noteFor = (key) => (feedback !== null && feedback.key === key
           ? h('div', {
             key: 'note',
@@ -5409,8 +5473,9 @@ window.__ModuleLoader__.load({
         }
 
         /** Contract form overlay: input/output/acceptance per assignable stage. */
-        function renderContractForm() {
+        function renderContractForm(embedded = false) {
           if (contractForm === null) return null
+          if (embedded !== true && inspector?.kind === 'contract') return null
           const form = contractForm
           const stage = asText(form.stage) ?? 'EXECUTE'
           const field = (key, labelKey, rows) => h('textarea', {
@@ -5429,19 +5494,23 @@ window.__ModuleLoader__.load({
               if (typeof event.stopPropagation === 'function') event.stopPropagation()
               setContractForm(null)
             },
-            style: {
-              position: 'absolute', inset: 0, zIndex: 72,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'rgba(0, 0, 0, 0.32)',
-            },
+            style: embedded === true
+              ? { display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minHeight: 0, overflow: 'auto' }
+              : {
+                position: 'absolute', inset: 0, zIndex: 72,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: 'rgba(0, 0, 0, 0.32)',
+              },
           }, [h('div', {
             key: 'panel',
-            style: {
-              display: 'flex', flexDirection: 'column', gap: 7, padding: 12, width: 440, maxWidth: '92%',
-              background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
-              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-              boxShadow: '0 20px 48px rgba(0, 0, 0, 0.32)',
-            },
+            style: embedded === true
+              ? { display: 'flex', flexDirection: 'column', gap: 7, flex: 1, minHeight: 0 }
+              : {
+                display: 'flex', flexDirection: 'column', gap: 7, padding: 12, width: 440, maxWidth: '92%',
+                background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+                border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                boxShadow: '0 20px 48px rgba(0, 0, 0, 0.32)',
+              },
           }, [
             h('div', { key: 'title', style: { fontSize: 12, fontWeight: 600 } },
               `${translate('pipeline.contract')} · ${stageLabel(stage)}`),
@@ -5839,6 +5908,7 @@ window.__ModuleLoader__.load({
                   output: asText(current.output) ?? '',
                   acceptance: asText(current.acceptance) ?? '',
                 })
+                setInspector({ kind: 'contract', stage })
               }
               const readOnly = pipelineTerminated
               // The contract is the stage's operating spec: keep it visible.
@@ -6082,10 +6152,61 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        /** Compact task bar: active top-level pipelines, focus stage and attention. */
+        function renderTaskBar() {
+          const active = pipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
+          if (active.length < 2) return null
+          return h('div', {
+            key: 'task-bar', 'data-pm-task-bar': '1', role: 'list',
+            'aria-label': translate('pipeline.taskBar'),
+            style: { display: 'flex', alignItems: 'center', gap: 4, overflowX: 'auto', padding: '0 1px' },
+          }, active.slice(0, 8).map(entry => {
+            const record = asRecord(entry) ?? {}
+            const id = asText(record.rootSessionId) ?? ''
+            const stages = asRecord(record.stages) ?? {}
+            const focus = ['HUMAN', 'VALIDATE', 'EXECUTE', 'ORCHESTRATE']
+              .map(name => ({ name, status: asRecord(stages[name]) ?? {} }))
+              .find(({ status }) => asArray(status.pending).length > 0
+                || asArray(status.sessions).some(member => {
+                  const state = asText(member.state)
+                  return state === 'waiting' || state === 'running'
+                }))
+            const humanPending = asArray(asRecord(stages.HUMAN).pending).length > 0
+            const attention = humanPending || asText(asRecord(record.health).state) === 'blocked'
+            const selected = id === pipelineRoot
+            const title = asText(record.title) ?? id
+            return h('button', {
+              key: id, type: 'button', role: 'listitem',
+              'data-pm-task': id, 'data-pm-task-attention': attention ? 'human' : 'none',
+              'aria-pressed': selected,
+              title: `${title}${focus === undefined ? '' : ` · ${stageLabel(focus.name)}`}`,
+              style: {
+                ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, flex: 'none', maxWidth: 220,
+                borderColor: attention
+                  ? 'var(--dsw-alias-state-error-primary)'
+                  : selected ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)',
+                color: attention ? 'var(--dsw-alias-state-error-primary)' : undefined,
+              },
+              onClick: () => setRootOverride(id),
+            }, [
+              h('span', { key: 'title', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, title),
+              focus === undefined ? null : h('span', { key: 'focus', style: { opacity: 0.72, flex: 'none' } },
+                ` · ${stageLabel(focus.name)}`),
+              attention ? h('span', {
+                key: 'dot', 'aria-hidden': 'true',
+                style: {
+                  display: 'inline-block', width: 6, height: 6, marginLeft: 5, borderRadius: 999, flex: 'none',
+                  background: 'var(--dsw-alias-state-error-primary)',
+                },
+              }) : null,
+            ].filter(Boolean))
+          }))
+        }
+
         /** Right slide-over inspector: deep-dive without leaving the five lanes. */
         function renderInspector() {
           if (inspector === null) return null
-          const close = () => setInspector(null)
+          const close = () => { setInspector(null); setContractForm(null) }
           const header = title => h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 8, flex: 'none' } }, [
             h('span', { key: 'title', style: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, title),
             h('button', {
@@ -6096,6 +6217,21 @@ window.__ModuleLoader__.load({
             }, '✕'),
           ])
           const body = []
+          if (inspector.kind === 'contract') {
+            body.push(header(`${translate('pipeline.contract')} · ${stageLabel(asText(inspector.stage) ?? 'EXECUTE')}`))
+            body.push(h('div', { key: 'form', style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } },
+              contractForm === null ? [h('span', { key: 'hint', style: captionStyle }, translate('pipeline.contractHint'))] : [renderContractForm(true)]))
+            return h('aside', {
+              key: 'inspector', 'data-pm-inspector': 'contract',
+              style: {
+                position: 'absolute', top: 0, right: 0, bottom: 0, width: 460, maxWidth: '62%', zIndex: 45,
+                display: 'flex', flexDirection: 'column', gap: 8, padding: 10, overflow: 'hidden',
+                background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+                borderLeft: '1px solid var(--dsw-alias-border-l1)',
+                boxShadow: '0 18px 48px rgba(0, 0, 0, 0.32)',
+              },
+            }, body)
+          }
           if (inspector.kind === 'session') {
             const id = inspector.id
             const agent = agentById.get(id)
@@ -6399,6 +6535,11 @@ window.__ModuleLoader__.load({
             on = !on
             document.title = on ? `● ${original}` : original
           }, 1200)
+          try {
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              new Notification(translate('pipeline.notifyTitle'), { body: translate('pipeline.notifyBody') })
+            }
+          } catch { /* notification is best effort */ }
           return () => { clearInterval(timer); document.title = original }
         }, [humanAttention])
         // Workspace split: group pipelines by their workspace registration so the
@@ -7117,6 +7258,18 @@ window.__ModuleLoader__.load({
                   },
                 }, effortChoices.map(effort => h('option', { key: effort.id, value: effort.id }, effort.name))),
               h('span', { key: 'row-spacer', 'data-pm-dock-row-spacer': '1', style: { flex: 1, minWidth: 4 } }),
+              h('button', {
+                key: 'upgrade', type: 'button', 'data-pm-dock-upgrade': upgradeBusy === true ? 'busy' : 'idle',
+                disabled: upgradeBusy === true,
+                title: translate('tools.dockUpgradeHint'),
+                style: withDisabled({
+                  ...buttonStyle, minHeight: 24, padding: '0 8px', fontSize: 10, flex: 'none',
+                  color: 'var(--dsw-alias-brand-primary)',
+                  border: '1px solid var(--dsw-alias-brand-primary)',
+                }, upgradeBusy === true),
+                onClick: upgradeToPipeline,
+              }, translate('tools.dockUpgrade')),
+              noteFor('dock-upgrade'),
               canChat
                 ? h('div', {
                   key: 'trigger-wrap',
@@ -7249,7 +7402,24 @@ window.__ModuleLoader__.load({
             h('div', {
               key: 'middle', 'data-pm-toolbar-middle': '1',
               style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 4, overflow: 'hidden' },
-            }, [loaded ? renderWorkspaceTabs() : null]),
+            }, [
+              loaded ? renderWorkspaceTabs() : null,
+              h('button', {
+                key: 'lane-width', type: 'button',
+                'data-pm-lane-width': laneWidthMode,
+                title: translate('pipeline.laneWidthHint'),
+                onClick: () => setLaneWidthMode(current => current === 'equal' ? 'asymmetric' : 'equal'),
+                style: { ...buttonStyle, minHeight: 22, padding: '1px 7px', fontSize: 10, flex: 'none' },
+              }, laneWidthMode === 'equal' ? translate('pipeline.laneEqual') : translate('pipeline.laneWeights')),
+            ]),
+            typeof Notification !== 'undefined' && Notification.permission === 'default' && humanAttention === true
+              ? h('button', {
+                key: 'notify-enable', type: 'button', 'data-pm-attention-enable': '1',
+                title: translate('pipeline.notifyHint'),
+                style: { ...buttonStyle, minHeight: 22, padding: '1px 7px', fontSize: 10, flex: 'none' },
+                onClick: () => { try { Notification.requestPermission() } catch { /* ignore */ } },
+              }, translate('pipeline.notifyEnable'))
+              : null,
             h('button', {
               key: 'filter-toggle',
               type: 'button',
@@ -7266,6 +7436,7 @@ window.__ModuleLoader__.load({
           ]),
           noteFor('new-session'),
           renderFilters(),
+          !loaded ? null : renderTaskBar(),
           !loaded ? null : renderPipelineHeader(),
           !loaded ? null : renderPipeStrip(),
           lanes.failed && loaded
@@ -7290,7 +7461,9 @@ window.__ModuleLoader__.load({
             'data-pm-stages': '1',
             style: {
               display: 'grid',
-              gridTemplateColumns: activeStages.map(name => `minmax(200px, ${STAGE_WIDTHS[name] ?? 1}fr)`).join(' '),
+              gridTemplateColumns: activeStages
+                .map(name => laneWidthMode === 'equal' ? 'minmax(200px, 1fr)' : `minmax(200px, ${STAGE_WIDTHS[name] ?? 1}fr)`)
+                .join(' '),
               gap: 10,
               alignItems: 'stretch',
               minWidth: activeStages.length * 200 + Math.max(0, activeStages.length - 1) * 10,
