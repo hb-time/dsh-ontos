@@ -687,6 +687,7 @@ function emptyObservation() {
     events: [],
     mcps: [],
     approvals: [],
+    workspaces: new Map(),
   }
 }
 
@@ -727,6 +728,7 @@ function observeStore(hub) {
   const events = []
   const mcps = []
   const approvals = []
+  const workspaces = new Map()
   for (const matter of matters) {
     if (!isRecord(matter)) continue
     const kind = shortKind(matter)
@@ -742,6 +744,18 @@ function observeStore(hub) {
       mcps.push(matter)
     } else if (kind === 'approval') {
       approvals.push(matter)
+    } else if (kind === 'workspace') {
+      // Rows carry status.workspaceId; the singleton board does not.
+      const workspaceId = textOf(read(matter, 'status.workspaceId'))
+      if (workspaceId !== undefined && workspaceId !== 'registry') {
+        workspaces.set(workspaceId, {
+          id: workspaceId,
+          title: textOf(read(matter, 'status.title')) ?? textOf(read(matter, 'label')) ?? workspaceId,
+          path: textOf(read(matter, 'status.path')) ?? null,
+          order: intOf(read(matter, 'status.order')),
+          sessionIds: new Set(arrayOf(read(matter, 'status.sessionIds')).map(id => textOf(id)).filter(id => id !== undefined)),
+        })
+      }
     }
   }
   // Live roots: every live dsh/session is the primary source. A host that
@@ -762,7 +776,7 @@ function observeStore(hub) {
   }
   const records = new Map()
   for (const id of order) records.set(id, sessionRecord(id, sessions.get(id), agents.get(id), approvalPending.has(id)))
-  return { order, records, sessions, agents, liveSessions: new Set(order), events, mcps, approvals }
+  return { order, records, sessions, agents, liveSessions: new Set(order), events, mcps, approvals, workspaces }
 }
 
 function recordFor(observation, id) {
@@ -1197,6 +1211,22 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   }
 }
 
+/**
+ * Resolve the workspace registration a pipeline root belongs to. The session
+ * projection carries workspaceId directly; older hosts fall back to the
+ * workspace row's sessionIds list.
+ */
+function workspaceOf(observation, rootSessionId) {
+  const session = observation.sessions.get(rootSessionId)
+  const direct = textOf(read(session, 'status.workspaceId'))
+  if (direct !== undefined && observation.workspaces.has(direct)) return observation.workspaces.get(direct)
+  for (const workspace of observation.workspaces.values()) {
+    if (workspace.sessionIds.has(rootSessionId)) return workspace
+  }
+  if (direct !== undefined) return { id: direct, title: direct, path: null, order: 0, sessionIds: new Set() }
+  return undefined
+}
+
 function pipelineStatus(runtime, rootSessionId, observation) {
   const state = ensurePipelineState(runtime, rootSessionId)
   const orchestrateIds = stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation)
@@ -1222,6 +1252,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   })
   const pending = humanPending(observation.approvals, memberIds)
   const root = recordFor(observation, rootSessionId)
+  const workspace = workspaceOf(observation, rootSessionId)
   const stages = {
     ORCHESTRATE: { state: aggregateStageState(orchestrate, terminated), sessions: orchestrate, note: coldNote(orchestrate) },
     EXECUTE: { state: aggregateStageState(execute, terminated), sessions: execute, note: coldNote(execute) },
@@ -1259,6 +1290,10 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   return clean({
     rootSessionId,
     title: root.title ?? rootSessionId,
+    workspaceId: workspace?.id ?? null,
+    workspaceTitle: workspace?.title ?? null,
+    workspacePath: workspace?.path ?? null,
+    workspaceOrder: Number.isFinite(workspace?.order) ? workspace.order : null,
     goal: state.goal,
     health,
     budget: {
@@ -1611,6 +1646,8 @@ function toStageMatter(runtime, rootSessionId, stage, observation, status) {
     status: clean({
       rootSessionId,
       stage,
+      workspaceId: pipeline.workspaceId ?? null,
+      workspaceTitle: pipeline.workspaceTitle ?? null,
       state: metaStage.state,
       count: members.length,
       sessions: members,

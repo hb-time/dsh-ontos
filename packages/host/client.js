@@ -89,6 +89,8 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} turns',
       'pipeline.budgetUnlimited': 'unlimited',
       'pipeline.budgetTerminate': 'terminate on excess',
+      'pipeline.workspaceAll': 'All workspaces',
+      'pipeline.workspaceUnassigned': 'Unassigned workspace',
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
       'pipeline.budgetTools': '{used}/{max} calls',
@@ -471,6 +473,8 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTurns': '{used}/{max} 回合',
       'pipeline.budgetUnlimited': '无上限',
       'pipeline.budgetTerminate': '超限终止',
+      'pipeline.workspaceAll': '全部工作区',
+      'pipeline.workspaceUnassigned': '未归属工作区',
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
       'pipeline.budgetTools': '{used}/{max} 次调用',
@@ -3295,6 +3299,8 @@ window.__ModuleLoader__.load({
         // Selected pipeline when several live sessions have one (null = follow
         // the on-screen session, then the first live pipeline).
         const [rootOverride, setRootOverride] = ReactRef.useState(null)
+        // Workspace split: '' means all workspaces, otherwise a workspace id.
+        const [workspaceFilter, setWorkspaceFilter] = ReactRef.useState('')
         // Inline goal editing in the pipeline header.
         const [goalEditing, setGoalEditing] = ReactRef.useState(false)
         const [goalText, setGoalText] = ReactRef.useState('')
@@ -3410,7 +3416,8 @@ window.__ModuleLoader__.load({
           if (!workspace || typeof workspace.startSession !== 'function') { report('new-session', translate('tools.noWorkspace'), true); return }
           try {
             setBusy('new-session')
-            workspace.startSession()
+            // A workspace tab scopes the new conversation to that workspace.
+            workspace.startSession(workspaceFilter === '' ? undefined : workspaceFilter)
             report('new-session', translate('tools.sessionStarted'), false)
           } catch (error) {
             report('new-session', String(error && error.message ? error.message : error), true)
@@ -4439,16 +4446,16 @@ window.__ModuleLoader__.load({
               borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-1, transparent)',
             },
           }, [
-            pipelineStatuses.length > 1
+            visiblePipelineStatuses.length > 1
               ? (() => {
                 // Terminated pipelines are archived instead of cluttering the
                 // active list; the selected root is always present (its group).
-                const live = pipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
-                const archived = pipelineStatuses.filter(entry => asRecord(entry).terminated === true)
+                const live = visiblePipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
+                const archived = visiblePipelineStatuses.filter(entry => asRecord(entry).terminated === true)
                 const optionOf = entry => h('option', {
                   key: asText(entry.rootSessionId) ?? asText(entry.title) ?? '',
                   value: asText(entry.rootSessionId) ?? '',
-                }, `${asText(entry.title) ?? asText(entry.rootSessionId) ?? ''} · ${asText(entry.rootSessionId) ?? ''}`)
+                }, `${workspaceFilter === '' && workspaceGroups.length > 1 ? `${workspaceTitleOf(entry)} · ` : ''}${asText(entry.title) ?? asText(entry.rootSessionId) ?? ''} · ${asText(entry.rootSessionId) ?? ''}`)
                 const groups = []
                 if (live.length > 0) {
                   groups.push(h('optgroup', {
@@ -4470,6 +4477,17 @@ window.__ModuleLoader__.load({
                 }, groups)
               })()
               : null,
+            pipelineWorkspace === null
+              ? null
+              : h('span', {
+                key: 'workspace', 'data-pm-workspace-chip': pipelineWorkspace.id,
+                title: pipelineWorkspace.path === null ? pipelineWorkspace.title : `${pipelineWorkspace.title} · ${pipelineWorkspace.path}`,
+                style: {
+                  ...captionStyle, flex: 'none', padding: '1px 6px',
+                  border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 999,
+                  color: 'var(--dsw-alias-label-secondary)',
+                },
+              }, pipelineWorkspace.title),
             h('span', { key: 'label', style: { ...captionStyle, flex: 'none' } }, translate('pipeline.goal')),
             goalEditing
               ? h('span', { key: 'goal-edit', style: { flex: 1, minWidth: 140, display: 'flex', alignItems: 'center', gap: 4 } }, [
@@ -5790,13 +5808,47 @@ window.__ModuleLoader__.load({
         // the live agents, so the panel never goes blank mid-upgrade.
         const onScreen = onScreenSession(ctx)
         const pipelineStatuses = asArray(asRecord(lanes.value).pipelines)
-        const activePipeline = pipelineStatuses.find(entry => asText(entry.rootSessionId) === onScreen)
-          ?? pipelineStatuses.find(entry => asRecord(entry).terminated !== true)
-          ?? pipelineStatuses[0]
-        const pipelineRoot = rootOverride
-          ?? asText(activePipeline?.rootSessionId)
+        // Workspace split: group pipelines by their workspace registration so the
+        // panel can be read one workspace at a time. Pipelines without a
+        // workspace fall into the unassigned group.
+        const workspaceIdOf = entry => asText(asRecord(entry).workspaceId) ?? ''
+        const workspaceTitleOf = entry => asText(asRecord(entry).workspaceTitle) ?? translate('pipeline.workspaceUnassigned')
+        const workspaceGroups = (() => {
+          const groups = new Map()
+          for (const entry of pipelineStatuses) {
+            const id = workspaceIdOf(entry)
+            if (!groups.has(id)) {
+              groups.set(id, {
+                id,
+                title: workspaceTitleOf(entry),
+                path: asText(asRecord(entry).workspacePath) ?? null,
+                order: Number(asRecord(entry).workspaceOrder) || 0,
+                pipelines: [],
+              })
+            }
+            groups.get(id).pipelines.push(entry)
+          }
+          return [...groups.values()].sort((left, right) => (left.order - right.order) || left.title.localeCompare(right.title))
+        })()
+        const workspaceFilterMatches = entry => {
+          if (workspaceFilter === '') return true
+          const id = workspaceIdOf(entry)
+          return workspaceFilter === 'unassigned' ? id === '' : id === workspaceFilter
+        }
+        const visiblePipelineStatuses = pipelineStatuses.filter(workspaceFilterMatches)
+        const activePipeline = visiblePipelineStatuses.find(entry => asText(entry.rootSessionId) === onScreen)
+          ?? visiblePipelineStatuses.find(entry => asRecord(entry).terminated !== true)
+          ?? visiblePipelineStatuses[0]
+        // A root override only survives while its pipeline is visible in the
+        // selected workspace; switching workspaces falls back to the first one.
+        const overrideVisible = rootOverride !== null
+          && visiblePipelineStatuses.some(entry => asText(entry.rootSessionId) === rootOverride)
+        const pipelineRoot = overrideVisible
+          ? rootOverride
+          : asText(activePipeline?.rootSessionId)
           ?? onScreen
           ?? (asText(asRecord(visibleAgents.find(agent => asRecord(agent.status).origin !== 'subagent') ?? visibleAgents[0]).id) ?? '')
+        const pipelineWorkspace = workspaceGroups.find(group => group.id === workspaceIdOf(activePipeline)) ?? null
         // Addressable stage objects (dsh/stage) are the authoritative view of
         // each lane when the host exposes them; the pipeline snapshot stays the
         // source for member cards and as a fallback on older hosts.
@@ -6045,6 +6097,52 @@ window.__ModuleLoader__.load({
               : null,
           ])
         }
+        /**
+         * Workspace split tabs: one lane board per workspace, with an "all"
+         * tab that keeps the previous mixed view. Hidden when every pipeline
+         * belongs to a single workspace.
+         */
+        function renderWorkspaceTabs() {
+          if (workspaceGroups.length <= 1) return null
+          const tab = (key, filterValue, label, count) => {
+            const active = workspaceFilter === filterValue
+            return h('button', {
+              key,
+              type: 'button',
+              'data-pm-workspace-tab': key,
+              'aria-pressed': active,
+              title: label,
+              style: {
+                ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
+                color: active ? 'var(--dsw-alias-brand-primary)' : undefined,
+                border: active ? '1px solid var(--dsw-alias-brand-primary)' : '1px solid var(--dsw-alias-border-l1)',
+                background: 'transparent',
+              },
+              onClick: () => {
+                setWorkspaceFilter(filterValue)
+                // Switching away from the current pipeline picks that
+                // workspace's first pipeline instead of an invisible override.
+                const currentWorkspace = workspaceIdOf(pipelineStatuses.find(entry => asText(entry.rootSessionId) === pipelineRoot) ?? {})
+                const targetWorkspace = filterValue === 'unassigned' ? '' : filterValue
+                if (filterValue !== '' && currentWorkspace !== targetWorkspace) setRootOverride(null)
+              },
+            }, count > 0 ? `${label} · ${count}` : label)
+          }
+          return h('div', {
+            key: 'workspace-tabs', 'data-pm-workspace-tabs': '1',
+            role: 'group', 'aria-label': translate('pipeline.workspaceAll'),
+            style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' },
+          }, [
+            tab('all', '', translate('pipeline.workspaceAll'), pipelineStatuses.length),
+            ...workspaceGroups.map(group => tab(
+              group.id === '' ? 'unassigned' : group.id,
+              group.id === '' ? 'unassigned' : group.id,
+              group.title,
+              group.pipelines.length,
+            )),
+          ])
+        }
+
         /** The chip layer above the transparent textarea: native mention expression plus the claim ghost hint. */
         const renderComposerLayer = (value) => {
           const segments = mentionSegments(value, {
@@ -6536,6 +6634,7 @@ window.__ModuleLoader__.load({
           ]),
           noteFor('new-session'),
           renderFilters(),
+          !loaded ? null : renderWorkspaceTabs(),
           !loaded ? null : renderPipelineHeader(),
           !loaded ? null : renderPipeStrip(),
           lanes.failed && loaded

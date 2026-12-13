@@ -152,7 +152,8 @@
 - **端到端离线旅程**：`tests/pm.journey.test.mjs` 只用 PM verbs 走完 goal/契约 → stage.assign → stage.advance（契约注入）→ stage.provide（投递）→ send_back+nudge → artifact draft/write/commit(humanVerified) → pass → terminate/只读归档。
 - **工具列双区**：上半区「MCP / Sandbox 服务」始终可见（含空态「未接入」），下半区「最近调用」最多 8 条；server 行带「探测」「重启」按钮，分别调用 `pm://dsh/mcp/<id>` 的 `probe` / `restart`；没有 id 的 server 只读。
 - **只读归档**：terminated 管道进入只读模式——assign/release/set_goal/set_budget/set_contract/draft_artifact/artifact write+commit+discard/pause 全部返回 `CONFLICT`（`read-only archive`），面板里契约 chip 与工件提交按钮也相应禁用；读取与 pipe 审计消息仍可用。
-- **管道选择器分组**：多个管道时选择器按 active / archived（terminated）分组，默认优先当前屏上或第一个进行中的管道，避免落到已终止管道。
+- **按工作区切分**：管道状态带 `workspaceId/workspaceTitle/workspacePath/workspaceOrder`（根会话的 workspace 归属；session 无归属时回退到 workspace 行的 `sessionIds`）。面板顶部有工作区标签页（`data-pm-workspace-tabs`，含「全部工作区」）：选中某工作区后，管道选择器只列该工作区的管道、泳道只显示该工作区管道、新建会话会落到该工作区；管道头显示工作区 chip（`data-pm-workspace-chip`，title 为路径）。只有全部管道属于同一工作区时不显示标签页。
+- **管道选择器分组**：多个管道时选择器按 active / archived（terminated）分组，默认优先当前屏上或第一个进行中的管道，避免落到已终止管道；「全部工作区」模式下选项文本带工作区前缀。
 - **五列泳道**（固定顺序；每列是通高轨道容器 `data-pm-lane-surface`：底色/边框/圆角/min-height；宽屏用非对称宽度 `0.9 / 1.3 / 1 / 1 / 1.2 fr`，窄面板下容器横向滚动而不是把五列压成细条）：
   - 编排：根会话卡片（或分配的编排会话），可直接在 dock 里聊天；
   - 执行：多个执行会话卡片，支持分配/移出；
@@ -225,13 +226,13 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `f4c26b83d5cb`（369188 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `5d5c958f8c53`（374664 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 211/211（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 215/215（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

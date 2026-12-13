@@ -191,6 +191,25 @@ function fakeSubagents() {
   }
 }
 
+function workspaceMatter(id, title, path, sessionIds = []) {
+  return {
+    uri: makeUri('workspace', id),
+    kind: 'dsh/workspace',
+    id,
+    label: title,
+    tags: ['dsh', 'workspace', 'registration'],
+    traits: ['Describable', 'Configurable'],
+    spec: { path, title },
+    status: {
+      workspaceId: id, path, title, order: 1,
+      sessionIds, sessionCount: sessionIds.length,
+      archivedSessionIds: [], pinnedSessionIds: [],
+    },
+    meta: meta('workspace-registry', { version: 1 }),
+    relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+  }
+}
+
 /** Build a hub: seed the store, register the three providers, reconcile once. */
 function buildHub(ctx, seeds = [], options = {}) {
   const hub = new PmHub(ctx)
@@ -1597,6 +1616,47 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     JSON.stringify({ budget: restored, resumedFrom }))
   reader.dispose()
   rmSync(dir, { recursive: true, force: true })
+}
+
+// ── 6n. workspace attribution for pipeline/stage matters ────────────────────
+
+{
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), [
+    ...mainSeeds,
+    workspaceMatter('ws-dev', '插件开发', '/opt/dsh/Basic', ['root']),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P129', status.workspaceId === 'ws-dev' && status.workspaceTitle === '插件开发'
+    && status.workspacePath === '/opt/dsh/Basic' && status.workspaceOrder === 1,
+    JSON.stringify({ id: status.workspaceId, title: status.workspaceTitle, path: status.workspacePath }))
+  const stage = scenario.stageProvider.get(scenario.hub, 'root:EXECUTE').status
+  check('P129b', stage.workspaceId === 'ws-dev' && stage.workspaceTitle === '插件开发',
+    JSON.stringify({ id: stage.workspaceId, title: stage.workspaceTitle }))
+  scenario.dispose()
+}
+
+{
+  // The session projection's workspaceId wins; a host without workspace rows
+  // still reports the raw id, and an unregistered root reports nulls.
+  const direct = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), [
+    sessionMatter('root', { workspaceId: 'ws-direct' }), agentMatter('root'),
+    sessionMatter('sub', { title: 'Sub', origin: 'subagent', parentSession: 'root' }), agentMatter('sub'),
+    workspaceMatter('ws-direct', 'Direct workspace', '/tmp/direct'),
+  ])
+  await direct.hub.sync({}, { force: true })
+  const directStatus = direct.pipelineProvider.get(direct.hub, 'root').status
+  check('P129c', directStatus.workspaceId === 'ws-direct' && directStatus.workspaceTitle === 'Direct workspace',
+    JSON.stringify({ id: directStatus.workspaceId, title: directStatus.workspaceTitle }))
+  direct.dispose()
+
+  const bare = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds)
+  await bare.hub.sync({}, { force: true })
+  const bareStatus = bare.pipelineProvider.get(bare.hub, 'root').status
+  check('P129d', bareStatus.workspaceId === null && bareStatus.workspaceTitle === null
+    && bareStatus.workspacePath === null,
+    JSON.stringify({ id: bareStatus.workspaceId, title: bareStatus.workspaceTitle }))
+  bare.dispose()
 }
 
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────

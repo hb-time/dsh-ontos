@@ -277,6 +277,7 @@ function makeLocaleFace(active) {
   const harnessLocale = makeLocaleFace('en')
   const selected = []
   const opened = []
+  const startedSessions = []
   const card = { kind: 'approval', callId: 'call-1', aborted: 0, abort() { this.aborted += 1 } }
   const status = new Map([['s-wait', { running: true, pendingInteraction: card }]])
   const ctx = {
@@ -289,7 +290,7 @@ function makeLocaleFace(active) {
     },
     get(name) {
       if (name === 'layout') return { selectPanel: id => selected.push(id) }
-      if (name === 'uiWorkspace') return { openSession: id => opened.push(id), startSession: () => opened.push('new') }
+      if (name === 'uiWorkspace') return { openSession: id => opened.push(id), startSession: workspaceId => { startedSessions.push(workspaceId); opened.push('new') } }
       if (name === 'uiSession') return { sessionStatus: { getSnapshot: () => status, subscribe: () => () => {} } }
       if (name === 'remote.fileReferences') return fileReferencesService
       if (name === 'remote.skills') return skillsService
@@ -2209,6 +2210,151 @@ function makeLocaleFace(active) {
       && /retrying \(attempt/.test(String(plainAdvance?.props.title)) === false
       && /live idle member/.test(String(plainAdvance?.props.title)),
       `retry=${JSON.stringify(retryAdvance?.props.title)} other=${JSON.stringify(otherAdvance?.props.title)} plain=${JSON.stringify(plainAdvance?.props.title)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+  }
+
+  // ── workspace split: tabs, scoped selector, new-session, fallback ─────────
+  {
+    const wsPipeline = (overrides = {}) => pipelineOf({
+      workspaceId: 'ws-a', workspaceTitle: '插件开发', workspacePath: '/opt/dsh/Basic', workspaceOrder: 1,
+      ...overrides,
+    })
+    const workspacePipelines = () => [
+      wsPipeline({ rootSessionId: 's-idle', title: 'Idle', goal: 'A goal' }),
+      wsPipeline({ rootSessionId: 's-run', title: 'Runner' }),
+      wsPipeline({ rootSessionId: 's-wait', title: 'Docs', workspaceId: 'ws-b', workspaceTitle: '文档', workspacePath: '/opt/dsh/docs', workspaceOrder: 2 }),
+    ]
+    const workspaceTabs = () => findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] !== undefined)
+    const currentRoot = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
+    const seedWorkspaces = () => { states.tools[0] = laneState({ pipelines: workspacePipelines() }) }
+    seedWorkspaces()
+    drainTimers()
+    await flush()
+    const tabs = workspaceTabs()
+    const allTabLabel = textOf(tabs[0] ?? {})
+    check('K193', tabs.map(node => node.props['data-pm-workspace-tab']).join(',') === 'all,ws-a,ws-b'
+      && tabs[0].props['aria-pressed'] === true
+      && tabs[1].props['aria-pressed'] === false
+      && textOf(tabs[1]) === '插件开发 · 2' && textOf(tabs[2]) === '文档 · 1'
+      && /^(All workspaces|pipeline\.workspaceAll) · 3$/.test(allTabLabel)
+      && findAll(renderTools(), node => node.props?.['data-pm-workspace-tabs'] !== undefined).length === 1,
+      `tabs=${JSON.stringify(tabs.map(textOf))} allLabel=${JSON.stringify(allTabLabel)}`)
+    // A single workspace (or pipelines without workspace fields) hides the tabs.
+    states.tools[0] = laneState({ pipelines: [
+      wsPipeline({ rootSessionId: 's-idle', title: 'Idle' }),
+      wsPipeline({ rootSessionId: 's-run', title: 'Runner' }),
+    ] })
+    drainTimers()
+    await flush()
+    const singleWorkspaceTabs = workspaceTabs().length
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    check('K193b', singleWorkspaceTabs === 0 && workspaceTabs().length === 0,
+      `single=${singleWorkspaceTabs} bare=${workspaceTabs().length}`)
+    // Filtering a workspace scopes the selector, board, pipe and header chip.
+    seedWorkspaces()
+    drainTimers()
+    await flush()
+    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
+    await flush()
+    const filteredTree = renderTools()
+    const filteredTabs = findAll(filteredTree, node => node.props?.['data-pm-workspace-tab'] !== undefined)
+    const filteredSelect = findAll(filteredTree, node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
+    const filteredChip = findAll(filteredTree, node => node.props?.['data-pm-workspace-chip'] !== undefined)[0]
+    const filteredOptions = findAll(filteredSelect ?? {}, node => node.type === 'option').map(node => node.props.value)
+    const filteredRoot = findAll(filteredTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
+    const filteredPipe = findAll(filteredTree, node => node.props?.['data-pm-pipe'] !== undefined)[0]?.props['data-pm-pipe']
+    filteredTabs.find(node => node.props['data-pm-workspace-tab'] === 'all').props.onClick()
+    await flush()
+    const restoredSelect = findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
+    check('K194', filteredTabs.find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props['aria-pressed'] === true
+      && filteredTabs.find(node => node.props['data-pm-workspace-tab'] === 'all').props['aria-pressed'] === false
+      && filteredOptions.join(',') === 's-idle,s-run'
+      && filteredRoot === 's-idle' && filteredPipe === 's-idle'
+      && filteredChip?.props['data-pm-workspace-chip'] === 'ws-a'
+      && textOf(filteredChip) === '插件开发'
+      && String(filteredChip.props.title).includes('/opt/dsh/Basic')
+      && findAll(restoredSelect ?? {}, node => node.type === 'option').length === 3,
+      `options=${filteredOptions.join(',')} root=${filteredRoot} chip=${textOf(filteredChip ?? {})}`)
+    // Option labels: workspace-prefixed in all mode, plain inside a workspace.
+    seedWorkspaces()
+    drainTimers()
+    await flush()
+    const allSelect = findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
+    const allOptionTexts = findAll(allSelect ?? {}, node => node.type === 'option').map(textOf)
+    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
+    await flush()
+    const scopedSelect = findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
+    const scopedOptionTexts = findAll(scopedSelect ?? {}, node => node.type === 'option').map(textOf)
+    check('K195', allOptionTexts.join(',') === '插件开发 · Idle · s-idle,插件开发 · Runner · s-run,文档 · Docs · s-wait'
+      && scopedOptionTexts.join(',') === 'Idle · s-idle,Runner · s-run',
+      `all=${JSON.stringify(allOptionTexts)} scoped=${JSON.stringify(scopedOptionTexts)}`)
+    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'all').props.onClick()
+    await flush()
+    // New session is scoped to the selected workspace tab.
+    seedWorkspaces()
+    drainTimers()
+    await flush()
+    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
+    await flush()
+    const openActionsMenu = async () => {
+      findAll(renderTools(), node => node.props?.['data-pm-actions-toggle'] !== undefined)[0].props.onClick()
+      await flush()
+      return findAll(renderTools(), node => node.props?.['data-pm-actions-menu'] !== undefined)[0]
+    }
+    let createdMenu = await openActionsMenu()
+    findAll(createdMenu, node => node.props?.['data-pm-action'] === 'new-session')[0].props.onClick()
+    await flush()
+    const scopedStart = startedSessions.at(-1)
+    findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] === 'all')[0].props.onClick()
+    await flush()
+    createdMenu = await openActionsMenu()
+    findAll(createdMenu, node => node.props?.['data-pm-action'] === 'new-session')[0].props.onClick()
+    await flush()
+    check('K196', scopedStart === 'ws-a' && startedSessions.at(-1) === undefined,
+      `scoped=${JSON.stringify(scopedStart)} all=${JSON.stringify(startedSessions.at(-1))}`)
+    // A root override from another workspace falls back to the clicked one.
+    seedWorkspaces()
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
+      .props.onChange({ target: { value: 's-wait' } })
+    await flush()
+    const overrideRoot = currentRoot()
+    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
+    await flush()
+    const fallbackTree = renderTools()
+    check('K197', overrideRoot === 's-wait' && currentRoot() === 's-idle'
+      && stageColumns(fallbackTree).length === 5
+      && findAll(fallbackTree, node => node.props?.['data-pm-workspace-tab'] === 'ws-a')[0]?.props['aria-pressed'] === true,
+      `override=${overrideRoot} fallback=${currentRoot()}`)
+    // Pipelines without workspace fields group under the Unassigned bucket.
+    states.tools[0] = laneState({ pipelines: [
+      wsPipeline({ rootSessionId: 's-idle', title: 'Idle' }),
+      pipelineOf({ rootSessionId: 's-run', title: 'Bare' }),
+    ] })
+    drainTimers()
+    await flush()
+    const unassignedTabs = workspaceTabs()
+    const unassignedTab = unassignedTabs.find(node => /nassigned/.test(textOf(node)))
+    check('K197b', unassignedTabs.length === 3 && unassignedTab !== undefined
+      && /^(Unassigned workspace|pipeline\.workspaceUnassigned) · 1$/.test(textOf(unassignedTab)),
+      `tabs=${JSON.stringify(unassignedTabs.map(textOf))}`)
+    // The Unassigned tab is its own filter, not a duplicate of "all".
+    unassignedTab.props.onClick()
+    await flush()
+    const unassignedTree = renderTools()
+    const unassignedRoot = findAll(unassignedTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
+    const unassignedChip = findAll(unassignedTree, node => node.props?.['data-pm-workspace-chip'] !== undefined)[0]
+    check('K197c', unassignedRoot === 's-run'
+      && textOf(unassignedChip) === 'Unassigned workspace'
+      && findAll(unassignedTree, node => node.props?.['data-pm-workspace-tab'] === 'unassigned')[0]?.props['aria-pressed'] === true,
+      `root=${unassignedRoot} chip=${textOf(unassignedChip ?? {})}`)
+    findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] === 'all')[0]?.props.onClick()
+    await flush()
     states.tools[0] = laneState()
     drainTimers()
     await flush()
