@@ -95,6 +95,15 @@ window.__ModuleLoader__.load({
       'pipeline.templateHint': 'Fill the goal, EXECUTE/VALIDATE contracts and a 20-turn budget for an empty pipeline',
       'pipeline.templateBusy': 'Scaffolding…',
       'pipeline.templateApplied': 'Template applied',
+      'pipeline.template.code': 'Feature development',
+      'pipeline.template.bugfix': 'Bug triage & fix',
+      'pipeline.template.research': 'Research & document',
+      'pipeline.relayValidate': 'Send to validate',
+      'pipeline.relayHint': 'Record a hand-off message, recruit a validator if needed, and advance VALIDATE in one click',
+      'pipeline.relaySummary': 'EXECUTE finished a round; validate the latest deliverable and record a verdict.',
+      'pipeline.relaySent': 'Hand-off message delivered',
+      'pipeline.cardDigestTools': '{count} calls',
+      'pipeline.cardDigestTokens': '{tokens} tok',
       'pipeline.inspectorClose': 'Close inspector',
       'pipeline.inspectorState': 'State',
       'pipeline.inspectorModel': 'Model',
@@ -513,6 +522,15 @@ window.__ModuleLoader__.load({
       'pipeline.templateHint': '为空管道填入目标、EXECUTE/VALIDATE 契约与 20 回合预算',
       'pipeline.templateBusy': '初始化中…',
       'pipeline.templateApplied': '模板已应用',
+      'pipeline.template.code': '功能开发',
+      'pipeline.template.bugfix': '缺陷排查与修复',
+      'pipeline.template.research': '调研与文档',
+      'pipeline.relayValidate': '送去验证',
+      'pipeline.relayHint': '一次完成：记录交接消息 + 必要时招募验证体 + 推进 VALIDATE',
+      'pipeline.relaySummary': 'EXECUTE 已完成一轮，请验证最近产出并给出判定。',
+      'pipeline.relaySent': '交接消息已投递',
+      'pipeline.cardDigestTools': '{count} 次调用',
+      'pipeline.cardDigestTokens': '{tokens} tok',
       'pipeline.inspectorClose': '关闭检视',
       'pipeline.inspectorState': '状态',
       'pipeline.inspectorModel': '模型',
@@ -2109,16 +2127,41 @@ window.__ModuleLoader__.load({
     // Asymmetric lane widths: EXECUTE and HUMAN carry far more rows than the
     // others, so a strict 5-way split truncates them too early.
     const STAGE_WIDTHS = { ORCHESTRATE: 0.9, EXECUTE: 1.3, TOOLS: 1, VALIDATE: 1, HUMAN: 1.2 }
-    // One-click scaffold for an empty pipeline: goal + stage contracts + budget.
+    // Pipeline playbooks: one click fills goal, stage contracts, budget and the
+    // optional read-only VALIDATE policy for an empty pipeline.
     const PIPELINE_TEMPLATES = [
       {
         id: 'code',
-        goal: '实现并验证当前工作区的变更',
+        labelKey: 'pipeline.template.code',
+        goal: '实现并验证当前工作区的功能变更',
         contracts: {
           EXECUTE: { output: '可运行的变更与变更说明', acceptance: '构建/测试通过，无回归' },
           VALIDATE: { input: '执行体的交付物与证据', output: '放行或打回理由', acceptance: '独立验证，不得自审' },
         },
         maxTurns: 20,
+        readonly: true,
+      },
+      {
+        id: 'bugfix',
+        labelKey: 'pipeline.template.bugfix',
+        goal: '复现并修复报告的缺陷，附带回归测试',
+        contracts: {
+          EXECUTE: { output: '根因说明、修复 diff 与回归测试', acceptance: '复现用例由红转绿，无新增回归' },
+          VALIDATE: { input: '修复 diff 与测试结果', output: '放行或打回理由', acceptance: '只读验证：先复现再验证修复' },
+        },
+        maxTurns: 15,
+        readonly: true,
+      },
+      {
+        id: 'research',
+        labelKey: 'pipeline.template.research',
+        goal: '调研问题并产出带证据的结论文档',
+        contracts: {
+          EXECUTE: { output: '结构化调研笔记与引用来源', acceptance: '关键结论均有可核对来源' },
+          VALIDATE: { input: '调研笔记', output: '事实核查结论', acceptance: '抽查引用，指出无依据的断言' },
+        },
+        maxTurns: 12,
+        readonly: true,
       },
     ]
     const STAGE_COLORS = {
@@ -3402,6 +3445,7 @@ window.__ModuleLoader__.load({
         const [inspector, setInspector] = ReactRef.useState(null)
         const [inspectorPrompt, setInspectorPrompt] = ReactRef.useState('')
         const [templateBusy, setTemplateBusy] = ReactRef.useState(false)
+        const [templateMenuOpen, setTemplateMenuOpen] = ReactRef.useState(false)
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -4525,10 +4569,10 @@ window.__ModuleLoader__.load({
           // separately instead of folding every meter into "turns".
           const contractsEmpty = Object.keys(asRecord(pipeline.contracts)).length === 0
           const pipelineEmpty = (goal === undefined || goal === '') && contractsEmpty
-          const applyTemplate = async () => {
-            const template = PIPELINE_TEMPLATES[0]
+          const applyTemplate = async template => {
             if (template === undefined || templateBusy === true) return
             setTemplateBusy(true)
+            setTemplateMenuOpen(false)
             try {
               if (goal === undefined || goal === '') {
                 await invoke('template', pipelineUri(), 'set_goal', { text: template.goal }, translate('pipeline.templateApplied'))
@@ -4538,6 +4582,9 @@ window.__ModuleLoader__.load({
               }
               if ((Number(asRecord(pipeline.budget).maxTurns) || 0) === 0) {
                 await invoke('template', pipelineUri(), 'set_budget', { maxTurns: template.maxTurns }, translate('pipeline.templateApplied'))
+              }
+              if (template.readonly === true) {
+                await invoke('template', pipelineUri(), 'set_policy', { stage: 'VALIDATE', preset: 'readonly' }, translate('pipeline.templateApplied'))
               }
             } finally {
               setTemplateBusy(false)
@@ -4646,13 +4693,33 @@ window.__ModuleLoader__.load({
                 },
               }, goal ?? translate('pipeline.noGoal')),
             pipelineEmpty
-              ? h('button', {
-                key: 'template', type: 'button', 'data-pm-pipeline-template': '1',
-                disabled: templateBusy === true || busy !== '',
-                title: translate('pipeline.templateHint'),
-                style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, flex: 'none' }, templateBusy === true || busy !== ''),
-                onClick: applyTemplate,
-              }, templateBusy === true ? translate('pipeline.templateBusy') : translate('pipeline.templateInit'))
+              ? h('span', { key: 'template', style: { position: 'relative', flex: 'none' } }, [
+                h('button', {
+                  key: 'button', type: 'button', 'data-pm-pipeline-template': '1',
+                  disabled: templateBusy === true || busy !== '',
+                  title: translate('pipeline.templateHint'),
+                  'aria-haspopup': 'menu', 'aria-expanded': templateMenuOpen,
+                  style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, flex: 'none' }, templateBusy === true || busy !== ''),
+                  onClick: () => setTemplateMenuOpen(current => !current),
+                }, templateBusy === true ? translate('pipeline.templateBusy') : translate('pipeline.templateInit')),
+                templateMenuOpen
+                  ? h('div', {
+                    key: 'menu', 'data-pm-template-menu': '1', role: 'menu',
+                    style: {
+                      position: 'absolute', top: 'calc(100% + 4px)', left: 0, zIndex: 60,
+                      display: 'flex', flexDirection: 'column', gap: 2, padding: 5, minWidth: 190,
+                      background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+                      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                      boxShadow: '0 14px 36px rgba(0, 0, 0, 0.28)',
+                    },
+                  }, PIPELINE_TEMPLATES.map(template => h('button', {
+                    key: template.id, type: 'button', role: 'menuitem',
+                    'data-pm-template': template.id,
+                    style: { ...buttonStyle, justifyContent: 'flex-start', minHeight: 22, padding: '1px 7px', fontSize: 11 },
+                    onClick: () => applyTemplate(template),
+                  }, translate(template.labelKey))))
+                  : null,
+              ])
               : null,
             noteFor('template'),
             budgetEditing
@@ -5540,6 +5607,21 @@ window.__ModuleLoader__.load({
             ? entries.filter(entry => entry.live !== false && entry.state !== 'running' && entry.state !== 'waiting').length
             : 0
           const hasLiveMember = entries.some(entry => entry.live !== false)
+          const validateLive = stage === 'EXECUTE'
+            ? stageSessions('VALIDATE').some(entry => entry.live !== false)
+            : false
+          const relayToValidate = async () => {
+            await invoke('relay-send', pipeUri(), 'send', {
+              from: 'EXECUTE',
+              to: 'VALIDATE',
+              text: translate('pipeline.relaySummary'),
+              deliver: true,
+            }, translate('pipeline.relaySent'))
+            if (validateLive === false) {
+              await invoke('relay-recruit', pipelineUri(), 'recruit', { stage: 'VALIDATE' }, translate('pipeline.recruited'))
+            }
+            await invoke('relay-advance', stageUriOf('VALIDATE'), 'advance', {}, translate('pipeline.advanced'))
+          }
           const advanceDisabled = busy !== '' || pipelineTerminated || pipelinePaused || entries.length === 0
           const advanceStyle = advanceDisabled
             ? withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11 }, true)
@@ -5562,6 +5644,15 @@ window.__ModuleLoader__.load({
               style: advanceStyle,
               onClick: () => stageAction(`advance-${stage}`, stage, 'advance', {}, translate('pipeline.advanced')),
             }, advancable > 0 ? translate('pipeline.advanceCount', { count: advancable }) : translate('pipeline.advance')))
+          }
+          if (stage === 'EXECUTE' && hasLiveMember === true && validateLive === false) {
+            actions.push(h('button', {
+              key: 'relay', type: 'button', 'data-pm-stage-relay': 'VALIDATE',
+              disabled: busy !== '' || pipelineTerminated || pipelinePaused,
+              title: translate('pipeline.relayHint'),
+              style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, color: 'var(--dsw-alias-state-success-primary)', borderColor: 'var(--dsw-alias-state-success-primary)' }, busy !== '' || pipelineTerminated || pipelinePaused),
+              onClick: relayToValidate,
+            }, translate('pipeline.relayValidate')))
           }
           if (stage !== 'TOOLS') {
             actions.push(h('button', {
@@ -5667,6 +5758,9 @@ window.__ModuleLoader__.load({
               ].filter(Boolean)),
             ]),
             h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
+            stage === 'EXECUTE' ? noteFor('relay-send') : null,
+            stage === 'EXECUTE' ? noteFor('relay-recruit') : null,
+            stage === 'EXECUTE' ? noteFor('relay-advance') : null,
             (stage === 'EXECUTE' || stage === 'VALIDATE') ? noteFor(`recruit-${stage}`) : null,
             (() => {
               const contract = asRecord(stageObject.contract ?? asRecord(pipeline.contracts)[stage])
@@ -6129,6 +6223,29 @@ window.__ModuleLoader__.load({
             ].filter(Boolean)),
             meta === '' ? null : h('div', { key: 'meta', style: captionStyle }, meta),
             (() => {
+              const lastRun = asRecord(pipelineMember?.lastRun)
+              const at = Number(lastRun.at)
+              if (!Number.isFinite(at)) return null
+              const tools = Number(lastRun.toolCalls) || 0
+              const tokens = Number(lastRun.tokens) || 0
+              const summary = [
+                tools > 0 ? translate('pipeline.cardDigestTools', { count: tools }) : undefined,
+                tokens > 0 ? translate('pipeline.cardDigestTokens', { tokens: formatTokens(tokens) }) : undefined,
+                waitingAge(at),
+              ].filter(Boolean).join(' · ')
+              const excerpt = asText(lastRun.text)
+              return h('div', {
+                key: 'digest', 'data-pm-card-digest': summary,
+                title: excerpt ?? '',
+                style: { ...captionStyle, display: 'flex', gap: 4, minWidth: 0, opacity: 0.9 },
+              }, [
+                h('span', { key: 'summary', style: { flex: 'none' } }, summary),
+                excerpt === undefined ? null : h('span', {
+                  key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: 0.75 },
+                }, `— ${excerpt.replace(/\s+/g, ' ').slice(0, 90)}`),
+              ].filter(Boolean))
+            })(),
+            (() => {
               const retired = pipelineMember?.live === false
               const stateLabel = retired
                 ? translate('pipeline.retired')
@@ -6291,6 +6408,7 @@ window.__ModuleLoader__.load({
               live: asRecord(entry).live === false ? false : undefined,
               tokens: Number(asRecord(entry).tokens) || 0,
               toolCalls: Number(asRecord(entry).toolCalls) || 0,
+              lastRun: asRecord(entry).lastRun ?? null,
               agent: agentById.get(sessionId),
             }
           }).filter(entry => entry.sessionId !== '')

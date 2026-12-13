@@ -145,7 +145,10 @@
 - **空态可操作**：空阶段是虚线槽 + `+ 分配` 按钮；无契约的可分配阶段显示虚线 `+ 添加阶段契约`（点击直接开编辑器），有契约则常驻 1–2 行摘要；
 - **验证门禁条**：VALIDATE 列的 `data-pm-stage-gate` 固定在**列底部**（契约条→成员区→输出裁决的阅读流，和编排/执行的契约/成员区水平对齐）；Round、最近判定、暗色 toggle「打回后自动推进」、绿描边放行 / 琥珀描边打回；打回按 toggle 决定 `advance/recruit`；
 - **右侧检视抽屉**：`data-pm-inspector` 滑出面板（460px，不离开五泳道），统一承载三类深挖：会话（`data-pm-inspector="session"`，含状态/模型/目录/用量、实时事件瀑布、排队注入指令、打开 dock/移出）、工件（`data-pm-inspector="artifact"`，内容预览 + 编辑/提交）、工具调用（`data-pm-inspector="tool"`，名称/会话/阶段/callId/时长；入参由 Host 事件桥脱敏，可一键跳到会话）；成员卡 `↗`、工件行 `↗`、工具行点击都能打开。
-- **空管道模板初始化**：目标与契约都为空时，管道头出现 `模板初始化`（`data-pm-pipeline-template`），一次写入目标、EXECUTE/VALIDATE 默认契约与 20 回合预算，省掉四五次手动点击。
+- **管道剧本（Playbooks）**：目标与契约都为空时，管道头出现 `模板初始化`（`data-pm-pipeline-template`）→ 菜单三选一（功能开发 / 缺陷排查与修复 / 调研与文档，`data-pm-template`），一次写入目标、EXECUTE/VALIDATE 契约、回合预算和 VALIDATE 只读 preset。
+- **一键接力 `送去验证`**：EXECUTE 有 live 成员且 VALIDATE 无 live 成员时，EXECUTE 操作栏出现 `data-pm-stage-relay=VALIDATE`，一次完成：记录并投递 EXECUTE→VALIDATE 交接消息、必要时 recruit 只读验证体、推进 VALIDATE。
+- **末轮摘要回执**：每次 turn 结束，成员卡多一行 `data-pm-card-digest`（`N 次调用 · X tok · 时间` + 末条 assistant 文本摘要）；回执随 `meters` 持久化，重启后冷会话也能显示。
+- **只显示顶层管道**：pipeline/stage 对象只为顶层会话派生，子智能体只作为 EXECUTE/VALIDATE 成员出现，不再污染管道选择器（`isTopLevelSession`）。
 - **成员卡可观测化**：卡头状态灯 + 标题 + hover 操作（`data-pm-card-inspect` 在 dock 打开、`data-pm-card-remove` 移出阶段），第二行显示 `状态 · tokens · calls`（`data-pm-card-stats=live|retired`），退役成员整卡压暗并标 `已结束`；卡片状态：live 成员为实线卡，退役成员（`live:false`）为虚线暗卡（`data-pm-card-retired`），明确不可推进；
 - **编排活动**：ORCHESTRATE 列显示 `last advance {age}`（来自 `status.lastAdvancedAt`，null 不显示）；
 - **Spawn-on-Advance（闭环续推）**：`stage.recruit` 或 `verdict{send_back, advance:true, recruit:true}` 在 EXECUTE 没有 live 成员时派生接替执行体（契约+未读打回消息自动进 prompt）；派新成功计入 `turnsUsed`，新成员自动 assign 到该阶段；空阶段列会显示「派新成员」按钮。
@@ -234,7 +237,7 @@
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 218/218（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 222/222（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 

@@ -274,6 +274,9 @@ function stateSnapshot(runtime) {
       seq: intOf(cache.seq),
       tokens: intOf(cache.tokens),
       toolCalls: intOf(cache.toolCalls),
+      // Persist the last-run receipt so a restarted panel still shows what the
+      // last turn did, even when the session itself is cold.
+      lastRun: cache.lastRun ?? null,
     }
   }
   return { version: STATE_VERSION, savedAt: runtime.now(), pipelines, meters }
@@ -480,7 +483,20 @@ function loadRuntimeState(runtime) {
       const tokens = intOf(cache.tokens)
       const toolCalls = intOf(cache.toolCalls)
       if (seq < 0 || tokens < 0 || toolCalls < 0) continue
-      runtime.tokenCache.set(sessionId, { seq, tokens, toolCalls })
+      const rawRun = cache.lastRun
+      const lastRun = rawRun !== null && typeof rawRun === 'object' && Number.isFinite(Number(rawRun.at))
+        ? {
+          at: Number(rawRun.at),
+          durationMs: Number.isFinite(Number(rawRun.durationMs)) ? Math.max(0, Number(rawRun.durationMs)) : null,
+          toolCalls: Math.max(0, intOf(rawRun.toolCalls)),
+          tokens: Math.max(0, intOf(rawRun.tokens)),
+          tools: rawRun.tools !== null && typeof rawRun.tools === 'object' && !Array.isArray(rawRun.tools)
+            ? Object.fromEntries(Object.entries(rawRun.tools).filter(([name, count]) => typeof name === 'string' && Number.isFinite(Number(count))).map(([name, count]) => [name, Number(count)]))
+            : {},
+          text: typeof rawRun.text === 'string' ? rawRun.text.slice(0, 240) : null,
+        }
+        : null
+      runtime.tokenCache.set(sessionId, { seq, tokens, toolCalls, lastRun })
       restored += 1
     }
   }
@@ -580,14 +596,51 @@ function pullTokenUsage(runtime, state, rootSessionId) {
       } catch {
         events = []
       }
+      const digest = cache.digest ?? { startedAt: null, toolCalls: 0, tokens: 0, text: null, tools: {} }
       for (const event of events) {
+        const type = event?.type
+        if (type === 'turn/start') {
+          digest.startedAt = Number(event.time) || null
+          digest.toolCalls = 0
+          digest.tokens = 0
+          digest.text = null
+          digest.tools = {}
+          digest.active = true
+          continue
+        }
         // Session events keep the projected payload under `data`; older seeded
         // shapes may expose `usage` directly.
-        if (event?.type === 'assistant/message') cache.tokens += tokensOfUsage(event.data?.usage ?? event.usage)
+        if (type === 'assistant/message') {
+          const usageTokens = tokensOfUsage(event.data?.usage ?? event.usage)
+          cache.tokens += usageTokens
+          digest.tokens += usageTokens
+          const text = digestTextOf(event)
+          if (text !== undefined) digest.text = text
+        }
         // Tool-call meter: one `tool/call` per dispatched tool invocation, so a
         // maxToolCalls budget can stop a runaway loop between advances.
-        else if (event?.type === 'tool/call') cache.toolCalls += 1
+        else if (type === 'tool/call') {
+          cache.toolCalls += 1
+          digest.toolCalls += 1
+          const name = textOf(event.data?.name)
+          if (name !== undefined) digest.tools[name] = (digest.tools[name] ?? 0) + 1
+        } else if (type === 'turn/end') {
+          // Structured last-run receipt for the member card: what the last turn
+          // did, how long it took, how much it cost, and a readable excerpt.
+          cache.lastRun = {
+            at: Number(event.time) || null,
+            durationMs: digest.startedAt === null || Number(event.time) === undefined
+              ? null
+              : Math.max(0, Number(event.time) - digest.startedAt),
+            toolCalls: digest.toolCalls,
+            tokens: digest.tokens,
+            tools: { ...digest.tools },
+            text: digest.text === null ? null : digest.text.slice(0, 240),
+          }
+          digest.active = false
+        }
       }
+      cache.digest = digest
       cache.seq = end
       runtime.tokenCache.set(sessionId, cache)
     }
@@ -607,6 +660,18 @@ function pullTokenUsage(runtime, state, rootSessionId) {
     }
   }
   return metered
+}
+
+/** Text of one assistant message event, when the session log carries blocks. */
+function digestTextOf(event) {
+  const content = event?.data?.message?.content
+  if (!Array.isArray(content)) return undefined
+  const text = content
+    .filter(block => block?.type === 'text' && typeof block.text === 'string')
+    .map(block => block.text)
+    .join('\n')
+    .trim()
+  return text === '' ? undefined : text
 }
 
 /** Tool calls metered so far for one pipeline root. */
@@ -827,6 +892,17 @@ function coldNote(members) {
   return members.every(member => member.state === 'cold')
     ? 'session state is cold: no live dsh/agent object was observed for this stage'
     : null
+}
+
+/** A pipeline is derived only for top-level sessions; subagents stay members. */
+function isTopLevelSession(record) {
+  if (record === undefined) return false
+  if (record.origin === 'subagent') return false
+  return record.parentSessionId === undefined
+}
+
+function topLevelSessionIds(observation) {
+  return observation.order.filter(id => isTopLevelSession(observation.records.get(id)))
 }
 
 function autoExecuteIds(rootSessionId, observation) {
@@ -1238,11 +1314,15 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   const orchestrateIds = stageIds(runtime, rootSessionId, 'ORCHESTRATE', observation)
   const executeIds = stageIds(runtime, rootSessionId, 'EXECUTE', observation)
   const validateIds = stageIds(runtime, rootSessionId, 'VALIDATE', observation)
-  const membersOf = ids => ids.map(id => ({
-    ...memberOf(recordFor(observation, id), rootSessionId),
-    tokens: runtime.tokenCache.get(id)?.tokens ?? 0,
-    toolCalls: runtime.tokenCache.get(id)?.toolCalls ?? 0,
-  }))
+  const membersOf = ids => ids.map(id => {
+    const cache = runtime.tokenCache.get(id)
+    return {
+      ...memberOf(recordFor(observation, id), rootSessionId),
+      tokens: cache?.tokens ?? 0,
+      toolCalls: cache?.toolCalls ?? 0,
+      lastRun: cache?.lastRun ?? null,
+    }
+  })
   const orchestrate = membersOf(orchestrateIds)
   const execute = membersOf(executeIds)
   const validate = membersOf(validateIds)
@@ -1645,6 +1725,7 @@ function toStageMatter(runtime, rootSessionId, stage, observation, status) {
     state: member.state,
     tokens: member.tokens,
     toolCalls: member.toolCalls,
+    lastRun: member.lastRun,
   }))
   const assignable = ASSIGNABLE_STAGES.includes(stage)
   return {
@@ -1711,7 +1792,7 @@ function pipelineProvider(env) {
       try {
         if (runtime.disposed === true) return []
         const observation = observeStore(hub)
-        return observation.order.map(rootSessionId => toPipelineMatter(runtime, rootSessionId, observation))
+        return topLevelSessionIds(observation).map(rootSessionId => toPipelineMatter(runtime, rootSessionId, observation))
       } catch {
         return []
       }
@@ -2530,7 +2611,7 @@ function stageProvider(env, pipeline, pipe) {
         if (runtime.disposed === true) return []
         const observation = observeStore(hub)
         const stages = []
-        for (const rootSessionId of observation.order) {
+        for (const rootSessionId of topLevelSessionIds(observation)) {
           const status = pipelineStatus(runtime, rootSessionId, observation)
           for (const stage of STAGES) stages.push(toStageMatter(runtime, rootSessionId, stage, observation, status))
         }

@@ -266,7 +266,8 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   await mainHub.sync({}, { force: true })
   const listed = await mainHub.list({ kind: 'dsh/pipeline', view: 'full' })
   const ids = listed.data.items.map(matter => matter.id)
-  check('P10', listed.ok === true && listed.data.total === 2 && ids.join(',') === 'root,sub',
+  // Pipelines are derived only for top-level sessions; subagents stay members.
+  check('P10', listed.ok === true && listed.data.total === 1 && ids.join(',') === 'root',
     `pipelines=${ids.join(',')}`)
 
   const root = listed.data.items.find(matter => matter.id === 'root')
@@ -1682,6 +1683,83 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   check('P130c', cold.budget.tokensUsed === 160 && cold.budget.toolCallsUsed === 3,
     JSON.stringify(cold.budget))
   scenario.dispose()
+}
+
+// ── 6p. top-level-only pipelines and last-run receipts ──────────────────────
+
+{
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const pipelines = scenario.pipelineProvider.list(scenario.hub)
+  const stages = scenario.stageProvider.list(scenario.hub)
+  const rootStatus = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P131', pipelines.length === 1 && pipelines[0].id === 'root'
+    && stages.length === 5
+    && stages.every(matter => matter.id.startsWith('root:'))
+    && rootStatus.stages.EXECUTE.sessions.some(member => member.sessionId === 'sub'),
+    JSON.stringify({ pipelines: pipelines.map(m => m.id), stages: stages.length }))
+  scenario.dispose()
+}
+
+{
+  const t0 = 1797000000000
+  const sessions = fakeSessions({
+    root: [],
+    sub: [
+      { type: 'turn/start', time: t0 },
+      { type: 'tool/call', time: t0 + 1000, data: { name: 'edit', arguments: '{}' } },
+      { type: 'assistant/message', time: t0 + 2000, data: {
+        usage: { inputTokens: 80, outputTokens: 20 },
+        message: { role: 'assistant', content: [{ type: 'text', text: 'patched hub.ts' }] },
+      } },
+      { type: 'turn/end', time: t0 + 5000 },
+    ],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  const member = scenario.pipelineProvider.get(scenario.hub, 'root').status.stages.EXECUTE.sessions
+    .find(entry => entry.sessionId === 'sub')
+  const stageMember = scenario.stageProvider.get(scenario.hub, 'root:EXECUTE').status.sessions
+    .find(entry => entry.sessionId === 'sub')
+  check('P132', member?.lastRun?.toolCalls === 1 && member.lastRun.tokens === 100
+    && member.lastRun.durationMs === 5000 && member.lastRun.text === 'patched hub.ts'
+    && member.lastRun.tools?.edit === 1,
+    JSON.stringify(member?.lastRun))
+  check('P132b', stageMember?.lastRun?.toolCalls === 1 && stageMember.lastRun.text === 'patched hub.ts',
+    JSON.stringify(stageMember?.lastRun))
+  scenario.dispose()
+}
+
+{
+  // The last-run receipt survives a reload even when the session is cold.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-last-run-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const t0 = 1797000000000
+  const sessions = fakeSessions({
+    root: [],
+    sub: [
+      { type: 'turn/start', time: t0 },
+      { type: 'tool/call', time: t0 + 1000, data: { name: 'bash' } },
+      { type: 'assistant/message', time: t0 + 2000, data: {
+        usage: { totalTokens: 55 },
+        message: { role: 'assistant', content: [{ type: 'text', text: 'tests green' }] },
+      } },
+      { type: 'turn/end', time: t0 + 4000 },
+    ],
+  })
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  writer.pipelineProvider.get(writer.hub, 'root')
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions: fakeSessions({}) }), mainSeeds, { stateFile: statePath })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status.stages.EXECUTE.sessions
+    .find(entry => entry.sessionId === 'sub')
+  check('P132c', restored?.lastRun?.toolCalls === 1 && restored.lastRun.tokens === 55
+    && restored.lastRun.text === 'tests green' && restored.lastRun.tools?.bash === 1,
+    JSON.stringify(restored?.lastRun))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
 }
 
 // ── 7. pipe: send / provide / deliver and the bounded ring ─────────────────
