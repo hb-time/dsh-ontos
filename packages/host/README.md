@@ -247,7 +247,7 @@ profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1330 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1331 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 19 套全跑，逐套打印一行摘要
@@ -264,7 +264,7 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析（含引号参数与 `k:=<urlencoded-json>` 结构化 payload）、块命令、计划预检、回环端点与令牌鉴权 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（含 prepend 回归）、humanOnly 策略、provider 生命周期 |
 | `pm.journey.test.mjs` | 10/10 | 端到端（纯 PM verbs）：目标/契约、stage 分配/推进/提供信息、send_back nudge、工件 draft/write/commit(humanVerified)、pass、terminate 与只读归档 |
-| `pm.pipeline.test.mjs` | 272/272 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
+| `pm.pipeline.test.mjs` | 273/273 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、探针/指标端点、approvals 指标 |

@@ -2894,6 +2894,23 @@ const MODEL_ROUTING_FIXTURE = {
 }
 
 {
+  // A running/approval-waiting root is a conflict and must not be mutated.
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), [
+    sessionMatter('root', { title: 'Busy root' }),
+    agentMatter('root', { lane: 'RUN' }),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const busy = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'must not dispatch', template: 'coding' })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P155f', busy.ok === false && busy.code === 'CONFLICT'
+    && status.goal === '' && Object.keys(status.contracts).length === 0,
+    JSON.stringify({ code: busy.code, goal: status.goal, contracts: Object.keys(status.contracts) }))
+  scenario.dispose()
+}
+
+{
   // execute-retired continuation drains unread messages only after spawn success.
   const subagents = fakeSubagents()
   const controller = fakeController()

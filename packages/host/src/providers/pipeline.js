@@ -2082,8 +2082,8 @@ function launchPreflight(runtime, env, hub, rootSessionId, mode, options) {
     return { ok: false, code: 'CONFLICT', message: 'the pipeline root session is not live; open its conversation before launching', details: { rootSessionId } }
   }
   const rootLane = textOf(read(observation.agents.get(rootSessionId), 'status.lane')) ?? textOf(read(parent, 'status.lane'))
-  if (rootLane === 'APPROVE') {
-    return { ok: false, code: 'CONFLICT', message: 'the root session is waiting for an approval; resolve it before launching', details: { rootSessionId, lane: rootLane } }
+  if (rootLane === 'RUN' || rootLane === 'APPROVE') {
+    return { ok: false, code: 'CONFLICT', message: `the root session is busy (${rootLane}); wait for its current turn or approval before launching`, details: { rootSessionId, lane: rootLane } }
   }
   if (mode === 'direct') {
     const subagents = serviceOf(env.ctx, 'subagents')
