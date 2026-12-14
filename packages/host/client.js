@@ -3463,20 +3463,25 @@ window.__ModuleLoader__.load({
       const rightward = toLane.left > fromLane.left
       const fromGutter = rightward ? fromLane.right + 5 : fromLane.left - 5
       const toGutter = rightward ? toLane.left - 5 : toLane.right + 5
+      // Cross-column flows are stage-level: they leave/enter at the top edge
+      // midpoint of each lane, never from inside a card. The corridor run and
+      // every vertical segment stay outside the lane bodies.
+      const startX = (Number(fromLane.left) + Number(fromLane.right)) / 2
+      const endX = (Number(toLane.left) + Number(toLane.right)) / 2
       return {
         y,
         fromGutter,
         toGutter,
-        minX: Math.min(fromGutter, toGutter),
-        maxX: Math.max(fromGutter, toGutter),
+        startX,
+        endX,
+        minX: Math.min(startX, endX),
+        maxX: Math.max(startX, endX),
         inCorridor: y >= top && y <= bottom,
         points: [
-          { x: from.x, y: from.y },
-          { x: fromGutter, y: from.y },
-          { x: fromGutter, y },
-          { x: toGutter, y },
-          { x: toGutter, y: to.y },
-          { x: to.x, y: to.y },
+          { x: startX, y: Number(fromLane.top) },
+          { x: startX, y },
+          { x: endX, y },
+          { x: endX, y: Number(toLane.top) },
         ],
       }
     }
@@ -7123,9 +7128,16 @@ window.__ModuleLoader__.load({
             const bottom = Number(corridor.bottom)
             const center = Number.isFinite(Number(corridor.y)) ? Number(corridor.y) : (top + bottom) / 2
             const y = Math.min(bottom - 4, Math.max(top + 4, center + (Number(descriptor.busTrack) || 0) * 5))
-            const x1 = leftLane.left + 6
-            const x2 = rightLane.left + 6
-            return `M ${x1.toFixed(1)} ${y.toFixed(1)} L ${x2.toFixed(1)} ${y.toFixed(1)}`
+            // Pipe/delivery beams are stage-level: enter from the source lane's
+            // top midpoint and leave at the target lane's top midpoint.
+            const x1 = (Number(leftLane.left) + Number(leftLane.right)) / 2
+            const x2 = (Number(rightLane.left) + Number(rightLane.right)) / 2
+            return roundedPolyline([
+              { x: x1, y: Number(leftLane.top) },
+              { x: x1, y },
+              { x: x2, y },
+              { x: x2, y: Number(rightLane.top) },
+            ])
           }
           if (fromLane === undefined || toLane === undefined) return direct()
           const rightward = toLane.left > fromLane.left

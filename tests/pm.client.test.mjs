@@ -4140,8 +4140,8 @@ function makeLocaleFace(active) {
     // K271: pure route geometry + gated idle overlay.
     const { busRouteGeometry, adjacentRouteGeometry } = module.__test
     const corridor = { top: 100, bottom: 128, y: 114 }
-    const laneA = { left: 0, right: 200 }
-    const laneB = { right: 800, left: 600 }
+    const laneA = { left: 0, right: 200, top: 20 }
+    const laneB = { right: 800, left: 600, top: 20 }
     const busRoute = busRouteGeometry({ x: 190, y: 40 }, { x: 610, y: 40 }, laneA, laneB, corridor, 2)
     const busHorizontal = busRoute.points.filter(point => point.y === busRoute.y)
     const adjacentRoute = adjacentRouteGeometry({ x: 490, y: 40 }, { x: 610, y: 80 }, { left: 300, right: 500 }, laneB)
@@ -4166,6 +4166,8 @@ function makeLocaleFace(active) {
       && busRoute.y >= corridor.top && busRoute.y <= corridor.bottom
       && busRoute.fromGutter > laneA.right && busRoute.toGutter < laneB.left
       && busHorizontal.length >= 2 && busHorizontal.every(point => point.y >= corridor.top && point.y <= corridor.bottom)
+      && busRoute.points[0].x === 100 && busRoute.points[0].y === 20
+      && busRoute.points.at(-1).x === 700 && busRoute.points.at(-1).y === 20
       && adjacentRoute?.inGutter === true
       && adjacentRoute.exitX > 500 && adjacentRoute.entryX < laneB.left
       && idleLinkCount === 0
