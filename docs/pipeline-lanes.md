@@ -221,6 +221,9 @@
 - **会话色彩指纹**：同一 `sessionId` 的成员卡与 TOOLS 行使用同一枚短标（`data-pm-session-badge`，如 `#e50f` / `#s-run`），色相由 id 哈希稳定映射；执行卡标题自动剥离系统提示词前缀，卡片元数据（模型/目录）降为 11px 弱灰。
 - **紧凑布局**：泳道头改两行（第一行名称+状态+未投递角标，第二行 `1 运行 · 2 空闲 | 收1 发1`）；VALIDATE 门禁拆为 chips 行 + verdict/auto 行 + 等宽双按钮，杜绝裁切；所有计数使用 `pmv2-tabular` 等宽数字。
 - **动效开关与响应式**：工具栏 `data-pm-motion-toggle` 在完整/精简间切换（根 `data-pm-motion` + `pmv2-motion-reduced`，系统 `prefers-reduced-motion` 仍优先）；`<1024px` 时五列改为 240px 定宽 + 横向 scroll-snap 滚动。
+- **神经连线层（Step 2）**：面板根内叠加 `svg[data-pm-neural-overlay]`（绝对定位、`pointer-events:none`、z-index 30），预置 `pmv2-grad-orch-exec / exec-tool / exec-validate / validate-human / verdict-back` 五条渐变与 `pmv2-glow` 高斯滤镜。连线来源：TOOLS 列当前活跃调用 → 对应卡片右侧插槽（常亮流动虚线 `pmv2-link-live`）；2s 快照差分器把轮询转成瞬态事件——新成员/`turnsUsed` 增长 → 编排→执行派发光束，新工具调用 → 执行→工具脉冲，新管道消息 → 执行卡→管道行→目标卡的两段“立交桥”，消息投递 → 管道→目标卡，工具结束 → 工具行→执行卡回弹，判定变化 → 门禁→执行（打回琥珀）/门禁→人工（放行翡翠）；瞬态光束 2.5s 后自动消失，常态只保留“正在发生”的活跃线。锚点由 `data-pm-card-port-left/right`、`data-pm-tool-port-left`、`data-pm-pipe-port-up/down` 在每次快照/resize/scroll 后重新测量（`neuralGeometry`）。
+- **Hover X-Ray**：悬停成员卡或工具行时设置 `xraySession`，叠加该会话的编排血缘线 + 全部工具线 + 相关管道线，并把无关卡/工具行压暗到 30%（`data-pm-xray="dim"`）；移出 140ms 后恢复。
+- **微动效**：新管道消息 `pmv2-pipe-new` 左滑入场；未投递行 `pmv2-pipe-wait` 2.4s 呼吸 + 投递按钮 `pmv2-deliver-ready` 琥珀描边；新工具行 `pmv2-tool-new` 紫色闪光 + 运行脉冲点 `pmv2-tool-pulse`；新执行卡 `pmv2-card-arrive`（弹性入场+扫描线）与投递到达 `pmv2-card-bounce`（1→1.015→1）；预算数字 400ms 缓动插值（`data-pm-counter`），进度条末端 `data-pm-budget-head` 发光、≥70% 转琥珀；急停触发根 `pmv2-blackout`，连线 180ms 变红熄灭；窄屏（<1024px）`data-pm-mini-rail` 五节点缩略雷达条替代跨列连线。
 - **连线锚点预留**：成员卡 `data-pm-card-port-left/right`、工具行 `data-pm-tool-port-left`、管道消息 `data-pm-pipe-port-up/down` 已就位，供下一步 SVG 神经连线层直接取坐标；当前未开启任何连线绘制。
 - **任务状态条**：`data-pm-task-bar` 仅在 ≥2 条活跃管道时出现，每条只显示任务名、焦点阶段与红点（待人工/阻塞），点击即切换管道。
 - **对话区一键升级**：共享 dock 的 `转入泳道`（`data-pm-dock-upgrade`）把当前会话初始化为管道（目标取会话标题、套默认契约/预算/VALIDATE 只读策略）并打开面板，不需要手抄目标。

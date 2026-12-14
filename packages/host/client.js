@@ -2245,6 +2245,71 @@ window.__ModuleLoader__.load({
   .pmv2-stages-grid > [data-pm-lane-surface] { scroll-snap-align: start; }
 }
 
+/* ── Neural link layer (Step 2) ─────────────────────────────────────────── */
+.pmv2-neural {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 30; overflow: visible;
+}
+.pmv2-link { fill: none; stroke-width: 1.3; stroke-linecap: round; opacity: 0.72; }
+.pmv2-link-live {
+  stroke-dasharray: 6 5;
+  animation: pmv2-dash 1.1s linear infinite;
+  filter: drop-shadow(0 0 3px rgba(34, 211, 238, 0.35));
+}
+.pmv2-link-flash {
+  stroke-dasharray: 150; stroke-dashoffset: 150;
+  animation: pmv2-beam 700ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.45));
+}
+.pmv2-link-lineage { stroke-dasharray: 2 4; opacity: 0.45; }
+@keyframes pmv2-dash { to { stroke-dashoffset: -22; } }
+@keyframes pmv2-beam { to { stroke-dashoffset: 0; } }
+.pmv2-xray [data-pm-xray="dim"] { opacity: 0.3; filter: saturate(0.4); }
+.pmv2-xray .pmv2-link { opacity: 0.9; }
+/* Pipe + tool list micro-motion */
+.pmv2-pipe-new { animation: pmv2-pipe-in 420ms ease-out both; }
+@keyframes pmv2-pipe-in {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+.pmv2-pipe-wait { animation: pmv2-breathe 2.4s ease-in-out infinite; }
+@keyframes pmv2-breathe {
+  0%, 100% { box-shadow: inset 2px 0 0 rgba(245, 158, 11, 0.35); }
+  50% { box-shadow: inset 2px 0 0 rgba(245, 158, 11, 0.9); }
+}
+.pmv2-deliver-ready { border-color: rgba(245, 158, 11, 0.55) !important; }
+.pmv2-tool-new { animation: pmv2-tool-flash 620ms ease-out 1; }
+@keyframes pmv2-tool-flash {
+  from { background: rgba(168, 85, 247, 0.22); }
+  to { background: transparent; }
+}
+.pmv2-budget-head { box-shadow: 0 0 6px rgba(34, 211, 238, 0.8); }
+.pmv2-budget-head-warn { box-shadow: 0 0 8px rgba(245, 158, 11, 0.9); }
+/* Narrow-screen mini rail: five state nodes replacing the cross-lane links. */
+.pmv2-mini-rail { display: none; gap: 4px; align-items: center; }
+@media (max-width: 1023px) { .pmv2-mini-rail { display: flex; } }
+/* Emergency blackout: links cut to red and die in 180ms. */
+.pmv2-blackout .pmv2-link { stroke: rgb(244, 63, 94) !important; animation: pmv2-blackout 180ms ease-out both; }
+@keyframes pmv2-blackout { from { opacity: 1; } to { opacity: 0; } }
+
+.pmv2-card-arrive { animation: pmv2-arrive 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes pmv2-arrive {
+  0% { transform: scale(0.95); opacity: 0; box-shadow: inset 3px 0 0 rgba(34, 211, 238, 0.65); }
+  60% { transform: scale(1.005); }
+  100% { transform: scale(1); opacity: 1; box-shadow: inset 0 0 0 transparent; }
+}
+.pmv2-card-bounce { animation: pmv2-bounce 220ms ease-out 1; }
+@keyframes pmv2-bounce { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.015); } }
+.pmv2-tool-pulse { animation: pmv2-tool-pulse 1.2s ease-in-out infinite; }
+@keyframes pmv2-tool-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.pmv2-human-pass { box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.55), 0 0 14px rgba(245, 158, 11, 0.18); }
+.pmv2-motion-reduced .pmv2-link,
+.pmv2-motion-reduced .pmv2-card-arrive,
+.pmv2-motion-reduced .pmv2-card-bounce,
+.pmv2-motion-reduced .pmv2-tool-pulse,
+.pmv2-motion-reduced .pmv2-pipe-wait,
+.pmv2-motion-reduced .pmv2-human-pass { animation: none !important; }
+
 `
     const LANES = ['IDLE', 'RUN', 'APPROVE']
     /**
@@ -2363,6 +2428,25 @@ window.__ModuleLoader__.load({
       if (stripped.length > 0 && stripped !== raw) return stripped
       if (stripped.length > 0) return stripped
       return `${translate('pipeline.cardRole')} #${Number(index) + 1}`
+    }
+    /** Eased 400ms counter animation by mutating textContent; tests render settled text. */
+    const counterPrev = new WeakMap()
+    function animateCounter(node, target, format) {
+      if (node === null || node === undefined) return
+      const previous = counterPrev.get(node)
+      counterPrev.set(node, target)
+      if (previous === undefined || previous === target) return
+      if (typeof node.textContent !== 'string' || target === undefined) return
+      const from = previous
+      const startedAt = Date.now()
+      const step = () => {
+        const progress = Math.min(1, (Date.now() - startedAt) / 400)
+        const eased = 1 - Math.pow(1 - progress, 3)
+        node.textContent = format(Math.round(from + (target - from) * eased))
+        if (progress < 1 && typeof requestAnimationFrame === 'function') requestAnimationFrame(step)
+        else node.textContent = format(target)
+      }
+      step()
     }
     const DOCK_MODES = ['queue', 'steer', 'inject']
     const LANE_POLL_MS = 2000
@@ -3643,6 +3727,14 @@ window.__ModuleLoader__.load({
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
         const [laneWidthMode, setLaneWidthMode] = ReactRef.useState('asymmetric')
         const [motionMode, setMotionMode] = ReactRef.useState('full')
+        const [xraySession, setXraySession] = ReactRef.useState(null)
+        const [neuralGeometry, setNeuralGeometry] = ReactRef.useState({})
+        const [motionEvents, setMotionEvents] = ReactRef.useState([])
+        const [blackout, setBlackout] = ReactRef.useState(false)
+        const panelRootRef = ReactRef.useRef(null)
+        const prevSnapshotRef = ReactRef.useRef(null)
+        const motionTimerRef = ReactRef.useRef(null)
+        const xrayTimerRef = ReactRef.useRef(null)
         const [provide, setProvide] = ReactRef.useState(null)
         // Artifact form overlay: create a draft or edit an existing draft.
         const [artifactForm, setArtifactForm] = ReactRef.useState(null)
@@ -4986,21 +5078,56 @@ window.__ModuleLoader__.load({
                   setBudgetEditing(true)
                 },
               }, [
-                `${translate('pipeline.budget')} · ${budgetText}`,
+                h('span', { key: 'text', className: 'pmv2-tabular', 'data-pm-animated': String(turnsUsed) }, [
+                  `${translate('pipeline.budget')} · `,
+                  maxTurns > 0
+                    ? h('span', {
+                      key: 'turns', 'data-pm-counter': 'turns',
+                      ref: node => animateCounter(node, turnsUsed, value => translate('pipeline.budgetTurns', { used: value, max: maxTurns })),
+                    }, translate('pipeline.budgetTurns', { used: turnsUsed, max: maxTurns }))
+                    : translate('pipeline.budgetUnlimited'),
+                  policy,
+                  maxTokens > 0
+                    ? h('span', {
+                      key: 'tokens', 'data-pm-counter': 'tokens',
+                      ref: node => animateCounter(node, tokensUsed, value => ` · ${translate('pipeline.budgetTokens', { used: formatTokens(value), max: formatTokens(maxTokens) })}`),
+                    }, ` · ${translate('pipeline.budgetTokens', { used: formatTokens(tokensUsed), max: formatTokens(maxTokens) })}`)
+                    : tokensUsed > 0
+                      ? h('span', {
+                        key: 'tokens-used', 'data-pm-counter': 'tokens',
+                        ref: node => animateCounter(node, tokensUsed, value => ` · ${translate('pipeline.budgetTokensUsed', { used: formatTokens(value) })}`),
+                      }, ` · ${translate('pipeline.budgetTokensUsed', { used: formatTokens(tokensUsed) })}`)
+                      : '',
+                  maxToolCalls > 0
+                    ? h('span', {
+                      key: 'tools', 'data-pm-counter': 'tools',
+                      ref: node => animateCounter(node, toolCallsUsed, value => ` · ${translate('pipeline.budgetTools', { used: value, max: maxToolCalls })}`),
+                    }, ` · ${translate('pipeline.budgetTools', { used: toolCallsUsed, max: maxToolCalls })}`)
+                    : '',
+                ]),
                 maxTurns > 0 || maxTokens > 0 || maxToolCalls > 0
                   ? h('span', {
                     key: 'bar', 'data-pm-pipeline-budget-bar': '1',
                     'data-pm-budget-ratio': String(Math.round(budgetRatio * 100)),
                     title: `${Math.round(budgetRatio * 100)}%`,
-                    style: { display: 'inline-block', width: 48, height: 4, borderRadius: 2, background: 'var(--dsw-alias-border-l1)', overflow: 'hidden', flex: 'none' },
-                  }, [h('span', {
-                    key: 'fill',
-                    style: {
-                      display: 'block', height: '100%',
-                      width: `${Math.max(2, Math.round(budgetRatio * 100))}%`,
-                      background: budgetBarColor,
-                    },
-                  })])
+                    style: { position: 'relative', display: 'inline-block', width: 48, height: 4, borderRadius: 2, background: 'var(--dsw-alias-border-l1)', overflow: 'hidden', flex: 'none' },
+                  }, [
+                    h('span', {
+                      key: 'fill',
+                      'data-pm-budget-fill': String(Math.round(budgetRatio * 100)),
+                      style: {
+                        display: 'block', height: '100%',
+                        width: `${Math.max(2, Math.round(budgetRatio * 100))}%`,
+                        background: budgetBarColor,
+                      },
+                    }),
+                    h('span', {
+                      key: 'head',
+                      'data-pm-budget-head': String(Math.round(budgetRatio * 100)),
+                      className: budgetRatio >= 0.7 ? 'pmv2-budget-head-warn' : 'pmv2-budget-head',
+                      style: { position: 'absolute', right: 0, top: 0, width: 2, height: 4, borderRadius: 1, background: budgetBarColor },
+                    }),
+                  ])
                   : null,
               ].filter(Boolean)),
             (() => {
@@ -5042,6 +5169,11 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   if (!confirming) { setConfirmStop(true); return }
                   setConfirmStop(false)
+                  setBlackout(true)
+                  try {
+                    const timer = setTimeout(() => setBlackout(false), 220)
+                    timer?.unref?.()
+                  } catch { /* ignore */ }
                   pipelineAction('stop', 'terminate', { reason: 'emergency stop', interrupt: true }, translate('pipeline.stopped'))
                 },
               }, confirming ? translate('pipeline.stopConfirm') : translate('pipeline.stop'))
@@ -5118,6 +5250,9 @@ window.__ModuleLoader__.load({
         function renderPipeStrip() {
           const messages = asArray(pipeStatus?.messages)
           const undelivered = Number(pipeStatus?.undelivered ?? messages.filter(message => asRecord(message).delivered !== true).length) || 0
+          const newPipeSeqs = new Set(motionEvents
+            .filter(event => asText(asRecord(event).kind) === 'pipe')
+            .map(event => String(asRecord(event).seq ?? '')))
           // Expansion only applies while the ring actually needs it; switching
           // to a short pipeline always renders the recent view.
           const expanded = pipeExpanded && messages.length > 5
@@ -5204,6 +5339,8 @@ window.__ModuleLoader__.load({
                   'data-pm-pipe-message': String(seq ?? ''),
                   'data-pm-pipe-port-down': String(seq ?? ''),
                   'data-pm-pipe-port-up': String(seq ?? ''),
+                  'data-pm-pipe-new': newPipeSeqs.has(String(seq ?? '')) ? '1' : undefined,
+                  className: `pmv2-pipe-row${newPipeSeqs.has(String(seq ?? '')) ? ' pmv2-pipe-new' : ''}${asRecord(message).delivered !== true ? ' pmv2-pipe-wait' : ''}`,
                   'data-pm-pipe-from': asText(asRecord(message).from) ?? '',
                   'data-pm-pipe-to': to,
                   role: target === undefined ? undefined : 'button',
@@ -5238,6 +5375,7 @@ window.__ModuleLoader__.load({
                     : h('button', {
                       key: 'deliver-one', type: 'button',
                       'data-pm-pipe-message-deliver': String(seq ?? ''), disabled: busy !== '',
+                      className: asRecord(message).delivered !== true ? 'pmv2-deliver-ready' : undefined,
                       title: translate('pipeline.deliver'),
                       style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
                       onClick: () => pipeAction(`pipe-deliver-${String(seq ?? '')}`, 'deliver', { seq }, translate('pipeline.provided')),
@@ -5253,6 +5391,9 @@ window.__ModuleLoader__.load({
         /** TOOLS stage: MCP/sandbox services first, then recent tool calls. */
         function renderToolsStage(meta) {
           const active = asArray(asRecord(meta).active)
+          const newToolKeys = new Set(motionEvents
+            .filter(event => asText(asRecord(event).kind) === 'tool')
+            .map(event => `${asText(asRecord(event).sessionId) ?? ''}:${asText(asRecord(event).toolName) ?? ''}`))
           const servers = asArray(asRecord(meta).servers)
           const empty = active.length === 0 && servers.length === 0
           const serverColor = state => state === 'ready' ? 'var(--dsw-alias-state-success-primary)'
@@ -5335,6 +5476,10 @@ window.__ModuleLoader__.load({
                 key: `a-${index}`,
                 'data-pm-tool-active': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
                 'data-pm-tool-port-left': asText(asRecord(call).sessionId) ?? '',
+                'data-pm-xray': xraySession !== null && xraySession !== (asText(asRecord(call).sessionId) ?? '') ? 'dim' : undefined,
+                className: newToolKeys.has(`${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`) ? 'pmv2-tool-new' : undefined,
+                onMouseEnter: () => enterXray(asText(asRecord(call).sessionId) ?? ''),
+                onMouseLeave: () => leaveXray(),
                 role: 'button', tabIndex: 0,
                 title: translate('pipeline.inspectorOpen'),
                 onClick: () => setInspector({ kind: 'tool', call }),
@@ -5351,6 +5496,10 @@ window.__ModuleLoader__.load({
                 h('span', {
                   key: 'tool', style: { fontWeight: 600, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
                 }, asText(asRecord(call).toolName) ?? 'tool'),
+                h('span', {
+                  key: 'pulse', 'aria-hidden': 'true', className: 'pmv2-tool-pulse',
+                  style: { width: 4, height: 10, borderRadius: 2, background: STAGE_COLORS.TOOLS, flex: 'none' },
+                }),
                 sessionBadge(asText(asRecord(call).sessionId) ?? ''),
                 h('span', { key: 'age', className: 'pmv2-tabular', style: { ...captionStyle, flex: 'none', marginLeft: 'auto' } }, waitingAge(asRecord(call).at)),
               ])),
@@ -5986,7 +6135,7 @@ window.__ModuleLoader__.load({
             'data-pm-lane-surface': stage,
             'data-pm-lane-alert': laneAlert ? '1' : undefined,
             'data-pm-lane-accent': STAGE_COLORS[stage],
-            className: `pmv2-lane${laneAlert ? ' pmv2-lane-alert' : ''}`,
+            className: `pmv2-lane${laneAlert ? ' pmv2-lane-alert' : ''}${stage === 'HUMAN' && asText(asRecord(pipeline.validation ?? stageObject.verdict).verdict) === 'pass' ? ' pmv2-human-pass' : ''}`,
             style: {
               display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, position: 'relative',
               // A full-height lane surface: the five columns read as tracks
@@ -6319,6 +6468,273 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        const neuralDescriptors = () => {
+          const list = []
+          const seen = new Set()
+          const push = descriptor => {
+            if (descriptor === null || descriptor === undefined) return
+            if (seen.has(descriptor.key)) return
+            seen.add(descriptor.key)
+            list.push(descriptor)
+          }
+          const toolsMeta = asRecord(asRecord(pipeline.stages).TOOLS)
+          const activeCalls = asArray(toolsMeta.active)
+          for (const call of activeCalls) {
+            const record = asRecord(call)
+            const sessionId = asText(record.sessionId)
+            const toolName = asText(record.toolName)
+            if (sessionId === undefined || toolName === undefined) continue
+            push({
+              key: `live-tool:${sessionId}:${toolName}`, kind: 'tool', tone: 'exec-tool',
+              from: `card-right:${sessionId}`, to: `tool:${sessionId}:${toolName}`, live: true,
+            })
+          }
+          // Transient events synthesized by the 2s snapshot diff.
+          for (const event of motionEvents) {
+            const record = asRecord(event)
+            const kind = asText(record.kind)
+            if (kind === 'dispatch') {
+              const target = asText(record.target) ?? ''
+              push({ key: `dispatch:${record.id}`, kind: 'dispatch', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${target}` })
+            } else if (kind === 'tool') {
+              const sessionId = asText(record.sessionId) ?? ''
+              const toolName = asText(record.toolName) ?? ''
+              push({ key: `pulse:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${sessionId}`, to: `tool:${sessionId}:${toolName}` })
+            } else if (kind === 'pipe') {
+              const seq = asText(record.seq) ?? ''
+              const toStage = asText(record.to) ?? ''
+              const targetSession = stageSessions(toStage).find(entry => entry.live !== false)?.sessionId
+              const to = targetSession === undefined
+                ? toStage === 'HUMAN' ? 'human' : 'gate'
+                : `card-left:${targetSession}`
+              const fromStage = asText(record.from) ?? ''
+              const sourceSession = stageSessions(fromStage).find(entry => entry.live !== false)?.sessionId
+              push({
+                key: `pipe:${seq}`, kind: 'pipe',
+                tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate',
+                from: sourceSession === undefined ? `pipe:${seq}` : `card-right:${sourceSession}`,
+                to: `pipe:${seq}`,
+              })
+              push({
+                key: `pipe-out:${seq}`, kind: 'pipe',
+                tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate',
+                from: `pipe:${seq}`, to,
+              })
+            } else if (kind === 'pipe-deliver') {
+              const seq = asText(record.seq) ?? ''
+              const toStage = asText(record.to) ?? ''
+              const targetSession = stageSessions(toStage).find(entry => entry.live !== false)?.sessionId
+              const to = targetSession === undefined
+                ? toStage === 'HUMAN' ? 'human' : 'gate'
+                : `card-left:${targetSession}`
+              push({ key: `deliver:${seq}`, kind: 'pipe', tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate', from: `pipe:${seq}`, to })
+            } else if (kind === 'tool-return') {
+              const sessionId = asText(record.sessionId) ?? ''
+              const toolName = asText(record.toolName) ?? ''
+              push({ key: `return:${sessionId}:${toolName}:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `tool:${sessionId}:${toolName}`, to: `card-right:${sessionId}` })
+            } else if (kind === 'verdict') {
+              const pass = asText(record.verdict) === 'pass'
+              const targetSession = pass ? undefined : stageSessions('EXECUTE').find(entry => entry.live !== false)?.sessionId
+              push({
+                key: `verdict:${record.id}`, kind: 'verdict',
+                tone: pass ? 'validate-human' : 'verdict-back',
+                from: 'gate', to: pass ? 'human' : targetSession === undefined ? 'gate' : `card-left:${targetSession}`,
+              })
+            }
+          }
+          // Hover X-Ray: lineage + every live tool + pipe row of the hovered session.
+          if (xraySession !== null) {
+            push({ key: `xray-lineage:${xraySession}`, kind: 'lineage', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${xraySession}` })
+            for (const call of activeCalls) {
+              const record = asRecord(call)
+              if (asText(record.sessionId) !== xraySession) continue
+              const toolName = asText(record.toolName) ?? ''
+              push({ key: `xray-tool:${xraySession}:${toolName}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${xraySession}`, to: `tool:${xraySession}:${toolName}` })
+            }
+          }
+          return list
+        }
+
+        /** Snapshot diff engine: turns 2s polls into discrete motion events. */
+        ReactRef.useEffect(() => {
+          const value = asRecord(lanes.value)
+          if (value === undefined || lanes.value === null) return
+          const toolsMeta = asRecord(asRecord(pipeline.stages).TOOLS)
+          const toolKeys = asArray(toolsMeta.active)
+            .map(call => `${asText(asRecord(call).sessionId)}:${asText(asRecord(call).toolName)}`)
+            .filter(key => key !== 'undefined:undefined')
+          const snapshot = {
+            turns: Number(asRecord(pipeline.budget).turnsUsed) || 0,
+            agents: asArray(asRecord(value).agents).map(agent => asText(asRecord(agent).id) ?? '').sort().join(','),
+            tools: toolKeys.sort().join(','),
+            pipes: asArray(pipeStatus?.messages)
+              .map(message => `${String(asRecord(message).seq ?? '')}:${asRecord(message).delivered === true ? '1' : '0'}`)
+              .join(','),
+            verdictRound: Number(asRecord(asRecord(pipeline.validation).round)) || 0,
+            verdict: asText(asRecord(pipeline.validation).verdict) ?? '',
+          }
+          const previous = prevSnapshotRef.current
+          prevSnapshotRef.current = snapshot
+          if (previous === null) return
+          const events = []
+          const now = Date.now()
+          if (snapshot.turns > previous.turns) events.push({ id: `t-${now}`, kind: 'dispatch', at: now })
+          const previousAgents = new Set(previous.agents.split(',').filter(Boolean))
+          for (const id of snapshot.agents.split(',').filter(Boolean)) {
+            if (previousAgents.has(id)) continue
+            events.push({ id: `a-${id}-${now}`, kind: 'dispatch', target: id, at: now })
+          }
+          const previousTools = new Set(previous.tools.split(',').filter(Boolean))
+          for (const key of snapshot.tools.split(',').filter(Boolean)) {
+            if (previousTools.has(key)) continue
+            const [sessionId, toolName] = key.split(':')
+            events.push({ id: `tool-${key}-${now}`, kind: 'tool', sessionId, toolName, at: now })
+          }
+          const previousPipes = new Map(previous.pipes.split(',').filter(Boolean)
+            .map(pair => {
+              const [seq, delivered] = pair.split(':')
+              return [seq, delivered === '1']
+            }))
+          for (const message of asArray(pipeStatus?.messages)) {
+            const record = asRecord(message)
+            const seq = String(record.seq ?? '')
+            if (seq === '') continue
+            const delivered = record.delivered === true
+            const before = previousPipes.get(seq)
+            if (before === undefined) {
+              events.push({ id: `pipe-${seq}-${now}`, kind: 'pipe', seq, to: asText(record.to) ?? '', at: now })
+              continue
+            }
+            if (before === false && delivered === true) {
+              events.push({ id: `deliver-${seq}-${now}`, kind: 'pipe-deliver', seq, to: asText(record.to) ?? '', at: now })
+            }
+          }
+          const previousToolsList = previous.tools.split(',').filter(Boolean)
+          for (const key of previousToolsList) {
+            if (snapshot.tools.split(',').includes(key)) continue
+            const [sessionId, toolName] = key.split(':')
+            events.push({ id: `return-${key}-${now}`, kind: 'tool-return', sessionId, toolName, at: now })
+          }
+          if (snapshot.verdictRound !== previous.verdictRound || snapshot.verdict !== previous.verdict) {
+            events.push({ id: `verdict-${snapshot.verdictRound}-${now}`, kind: 'verdict', verdict: snapshot.verdict, at: now })
+          }
+          if (events.length === 0) return
+          setMotionEvents(current => [...current.filter(event => now - Number(asRecord(event).at) < 2500), ...events].slice(-24))
+          try { clearTimeout(motionTimerRef.current) } catch { /* ignore */ }
+          motionTimerRef.current = setTimeout(() => {
+            setMotionEvents(current => current.filter(event => Date.now() - Number(asRecord(event).at) < 2500))
+          }, 2600)
+          motionTimerRef.current?.unref?.()
+        }, [lanes.value])
+
+        /** Recompute anchor coordinates after every snapshot and on resize/scroll. */
+        ReactRef.useEffect(() => {
+          const compute = () => {
+            const root = panelRootRef.current
+            if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return
+            const base = root.getBoundingClientRect()
+            const coords = {}
+            const put = (key, node, edge) => {
+              if (node === null || node === undefined) return
+              const rect = node.getBoundingClientRect()
+              coords[key] = { x: (edge === 'left' ? rect.left : rect.right) - base.left, y: rect.top - base.top + rect.height / 2 }
+            }
+            for (const node of root.querySelectorAll('[data-pm-card-port-left]')) {
+              const id = node.getAttribute('data-pm-card-port-left')
+              if (id === null) continue
+              put(`card-left:${id}`, node, 'left')
+              put(`card-right:${id}`, node, 'right')
+            }
+            for (const node of root.querySelectorAll('[data-pm-tool-active]')) {
+              const key = node.getAttribute('data-pm-tool-active') ?? ''
+              const [sessionId, toolName] = key.split(':')
+              if (sessionId === undefined) continue
+              put(`tool:${sessionId}:${toolName ?? ''}`, node, 'left')
+            }
+            for (const node of root.querySelectorAll('[data-pm-pipe-port-down]')) {
+              const seq = node.getAttribute('data-pm-pipe-port-down')
+              if (seq === null) continue
+              const rect = node.getBoundingClientRect()
+              coords[`pipe:${seq}`] = { x: rect.left - base.left + rect.width / 2, y: rect.bottom - base.top }
+            }
+            const gate = root.querySelector('[data-pm-stage-gate]')
+            if (gate !== null) {
+              const rect = gate.getBoundingClientRect()
+              coords.gate = { x: rect.right - base.left, y: rect.top - base.top + rect.height / 2 }
+            }
+            const human = root.querySelector('[data-pm-human-zone="artifacts"]') ?? root.querySelector('[data-pm-human-zone="pending"]')
+            if (human !== null) {
+              const rect = human.getBoundingClientRect()
+              coords.human = { x: rect.left - base.left, y: rect.top - base.top + rect.height / 2 }
+            }
+            setNeuralGeometry(coords)
+          }
+          compute()
+          if (typeof window === 'undefined') return undefined
+          window.addEventListener('resize', compute)
+          window.addEventListener('scroll', compute, true)
+          return () => {
+            window.removeEventListener('resize', compute)
+            window.removeEventListener('scroll', compute, true)
+          }
+        }, [lanes.value, xraySession, motionEvents])
+
+        const enterXray = sessionId => {
+          try { clearTimeout(xrayTimerRef.current) } catch { /* ignore */ }
+          if (sessionId !== '') setXraySession(sessionId)
+        }
+        const leaveXray = () => {
+          try { clearTimeout(xrayTimerRef.current) } catch { /* ignore */ }
+          xrayTimerRef.current = setTimeout(() => setXraySession(null), 140)
+          xrayTimerRef.current?.unref?.()
+        }
+
+        const neuralPath = descriptor => {
+          const from = neuralGeometry[descriptor.from]
+          const to = neuralGeometry[descriptor.to]
+          if (from === undefined || to === undefined) return ''
+          const dx = Math.max(28, Math.abs(to.x - from.x) * 0.45)
+          return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${(from.x + dx).toFixed(1)} ${from.y.toFixed(1)}, ${(to.x - dx).toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
+        }
+
+        /** Transparent SVG link layer above the lanes, below popovers. */
+        function renderNeuralOverlay() {
+          const descriptors = neuralDescriptors()
+          const transient = new Set(motionEvents.map(event => asText(asRecord(event).kind)))
+          return h('svg', {
+            key: 'neural', 'data-pm-neural-overlay': '1', 'aria-hidden': 'true',
+            className: 'pmv2-neural',
+          }, [
+            h('defs', { key: 'defs' }, [
+              h('linearGradient', { key: 'orch-exec', id: 'pmv2-grad-orch-exec', x1: '0', y1: '0', x2: '1', y2: '0' },
+                [h('stop', { key: 'a', offset: '0%', stopColor: STAGE_COLORS.ORCHESTRATE }), h('stop', { key: 'b', offset: '100%', stopColor: STAGE_COLORS.EXECUTE })]),
+              h('linearGradient', { key: 'exec-tool', id: 'pmv2-grad-exec-tool', x1: '0', y1: '0', x2: '1', y2: '0' },
+                [h('stop', { key: 'a', offset: '0%', stopColor: STAGE_COLORS.EXECUTE }), h('stop', { key: 'b', offset: '100%', stopColor: STAGE_COLORS.TOOLS })]),
+              h('linearGradient', { key: 'exec-validate', id: 'pmv2-grad-exec-validate', x1: '0', y1: '0', x2: '1', y2: '0' },
+                [h('stop', { key: 'a', offset: '0%', stopColor: STAGE_COLORS.EXECUTE }), h('stop', { key: 'b', offset: '100%', stopColor: STAGE_COLORS.VALIDATE })]),
+              h('linearGradient', { key: 'validate-human', id: 'pmv2-grad-validate-human', x1: '0', y1: '0', x2: '1', y2: '0' },
+                [h('stop', { key: 'a', offset: '0%', stopColor: STAGE_COLORS.VALIDATE }), h('stop', { key: 'b', offset: '100%', stopColor: STAGE_COLORS.HUMAN })]),
+              h('linearGradient', { key: 'verdict-back', id: 'pmv2-grad-verdict-back', x1: '0', y1: '0', x2: '1', y2: '0' },
+                [h('stop', { key: 'a', offset: '0%', stopColor: STAGE_COLORS.HUMAN }), h('stop', { key: 'b', offset: '100%', stopColor: STAGE_COLORS.EXECUTE })]),
+              h('filter', { key: 'glow', id: 'pmv2-glow', x: '-50%', y: '-50%', width: '200%', height: '200%' },
+                [h('feGaussianBlur', { key: 'blur', stdDeviation: '2.5', result: 'blur' }), h('feMerge', { key: 'merge' }, [
+                  h('feMergeNode', { key: 'b', in: 'blur' }), h('feMergeNode', { key: 's', in: 'SourceGraphic' }),
+                ])]),
+            ]),
+            ...descriptors.map(descriptor => h('path', {
+              key: descriptor.key,
+              'data-pm-link': descriptor.key,
+              'data-pm-link-kind': descriptor.kind,
+              'data-pm-link-from': descriptor.from,
+              'data-pm-link-to': descriptor.to,
+              'data-pm-link-live': descriptor.live === true ? '1' : undefined,
+              className: `pmv2-link pmv2-link-${descriptor.kind}${descriptor.live === true ? ' pmv2-link-live' : ''}${transient.has(descriptor.kind) && descriptor.live !== true ? ' pmv2-link-flash' : ''}`,
+              stroke: `url(#pmv2-grad-${descriptor.tone})`,
+              d: neuralPath(descriptor),
+            })),
+          ])
+        }
+
         /** Compact task bar: active top-level pipelines, focus stage and attention. */
         function renderTaskBar() {
           const active = pipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
@@ -6518,6 +6934,13 @@ window.__ModuleLoader__.load({
 
         function renderCard(agent, index = 0, stage) {
           const id = asText(agent.id) ?? ''
+          const arrivedCards = new Set(motionEvents
+            .filter(event => asText(asRecord(event).kind) === 'dispatch' && asText(asRecord(event).target) === id)
+            .map(() => id))
+          const bouncedCards = new Set(motionEvents
+            .filter(event => asText(asRecord(event).kind) === 'pipe-deliver')
+            .flatMap(event => stageSessions(asText(asRecord(event).to) ?? '').map(entry => entry.sessionId)))
+          const bounce = bouncedCards.has(id)
           const status = asRecord(agent.status)
           // `lane` stays the agent's run lane (dot colour, RUN pulse); the
           // pipeline stage is a separate label carried by the card. A session
@@ -6573,7 +6996,10 @@ window.__ModuleLoader__.load({
             'data-pm-card-port-left': id,
             'data-pm-card-port-right': id,
             'data-pm-card-running': lane === 'RUN' ? '1' : undefined,
-            className: `pmv2-card ${pipelineMember?.live === false ? 'pmv2-card-retired' : 'pmv2-card-active'}${lane === 'RUN' ? ' pmv2-card-running' : ''}${focusedCard ? ' pmv2-card-focused' : ''}${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
+            'data-pm-xray': xraySession !== null && xraySession !== id ? 'dim' : undefined,
+            onMouseEnter: () => enterXray(id),
+            onMouseLeave: () => leaveXray(),
+            className: `pmv2-card ${pipelineMember?.live === false ? 'pmv2-card-retired' : 'pmv2-card-active'}${lane === 'RUN' ? ' pmv2-card-running' : ''}${focusedCard ? ' pmv2-card-focused' : ''}${arrivedCards.has(id) ? ' pmv2-card-arrive' : ''}${bouncedCards.has(id) ? ' pmv2-card-bounce' : ''}${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
             style: {
               ...laneCardStyle,
               cursor: 'pointer',
@@ -7533,7 +7959,8 @@ window.__ModuleLoader__.load({
           'data-pm-tools': 'lanes',
           'data-pm-attention': humanAttention ? 'human' : 'none',
           'data-pm-motion': motionMode,
-          className: `pmv2-panel${motionMode === 'reduced' ? ' pmv2-motion-reduced' : ''}`,
+          className: `pmv2-panel${motionMode === 'reduced' ? ' pmv2-motion-reduced' : ''}${xraySession === null ? '' : ' pmv2-xray'}${blackout ? ' pmv2-blackout' : ''}`,
+          ref: node => { panelRootRef.current = node },
           // Full height: the lane list scrolls inside, the dock is a footer that
           // follows the body width (no viewport-fixed positioning).
           style: { position: 'relative', display: 'flex', flexDirection: 'column', gap: 10, flex: 1, minHeight: 0, height: '100%' },
@@ -7630,6 +8057,26 @@ window.__ModuleLoader__.load({
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
             : null,
           lanes.value === null && !lanes.failed ? h('p', { key: 'loading', role: 'status', style: captionStyle }, translate('tools.loading')) : null,
+          !loaded ? null : h('div', { key: 'mini-rail', 'data-pm-mini-rail': '1', className: 'pmv2-mini-rail' },
+            STAGES.map(stage => {
+              const stageInfo = asRecord(asRecord(pipeline.stages)[stage])
+              const stageState = asText(stageInfo.state) ?? 'idle'
+              const count = stage === 'TOOLS' ? asArray(stageInfo.active).length : asArray(stageInfo.sessions).length
+              return h('button', {
+                key: stage, type: 'button', 'data-pm-mini-node': stage,
+                title: `${stageLabel(stage)} · ${stageStateText(stageState)}`,
+                style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10, flex: 'none' },
+                onClick: () => {
+                  const root = panelRootRef.current
+                  if (root === null || root === undefined || typeof root.querySelector !== 'function') return
+                  const lane = root.querySelector(`[data-pm-lane-surface="${stage}"]`)
+                  lane?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'start' })
+                },
+              }, [
+                h('span', { key: 'dot', 'aria-hidden': 'true', style: { width: 6, height: 6, borderRadius: 999, background: STAGE_COLORS[stage], display: 'inline-block', marginRight: 3 } }),
+                `${stageLabel(stage)}${count > 0 ? ` ${count}` : ''}`,
+              ])
+            })),
           !loaded ? null : activeStages.length === 0 ? h('p', {
             key: 'lanes-hidden', 'data-pm-lanes-hidden': '1', role: 'status', style: captionStyle,
           }, translate('tools.filterAllHidden')) : h('div', {
@@ -7656,6 +8103,7 @@ window.__ModuleLoader__.load({
           artifactForm === null ? null : renderArtifactForm(),
           contractForm === null ? null : renderContractForm(),
           ]),
+          renderNeuralOverlay(),
           renderInspector(),
           renderDock(),
         ].filter(Boolean))
