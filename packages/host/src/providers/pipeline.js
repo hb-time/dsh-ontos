@@ -44,8 +44,8 @@ const MAX_KNOWN_SESSIONS = 500
 const MAX_VERDICT_NOTE = 1000
 /** Instruction used when a recruit request carries no explicit guidance. */
 const DEFAULT_RECRUIT_INSTRUCTION = 'Continue this stage: make concrete progress on the stage contract and report what changed.'
-/** Semantic member names are short enough for a folded card (<= 14 glyphs). */
-const DISPLAY_NAME_MAX = 14
+/** Semantic member names are short enough for a folded card (<= 16 glyphs). */
+const DISPLAY_NAME_MAX = 16
 const STAGE_BASE_LABELS = { ORCHESTRATE: '编排', EXECUTE: '执行体', VALIDATE: '只读验收' }
 const ROLE_LABELS = { default: '执行体', coding: '编码', frontend: '前端', art: '美术', vision: '视觉', design: '设计' }
 
@@ -1689,6 +1689,9 @@ function instructionSummary(instruction) {
     .replace(/^You are (?:the )?(?:EXECUTE|VALIDATE|ORCHESTRATE) stage\b[:.,\-\s]*/i, '')
     .replace(/^\[stage (?:role|contract)\]\s*/i, '')
     .replace(/^[-*\d.\s]+/, '')
+    // File/absolute paths are context, not a semantic task name.
+    .replace(/(?:[A-Za-z]:)?[\\/][^\s,，。;；]+/g, ' ')
+    .replace(/\s+/g, ' ').trim()
   const first = text.split(/[。!?\n]/)[0].trim()
   return first !== '' ? first : text
 }
@@ -1698,20 +1701,64 @@ function instructionSummary(instruction) {
  * Examples: `前端 · 排查帧率瓶颈`, `编码 · 补齐碰撞间隔`, `只读验收 · R1`,
  * `执行体 #1 · coding`. Always <= 14 glyphs and never a raw role template.
  */
-function displayNameOf({ explicit, stage, role, instruction, round, spawnSeq } = {}) {
-  if (typeof explicit === 'string' && explicit.trim() !== '') {
-    return truncateGlyphs(explicit.replace(/\s+/g, ' ').trim(), DISPLAY_NAME_MAX)
-  }
+function isRoleTemplatePlaceholder(value) {
+  if (typeof value !== 'string') return false
+  const text = value.trim()
+  return /^You are (?:the )?(?:EXECUTE|VALIDATE|ORCHESTRATE) stage\b/i.test(text)
+    || /^\[stage (?:role|contract)\]/i.test(text)
+    || /^你(?:是|负责)(?:执行体|验证体|编排)(?:阶段)?[，,。:：]?$/.test(text)
+}
+
+/** Strip role templates/paths and normalize an explicit member title. */
+function sanitizeSemanticTitle(value) {
+  if (typeof value !== 'string') return ''
+  return value
+    .replace(/^You are (?:the )?(?:EXECUTE|VALIDATE|ORCHESTRATE) stage\b[:.,\-\s]*/i, '')
+    .replace(/^You are (?:the )?[A-Za-z ]{0,40}(?:stage|agent)[^.]*\.?\s*/i, '')
+    .replace(/^你(?:是|负责)[^，,。:：]{0,30}[，,。:：]\s*/i, '')
+    .replace(/\s+of the pipeline rooted at\s+[0-9a-f-]+[.!]?\s*$/i, '')
+    .replace(/(?:[A-Za-z]:)?[\\/][^\s,，。;；]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Semantic member name: explicit > role+instruction, else stage/sequence/round.
+ * Examples: `前端 · 排查帧率瓶颈`, `编码 · 补齐碰撞间隔`, `只读验收 · R1`,
+ * `编码 · 按R1返修 (R2)`, `执行体 #1 · coding`. Always <= 16 glyphs.
+ */
+function displayNameOf({ explicit, stage, role, instruction, round, spawnSeq, continuation } = {}) {
+  const cleanExplicit = sanitizeSemanticTitle(explicit)
+  if (cleanExplicit !== '') return truncateGlyphs(cleanExplicit, DISPLAY_NAME_MAX)
   const roleKey = typeof role === 'string' && role.trim() !== '' ? role.trim().toLowerCase() : 'default'
-  const summary = instructionSummary(instruction)
+  const roundNumber = Math.max(1, intOf(round, 1))
   const base = STAGE_BASE_LABELS[stage] ?? stage
+  const prefix = stage === 'VALIDATE' ? '只读验收' : (ROLE_LABELS[roleKey] ?? base)
+  if (continuation === true && roundNumber > 1) {
+    const suffix = ` (R${roundNumber})`
+    const summary = `按R${roundNumber - 1}返修`
+    const room = Math.max(2, DISPLAY_NAME_MAX - Array.from(prefix).length - Array.from(suffix).length - 3)
+    return `${prefix} · ${truncateGlyphs(summary, room)}${suffix}`
+  }
+  const summary = instructionSummary(instruction)
   if (summary !== '') {
-    const prefix = stage === 'VALIDATE' ? '验收' : (ROLE_LABELS[roleKey] ?? base)
     const room = Math.max(3, DISPLAY_NAME_MAX - Array.from(prefix).length - 3)
     return `${prefix} · ${truncateGlyphs(summary, room)}`
   }
-  if (stage === 'VALIDATE') return `只读验收 · R${Math.max(1, intOf(round, 1))}`
+  if (stage === 'VALIDATE') return `只读验收 · R${roundNumber}`
   return `${base} #${Math.max(1, intOf(spawnSeq, 1))} · ${roleKey}`
+}
+
+/** Ensure the same pipeline never displays two members with one name. */
+function uniqueDisplayName(state, candidate, spawnSeq) {
+  const base = truncateGlyphs(candidate, DISPLAY_NAME_MAX)
+  const taken = new Set(Object.values(state.memberMeta ?? {}).map(meta => textOf(meta?.displayName)).filter(Boolean))
+  if (!taken.has(base)) return base
+  const suffix = ` #${Math.max(1, intOf(spawnSeq, 1))}`
+  const room = Math.max(2, DISPLAY_NAME_MAX - Array.from(suffix).length)
+  const next = `${truncateGlyphs(base, room)}${suffix}`
+  if (!taken.has(next)) return next
+  return truncateGlyphs(`${base} #${Math.max(1, intOf(spawnSeq, 1))}`, DISPLAY_NAME_MAX)
 }
 
 function normalizeMemberMeta(raw) {
@@ -1721,9 +1768,20 @@ function normalizeMemberMeta(raw) {
   return {
     displayName: truncateGlyphs(displayName.replace(/\s+/g, ' ').trim(), DISPLAY_NAME_MAX),
     ...textOf(raw.role) === undefined ? {} : { role: textOf(raw.role) },
+    lineage: textOf(raw.lineage) === 'assigned' ? 'assigned' : 'child',
+    ...textOf(raw.modelRoute) === undefined ? {} : { modelRoute: textOf(raw.modelRoute).slice(0, 160) },
     spawnSeq: Math.max(1, intOf(raw.spawnSeq, 1)),
     round: Math.max(1, intOf(raw.round, 1)),
     ...Number.isFinite(Number(raw.at)) ? { at: Number(raw.at) } : {},
+    ...raw.deliverySummary !== null && typeof raw.deliverySummary === 'object'
+      ? {
+        deliverySummary: clean({
+          at: Number.isFinite(Number(raw.deliverySummary.at)) ? Number(raw.deliverySummary.at) : null,
+          stopReason: textOf(raw.deliverySummary.stopReason) ?? 'unknown',
+          text: typeof raw.deliverySummary.text === 'string' ? raw.deliverySummary.text.slice(0, 240) : '',
+        }),
+      }
+      : {},
   }
 }
 
@@ -1897,15 +1955,26 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   if (parent === undefined) {
     return { ok: false, code: 'CONFLICT', message: 'the pipeline root session is not live; open its conversation before recruiting', details: { rootSessionId } }
   }
+  const requestedTitle = textOf(options.title) ?? textOf(options.displayName)
+  if (requestedTitle !== undefined && isRoleTemplatePlaceholder(requestedTitle)) {
+    return {
+      ok: false,
+      code: 'INVALID_ARGUMENT',
+      message: 'title must be a semantic task name, not a role-template placeholder',
+      details: { stage, rejectedTitle: requestedTitle.slice(0, 120) },
+    }
+  }
   const instruction = typeof options.instruction === 'string' && options.instruction.trim().length > 0
     ? options.instruction.trim()
     : DEFAULT_RECRUIT_INSTRUCTION
   state.spawnSeq = state.spawnSeq ?? {}
   const spawnSeq = Math.max(1, intOf(state.spawnSeq[stage]) + 1)
   const round = Math.max(1, intOf(state.validation?.round) + 1)
-  const displayName = displayNameOf({
-    explicit: options.displayName, stage, role: options.role, instruction, round, spawnSeq,
+  const continuation = options.drainPipe === true
+  const baseName = displayNameOf({
+    explicit: requestedTitle, stage, role: options.role, instruction, round, spawnSeq, continuation,
   })
+  const displayName = uniqueDisplayName(state, baseName, spawnSeq)
   const prompt = recruitPromptText(runtime, rootSessionId, stage, instruction)
   // Snapshot exactly the unread messages that made it into this prompt; a
   // message arriving during activation must stay unread for the next turn.
@@ -1924,7 +1993,10 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
     const signal = new AbortController().signal
     return subagents.startActivation({
       provider: typeof options.provider === 'string' && options.provider.trim() !== '' ? options.provider : 'spawn',
-      label: `pipeline ${stage} · ${displayName}`,
+      // `name` is the model-facing slug; `label` is the durable short label.
+      // `title`/displayName is additionally applied through sessionTitle.rename.
+      name: `pm-${stage.toLowerCase()}-${spawnSeq}`,
+      label: displayName,
       // startActivation takes ContentBlock[], exactly like a model message.
       prompt: [{ type: 'text', text: prompt }],
       parent,
@@ -1966,6 +2038,66 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   }
   const childId = textOf(activation?.childId)
   if (childId === undefined) return { ok: false, code: 'INTERNAL', message: 'the subagent service returned no child session id' }
+  // Host supports a durable label and SessionTitleService.rename(); apply the
+  // semantic title explicitly so the session list and every PM surface agree.
+  try {
+    const sessionStore = serviceOf(env.ctx, 'sessions')
+    const titleService = serviceOf(env.ctx, 'sessionTitle')
+    const childSession = sessionStore?.get?.(childId)
+    if (childSession !== undefined && typeof titleService?.rename === 'function') {
+      titleService.rename(childSession, displayName)
+    }
+  } catch (error) {
+    warnings.push(`session title rename was not applied: ${String(error?.message ?? error)}`)
+  }
+  // delivery='caller' deliberately does not inject the full child output into
+  // the root model. PM still captures a compact durable delivery receipt and
+  // queues it on the pipe so the orchestrator/operator receives the handoff.
+  try {
+    activation?.result?.then?.(result => {
+      const output = Array.isArray(result?.output)
+        ? result.output.filter(block => block?.type === 'text').map(block => String(block.text ?? '')).join(' ').trim()
+        : ''
+      const summaryText = output.replace(/\s+/g, ' ').slice(0, 240)
+      const meta = state.memberMeta?.[childId]
+      if (meta !== undefined) {
+        meta.deliverySummary = {
+          at: runtime.now(),
+          stopReason: textOf(result?.stopReason) ?? 'unknown',
+          text: summaryText,
+        }
+        touchPipeline(runtime, state)
+      }
+      if (summaryText !== '') {
+        const receipt = `[交付摘要] ${displayName}: ${summaryText}`
+        try {
+          appendPipeMessage(runtime, rootSessionId, {
+            from: stage,
+            to: 'ORCHESTRATE',
+            text: receipt,
+          })
+        } catch { /* best effort receipt */ }
+        persistNow(runtime)
+        // caller delivery intentionally does not inject the full child output
+        // into the root model; send a compact one-line handoff so ORCHESTRATE
+        // can decide the next recruit/validate step.
+        try {
+          const controller = env.controller
+          if (controller !== undefined && typeof controller.prompt === 'function') {
+            controller.prompt({
+              requestId: randomUUID(),
+              sessionId: rootSessionId,
+              mode: 'queue',
+              content: [{
+                type: 'text',
+                text: `[子会话交付] ${displayName}（${stage}，${textOf(result?.stopReason) ?? 'completed'}）已结束。${summaryText} 请按阶段契约派发独立 VALIDATE，或按 send_back 清单续派 EXECUTE。`,
+              }],
+            }, new AbortController().signal).catch(() => {})
+          }
+        } catch { /* handoff notice is best effort */ }
+      }
+    }, () => {})
+  } catch { /* result capture is best effort */ }
   // Continuation mode: the recruit prompt already carried the stage contract
   // and all unread messages. Mark them delivered ONLY after the spawn succeeded,
   // so a failed activation cannot lose messages (and a success cannot double
@@ -2001,6 +2133,8 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   state.memberMeta[childId] = {
     displayName,
     ...textOf(options.role) === undefined ? {} : { role: textOf(options.role) },
+    lineage: 'child',
+    ...route === undefined ? { modelRoute: 'inherit' } : { modelRoute: routeKeyOf(route.provider, route.model) },
     spawnSeq,
     round,
     at: runtime.now(),
@@ -2013,6 +2147,8 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
       stage,
       preset: requestedPreset ?? null,
       displayName,
+      title: displayName,
+      lineage: 'child',
       spawnSeq,
       round,
       drained,
@@ -2150,10 +2286,14 @@ function launchPromptText(state, goal, templateKey, contractsFilled, instruction
   }
   lines.push(
     '',
-    '[你的职责]',
-    '- 先拆解目标为可执行子任务，必要时细化阶段契约；不要自己承担 EXECUTE 的实现工作。',
-    '- 通过 PM 工具（pm://dsh/pipeline/... 的 recruit / advance）招募或推进 EXECUTE 执行体；执行体只拿到它需要的任务上下文。',
-    '- 执行体返回后，再招募独立的 VALIDATE 只读验收体，或通过 EXECUTE→VALIDATE 的 relay 流程交接。',
+    '[你的职责：父子编排协议]',
+    '- 你是 ORCHESTRATE 根会话（总控编排者），不是执行体：先在根会话内把目标拆解为子任务，必要时补齐/细化 EXECUTE、VALIDATE 契约；不要亲自在根会话里堆大段底层试错上下文。',
+    '- EXECUTE/VALIDATE 是独立子会话。通过 PM 工具 pm://dsh/pipeline/... 的 recruit 派生它们；每次 recruit 必须携带清晰语义标题 title（≤16 字，格式「角色 · 任务短语」，可按需加 (R1/R2)），禁止使用 “You are the EXECUTE stage” 等角色模板占位符。',
+    '- 依据任务选择 role：coding / frontend / art；前端与视觉任务用 frontend 并要求 vision 能力，不得降级到无视觉模型。',
+    '- EXECUTE 子会话是单轮隔离交付体：首轮收到阶段契约 + 子任务 + 相关路径/工件；结束前用 provide 或结构化总结写清改动文件、验证命令与结果、遗留风险。',
+    '- 收到 EXECUTE 的交付摘要后，必须另起独立只读 VALIDATE 子会话验收（不得用 EXECUTE 自审）；输出 verdict=pass 交 HUMAN，或 verdict=send_back 附可执行缺陷清单。',
+    '- send_back 或 EXECUTE 全员退役时，使用 recruit({stage:"EXECUTE", drainPipe:true, instruction:缺陷清单}) 一键续派；它会自动递增轮次 R2/R3、带入未投递消息并生成带轮次的语义名。',
+    '- recruit 的 startActivation 已经发送首轮 prompt；严禁在 recruit 后再叠加 advance。advance 只用于仍 live 的常驻会话。',
     '- 验证通过后交给 HUMAN；不要绕过 HUMAN 的人工闸门，也不要自动终止流水线。',
     '- 本次 launch 已下发目标；不要再让用户重复点击“推进”才能启动。',
   )
@@ -3174,7 +3314,8 @@ function pipelineProvider(env) {
               preset: { type: 'string' },
               provider: { type: 'string', description: 'Subagent backend; defaults to spawn.' },
               role: { type: 'string', description: 'Role used for model routing: default | coding | frontend | art | …' },
-              displayName: { type: 'string', description: 'Semantic member name (<=14 glyphs). Omit to auto-name from role/instruction/round.' },
+              title: { type: 'string', description: 'Semantic member name/task title (<=16 glyphs). Role-template placeholders are rejected; omitted -> auto from role/instruction/round.' },
+              displayName: { type: 'string', description: 'Alias of title for older callers.' },
               requires: { type: 'array', items: { type: 'string' }, description: 'Capability requirements, e.g. ["vision"].' },
               agentOptions: {
                 type: 'object',
@@ -3245,7 +3386,32 @@ function pipelineProvider(env) {
           overrides[stage] = current
         }
         runtime.assignments.set(rootSessionId, overrides)
-        touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
+        const assignedState = ensurePipelineState(runtime, rootSessionId)
+        if (stage !== 'ORCHESTRATE') {
+          assignedState.memberMeta = assignedState.memberMeta ?? {}
+          if (assignedState.memberMeta[sessionId] === undefined) {
+            const observation = observeStore(hub)
+            const record = observation.sessions.get(sessionId) ?? recordFor(observation, sessionId)
+            const rawTitle = textOf(read(record, 'status.title'))
+              ?? textOf(read(observation.agents.get(sessionId), 'status.title'))
+              ?? sessionId
+            const cleanTitle = sanitizeSemanticTitle(rawTitle)
+            const assignedModel = textOf(read(observation.agents.get(sessionId), 'status.model'))
+              ?? textOf(read(record, 'status.model'))
+            const baseName = cleanTitle !== '' ? cleanTitle : `${STAGE_BASE_LABELS[stage] ?? stage} · 外挂`
+            const seq = Math.max(1, Object.keys(assignedState.memberMeta).length + 1)
+            assignedState.memberMeta[sessionId] = {
+              displayName: uniqueDisplayName(assignedState, baseName, seq),
+              role: 'assigned',
+              lineage: 'assigned',
+              ...assignedModel === undefined ? {} : { modelRoute: assignedModel },
+              spawnSeq: seq,
+              round: Math.max(1, intOf(assignedState.validation?.round) + 1),
+              at: runtime.now(),
+            }
+          }
+        }
+        touchPipeline(runtime, assignedState)
         persistNow(runtime)
         return ok({ stage, sessionId, sessions: stageIds(runtime, rootSessionId, stage, observeStore(hub)) }, { uri: m.uri })
       },
@@ -3439,7 +3605,10 @@ function pipelineProvider(env) {
           // a fresh one from the contract + unread send-back message. The
           // verdict is already recorded, so a failed recruit is only a warning.
           if (args?.recruit === true && (nudged.ok !== true || nudged.advanced.length === 0)) {
-            const recruited = await recruitStage(runtime, env, hub, rootSessionId, 'EXECUTE', { instruction: note ?? undefined })
+            const recruited = await recruitStage(runtime, env, hub, rootSessionId, 'EXECUTE', {
+              instruction: note ?? undefined,
+              drainPipe: true,
+            })
             if (recruited.ok === true) {
               payload.recruited = recruited.recruited
             } else {
@@ -3782,6 +3951,7 @@ function pipelineProvider(env) {
           role: args?.role,
           requires: args?.requires,
           agentOptions: args?.agentOptions,
+          title: args?.title,
           displayName: args?.displayName,
           drainPipe: args?.drainPipe === true,
         })
@@ -3797,6 +3967,8 @@ function pipelineProvider(env) {
             recruited: result.recruited.sessionId,
             preset: result.recruited.preset ?? null,
             displayName: result.recruited.displayName ?? null,
+            title: result.recruited.title ?? result.recruited.displayName ?? null,
+            lineage: result.recruited.lineage ?? 'child',
             drained: result.recruited.drained ?? [],
             spawnSeq: result.recruited.spawnSeq ?? null,
             round: result.recruited.round ?? null,
@@ -4190,7 +4362,7 @@ function stageProvider(env, pipeline, pipe) {
             args: {
               instruction: { type: 'string' }, force: { type: 'bool' }, provider: { type: 'string' },
               role: { type: 'string' }, requires: { type: 'array', items: { type: 'string' } },
-              agentOptions: { type: 'object' }, displayName: { type: 'string' }, drainPipe: { type: 'bool' },
+              agentOptions: { type: 'object' }, title: { type: 'string' }, displayName: { type: 'string' }, drainPipe: { type: 'bool' },
             },
             description: 'Spawn-on-advance: recruit a fresh subagent into this stage (EXECUTE/VALIDATE) with the same route resolution/vision guard as the pipeline action; the stage is implied by the object.',
           },

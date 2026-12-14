@@ -704,8 +704,9 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     && recruited.data.stage === 'EXECUTE'
     && activation.provider === 'spawn' && activation.delivery === 'caller'
     && activation.parent.id === 'root'
-    && /^pipeline EXECUTE · /.test(activation.label)
+    && activation.label === recruited.data.displayName
     && typeof recruited.data.displayName === 'string' && recruited.data.displayName.length > 0
+    && typeof activation.name === 'string' && activation.name.startsWith('pm-execute-')
     && Array.isArray(activation.prompt) && activation.prompt[0]?.type === 'text'
     && /^fix module B\n/.test(activation.prompt[0].text)
     && /\[stage contract\]/.test(activation.prompt[0].text)
@@ -2725,16 +2726,16 @@ const MODEL_ROUTING_FIXTURE = {
   })
   const activation = subagents.activations[0]
   check('P152', frontend.ok === true && typeof frontend.data.displayName === 'string'
-    && Array.from(frontend.data.displayName).length <= 14
+    && Array.from(frontend.data.displayName).length <= 16
     && /^前端 · /.test(frontend.data.displayName)
     && /^Fix the frame pacing in the HUD\n/.test(activation.prompt[0].text)
     && /\[stage role\] You are the EXECUTE stage/.test(activation.prompt[0].text)
-    && /^pipeline EXECUTE · /.test(activation.label),
+    && activation.label === frontend.data.displayName && activation.name.startsWith('pm-execute-'),
     JSON.stringify({ displayName: frontend.data.displayName, label: activation.label, head: activation.prompt[0].text.slice(0, 80) }))
   const explicit = await writer.pipelineProvider.actions.recruit(writer.hub, matter.data, {
     stage: 'EXECUTE', force: true, displayName: '自定义名字超过十四字自动截断测试',
   })
-  check('P152b', explicit.ok === true && Array.from(explicit.data.displayName).length <= 14
+  check('P152b', explicit.ok === true && Array.from(explicit.data.displayName).length <= 16
     && explicit.data.displayName.startsWith('自定义名字'),
     JSON.stringify(explicit.data.displayName))
   const auto = await writer.pipelineProvider.actions.recruit(writer.hub, matter.data, {
@@ -2755,6 +2756,8 @@ const MODEL_ROUTING_FIXTURE = {
     .find(member => member.sessionId === frontend.data.recruited)
   check('P153', restored?.memberMeta?.displayName === frontend.data.displayName
     && restored?.memberMeta?.role === 'frontend'
+    && restored?.memberMeta?.lineage === 'child'
+    && restored?.memberMeta?.modelRoute !== undefined
     && restored?.memberMeta?.round >= 1 && restored?.memberMeta?.spawnSeq >= 1,
     JSON.stringify(restored?.memberMeta ?? null))
   reader.dispose()
@@ -2788,6 +2791,8 @@ const MODEL_ROUTING_FIXTURE = {
     && status.stages.EXECUTE.sessions.length === 0
     && controller.calls.length === 1 && /\[pipeline launch\]/.test(prompt)
     && /Ship the launch feature/.test(prompt) && /EXECUTE/.test(prompt)
+    && /父子编排协议/.test(prompt) && /title/.test(prompt)
+    && /send_back/.test(prompt) && /drainPipe/.test(prompt)
     && subagents.activations.length === 0 && status.lastAdvancedAt === null,
     JSON.stringify({ data: launched.data, status: { goal: status.goal, contracts: status.contracts, dispatched: status.goalDispatchedAt }, calls: controller.calls.length, activations: subagents.activations.length }))
   scenario.dispose()
@@ -2983,6 +2988,156 @@ const MODEL_ROUTING_FIXTURE = {
     JSON.stringify({ goal: persisted.goal, template: persisted.template, dispatched: persisted.goalDispatchedAt }))
   scenario.dispose()
   rmSync(dir, { recursive: true, force: true })
+}
+
+
+// ── parent/child semantic naming, lineage and caller-result handoff ─────────
+{
+  const subagents = fakeSubagents()
+  const renamed = []
+  const scenario = buildHub(fakeCtx({
+    agents: fakeAgents(['root']),
+    sessionController: fakeController(),
+    subagents,
+    sessions: { get: id => ({ id }) },
+    sessionTitle: { rename: (session, title) => { renamed.push({ id: session.id, title }); return { title } } },
+  }), [
+    sessionMatter('root', { title: 'Naming root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const recruited = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE',
+    role: 'coding',
+    instruction: 'Fix collision spacing in the runner module',
+    title: '编码 · 修复碰撞间隔',
+  })
+  const activation = subagents.activations[0]
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const member = status.stages.EXECUTE.sessions[0]
+  check('P158', recruited.ok === true
+    && recruited.data.displayName === '编码 · 修复碰撞间隔'
+    && recruited.data.title === recruited.data.displayName
+    && recruited.data.lineage === 'child'
+    && activation.label === recruited.data.displayName
+    && activation.name === 'pm-execute-1'
+    && renamed.length === 1 && renamed[0].id === recruited.data.recruited
+    && renamed[0].title === recruited.data.displayName
+    && member?.memberMeta?.lineage === 'child'
+    && member?.memberMeta?.modelRoute === 'inherit',
+    JSON.stringify({ data: recruited.data, label: activation?.label, name: activation?.name, renamed, meta: member?.memberMeta }))
+  // A role template is rejected; duplicate titles are made unique.
+  const rejected = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, title: 'You are the EXECUTE stage',
+  })
+  const duplicateA = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, title: '编码 · 同题但不撞脸',
+  })
+  const duplicateB = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, title: '编码 · 同题但不撞脸',
+  })
+  check('P158b', rejected.ok === false && rejected.code === 'INVALID_ARGUMENT'
+    && duplicateA.ok === true && duplicateB.ok === true
+    && duplicateA.data.displayName !== duplicateB.data.displayName
+    && Array.from(duplicateB.data.displayName).length <= 16,
+    JSON.stringify({ rejected: rejected.code, a: duplicateA.data?.displayName, b: duplicateB.data?.displayName }))
+  scenario.dispose()
+}
+
+{
+  // send_back -> R2 continuation carries the unread verdict and never advances.
+  const subagents = fakeSubagents()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'val']), sessionController: fakeController(), subagents }), [
+    sessionMatter('root', { title: 'R2 root' }),
+    agentMatter('root'),
+    sessionMatter('val', { title: 'Validator', origin: 'subagent', parentSession: 'root' }),
+    agentMatter('val'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const assignedVal = await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'VALIDATE', sessionId: 'val', allowSelfReview: true })
+  // The auto-derived EXECUTE initially sees the subagent; clear it so this is a
+  // true send_back continuation into an empty executor stage.
+  await scenario.pipelineProvider.actions.release(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE', sessionId: 'val' })
+  const verdict = await scenario.pipelineProvider.actions.verdict(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'),
+    { verdict: 'send_back', note: 'fix the failed assertion' })
+  const continued = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data,
+    { stage: 'EXECUTE', drainPipe: true, instruction: 'fix the failed assertion' })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const pipe = scenario.pipeProvider.get(scenario.hub, 'root')
+  const member = status.stages.EXECUTE.sessions.find(entry => entry.sessionId === continued.data?.recruited)
+  check('P159', verdict.ok === true && continued.ok === true
+    && continued.data.round === 2
+    && /按R1返修 \(R2\)/.test(continued.data.displayName)
+    && continued.data.displayName === continued.data.title
+    && continued.data.drained.length === 1
+    && member?.memberMeta?.round === 2
+    && pipe.status.messages.every(message => message.delivered === true)
+    && /fix the failed assertion/.test(subagents.activations[0].prompt[0].text),
+    JSON.stringify({ assigned: assignedVal.ok, assignedCode: assignedVal.code, assignedMsg: assignedVal.message, verdictOk: verdict.ok, verdictCode: verdict.code, verdictMessage: verdict.message, verdict: verdict.data?.validation, code: continued.code, message: continued.message, data: continued.data, member: member?.memberMeta, pipe: pipe.status.undelivered }))
+  scenario.dispose()
+}
+
+{
+  // A caller-delivered result still yields a durable compact delivery receipt
+  // and a queued pipe handoff for the orchestrator.
+  const subagents = {
+    activations: [],
+    async startActivation(spec) {
+      this.activations.push(spec)
+      return {
+        childId: 'recruit-result',
+        result: Promise.resolve({
+          output: [{ type: 'text', text: 'Changed game.js; node --check passes.' }],
+          stopReason: 'completed',
+        }),
+      }
+    },
+  }
+  const receiptController = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: receiptController, subagents }), [
+    sessionMatter('root', { title: 'Receipt root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const recruited = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', instruction: 'implement the receipt', title: '编码 · 交付回执',
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const member = status.stages.EXECUTE.sessions.find(entry => entry.sessionId === recruited.data?.recruited)
+  const pipe = scenario.pipeProvider.get(scenario.hub, 'root')
+  check('P159b', recruited.ok === true
+    && member?.memberMeta?.deliverySummary?.text.includes('Changed game.js')
+    && member?.memberMeta?.deliverySummary?.stopReason === 'completed'
+    && pipe.status.messages.some(message => /\[交付摘要\]/.test(message.text) && message.to === 'ORCHESTRATE')
+    && receiptController.calls.some(call => /\[子会话交付\]/.test(String(call.content?.[0]?.text ?? ''))),
+    JSON.stringify({ meta: member?.memberMeta, pipe: pipe.status.messages.map(message => message.text), notices: receiptController.calls.map(call => call.content?.[0]?.text) }))
+  scenario.dispose()
+}
+
+{
+  // Assigning an existing external session is marked assigned, not child.
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'extra']), sessionController: fakeController() }), [
+    sessionMatter('root', { title: 'Assign root' }),
+    agentMatter('root'),
+    sessionMatter('extra', { title: 'External worker' }),
+    agentMatter('extra', { model: 'deepseek-v4-pro' }),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.assign(scenario.hub, matter.data, { stage: 'EXECUTE', sessionId: 'extra' })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const member = status.stages.EXECUTE.sessions.find(entry => entry.sessionId === 'extra')
+  check('P160', member?.memberMeta?.lineage === 'assigned'
+    && member?.memberMeta?.displayName.includes('External worker')
+    && member?.memberMeta?.modelRoute !== undefined,
+    JSON.stringify(member?.memberMeta))
+  scenario.dispose()
 }
 
 // ── summary ─────────────────────────────────────────────────────────────────

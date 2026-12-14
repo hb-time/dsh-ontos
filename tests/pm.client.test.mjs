@@ -860,7 +860,8 @@ function makeLocaleFace(active) {
       && pipeDrawer?.props['data-pm-inspector'] === 'pipe'
       && pipeRows.map(row => `${row.props['data-pm-pipe-from']}->${row.props['data-pm-pipe-to']}`).join(',')
         === 'TOOLS->HUMAN,EXECUTE->ORCHESTRATE'
-      && /needs commit/.test(textOf(pipeRows[0])) && /Execute → Orchestrate/.test(textOf(pipeRows[1])),
+      && /needs commit/.test(textOf(pipeRows[0])) && /module A done/.test(textOf(pipeRows[1]))
+      && / → /.test(textOf(pipeRows[1])),
       `count=${pipeNotice?.props['data-pm-pipe-count']} undelivered=${pipeNotice?.props['data-pm-pipe-undelivered']} rows=${pipeRows.length}`)
     const callsBeforeDeliver = calls.length
     findAll(pipeDrawer ?? {}, node => node.props?.['data-pm-pipe-deliver'] !== undefined)[0].props.onClick()
@@ -4604,6 +4605,85 @@ function makeLocaleFace(active) {
       && resumeCall?.body.args?.action === 'recruit'
       && resumeCall?.body.args?.args?.drainPipe === true,
       JSON.stringify({ bar: retiredBar?.props['data-pm-pipeline-launchbar'], cta: textOf(retiredCta ?? {}), call: resumeCall?.body.args?.args }))
+    // K282: the authoritative memberMeta name/lineage/delivery summary is used
+    // by the card, the inspector header, the TOOLS attribution row and the pipe.
+    const namedMember = {
+      sessionId: 's-run', title: 'You are the EXECUTE stage', state: 'idle', live: true,
+      memberSeq: 2, model: 'deepseek-v4-pro', freshTokens: 1200, cacheReadTokens: 300, cost: 0.01,
+      memberMeta: {
+        displayName: '编码 · 修复碰撞', lineage: 'assigned', spawnSeq: 2, round: 1,
+        modelRoute: 'deepseek-v4-pro',
+        deliverySummary: { at: timelineNow, stopReason: 'completed', text: 'Changed game.js; tests pass.' },
+      },
+      lastRun: { at: timelineNow - 1000, toolCalls: 2, freshTokens: 1200, text: 'Changed game.js; tests pass.' },
+    }
+    states.tools[0] = laneState({
+      pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'idle', sessions: [namedMember] } } })],
+      pipes: [{ rootSessionId: 's-idle', count: 1, undelivered: 1, messages: [
+        { seq: 1, from: 'EXECUTE', to: 'ORCHESTRATE', delivered: false, text: 'module A done' },
+      ] }],
+    })
+    drainTimers()
+    await flush()
+    const namedTree = renderTools()
+    const namedCard = cardOf(namedTree, 's-run')
+    const lineageBadge = findAll(namedCard ?? {}, node => node.props?.['data-pm-card-lineage-badge'] === 'assigned')[0]
+    const toolMember = findAll(namedTree, node => node.props?.['data-pm-tool-member'] === 's-run')[0]
+    check('K282', namedCard?.props['data-pm-card-lineage'] === 'assigned'
+      && /编码 · 修复碰撞/.test(textOf(namedCard)) && lineageBadge !== undefined
+      && /编码 · 修复碰撞/.test(textOf(toolMember ?? {})),
+      `card=${JSON.stringify(textOf(namedCard ?? {}))} tool=${JSON.stringify(textOf(toolMember ?? {}))}`)
+    namedCard.props.onClick({ target: {} })
+    await flush()
+    const namedDrawer = renderTools()
+    const inspectorName = findAll(namedDrawer, node => node.props?.['data-pm-inspector-member-name'] !== undefined)[0]
+    const inspectorLineage = findAll(namedDrawer, node => node.props?.['data-pm-inspector-member-lineage'] !== undefined)[0]
+    const inspectorDelivery = findAll(namedDrawer, node => node.props?.['data-pm-inspector-delivery'] !== undefined)[0]
+    const namedPipe = await openPipeDrawerShared()
+    const pipeNamedRow = findAll(namedPipe ?? {}, node => node.props?.['data-pm-pipe-message'] !== undefined)[0]
+    await closePipeDrawerShared()
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0]?.props.onClick()
+    await flush()
+    check('K282b', inspectorName?.props['data-pm-inspector-member-name'] === '编码 · 修复碰撞'
+      && inspectorLineage?.props['data-pm-inspector-member-lineage'] === 'assigned'
+      && /Changed game.js; tests pass/.test(textOf(inspectorDelivery ?? {}))
+      && /编码 · 修复碰撞/.test(textOf(pipeNamedRow ?? {})),
+      `name=${inspectorName?.props['data-pm-inspector-member-name']} lineage=${inspectorLineage?.props['data-pm-inspector-member-lineage']} pipe=${JSON.stringify(textOf(pipeNamedRow ?? {}))}`)
+    // K282c: a send_back gate exposes the R2 continuation action and calls
+    // recruit{drainPipe:true} on EXECUTE, never advance.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      validation: { verdict: 'send_back', note: 'fix the failed assertion', round: 1, at: timelineNow },
+      stages: { VALIDATE: { state: 'idle', sessions: [{ sessionId: 's-run', title: 'Validator', state: 'idle', live: true }] } },
+    })] })
+    drainTimers()
+    await flush()
+    const sendbackTree = renderTools()
+    const sendbackContinue = findAll(sendbackTree, node => node.props?.['data-pm-stage-sendback-resume'] !== undefined)[0]
+    const resumeCallsBefore = calls.length
+    sendbackContinue?.props.onClick()
+    await flush()
+    const sendbackResumeCall = calls.slice(resumeCallsBefore).find(call => call.body.args?.action === 'recruit')
+    check('K282c', /R2/.test(textOf(sendbackContinue ?? {}))
+      && sendbackResumeCall?.body.args?.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
+      && sendbackResumeCall?.body.args?.args?.drainPipe === true
+      && sendbackResumeCall?.body.args?.args?.instruction === 'fix the failed assertion',
+      JSON.stringify({ text: textOf(sendbackContinue ?? {}), call: sendbackResumeCall?.body.args?.args }))
+    // K282d: after a single-round EXECUTE goes cold, the handoff intent stays
+    // visible as "send to validate" instead of disappearing with the card.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'idle', sessions: [{
+        sessionId: 's-old', title: 'Done executor', state: 'idle', live: false,
+        lastRun: { at: timelineNow - 1000, toolCalls: 2, text: 'Changed game.js; tests pass.' },
+      }] },
+      VALIDATE: { state: 'idle', sessions: [] },
+    } })] })
+    drainTimers()
+    await flush()
+    const coldRelay = findAll(stageColumn(renderTools(), 'EXECUTE') ?? {},
+      node => node.props?.['data-pm-stage-relay'] !== undefined)[0]
+    check('K282d', coldRelay?.props['data-pm-stage-relay'] === 'VALIDATE'
+      && /validate|验证/.test(textOf(coldRelay)),
+      `relay=${coldRelay?.props['data-pm-stage-relay']}`)
     states.tools[0] = laneState()
     // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
     // K274: the four drawer modes share one slot and never stack.

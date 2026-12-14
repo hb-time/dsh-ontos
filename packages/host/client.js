@@ -338,6 +338,13 @@ window.__ModuleLoader__.load({
       'pipeline.resumeExecuteWith': '+ Continue EXECUTE (bring {count} unread)',
       'pipeline.resumeExecuteHint': 'Spawn one fresh EXECUTE with its contract + unread messages; marks them delivered only after success',
       'pipeline.resumeDone': 'EXECUTE continued',
+      'pipeline.lineageChild': 'child',
+      'pipeline.lineageChildHint': 'Recruited child session under the pipeline root',
+      'pipeline.lineageAssigned': 'assigned',
+      'pipeline.lineageAssignedHint': 'Assigned existing session (not a recruit child)',
+      'pipeline.deliverySummaryLabel': 'Last delivery',
+      'pipeline.resumeFromVerdict': '+ Continue EXECUTE (R{round})',
+      'pipeline.sendbackResumeHint': 'Recruit the next EXECUTE round with unread send-back messages and a round-tagged title; never adds advance',
       'pipeline.memberState.retired': 'retired',
       'pipeline.memberState.idle': 'idle',
       'pipeline.memberState.running': 'running',
@@ -907,6 +914,13 @@ window.__ModuleLoader__.load({
       'pipeline.resumeExecuteWith': '+ 续派执行体（带入 {count} 条未投递）',
       'pipeline.resumeExecuteHint': '按当前契约 + 未投递消息一次性拉起执行体；成功后才标记已投递',
       'pipeline.resumeDone': '执行体已续派',
+      'pipeline.lineageChild': '子代理',
+      'pipeline.lineageChildHint': '由根会话 recruit 派生的子会话',
+      'pipeline.lineageAssigned': '外挂',
+      'pipeline.lineageAssignedHint': '手动分配的外挂会话，不是 recruit 子会话',
+      'pipeline.deliverySummaryLabel': '末轮交付',
+      'pipeline.resumeFromVerdict': '+ 按打回意见续派执行体 (R{round})',
+      'pipeline.sendbackResumeHint': '带入未投递打回意见一次性续派下一轮执行体，名称带轮次；不叠加 advance',
       'pipeline.memberState.retired': '已退役',
       'pipeline.memberState.idle': '空闲',
       'pipeline.memberState.running': '运行中',
@@ -2702,7 +2716,11 @@ window.__ModuleLoader__.load({
       const fallback = sanitizeAgentTitle(memberMeta?.displayName)
       const stageBase = translate(stage === 'VALIDATE' ? 'pipeline.memberBase.validate'
         : stage === 'ORCHESTRATE' ? 'pipeline.memberBase.orchestrate' : 'pipeline.memberBase.execute')
-      let title = cleaned
+      // memberMeta is the backend-authoritative semantic name; a live Host
+      // title may still be the auto-generated task phrase, so prefer the PM
+      // name whenever one exists.
+      let title = fallback
+      if (title === '') title = cleaned
       if (title === '' || title === String(id ?? '')) title = fallback
       if (title === '') title = `${stageBase} #${Math.max(1, Number(seq) || Number(index) + 1)}`
       if (duplicate === true && Array.from(title).length > 0
@@ -5864,7 +5882,7 @@ window.__ModuleLoader__.load({
             const newest = newestUndelivered ?? messages.map(asRecord).sort(bySeqDesc)[0]
             const summary = newest === undefined
               ? translate('pipeline.pipeEmpty')
-              : `${stageLabel(asText(newest.from) ?? 'EXECUTE')} → ${stageLabel(asText(newest.to) ?? 'ORCHESTRATE')} · ${asText(newest.text) ?? ''}`
+              : `${memberLabelForStage(asText(newest.from) ?? 'EXECUTE')} → ${memberLabelForStage(asText(newest.to) ?? 'ORCHESTRATE')} · ${asText(newest.text) ?? ''}`
             return h('section', {
               key: 'pipe', 'data-pm-pipe': pipelineRoot, 'data-pm-pipe-notice': '1',
               'data-pm-pipe-count': String(messages.length), 'data-pm-pipe-undelivered': String(undelivered),
@@ -6043,7 +6061,7 @@ window.__ModuleLoader__.load({
                   onMouseLeave: () => setHoveredPipeSeq(null),
                   role: target === undefined ? undefined : 'button',
                   tabIndex: target === undefined ? undefined : 0,
-                  title: target === undefined ? '' : `${translate('pipeline.to')} ${target.title}`,
+                  title: target === undefined ? '' : `${translate('pipeline.to')} ${memberLabelFor(target.sessionId)}`,
                   'data-pm-pipe-delivered': asRecord(message).delivered === true ? '1' : '0',
                   style: {
                     position: 'relative', display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0,
@@ -6065,7 +6083,7 @@ window.__ModuleLoader__.load({
                   },
                 }, [
                   h('span', { key: 'from', style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-brand-primary)' } },
-                    `${stageLabel(asText(asRecord(message).from) ?? 'EXECUTE')} → ${stageLabel(to || 'ORCHESTRATE')}`),
+                    `${memberLabelForStage(asText(asRecord(message).from) ?? 'EXECUTE')} → ${memberLabelForStage(to || 'ORCHESTRATE')}`),
                   h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                     asText(asRecord(message).text) ?? ''),
                   asRecord(message).delivered === true
@@ -6218,6 +6236,10 @@ window.__ModuleLoader__.load({
                   key: 'pulse', 'aria-hidden': 'true', className: 'pmv2-tool-pulse',
                   style: { width: 4, height: 10, borderRadius: 2, background: STAGE_COLORS.TOOLS, flex: 'none' },
                 }),
+                h('span', {
+                  key: 'member', 'data-pm-tool-member': asText(asRecord(call).sessionId) ?? '',
+                  style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                }, memberLabelFor(asText(asRecord(call).sessionId) ?? '')),
                 sessionBadge(asText(asRecord(call).sessionId) ?? ''),
                 h('span', { key: 'age', className: 'pmv2-tabular', style: { ...captionStyle, flex: 'none', marginLeft: 'auto' } }, waitingAge(asRecord(call).at)),
               ])),
@@ -6239,6 +6261,10 @@ window.__ModuleLoader__.load({
                 style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, opacity: 0.55, padding: '1px 2px' },
               }, [
                 h('span', { key: 'tool', style: { flex: 'none' } }, asText(asRecord(call).toolName) ?? 'tool'),
+                h('span', {
+                  key: 'member', 'data-pm-tool-member': asText(asRecord(call).sessionId) ?? '',
+                  style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                }, memberLabelFor(asText(asRecord(call).sessionId) ?? '')),
                 sessionBadge(asText(asRecord(call).sessionId) ?? ''),
                 h('span', { key: 'age', className: 'pmv2-tabular', style: { flex: 'none', marginLeft: 'auto' } }, waitingAge(asRecord(call).at)),
               ])),
@@ -6827,7 +6853,11 @@ window.__ModuleLoader__.load({
                 : translate('pipeline.resumeExecute')))
             }
           }
-          if (stage === 'EXECUTE' && hasLiveMember === true && validateLive === false) {
+          if (stage === 'EXECUTE' && entries.length > 0 && validateLive === false) {
+            // Keep the intent CTA after a single-round executor goes cold: the
+            // completed deliverable should be handed to VALIDATE next, not
+            // hidden behind a silent all-retired lane.
+
             actions.push(h('button', {
               key: 'relay', type: 'button', 'data-pm-stage-relay': 'VALIDATE',
               disabled: busy !== '' || pipelineTerminated || pipelinePaused,
@@ -7237,6 +7267,22 @@ window.__ModuleLoader__.load({
                           }, translate('pipeline.verdictSendBack'))
                         },
                       }, translate('pipeline.gateSendBack')),
+                      verdict === 'send_back'
+                        ? h('button', {
+                          key: 'sendback-resume', type: 'button',
+                          'data-pm-stage-sendback-resume': String(round),
+                          disabled: busy !== '' || pipelineTerminated,
+                          title: translate('pipeline.sendbackResumeHint'),
+                          style: withDisabled({
+                            ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 10, flex: '1 1 100%', justifyContent: 'center',
+                            color: 'var(--dsw-alias-state-warn-primary)', borderColor: 'var(--dsw-alias-state-warn-primary)',
+                          }, busy !== '' || pipelineTerminated),
+                          onClick: () => stageAction('sendback-resume', 'EXECUTE', 'recruit', {
+                            drainPipe: true,
+                            instruction: asText(validation.note) ?? 'address the validation defects',
+                          }, translate('pipeline.resumeDone')),
+                        }, translate('pipeline.resumeFromVerdict', { round: round + 1 }))
+                        : null,
                     ]),
                 ])
               })()
@@ -8019,8 +8065,16 @@ window.__ModuleLoader__.load({
             const fresh = Number(member?.freshTokens) || 0
             const cache = Number(member?.cacheReadTokens) || 0
             const cost = Number(member?.cost) || 0
-            body.push(header(asText(status.title) ?? asText(member?.title) ?? id))
+            const displayName = memberLabelFor(id) || (asText(status.title) ?? asText(member?.title) ?? id)
+            const lineage = memberLineageFor(id)
+            const deliverySummary = deliverySummaryOf(member)
+            body.push(header(displayName))
             body.push(h('div', { key: 'meta', style: { display: 'flex', flexDirection: 'column', gap: 2, ...captionStyle, flex: 'none' } }, [
+              h('span', {
+                key: 'member', 'data-pm-inspector-member-name': displayName,
+                'data-pm-inspector-member-lineage': lineage,
+                style: { fontWeight: 600 },
+              }, `${displayName}${lineage === 'assigned' ? ` · ${translate('pipeline.lineageAssigned')}` : ''}`),
               h('span', { key: 'id', style: { fontFamily: 'var(--dsw-alias-font-family-mono, monospace)', overflowWrap: 'anywhere' } }, id),
               h('span', { key: 'state' }, `${translate('pipeline.inspectorState')}: ${asText(member?.state) ?? asText(status.lane) ?? 'unknown'}`),
               h('span', { key: 'model' }, `${translate('pipeline.inspectorModel')}: ${asText(status.model) ?? asText(asRecord(member).model) ?? '—'}`),
@@ -8031,6 +8085,16 @@ window.__ModuleLoader__.load({
                 style: readOnly ? { color: 'var(--dsw-alias-state-warn-primary)' } : { color: 'var(--dsw-alias-state-success-primary)' },
               }, readOnly ? translate('pipeline.inspectorReadOnly') : translate('pipeline.inspectorLive')),
             ]))
+            body.push(deliverySummary === ''
+              ? null
+              : h('div', {
+                key: 'delivery', 'data-pm-inspector-delivery': '1', title: deliverySummary,
+                style: {
+                  ...captionStyle, flex: 'none', padding: '3px 6px', lineHeight: 1.4,
+                  border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                  maxHeight: 48, overflow: 'hidden', whiteSpace: 'normal', overflowWrap: 'anywhere', opacity: 0.9,
+                },
+              }, `${translate('pipeline.deliverySummaryLabel')}: ${deliverySummary}`))
             body.push(h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap', flex: 'none' } }, [
               h('button', {
                 key: 'open', type: 'button', 'data-pm-inspector-open': id,
@@ -8198,6 +8262,8 @@ window.__ModuleLoader__.load({
           })
           const stateKey = memberStateKey(pipelineMember, lane)
           const stateText = translate(`pipeline.memberState.${stateKey}`)
+          const memberLineage = memberLineageFor(id)
+          const deliverySummary = deliverySummaryOf(pipelineMember)
           const modelRoute = asText(pipelineMember?.model) ?? asText(status.model)
           const modelShort = shortModelName(modelRoute)
           const modelEffort = asText(asRecord(pipelineMember?.modelInfo ?? status.modelInfo).reasoningEffort)
@@ -8254,6 +8320,7 @@ window.__ModuleLoader__.load({
               if (dock !== null) blurDock()
             },
             'data-pm-card-retired': pipelineMember?.live === false ? '1' : undefined,
+            'data-pm-card-lineage': memberLineage,
             'data-pm-card-port-left': id,
             'data-pm-card-port-right': id,
             'data-pm-card-running': lane === 'RUN' ? '1' : undefined,
@@ -8306,6 +8373,16 @@ window.__ModuleLoader__.load({
                   },
                 }, modelShort),
               h('span', {
+                key: 'lineage', 'data-pm-card-lineage-badge': memberLineage,
+                title: translate(memberLineage === 'assigned' ? 'pipeline.lineageAssignedHint' : 'pipeline.lineageChildHint'),
+                style: {
+                  ...captionStyle, flex: '0 0 auto', maxWidth: 34, overflow: 'hidden', textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap', fontSize: 8, opacity: 0.8, padding: '0 3px',
+                  border: `1px ${memberLineage === 'assigned' ? 'dashed' : 'solid'} var(--dsw-alias-border-l1)`,
+                  borderRadius: 'var(--dsw-radius-sm)',
+                },
+              }, translate(memberLineage === 'assigned' ? 'pipeline.lineageAssigned' : 'pipeline.lineageChild')),
+              h('span', {
                 key: 'state', 'data-pm-card-state': stateKey, 'data-pm-card-live': pipelineMember?.live === false ? 'false' : 'true',
                 title: subagent ? translate('tools.subagent') : translate(`pipeline.memberState.${stateKey}`),
                 style: {
@@ -8325,6 +8402,18 @@ window.__ModuleLoader__.load({
               }),
             ].filter(Boolean)),
             meta === '' ? null : h('div', { key: 'meta', style: { ...captionStyle, fontSize: 11, opacity: 0.55, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, meta),
+            timelineOpen && deliverySummary !== ''
+              ? h('div', {
+                key: 'delivery-summary', 'data-pm-card-delivery-summary': '1',
+                title: deliverySummary,
+                style: {
+                  ...captionStyle, fontSize: 10, lineHeight: 1.35, opacity: 0.78, flex: 'none',
+                  display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden', whiteSpace: 'normal', overflowWrap: 'anywhere',
+                  padding: '2px 5px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                },
+              }, `${translate('pipeline.deliverySummaryLabel')}: ${deliverySummary}`)
+              : null,
             (() => {
               const retired = pipelineMember?.live === false
               const tokens = Number(pipelineMember?.tokens) || 0
@@ -8565,6 +8654,9 @@ window.__ModuleLoader__.load({
               model: asText(asRecord(entry).model),
               modelInfo: asRecord(entry).modelInfo ?? null,
               lastRun: asRecord(entry).lastRun ?? null,
+              memberMeta: asRecord(entry).memberMeta ?? null,
+              memberSeq: Number(asRecord(entry).memberSeq) || null,
+              modelRoute: asText(asRecord(entry).model),
               agent: agentById.get(sessionId),
             }
           }).filter(entry => entry.sessionId !== '')
@@ -8575,6 +8667,42 @@ window.__ModuleLoader__.load({
             if (stageSessions(stage).some(entry => entry.sessionId === sessionId)) return stage
           }
           return undefined
+        }
+        /** Authoritative display name for one member session across every surface. */
+        const memberLabelFor = (sessionId) => {
+          const id = asText(sessionId)
+          if (id === undefined) return ''
+          const member = [...ASSIGNABLE_STAGES]
+            .map(stage => stageSessions(stage).find(entry => entry.sessionId === id))
+            .find(entry => entry !== undefined)
+          const meta = asRecord(member?.memberMeta)
+          const raw = asText(meta.displayName) ?? asText(member?.title) ?? id
+          const stage = stageOfSession(id) ?? 'EXECUTE'
+          return semanticMemberTitle({
+            rawTitle: raw,
+            id,
+            memberMeta: meta,
+            stage,
+            seq: Number(member?.memberSeq ?? meta.spawnSeq) || 1,
+          })
+        }
+        const memberLabelForStage = (stage) => {
+          const member = stageSessions(stage).find(entry => entry.live !== false) ?? stageSessions(stage)[0]
+          if (member === undefined) return stageLabel(stage)
+          return memberLabelFor(member.sessionId) || stageLabel(stage)
+        }
+        const memberLineageFor = (sessionId) => {
+          const id = asText(sessionId)
+          const member = [...ASSIGNABLE_STAGES]
+            .map(stage => stageSessions(stage).find(entry => entry.sessionId === id))
+            .find(entry => entry !== undefined)
+          return asText(asRecord(member?.memberMeta).lineage) ?? (member?.origin === 'subagent' ? 'child' : 'assigned')
+        }
+        const deliverySummaryOf = (member) => {
+          const meta = asRecord(member?.memberMeta)
+          const summary = asRecord(meta.deliverySummary)
+          const text = asText(summary.text) ?? asText(asRecord(member?.lastRun).text) ?? ''
+          return text.slice(0, 240)
         }
         const assignedSessionIds = new Set()
         for (const stage of ASSIGNABLE_STAGES) for (const entry of stageSessions(stage)) assignedSessionIds.add(entry.sessionId)
