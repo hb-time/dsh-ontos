@@ -6945,15 +6945,14 @@ window.__ModuleLoader__.load({
           }
           // Hover X-Ray: lineage + every live tool + pipe row of the hovered session.
           if (xraySession !== null) {
-            // X-Ray is a local spotlight: at most the lineage edge plus the
-            // one running tool call of the hovered member.
-            push({ key: `xray-lineage:${xraySession}`, kind: 'lineage', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${xraySession}`, fromLane: 'ORCHESTRATE', toLane: laneOfSession(xraySession) })
-            const call = activeCalls
+            // X-Ray is a local spotlight with at most two related edges. If the
+            // hovered member already has live tool cables (case 1), do not add
+            // a lineage edge on top of them: hover must never create a 3rd line.
+            const calls = activeCalls
               .map(asRecord)
-              .find(record => asText(record.sessionId) === xraySession)
-            if (call !== undefined) {
-              const toolName = asText(call.toolName) ?? ''
-              push({ key: `xray-tool:${xraySession}:${toolName}`, kind: 'tool', tone: 'exec-tool', from: cardPortFacingTools(xraySession), to: `tool:${xraySession}:${toolName}`, fromLane: laneOfSession(xraySession), toLane: 'TOOLS' })
+              .filter(record => asText(record.sessionId) === xraySession)
+            if (calls.length === 0) {
+              push({ key: `xray-lineage:${xraySession}`, kind: 'lineage', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${xraySession}`, fromLane: 'ORCHESTRATE', toLane: laneOfSession(xraySession) })
             }
           }
           return list

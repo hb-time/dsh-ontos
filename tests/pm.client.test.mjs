@@ -3309,15 +3309,27 @@ function makeLocaleFace(active) {
     const xrayToolLink = linkWith(xrayTree, 'card-right:s-run', 'tool:s-run:bash')
     const xrayRoot = findAll(xrayTree, node => node.props?.['data-pm-tools'] !== undefined)[0]
     const dimmedCard = cardOf(xrayTree, 's-sub')
-    check('K235', lineageLink !== undefined
-      && lineageLink.props['data-pm-link-from'] === 'card-right:s-idle'
-      && lineageLink.props['data-pm-link-to'] === 'card-left:s-run'
-      && xrayToolLink !== undefined
+    // A running card already owns its live tool cable(s): hover must not pile a
+    // lineage edge on top, so the spotlight stays within the 1–2 edge budget.
+    check('K235', lineageLink === undefined && xrayToolLink !== undefined
+      && linksOf(xrayTree).filter(node => ['lineage', 'tool'].includes(node.props['data-pm-link-kind'])).length <= 2
       && String(xrayRoot?.props.className).includes('pmv2-xray')
       && dimmedCard?.props['data-pm-xray'] === 'dim'
       && cardOf(xrayTree, 's-run')?.props['data-pm-xray'] === undefined,
       `lineage=${JSON.stringify(lineageLink?.props)} dim=${dimmedCard?.props['data-pm-xray']}`)
     cardOf(renderTools(), 's-run').props.onMouseLeave()
+    drainTimers()
+    await flush()
+    // An idle member hover gets its single lineage edge.
+    cardOf(renderTools(), 's-sub').props.onMouseEnter()
+    await flush()
+    const idleXrayLinks = linksOf(renderTools())
+    const idleLineage = idleXrayLinks.find(node => node.props['data-pm-link-kind'] === 'lineage')
+    check('K235b', idleLineage !== undefined
+      && idleLineage.props['data-pm-link-to'] === 'card-left:s-sub'
+      && idleXrayLinks.filter(node => ['lineage', 'tool'].includes(node.props['data-pm-link-kind'])).length <= 2,
+      `lineage=${JSON.stringify(idleLineage?.props)}`)
+    cardOf(renderTools(), 's-sub').props.onMouseLeave()
     drainTimers()
     await flush()
     // K237: undelivered pipe rows breathe and expose a ready deliver button.
@@ -4171,7 +4183,7 @@ function makeLocaleFace(active) {
       && adjacentRoute?.inGutter === true
       && adjacentRoute.exitX > 500 && adjacentRoute.entryX < laneB.left
       && idleLinkCount === 0
-      && xrayLineage.length === 1 && xrayTools.length >= 1
+      && xrayLineage.length === 0 && xrayTools.length >= 1 && xrayTools.length <= 2
       && xrayTools.every(node => node.props['data-pm-link-from'] === 'card-right:s-run'),
       `bus=${JSON.stringify(busRoute?.points ?? null)} adj=${JSON.stringify(adjacentRoute ? { exitX: adjacentRoute.exitX, entryX: adjacentRoute.entryX, inGutter: adjacentRoute.inGutter } : null)} idle=${idleLinkCount} xray=${xrayLinkNodes.length}`)
     // K272: exported pure helpers (labels, merge, read-only).
