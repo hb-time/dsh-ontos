@@ -144,7 +144,7 @@
 - **主次动作**：`推进` 是主按钮（固定高对比配色 `rgb(37,99,235)` + 白字，避免主题 brand 为浅色时白底白字）（`data-pm-stage-advance`，显示可推进人数 `Advance (N)`，禁用时 title 说明原因），；操作栏只保留 `推进` 与 `提供信息`，成员增删收进成员区头部（`成员 · N` + `+ 分配` / `+ 派新`，`data-pm-member-head`），空态只保留说明文案，不再重复分配按钮；TOOLS 列不再提供「提供信息」；
 - **空态可操作**：空阶段是虚线槽 + `+ 分配` 按钮；无契约的可分配阶段显示虚线 `+ 添加阶段契约`（点击直接开编辑器），有契约则常驻 1–2 行摘要；
 - **验证门禁条**：VALIDATE 列的 `data-pm-stage-gate` 固定在**列底部**（契约条→成员区→输出裁决的阅读流，和编排/执行的契约/成员区水平对齐）；Round、最近判定、暗色 toggle「打回后自动推进」、绿描边放行 / 琥珀描边打回；打回按 toggle 决定 `advance/recruit`；
-- **右侧会话本体透视抽屉**：点击任意成员卡（含根会话/活跃/退役子会话）或 `↗`，从右侧滑出 520px（≤62%）抽屉，五泳道仍完整可见并可继续刷新；抽屉打开时点其他卡原地切换 session。内容为**真实 transcript**：`user/assistant` 文本、`reasoning`（折叠）、工具调用原始入参、工具结果原文，以及顶部状态/模型/目录/分项用量。首次加载最近 40 行，顶部「加载更早」用 `before=<firstSeq>` 分页；transcript 通过独立 `session.transcript` 只读调用按需拉取，**不进入 2s 主轮询**；仅 running 会话在抽屉打开时每 4s 轻量增量合并（按 `seq:type` 去重）。活跃会话保留排队输入框；`live:false` 退役子会话显示「只读回放」横幅、禁用输入，并从持久化 session log 读取完整历史。`Esc`/关闭按钮收起。工件与工具检视仍复用同一抽屉（`artifact`/`tool`），工具入参仍按事件桥脱敏说明。
+- **右侧会话本体透视抽屉**：点击任意成员卡（含根会话/活跃/退役子会话）或 `↗`，从右侧滑出 520px（≤62%）抽屉，五泳道仍完整可见并可继续刷新；抽屉打开时点其他卡原地切换 session。内容为**真实 transcript**：`user/assistant` 文本、`reasoning`（折叠）、工具调用原始入参、工具结果原文，以及顶部状态/模型/目录/分项用量。首次加载最近 40 行，顶部「加载更早」用 `before=<firstSeq>` 分页；transcript 通过独立 `session.transcript` 只读调用按需拉取，**不进入 2s 主轮询**；仅 running 会话在抽屉打开时每 4s 轻量增量合并（按 `seq:type` 去重）。活跃会话保留排队输入框与「打开完整会话」入口（`data-pm-inspector-full` → workspace.openSession）；`live:false` 退役子会话显示「只读回放」横幅、禁用输入，并从持久化 session log 读取完整历史。`Esc`/关闭按钮收起。工件与工具检视仍复用同一抽屉（`artifact`/`tool`），工具入参仍按事件桥脱敏说明。
 - **管道剧本（Playbooks）**：目标与契约都为空时，管道头出现 `模板初始化`（`data-pm-pipeline-template`）→ 菜单三选一（功能开发 / 缺陷排查与修复 / 调研与文档，`data-pm-template`），一次写入目标、EXECUTE/VALIDATE 契约、回合预算和 VALIDATE 只读 preset。
 - **一键接力 `送去验证`**：EXECUTE 有 live 成员且 VALIDATE 无 live 成员时，EXECUTE 操作栏出现 `data-pm-stage-relay=VALIDATE`，一次完成：记录并投递 EXECUTE→VALIDATE 交接消息、必要时 recruit 只读验证体、推进 VALIDATE。
 - **末轮摘要回执**：每次 turn 结束，成员卡多一行 `data-pm-card-digest`（`N 次调用 · X tok · 时间` + 末条 assistant 文本摘要）；回执随 `meters` 持久化，重启后冷会话也能显示。
@@ -256,7 +256,7 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `c6b7c0b6c0d7`（521120 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `be48e4d8b7bf`（521658 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；

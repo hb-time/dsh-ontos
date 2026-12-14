@@ -6715,7 +6715,8 @@ window.__ModuleLoader__.load({
                         'data-pm-stage-policy-edit': '1',
                         title: translate('pipeline.policyHint'),
                         style: {
-                          ...buttonStyle, minHeight: 18, padding: '0 6px', fontSize: 10, flex: 'none',
+                          ...buttonStyle, minHeight: 18, padding: '0 6px', fontSize: 10, flex: '0 1 auto',
+                          maxWidth: '100%', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                           color: 'var(--dsw-alias-state-business-primary)',
                           borderColor: 'var(--dsw-alias-state-business-primary)',
                         },
@@ -7454,6 +7455,12 @@ window.__ModuleLoader__.load({
                 onClick: () => { focusAgent(agent ?? { id }); close() },
               }, translate('pipeline.cardInspect')),
               h('button', {
+                key: 'full', type: 'button', 'data-pm-inspector-full': id,
+                title: translate('pipeline.inspectorOpenSession'),
+                style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 },
+                onClick: () => { open(id); close() },
+              }, translate('pipeline.inspectorOpenSession')),
+              h('button', {
                 key: 'refresh', type: 'button', 'data-pm-inspector-refresh': id,
                 disabled: transcript?.loading === true,
                 style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 }, transcript?.loading === true),
@@ -7776,7 +7783,7 @@ window.__ModuleLoader__.load({
                 'data-pm-card-digest': hasLastRun ? `${statsSummary}${statsAge === '' ? '' : ` · ${statsAge}`}` : undefined,
                 title: hasLastRun ? asText(lastRun.text) ?? '' : undefined,
                 className: 'pmv2-tabular',
-                style: { ...captionStyle, opacity: retired ? 0.8 : 1, display: 'flex', alignItems: 'center', gap: 4 },
+                style: { ...captionStyle, opacity: retired ? 0.8 : 1, display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' },
               }, [
                 h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, statsSummary),
                 statsAge === '' ? null : h('span', {

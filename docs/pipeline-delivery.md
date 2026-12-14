@@ -1,7 +1,7 @@
 # 五阶段信息管道 · 交付对照表（v3）
 
 > 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
-> 最后核验：19 个离线套件、1301 项检查全绿；面板 bundle rev `c6b7c0b6c0d7`（521120 字节，线上与仓库逐字节一致）。
+> 最后核验：19 个离线套件、1301 项检查全绿；面板 bundle rev `be48e4d8b7bf`（521658 字节，线上与仓库逐字节一致）。
 
 ## 1. 设计目标 → 实现
 
@@ -40,7 +40,7 @@ node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久
 node tests/pm.client.test.mjs               # 面板与共享 dock（424 项）
 ```
 
-- 线上 bundle：`/pm/status` → `client.rev = c6b7c0b6c0d7`，服务端字节与仓库一致。
+- 线上 bundle：`/pm/status` → `client.rev = be48e4d8b7bf`，服务端字节与仓库一致。
 - 线上对象：`pm/status` kinds 32 类（含 `dsh/pipeline|stage|pipe|artifact`）；根会话 5 个 stage 对象与 pipeline 快照 state/count 一致；`pipe.undelivered` 与消息标记一致。
 - 硬化（P119–P126）：VALIDATE 自审拦截（`allowSelfReview` 显式绕过）、verdict/commit/terminate/assign/budget/goal/contract/policy/pause/artifact 立即原子落盘、管道环只淘汰已投递消息并持久化 overflow 审计、token+tool-call 累计计量与三档预算闸门、推进拒绝的有界自动重试、`set_policy` 只读 VALIDATE preset、Console DSL 引号参数与 JSON payload。
 - 已知限制：VALIDATE 只读依赖部署方提供一个受限工具集的 agent preset（`set_policy` 只负责把它挂到招募的子智能体上；手工 assign 的会话沿用自身 preset，PM 无法在调用层拦截工具）；`advance` 只对 live 会话有效（运行中的会话会被 Host controller 拒绝，已用 `PRECONDITION_FAILED` 显式暴露）；assign 选择器只列 live agent；HUMAN 终端消息不进入未投递计数；live 环境暂无 terminated 管道，只读归档由 P111–P111d 离线覆盖；live 无 MCP server，probe/restart 仅离线覆盖。
