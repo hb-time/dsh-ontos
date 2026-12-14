@@ -2461,7 +2461,8 @@ const MODEL_ROUTING_FIXTURE = {
   check('P141', budget.tokensUsed === 1170 && budget.freshTokensUsed === 170
     && budget.cacheReadTokensUsed === 1000 && budget.cacheWriteTokensUsed === 50
     && budget.reasoningTokensUsed === 15 && budget.billedPromptTokens === 1150
-    && budget.costIncomplete === false && Math.abs(budget.costUsed - 0.00043) < 1e-9,
+    && budget.costIncomplete === false && Math.abs(budget.costUsed - 0.00043) < 1e-9
+    && budget.pricedRoutes === 1 && budget.unpricedRoutes === 0,
     JSON.stringify(budget))
   const stageMeter = scenario.pipelineProvider.get(scenario.hub, 'root').status.stages.ORCHESTRATE.meter
   check('P141b', stageMeter.freshTokens === 170 && stageMeter.tokens === 1170
@@ -2483,7 +2484,7 @@ const MODEL_ROUTING_FIXTURE = {
   await scenario.hub.sync({}, { force: true })
   const budget = scenario.pipelineProvider.get(scenario.hub, 'root').status.budget
   check('P142', budget.costIncomplete === true && budget.costUsed === 0
-    && budget.tokensUsed === 1100,
+    && budget.tokensUsed === 1100 && budget.pricedRoutes === 0 && budget.unpricedRoutes === 1,
     JSON.stringify(budget))
   scenario.dispose()
 }
@@ -2652,6 +2653,58 @@ const MODEL_ROUTING_FIXTURE = {
     && subagents.activations[0]?.agentOptions?.model === 'qwen3.8-max',
     JSON.stringify({ policy: policy.data, recruit: recruited.data, options: subagents.activations[0]?.agentOptions }))
   scenario.dispose()
+}
+
+{
+  // Collapsed pre-Phase-1 totals never inflate the fresh meter or the token
+  // bar; they are reported separately as legacy/unbucketed.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-legacy-meter-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  await writer.hub.sync({}, { force: true })
+  writer.recordSessionEvent({ id: 'root', header: {} }, { name: 'assistant/message', usage: { totalTokens: 4000000 } })
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  const matter = await reader.hub.get(makeUri('pipeline', 'root'))
+  await reader.pipelineProvider.actions.set_budget(reader.hub, matter.data, { maxTokens: 1000000 })
+  const budget = reader.pipelineProvider.get(reader.hub, 'root').status.budget
+  check('P150', budget.tokensUsed === 4000000 && budget.freshTokensUsed === 0
+    && budget.legacyTokensUsed === 4000000 && budget.legacyUnbucketed === true
+    && budget.pressure === 0 && budget.costIncomplete === true,
+    JSON.stringify(budget))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // Persisted meter cap evicts cold sessions first, never the live root.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-meter-cap-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  writeFileSync(statePath, JSON.stringify({
+    version: 1,
+    pipelines: {
+      root: { knownSessions: ['cold1', 'cold2', 'cold3'], createdAt: 1, updatedAt: 1 },
+    },
+    meters: {
+      cold1: { seq: 1, input: 1, output: 0, total: 1, toolCalls: 0 },
+      cold2: { seq: 1, input: 1, output: 0, total: 1, toolCalls: 0 },
+      cold3: { seq: 1, input: 1, output: 0, total: 1, toolCalls: 0 },
+    },
+  }))
+  const sessions = fakeSessions({ root: [assistantEvent({ inputTokens: 10, outputTokens: 2 })] })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), sessions }), mainSeeds,
+    { stateFile: statePath, meterCacheLimit: 2 })
+  scenario.pipelineProvider.get(scenario.hub, 'root')
+  scenario.flush()
+  const meters = JSON.parse(readFileSync(statePath, 'utf8')).meters
+  check('P151', Object.keys(meters).length === 2 && meters.root !== undefined
+    && meters.cold1 === undefined && meters.cold3 !== undefined,
+    JSON.stringify(Object.keys(meters)))
+  scenario.dispose()
+  rmSync(dir, { recursive: true, force: true })
 }
 
 // ── summary ─────────────────────────────────────────────────────────────────

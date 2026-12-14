@@ -252,13 +252,13 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `e8acc4118f53`（493084 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `a117d580333f`（495656 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 256/256（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 258/258（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
@@ -345,8 +345,8 @@ get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
 - `agentOptions.maxTokens`（`dsh-agent/lib/types/runtime-types.d.ts`）语义是
   “Maximum output tokens **for each** conversation-model request”，即**单次补全上限**，
   不是累计预算。`recruit` 只透传 `provider/model/reasoningEffort`，绝不把管道预算塞进 `agentOptions`。
-- 缺失 cache 桶时无法精确推导拆分：增量扫描按事件计一次，旧 `tokens` 聚合值作为 legacy 输入保留，
-  重启不会重复计数。
+- 缺失 cache 桶时无法精确推导拆分：增量扫描按事件计一次；旧 `tokens` 聚合差额保留在
+  `legacyTokensUsed`（不计 fresh/金额），重启不会重复计数。
 
 ### 7.2 两层配置
 
@@ -354,6 +354,8 @@ get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
    `models`（`supportsVision`、每 1M 的 `input/output/cacheRead/cacheWrite` 价格）与 `roles`
    （`ORCHESTRATE`、`EXECUTE`、`EXECUTE:coding`、`EXECUTE:frontend`、`EXECUTE:art`、`VALIDATE`）。
    缺失/损坏时路由为空，recruit 继续继承父 Agent 模型，不阻塞激活。
+示例文件里的价格是**占位估算值**（仅用于把 `maxCost`/健康闸门跑真），上线前必须替换为账单实际单价；`null` 或省略仍表示未定价。
+
 2. **管道覆写**：`set_model_policy` 写入 `pipeline-state.json` 的 `modelPolicies`
    （`{ stage: { role|default: { provider, model, reasoningEffort?, fallback? } } }`），原子落盘。
 
@@ -373,10 +375,15 @@ get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
 ### 7.4 分项计量/成本/预算
 
 - 每个 session 持久化聚合：`input/output/cacheRead/cacheWrite/reasoning/total/toolCalls/byModel/lastRun`；
-  stage 与管道按 model 汇总。**不写逐消息 ledger**（ledger.jsonl 留给 Phase 3），
-  cold 会话先被淘汰，已知会话上限 500。
-- 价格 × 用量得到每 session/stage/model 成本；任一有量路由未定价 → `costIncomplete: true`
-  （显示 `*`），不伪装成 0 成本。`reasoning` 不计价（已在 output 里）。
+  stage 与管道按 model 汇总。**不写逐消息 ledger**（ledger.jsonl 留给 Phase 3）。
+- 升级前只有聚合总账的旧管道：差额记为 `legacyTokensUsed` 并置 `legacyUnbucketed:true`，
+  **只计入 tokensUsed 展示，不计入 fresh/金额/预算压力**（否则 97% 缓存命中的管道会被误报成
+  1.4B 新增 token）；该差额只能由升级后的新用量逐步补齐分项。
+- meters 持久化上限 500：**优先淘汰 `live:false` 冷会话**，再淘汰最早的非活跃记录，live 会话与根会话优先保留。
+- 价格 × 用量得到每 session/stage/model 成本；任一有量路由未定价 → `costIncomplete: true`，
+  返回 `pricedRoutes/unpricedRoutes`。**全部参与路由都未定价时直接显示「未定价」**，
+  不做 `0 *` 的误导展示；只有部分已定价、部分未定价时才显示 `$x.xx*`。
+  未拆分的历史差额永不参与金额。`reasoning` 不计价（已在 output 里）。
 - 预算新增 `maxCost`；`maxTokens` 的分子改为 **fresh** tokens，缓存读单独展示，
   不再把 1.3B 缓存上下文当成新增消耗。健康/进度共用一个比例：
   `turns/maxTurns`、`fresh/maxTokens`、`toolCalls/maxToolCalls`、`cost/maxCost`，
@@ -385,7 +392,7 @@ get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
 ### 7.5 面板
 
 - 成员卡：模型 chip（`data-pm-card-model`，title 带 provider/effort）、累计分项
-  （fresh / cached / 金额，未定价 `*`）、本轮 digest（fresh/cache/成本）。
+  （fresh / cached / 金额，未定价显示「未定价」或部分定价 `*`）、本轮 digest（fresh/cache/成本）。
 - 预算行：`fresh/max`、缓存读、金额（`data-pm-budget-cost`，未定价 `*`）、压力条；
   `data-pm-budget-breakdown-toggle` 展开 `data-pm-budget-stage-row` / `data-pm-budget-model-row`。
 - `data-pm-model-policy` 打开策略表单（stage/role/provider/model），保存/清除走同一

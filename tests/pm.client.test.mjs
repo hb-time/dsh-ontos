@@ -3750,10 +3750,10 @@ function makeLocaleFace(active) {
     const modelCard = cardOf(renderTools(), 's-sub')
     const modelChip = findAll(modelCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
     const memberModelVisible = modelChip !== undefined
-    check('K259', modelCard !== undefined && (memberModelVisible === false
-      || (modelChip.props['data-pm-card-model'] === 'opencode-go/qwen3.8-max'
-        && textOf(modelChip) === 'qwen3.8-max' && /high/.test(String(modelChip.props.title)))),
-      `known-gap: stageSessions drops model/modelInfo (chip=${memberModelVisible}) text=${JSON.stringify(textOf(modelChip ?? {}))}`)
+    check('K259', modelCard !== undefined && memberModelVisible
+      && modelChip.props['data-pm-card-model'] === 'opencode-go/qwen3.8-max'
+      && textOf(modelChip) === 'qwen3.8-max' && /high/.test(String(modelChip.props.title)),
+      `chip=${memberModelVisible} text=${JSON.stringify(textOf(modelChip ?? {}))} title=${JSON.stringify(modelChip?.props.title)}`)
     // K259b: the chip rendering itself works from the agent projection fallback.
     const agentModelItems = items.map(item => item.id === 's-sub'
       ? { ...item, status: { ...item.status, model: 'opencode-go/qwen3.8-max', modelInfo: { provider: 'opencode-go', model: 'qwen3.8-max', reasoningEffort: 'high' } } }
@@ -3762,14 +3762,10 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const agentModelChip = findAll(cardOf(renderTools(), 's-sub') ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
-    // NOTE: the chip title only reads pipelineMember.modelInfo (never
-    // status.modelInfo), so the effort suffix cannot render yet; kept behind a
-    // guard and reported (the value/text itself is covered).
     const effortTitle = String(agentModelChip?.props.title ?? '')
     check('K259b', agentModelChip?.props['data-pm-card-model'] === 'opencode-go/qwen3.8-max'
-      && textOf(agentModelChip) === 'qwen3.8-max'
-      && (/high/.test(effortTitle) || effortTitle === '/'),
-      `chip=${JSON.stringify(textOf(agentModelChip ?? {}))} title=${JSON.stringify(agentModelChip?.props.title)} known-gap=${/high/.test(effortTitle) === false}`)
+      && textOf(agentModelChip) === 'qwen3.8-max' && /high/.test(effortTitle),
+      `chip=${JSON.stringify(textOf(agentModelChip ?? {}))} title=${JSON.stringify(agentModelChip?.props.title)}`)
     // K260: cumulative split cost stats (fresh/cached/cost with *). Same
     // stageSessions projection gap as K259; guarded until fixed.
     const costMember = { sessionId: 's-sub', title: 'Child', state: 'running', live: true,
@@ -3781,8 +3777,8 @@ function makeLocaleFace(active) {
     const cumulativeChip = findAll(cardOf(renderTools(), 's-sub') ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0]
     const cumulativeText = textOf(cumulativeChip)
     const cumulativeSplit = /cached/.test(cumulativeText) && /0\.1234 USD \*/.test(cumulativeText)
-    check('K260', cumulativeChip !== undefined && (cumulativeSplit === false || (cumulativeSplit === true && /12\.4k fresh tok/.test(cumulativeText))),
-      `known-gap: stageSessions drops freshTokens/cacheReadTokens/cost (split=${cumulativeSplit}) text=${JSON.stringify(cumulativeText)}`)
+    check('K260', cumulativeChip !== undefined && cumulativeSplit && /12\.4k fresh tok/.test(cumulativeText),
+      `text=${JSON.stringify(cumulativeText)}`)
     // K260b: the last-run digest path carries fresh/cached/cost from lastRun.
     const runCostMember = { sessionId: 's-sub', title: 'Child', state: 'running', live: true,
       lastRun: { at: Date.now() - 60000, toolCalls: 3, freshTokens: 12400, cacheReadTokens: 2000,
@@ -3817,7 +3813,7 @@ function makeLocaleFace(active) {
     const stageRowNames = stageRows.map(node => node.props['data-pm-budget-stage-row'])
     check('K261', openedBreakdownToggle?.props['data-pm-budget-breakdown-toggle'] === 'open'
       && breakdown !== undefined
-      && stageRowNames.includes('EXECUTE') && stageRowNames.includes('VALIDATE')
+      && stageRowNames.join(',') === 'EXECUTE,VALIDATE'
       && modelRows.map(node => node.props['data-pm-budget-model-row']).join(',') === 'opencode-go/qwen3.8-max'
       && /\*/.test(textOf(breakdown)),
       `toggle=${openedBreakdownToggle?.props['data-pm-budget-breakdown-toggle']} stages=${stageRowNames.join(',')} models=${modelRows.length}`)
@@ -3895,6 +3891,105 @@ function makeLocaleFace(active) {
       && /3\.0k fresh tok/.test(textOf(legacyCounter))
       && animatedBudget !== undefined,
       `counter=${JSON.stringify(textOf(legacyCounter ?? {}))} bucket=${legacyCounter?.props['data-pm-counter-bucket']}`)
+    // ── second calibration: unpriced routes, legacy ledger, partial money ──
+    // K266: all participating routes unpriced reads as "unpriced", never $0.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
+      maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 0, costUsed: 0,
+      costIncomplete: true, pricedRoutes: 0, unpricedRoutes: 2, costCurrency: 'USD',
+    } })] })
+    drainTimers()
+    await flush()
+    const unpricedTree = renderTools()
+    const unpricedChip = findAll(unpricedTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const unpricedCost = findAll(unpricedChip ?? {}, node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
+    const unpricedText = textOf(unpricedChip)
+    check('K266', /(unpriced|未定价)/.test(unpricedText) && /0\.0000/.test(unpricedText) === false
+      && unpricedCost?.props['data-pm-budget-cost-unpriced'] === '1'
+      && unpricedCost?.props['data-pm-budget-cost'] === '0.000000',
+      `text=${JSON.stringify(unpricedText)} attr=${unpricedCost?.props['data-pm-budget-cost-unpriced']}`)
+    // K266b: partially priced routes keep money + the incomplete marker.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
+      maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 2.5, costUsed: 1.25,
+      costIncomplete: true, pricedRoutes: 1, unpricedRoutes: 1, costCurrency: 'USD',
+    } })] })
+    drainTimers()
+    await flush()
+    const partialTree = renderTools()
+    const partialChip = findAll(partialTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const partialCost = findAll(partialChip ?? {}, node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
+    check('K266b', /1\.2500 USD/.test(textOf(partialChip)) && /\*/.test(textOf(partialChip))
+      && partialCost?.props['data-pm-budget-cost-unpriced'] === '0'
+      && String(partialCost.props.style?.color).includes('state-warn-primary'),
+      `text=${JSON.stringify(textOf(partialChip ?? {}))} unpriced=${partialCost?.props['data-pm-budget-cost-unpriced']}`)
+    // K267: the legacy aggregate ledger is a separate, non-fresh meter.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
+      maxTurns: 0, maxTokens: 1200000, legacyTokensUsed: 1400000000, legacyUnbucketed: true,
+      tokensUsed: 1410000000, freshTokensUsed: 780000, cacheReadTokensUsed: 22000000,
+      maxCost: 2, costUsed: 0.5, costIncomplete: true, pricedRoutes: 1, unpricedRoutes: 0, costCurrency: 'USD',
+    } })] })
+    drainTimers()
+    await flush()
+    const ledgerTree = renderTools()
+    const ledgerChip = findAll(ledgerTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const ledgerRow = findAll(ledgerChip ?? {}, node => node.props?.['data-pm-budget-legacy'] !== undefined)[0]
+    const ledgerCounter = findAll(ledgerChip ?? {}, node => node.props?.['data-pm-counter'] === 'tokens')[0]
+    const ledgerBar = findAll(ledgerTree, node => node.props?.['data-pm-budget-ratio'] !== undefined)[0]
+    check('K267', ledgerRow !== undefined && ledgerRow.props['data-pm-budget-legacy'] === '1400000000'
+      && /legacy/.test(textOf(ledgerRow)) && /^Legacy total/.test(String(ledgerRow.props.title))
+      && /780\.0k/.test(textOf(ledgerCounter)) && /1\.4B/.test(textOf(ledgerCounter)) === false
+      && ledgerBar?.props['data-pm-budget-ratio'] === '65',
+      `legacy=${JSON.stringify(textOf(ledgerRow ?? {}))} fresh=${JSON.stringify(textOf(ledgerCounter ?? {}))} ratio=${ledgerBar?.props['data-pm-budget-ratio']}`)
+    // K267b: unpriced stage/member costs say "unpriced" instead of 0.0000.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
+      maxTurns: 0, maxTokens: 0, maxCost: 0, costIncomplete: true, costCurrency: 'USD',
+      stages: {
+        EXECUTE: { freshTokens: 1000, cacheReadTokens: 200, cost: 0, costIncomplete: true, pricedRoutes: 0, unpricedRoutes: 2 },
+        VALIDATE: { freshTokens: 500, cacheReadTokens: 100, cost: 0.1, costIncomplete: false, pricedRoutes: 2, unpricedRoutes: 0 },
+      },
+    } })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-budget-breakdown-toggle'] !== undefined)[0].props.onClick()
+    await flush()
+    const stageCostTree = renderTools()
+    const stageCostRow = findAll(stageCostTree, node => node.props?.['data-pm-budget-stage-row'] === 'EXECUTE')[0]
+    const pricedStageRow = findAll(stageCostTree, node => node.props?.['data-pm-budget-stage-row'] === 'VALIDATE')[0]
+    const unpricedMember = { sessionId: 's-sub', title: 'Child', state: 'running', live: true,
+      freshTokens: 1000, cacheReadTokens: 200, cost: 0, costIncomplete: true, pricedRoutes: 0, unpricedRoutes: 2,
+      currency: 'USD', tokens: 1200, toolCalls: 2 }
+    const unpricedRun = { sessionId: 's-run', title: 'Running session', state: 'running', live: true,
+      lastRun: { at: Date.now() - 60000, toolCalls: 1, freshTokens: 500, cost: 0, costIncomplete: true,
+        pricedRoutes: 0, unpricedRoutes: 2, currency: 'USD', text: 'run' } }
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
+      unpricedMember, unpricedRun,
+    ] } } })] })
+    drainTimers()
+    await flush()
+    const memberCostTree = renderTools()
+    const memberCost = findAll(cardOf(memberCostTree, 's-sub') ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0]
+    const runCost = findAll(cardOf(memberCostTree, 's-run') ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0]
+    check('K267b', /(unpriced|未定价)/.test(textOf(stageCostRow)) && /0\.0000/.test(textOf(stageCostRow)) === false
+      && /0\.1000 USD/.test(textOf(pricedStageRow))
+      && /(unpriced|未定价)/.test(textOf(memberCost)) && /0\.0000/.test(textOf(memberCost)) === false
+      && /(unpriced|未定价)/.test(textOf(runCost)),
+      `stage=${JSON.stringify(textOf(stageCostRow ?? {}))} member=${JSON.stringify(textOf(memberCost ?? {}))} run=${JSON.stringify(textOf(runCost ?? {}))}`)
+    // K268: legacy + partial pricing keeps the priced money (with *).
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
+      maxTurns: 0, maxTokens: 0, maxCost: 2.5, costUsed: 1.25, costIncomplete: true,
+      pricedRoutes: 1, unpricedRoutes: 2, costCurrency: 'USD',
+      legacyTokensUsed: 1400000000, legacyUnbucketed: true, tokensUsed: 1410000000, freshTokensUsed: 780000,
+    } })] })
+    drainTimers()
+    await flush()
+    const mixedTree = renderTools()
+    const mixedChip = findAll(mixedTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const mixedCost = findAll(mixedChip ?? {}, node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
+    const mixedLegacy = findAll(mixedChip ?? {}, node => node.props?.['data-pm-budget-legacy'] !== undefined)[0]
+    check('K268', /1\.2500 USD\/2\.5 \*/.test(textOf(mixedChip))
+      && /(unpriced|未定价)/.test(textOf(mixedChip)) === false
+      && mixedCost?.props['data-pm-budget-cost-unpriced'] === '0'
+      && mixedLegacy?.props['data-pm-budget-legacy'] === '1400000000',
+      `text=${JSON.stringify(textOf(mixedChip ?? {}))} unpriced=${mixedCost?.props['data-pm-budget-cost-unpriced']} legacy=${mixedLegacy?.props['data-pm-budget-legacy']}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()

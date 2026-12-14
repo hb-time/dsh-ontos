@@ -258,6 +258,8 @@ function stateSnapshot(runtime) {
       costIncomplete: state.costIncomplete === true,
       costCurrency: typeof state.costCurrency === 'string' ? state.costCurrency : 'USD',
       toolCallsUsed: intOf(state.toolCallsUsed),
+      legacyTokensUsed: intOf(state.legacyTokensUsed),
+      legacyUnbucketed: state.legacyUnbucketed === true,
       pendingAdvance: state.pendingAdvance ?? null,
       cruise: state.cruise ?? null,
       stagePolicies: state.stagePolicies ?? {},
@@ -286,10 +288,16 @@ function stateSnapshot(runtime) {
   // Persist the per-session usage watermarks so a restart resumes scanning from
   // the last counted event instead of replaying entire session logs.
   const meters = {}
-  let meterCount = 0
-  for (const [sessionId, cache] of runtime.tokenCache) {
-    if (meterCount >= MAX_METER_CACHE) break
-    meterCount += 1
+  // Prefer keeping live sessions' watermarks: when the persisted meter cap is
+  // hit, evict `live:false` cold members before any active/root session.
+  const meterLimit = Number.isInteger(runtime.meterCacheLimit) && runtime.meterCacheLimit > 0
+    ? runtime.meterCacheLimit
+    : MAX_METER_CACHE
+  const cacheEntries = [...runtime.tokenCache]
+  const liveCacheEntries = cacheEntries.filter(([, cache]) => cache.live === true)
+  const coldCacheEntries = cacheEntries.filter(([, cache]) => cache.live !== true).reverse()
+  const keptCacheEntries = [...liveCacheEntries, ...coldCacheEntries].slice(0, meterLimit)
+  for (const [sessionId, cache] of keptCacheEntries) {
     meters[sessionId] = {
       seq: intOf(cache.seq),
       ...usageTotalsOfMeter(cache),
@@ -402,6 +410,8 @@ function loadRuntimeState(runtime) {
       costIncomplete: entry.costIncomplete === true,
       costCurrency: typeof entry.costCurrency === 'string' ? entry.costCurrency : 'USD',
       toolCallsUsed: intOf(entry.toolCallsUsed),
+      legacyTokensUsed: intOf(entry.legacyTokensUsed),
+      legacyUnbucketed: entry.legacyUnbucketed === true,
       cruise: (() => {
         const raw = entry.cruise
         if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -924,9 +934,11 @@ function pullTokenUsage(runtime, state, rootSessionId) {
     if (session === undefined || session === null) {
       // A retired/cold session may no longer be readable; its persisted meter
       // still counts toward the pipeline budget.
+      cache.live = false
       meters.push(cache)
       continue
     }
+    cache.live = true
     let end = Number(session.seq)
     if (!Number.isFinite(end)) end = cache.seq
     if (end > cache.seq && typeof session.snapshotEvents === 'function') {
@@ -988,6 +1000,8 @@ function pullTokenUsage(runtime, state, rootSessionId) {
             reasoningTokens: last.reasoning,
             cost: cost.cost,
             costIncomplete: cost.costIncomplete,
+            pricedRoutes: cost.pricedRoutes,
+            unpricedRoutes: cost.unpricedRoutes,
             currency: cost.currency,
             tools: { ...digest.tools },
             text: digest.text === null ? null : digest.text.slice(0, 240),
@@ -1008,12 +1022,15 @@ function pullTokenUsage(runtime, state, rootSessionId) {
   // Legacy state written by older plugins only carried a collapsed total.
   // Preserve it as uncosted input so budgets do not shrink after an upgrade.
   const persistedTotal = intOf(state?.tokensUsed)
-  if (persistedTotal > summary.total) {
-    const delta = persistedTotal - summary.total
-    summary.input += delta
-    summary.total += delta
-    summary.fresh += delta
-    summary.billedPrompt += delta
+  const legacyTokens = Math.max(0, persistedTotal - summary.total)
+  if (legacyTokens > 0) {
+    // Pre-Phase-1 state only stored a collapsed total (input+cache mixed) and
+    // no buckets. Keep it visible as `legacyTokensUsed`, but never charge it to
+    // fresh input, the token bar, or a per-route price: doing that is exactly
+    // what made a 96% cache-hit pipeline look like 1.4B fresh tokens.
+    summary.total += legacyTokens
+    summary.legacyTokens = legacyTokens
+    summary.cost.costIncomplete = true
   }
   if (state !== undefined && state !== null) {
     let changed = false
@@ -1026,6 +1043,8 @@ function pullTokenUsage(runtime, state, rootSessionId) {
       costIncomplete: summary.cost.costIncomplete,
       costCurrency: summary.cost.currency,
       toolCallsUsed: summary.toolCalls,
+      legacyTokensUsed: summary.legacyTokens ?? 0,
+      legacyUnbucketed: (summary.legacyTokens ?? 0) > 0,
     }
     for (const [key, value] of Object.entries(assigned)) {
       if (state[key] !== value) { state[key] = value; changed = true }
@@ -1100,6 +1119,8 @@ function ensurePipelineState(runtime, rootSessionId) {
       costIncomplete: false,
       costCurrency: 'USD',
       toolCallsUsed: 0,
+      legacyTokensUsed: 0,
+      legacyUnbucketed: false,
       /** Per-stage execution policy (VALIDATE can pin a read-only agent preset). */
       stagePolicies: {},
       /** Stage/role model overrides: { stage: { role|default: route } }. */
@@ -1878,6 +1899,8 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       reasoningTokens: summary.reasoning,
       cost: summary.cost.cost,
       costIncomplete: summary.cost.costIncomplete,
+      pricedRoutes: summary.cost.pricedRoutes,
+      unpricedRoutes: summary.cost.unpricedRoutes,
       currency: summary.cost.currency,
       toolCalls: summary.toolCalls,
       lastRun: cache?.lastRun ?? null,
@@ -1952,6 +1975,8 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       toolCalls: summary.toolCalls,
       cost: summary.cost.cost,
       costIncomplete: summary.cost.costIncomplete,
+      pricedRoutes: summary.cost.pricedRoutes,
+      unpricedRoutes: summary.cost.unpricedRoutes,
       currency: summary.cost.currency,
       byModel: summary.byModel,
     }
@@ -2020,8 +2045,12 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       billedPromptTokens: meter.billedPrompt,
       costUsed: meter.cost.cost,
       costIncomplete: meter.cost.costIncomplete,
+      pricedRoutes: meter.cost.pricedRoutes,
+      unpricedRoutes: meter.cost.unpricedRoutes,
       costCurrency: meter.cost.currency,
       toolCallsUsed: meter.toolCalls,
+      legacyTokensUsed: meter.legacyTokens ?? 0,
+      legacyUnbucketed: (meter.legacyTokens ?? 0) > 0,
       byModel: meter.byModel,
       stages: {
         ORCHESTRATE: stages.ORCHESTRATE.meter,
@@ -2495,6 +2524,8 @@ function toStageMatter(runtime, rootSessionId, stage, observation, status) {
     reasoningTokens: member.reasoningTokens,
     cost: member.cost,
     costIncomplete: member.costIncomplete,
+    pricedRoutes: member.pricedRoutes,
+    unpricedRoutes: member.unpricedRoutes,
     currency: member.currency,
     toolCalls: member.toolCalls,
     model: member.model,
@@ -3853,6 +3884,7 @@ export function createPipelineProviders(ctx, options = {}) {
   runtime.syntheticMeters = new Map()
   runtime.modelRouting = normalizeModelRouting(options.modelRouting)
   runtime.sessions = sessions
+  runtime.meterCacheLimit = Number.isInteger(options.meterCacheLimit) && options.meterCacheLimit > 0 ? options.meterCacheLimit : undefined
   runtime.advanceRetryDelayMs = Number.isFinite(options.advanceRetryDelayMs) ? Math.max(1, Number(options.advanceRetryDelayMs)) : 1500
   runtime.advanceRetryAttempts = Number.isFinite(options.advanceRetryAttempts) ? Math.max(1, Math.min(5, Number(options.advanceRetryAttempts))) : 2
   const env = { runtime, agents, controller, sessions, ctx }

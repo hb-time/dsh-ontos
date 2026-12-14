@@ -162,6 +162,9 @@ window.__ModuleLoader__.load({
       'pipeline.budgetFreshTokens': '{used}/{max} fresh',
       'pipeline.budgetFreshNoCap': '{used} fresh tok',
       'pipeline.budgetCacheRead': '{tokens} cached',
+      'pipeline.costUnpriced': 'unpriced',
+      'pipeline.legacyHint': 'Legacy total from a pre-split-state pipeline: it has no input/cache buckets, so it is excluded from fresh-token and money pressure. It can only be recovered by new usage after this upgrade.',
+      'pipeline.legacyTokens': 'legacy {tokens} (unbucketed)',
       'pipeline.budgetCost': '{cost} {currency}',
       'pipeline.costIncompleteHint': 'Some routes in this pipeline have no price configured, so money is incomplete (marked *). Token meters are exact.',
       'pipeline.budgetBreakdown': 'Breakdown',
@@ -642,6 +645,9 @@ window.__ModuleLoader__.load({
       'pipeline.budgetFreshTokens': '{used}/{max} 新增',
       'pipeline.budgetFreshNoCap': '{used} 新增 tok',
       'pipeline.budgetCacheRead': '{tokens} 缓存读',
+      'pipeline.costUnpriced': '未定价',
+      'pipeline.legacyHint': '升级前旧管道只有聚合总账、没有 input/cache 分桶；这部分不计入新增 Token/金额压力，只能由升级后的新用量补齐分项。',
+      'pipeline.legacyTokens': '旧账 {tokens}（未分桶）',
       'pipeline.budgetCost': '{cost} {currency}',
       'pipeline.costIncompleteHint': '该管道有未定价模型，金额账目不完整（标 *）；Token 计量是精确的。',
       'pipeline.budgetBreakdown': '明细',
@@ -4989,7 +4995,16 @@ window.__ModuleLoader__.load({
           const maxCost = Number(asRecord(pipeline.budget).maxCost) || 0
           const costUsed = Number(asRecord(pipeline.budget).costUsed) || 0
           const costIncomplete = asRecord(pipeline.budget).costIncomplete === true
+          const pricedRoutes = Number(asRecord(pipeline.budget).pricedRoutes) || 0
+          const unpricedRoutes = Number(asRecord(pipeline.budget).unpricedRoutes) || 0
+          const legacyTokensUsed = Number(asRecord(pipeline.budget).legacyTokensUsed) || 0
           const costCurrency = asText(asRecord(pipeline.budget).costCurrency) ?? 'USD'
+          // All participating routes unpriced => say "unpriced" instead of "0 *",
+          // which reads like a free/zero bill at a glance.
+          const allUnpriced = costIncomplete && unpricedRoutes > 0 && pricedRoutes === 0
+          const costLabel = allUnpriced
+            ? translate('pipeline.costUnpriced')
+            : `${costUsed.toFixed(4)} ${costCurrency}${maxCost > 0 ? `/${maxCost}` : ''}${costIncomplete ? ' *' : ''}`
           const tokenText = maxTokens > 0
             ? ` · ${translate('pipeline.budgetFreshTokens', { used: formatTokens(freshMeter), max: formatTokens(maxTokens) })}`
             : freshMeter > 0
@@ -5224,13 +5239,21 @@ window.__ModuleLoader__.load({
                       ref: node => animateCounter(node, toolCallsUsed, value => ` · ${translate('pipeline.budgetTools', { used: value, max: maxToolCalls })}`),
                     }, ` · ${translate('pipeline.budgetTools', { used: toolCallsUsed, max: maxToolCalls })}`)
                     : '',
-                  costUsed > 0 || maxCost > 0
+                  costUsed > 0 || maxCost > 0 || unpricedRoutes > 0
                     ? h('span', {
                       key: 'cost', 'data-pm-budget-cost': costUsed.toFixed(6),
                       'data-pm-budget-cost-incomplete': costIncomplete ? '1' : '0',
+                      'data-pm-budget-cost-unpriced': allUnpriced ? '1' : '0',
                       title: costIncomplete ? translate('pipeline.costIncompleteHint') : undefined,
                       style: { color: costIncomplete ? 'var(--dsw-alias-state-warn-primary)' : undefined },
-                    }, ` · ${translate('pipeline.budgetCost', { cost: costUsed.toFixed(4), currency: costCurrency })}${maxCost > 0 ? `/${maxCost}` : ''}${costIncomplete ? ' *' : ''}`)
+                    }, ` · ${translate('pipeline.budgetCost', { cost: costLabel, currency: '' }).trim()}`)
+                    : null,
+                  legacyTokensUsed > 0
+                    ? h('span', {
+                      key: 'legacy', 'data-pm-budget-legacy': String(legacyTokensUsed),
+                      title: translate('pipeline.legacyHint'),
+                      style: { opacity: 0.75 },
+                    }, ` · ${translate('pipeline.legacyTokens', { tokens: formatTokens(legacyTokensUsed) })}`)
                     : null,
                 ]),
                 h('button', {
@@ -5267,7 +5290,9 @@ window.__ModuleLoader__.load({
                         h('span', { key: 'fresh', className: 'pmv2-tabular', style: { flex: 'none' } }, `fresh ${formatTokens(Number(stageMeter.freshTokens) || 0)}`),
                         h('span', { key: 'cache', className: 'pmv2-tabular', style: { flex: 'none', opacity: 0.7 } }, `cache ${formatTokens(Number(stageMeter.cacheReadTokens) || 0)}`),
                         h('span', { key: 'cost', className: 'pmv2-tabular', style: { flex: 'none', marginLeft: 'auto' } },
-                          `${Number(stageMeter.cost).toFixed(4)} ${asText(asRecord(pipeline.budget).costCurrency) ?? 'USD'}${stageMeter.costIncomplete === true ? ' *' : ''}`),
+                          stageMeter.costIncomplete === true && Number(stageMeter.pricedRoutes) === 0 && Number(stageMeter.unpricedRoutes) > 0
+                            ? translate('pipeline.costUnpriced')
+                            : `${Number(stageMeter.cost).toFixed(4)} ${asText(asRecord(pipeline.budget).costCurrency) ?? 'USD'}${stageMeter.costIncomplete === true ? ' *' : ''}`),
                       ])
                     }).filter(Boolean),
                     h('span', { key: 'models', style: { ...captionStyle, fontWeight: 600, marginTop: 2 } }, translate('pipeline.budgetBreakdownModels')),
@@ -7481,6 +7506,7 @@ window.__ModuleLoader__.load({
               const memberCache = Number(pipelineMember?.cacheReadTokens) || 0
               const memberCost = Number(pipelineMember?.cost) || 0
               const memberCostIncomplete = pipelineMember?.costIncomplete === true
+              const memberAllUnpriced = memberCostIncomplete && Number(pipelineMember?.pricedRoutes) === 0 && Number(pipelineMember?.unpricedRoutes) > 0
               const statsSummary = hasLastRun
                 ? [
                   translate('pipeline.thisRound'),
@@ -7492,7 +7518,9 @@ window.__ModuleLoader__.load({
                     ? translate('pipeline.budgetCacheRead', { tokens: formatTokens(Number(lastRun.cacheReadTokens)) })
                     : undefined,
                   Number(lastRun.cost) > 0 || lastRun.costIncomplete === true
-                    ? `${Number(lastRun.cost || 0).toFixed(4)} ${asText(lastRun.currency) ?? 'USD'}${lastRun.costIncomplete === true ? ' *' : ''}`
+                    ? (lastRun.costIncomplete === true && Number(lastRun.pricedRoutes) === 0 && Number(lastRun.unpricedRoutes) > 0
+                      ? translate('pipeline.costUnpriced')
+                      : `${Number(lastRun.cost || 0).toFixed(4)} ${asText(lastRun.currency) ?? 'USD'}${lastRun.costIncomplete === true ? ' *' : ''}`)
                     : undefined,
                 ].filter(Boolean).join(' · ')
                 : [
@@ -7504,7 +7532,9 @@ window.__ModuleLoader__.load({
                     ? translate('pipeline.budgetCacheRead', { tokens: formatTokens(memberCache) })
                     : undefined,
                   memberCost > 0 || memberCostIncomplete
-                    ? `${memberCost.toFixed(4)} ${asText(pipelineMember?.currency) ?? 'USD'}${memberCostIncomplete ? ' *' : ''}`
+                    ? (memberAllUnpriced
+                      ? translate('pipeline.costUnpriced')
+                      : `${memberCost.toFixed(4)} ${asText(pipelineMember?.currency) ?? 'USD'}${memberCostIncomplete ? ' *' : ''}`)
                     : undefined,
                   toolCalls > 0 ? translate('pipeline.cardCalls', { count: toolCalls }) : undefined,
                 ].filter(Boolean).join(' · ')
@@ -7697,6 +7727,8 @@ window.__ModuleLoader__.load({
               reasoningTokens: Number(asRecord(entry).reasoningTokens) || 0,
               cost: Number(asRecord(entry).cost) || 0,
               costIncomplete: asRecord(entry).costIncomplete === true,
+              pricedRoutes: Number(asRecord(entry).pricedRoutes) || 0,
+              unpricedRoutes: Number(asRecord(entry).unpricedRoutes) || 0,
               currency: asText(asRecord(entry).currency),
               toolCalls: Number(asRecord(entry).toolCalls) || 0,
               model: asText(asRecord(entry).model),
