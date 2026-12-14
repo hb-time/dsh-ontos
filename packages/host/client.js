@@ -158,6 +158,7 @@ window.__ModuleLoader__.load({
       'pipeline.workspaceActivity': '{running} running · {waiting} waiting',
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
+      'pipeline.budgetTokensNoCap': '{used} tok · no cap',
       'pipeline.budgetTools': '{used}/{max} calls',
       'pipeline.overflow': 'ring {evicted} evict / {rejected} reject',
       'pipeline.policyPreset': 'preset: {preset}',
@@ -616,6 +617,7 @@ window.__ModuleLoader__.load({
       'pipeline.workspaceActivity': '{running} 运行 · {waiting} 等待',
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
+      'pipeline.budgetTokensNoCap': '{used} tok · 未设上限',
       'pipeline.budgetTools': '{used}/{max} 次调用',
       'pipeline.overflow': '环 {evicted} 淘汰 / {rejected} 拒绝',
       'pipeline.policyPreset': '预设：{preset}',
@@ -2324,6 +2326,17 @@ window.__ModuleLoader__.load({
 .pmv2-motion-reduced .pmv2-pipe-wait,
 .pmv2-motion-reduced .pmv2-human-pass { animation: none !important; }
 
+/* Dedicated 28px fibre corridor between the pipe strip and the lanes. */
+.pmv2-bus-channel {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 13px, rgba(255, 255, 255, 0.04) 13px 14px, transparent 14px 28px);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.pmv2-pipe-row[data-pm-pipe-hover="1"], .pmv2-pipe-row:hover {
+  box-shadow: inset 2px 0 0 rgba(34, 211, 238, 0.65);
+}
+.pmv2-pipe-row[data-pm-pipe-hover="1"] .pmv2-deliver-ready { box-shadow: 0 0 8px rgba(245, 158, 11, 0.55); }
+
 `
     const LANES = ['IDLE', 'RUN', 'APPROVE']
     /**
@@ -3766,6 +3779,7 @@ window.__ModuleLoader__.load({
         const [laneWidthMode, setLaneWidthMode] = ReactRef.useState('asymmetric')
         const [motionMode, setMotionMode] = ReactRef.useState('full')
         const [xraySession, setXraySession] = ReactRef.useState(null)
+        const [hoveredPipeSeq, setHoveredPipeSeq] = ReactRef.useState(null)
         const [neuralGeometry, setNeuralGeometry] = ReactRef.useState({})
         const [motionEvents, setMotionEvents] = ReactRef.useState([])
         const [blackout, setBlackout] = ReactRef.useState(false)
@@ -5137,8 +5151,8 @@ window.__ModuleLoader__.load({
                     : tokensUsed > 0
                       ? h('span', {
                         key: 'tokens-used', 'data-pm-counter': 'tokens',
-                        ref: node => animateCounter(node, tokensUsed, value => ` · ${translate('pipeline.budgetTokensUsed', { used: formatTokens(value) })}`),
-                      }, ` · ${translate('pipeline.budgetTokensUsed', { used: formatTokens(tokensUsed) })}`)
+                        ref: node => animateCounter(node, tokensUsed, value => ` · ${translate('pipeline.budgetTokensNoCap', { used: formatTokens(value) })}`),
+                      }, ` · ${translate('pipeline.budgetTokensNoCap', { used: formatTokens(tokensUsed) })}`)
                       : '',
                   maxToolCalls > 0
                     ? h('span', {
@@ -5397,6 +5411,9 @@ window.__ModuleLoader__.load({
                   className: `pmv2-pipe-row${newPipeSeqs.has(String(seq ?? '')) ? ' pmv2-pipe-new' : ''}${asRecord(message).delivered !== true ? ' pmv2-pipe-wait' : ''}`,
                   'data-pm-pipe-from': asText(asRecord(message).from) ?? '',
                   'data-pm-pipe-to': to,
+                  'data-pm-pipe-hover': String(hoveredPipeSeq ?? '') === String(seq ?? '') ? '1' : undefined,
+                  onMouseEnter: () => setHoveredPipeSeq(String(seq ?? '')),
+                  onMouseLeave: () => setHoveredPipeSeq(null),
                   role: target === undefined ? undefined : 'button',
                   tabIndex: target === undefined ? undefined : 0,
                   title: target === undefined ? '' : `${translate('pipeline.to')} ${target.title}`,
@@ -6373,8 +6390,14 @@ window.__ModuleLoader__.load({
                   ? h('div', {
                     key: entry.sessionId, 'data-pm-stage-card': stage, 'data-pm-session': entry.sessionId,
                     className: 'pmv2-card',
-                    style: { ...captionStyle, padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)' },
-                  }, `${entry.title} · ${entry.state}`)
+                    style: { ...captionStyle, padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', display: 'flex', alignItems: 'center', gap: 6 },
+                  }, [
+                    h('span', { key: 'title', className: 'pmv2-card-title', title: asText(entry.title) ?? '', style: { flex: 1, minWidth: 0, fontSize: 12 } }, asText(entry.title) ?? ''),
+                    h('span', {
+                      key: 'state', 'data-pm-card-state': asText(entry.state) ?? 'idle',
+                      style: { ...captionStyle, ...TABULAR, flex: 'none', opacity: 0.75 },
+                    }, asText(entry.state) ?? 'idle'),
+                  ])
                   : renderCard(entry.agent, index, stage)))),
             stage === 'VALIDATE' ? noteFor('gate-pass') : null,
             stage === 'VALIDATE' ? noteFor('gate-sendback') : null,
@@ -6551,6 +6574,17 @@ window.__ModuleLoader__.load({
             if (stage !== undefined) return stage
             return sessionId === pipelineRoot ? 'ORCHESTRATE' : 'EXECUTE'
           }
+          // A cable must leave the card edge that faces its target; otherwise a
+          // VALIDATE→TOOLS call would start on the right side and cut back
+          // across the whole VALIDATE column (the reported green line through
+          // the gate and auto-advance switch).
+          const cardPortFacing = (sessionId, targetLane) => {
+            const fromIndex = STAGES.indexOf(laneOfSession(sessionId))
+            const toIndex = STAGES.indexOf(targetLane)
+            if (fromIndex < 0 || toIndex < 0) return `card-right:${sessionId}`
+            return toIndex >= fromIndex ? `card-right:${sessionId}` : `card-left:${sessionId}`
+          }
+          const cardPortFacingTools = sessionId => cardPortFacing(sessionId, 'TOOLS')
           const list = []
           const seen = new Set()
           const push = descriptor => {
@@ -6560,7 +6594,18 @@ window.__ModuleLoader__.load({
             list.push(descriptor)
           }
           const toolsMeta = asRecord(asRecord(pipeline.stages).TOOLS)
-          const activeCalls = asArray(toolsMeta.active)
+          const runningSessions = new Set()
+          for (const agent of visibleAgents) {
+            const id = asText(asRecord(agent).id)
+            if (id !== undefined && asText(asRecord(asRecord(agent).status).lane) === 'RUN') runningSessions.add(id)
+          }
+          const activeCalls = asArray(toolsMeta.active).filter(call => {
+            const sessionId = asText(asRecord(call).sessionId)
+            if (sessionId === undefined) return false
+            // Double gate: even a stale host payload can never paint an idle
+            // session's history as a live cable.
+            return runningSessions.has(sessionId)
+          })
           for (const call of activeCalls) {
             const record = asRecord(call)
             const sessionId = asText(record.sessionId)
@@ -6568,7 +6613,7 @@ window.__ModuleLoader__.load({
             if (sessionId === undefined || toolName === undefined) continue
             push({
               key: `live-tool:${sessionId}:${toolName}`, kind: 'tool', tone: 'exec-tool',
-              from: `card-right:${sessionId}`, to: `tool:${sessionId}:${toolName}`, live: true,
+              from: cardPortFacingTools(sessionId), to: `tool:${sessionId}:${toolName}`, live: true,
               fromLane: laneOfSession(sessionId), toLane: 'TOOLS',
             })
           }
@@ -6582,7 +6627,7 @@ window.__ModuleLoader__.load({
             } else if (kind === 'tool') {
               const sessionId = asText(record.sessionId) ?? ''
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `pulse:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${sessionId}`, to: `tool:${sessionId}:${toolName}`, fromLane: laneOfSession(sessionId), toLane: 'TOOLS' })
+              push({ key: `pulse:${record.id}`, kind: 'tool', tone: 'exec-tool', from: cardPortFacingTools(sessionId), to: `tool:${sessionId}:${toolName}`, fromLane: laneOfSession(sessionId), toLane: 'TOOLS' })
             } else if (kind === 'pipe') {
               const seq = asText(record.seq) ?? ''
               const toStage = asText(record.to) ?? ''
@@ -6592,38 +6637,20 @@ window.__ModuleLoader__.load({
                 : `card-left:${targetSession}`
               const fromStage = asText(record.from) ?? ''
               const sourceSession = stageSessions(fromStage).find(entry => entry.live !== false)?.sessionId
-              push({
-                key: `pipe:${seq}`, kind: 'pipe',
-                tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate',
-                from: sourceSession === undefined ? `pipe:${seq}` : `card-right:${sourceSession}`,
-                to: `pipe:${seq}`,
-                fromLane: fromStage === '' ? 'EXECUTE' : fromStage, toLane: fromStage === '' ? 'EXECUTE' : fromStage,
-              })
-              push({
-                key: `pipe-out:${seq}`, kind: 'pipe',
-                tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate',
-                from: `pipe:${seq}`, to,
-                fromLane: fromStage === '' ? 'EXECUTE' : fromStage, toLane: toStage === 'HUMAN' ? 'HUMAN' : toStage,
-              })
-            } else if (kind === 'pipe-deliver') {
-              const seq = asText(record.seq) ?? ''
-              const toStage = asText(record.to) ?? ''
-              const targetSession = stageSessions(toStage).find(entry => entry.live !== false)?.sessionId
-              const to = targetSession === undefined
-                ? toStage === 'HUMAN' ? 'human' : 'gate'
-                : `card-left:${targetSession}`
-              push({ key: `deliver:${seq}`, kind: 'pipe', tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate', from: `pipe:${seq}`, to, fromLane: toStage === 'HUMAN' ? 'HUMAN' : toStage, toLane: toStage === 'HUMAN' ? 'HUMAN' : toStage })
+              // Pipe messages are a vertical text list: never draw a cable from
+              // inside a row. The corridor renderer below emits a horizontal
+              // bus beam for hover/delivery instead.
             } else if (kind === 'tool-return') {
               const sessionId = asText(record.sessionId) ?? ''
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `return:${sessionId}:${toolName}:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `tool:${sessionId}:${toolName}`, to: `card-right:${sessionId}`, fromLane: 'TOOLS', toLane: laneOfSession(sessionId) })
+              push({ key: `return:${sessionId}:${toolName}:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `tool:${sessionId}:${toolName}`, to: cardPortFacingTools(sessionId), fromLane: 'TOOLS', toLane: laneOfSession(sessionId) })
             } else if (kind === 'verdict') {
               const pass = asText(record.verdict) === 'pass'
               const targetSession = pass ? undefined : stageSessions('EXECUTE').find(entry => entry.live !== false)?.sessionId
               push({
                 key: `verdict:${record.id}`, kind: 'verdict',
                 tone: pass ? 'validate-human' : 'verdict-back',
-                from: 'gate', to: pass ? 'human' : targetSession === undefined ? 'gate' : `card-left:${targetSession}`,
+                from: 'gate', to: pass ? 'human' : targetSession === undefined ? 'gate' : `card-right:${targetSession}`,
                 fromLane: 'VALIDATE', toLane: pass ? 'HUMAN' : laneOfSession(targetSession ?? ''),
               })
             }
@@ -6635,7 +6662,7 @@ window.__ModuleLoader__.load({
               const record = asRecord(call)
               if (asText(record.sessionId) !== xraySession) continue
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `xray-tool:${xraySession}:${toolName}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${xraySession}`, to: `tool:${xraySession}:${toolName}`, fromLane: laneOfSession(xraySession), toLane: 'TOOLS' })
+              push({ key: `xray-tool:${xraySession}:${toolName}`, kind: 'tool', tone: 'exec-tool', from: cardPortFacingTools(xraySession), to: `tool:${xraySession}:${toolName}`, fromLane: laneOfSession(xraySession), toLane: 'TOOLS' })
             }
           }
           return list
@@ -6728,6 +6755,11 @@ window.__ModuleLoader__.load({
               const rect = node.getBoundingClientRect()
               coords[key] = { x: rect.left - base.left + rect.width / 2, y: rect.top - base.top + rect.height / 2 }
             }
+            const channel = root.querySelector('[data-pm-bus-channel]')
+            if (channel !== null) {
+              const rect = channel.getBoundingClientRect()
+              coords.bus = { x: rect.left - base.left + rect.width / 2, y: rect.top - base.top + rect.height / 2 }
+            }
             for (const node of root.querySelectorAll('[data-pm-lane-surface]')) {
               const stage = node.getAttribute('data-pm-lane-surface')
               if (stage === null) continue
@@ -6776,6 +6808,7 @@ window.__ModuleLoader__.load({
           const to = neuralGeometry[descriptor.to]
           if (from === undefined || to === undefined) return ''
           const laneRect = stage => neuralGeometry[`lane:${stage}`]
+          const busChannel = neuralGeometry.bus
           const fromLane = laneRect(descriptor.fromLane)
           const toLane = laneRect(descriptor.toLane)
           const indexOf = stage => STAGES.indexOf(stage)
@@ -6785,49 +6818,42 @@ window.__ModuleLoader__.load({
             const dx = Math.max(24, Math.abs(to.x - from.x) * 0.4)
             return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${(from.x + dx).toFixed(1)} ${from.y.toFixed(1)}, ${(to.x - dx).toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
           }
-          // Pipe rows sit above the lanes: descend in the target column's left
-          // gutter instead of cutting across whatever card happens to be there.
-          if (descriptor.from.startsWith('pipe:') && toLane !== undefined) {
-            const corridorY = toLane.top - 6
-            const gutterX = toLane.left - 6
-            return roundedPolyline([
-              { x: from.x, y: from.y },
-              { x: from.x, y: corridorY },
-              { x: gutterX, y: corridorY },
-              { x: gutterX, y: to.y },
-              { x: to.x, y: to.y },
-            ])
-          }
-          if (descriptor.to.startsWith('pipe:') && fromLane !== undefined) {
-            const corridorY = fromLane.top - 6
-            return roundedPolyline([
-              { x: from.x, y: from.y },
-              { x: from.x, y: corridorY },
-              { x: to.x, y: corridorY },
-              { x: to.x, y: to.y },
-            ])
+          if (descriptor.from === 'bus') {
+            const leftLane = laneRect(descriptor.fromLane)
+            const rightLane = laneRect(descriptor.toLane)
+            if (leftLane === undefined || rightLane === undefined) return ''
+            const y = (busChannel === undefined ? Math.min(leftLane.top, rightLane.top) - 14 : busChannel.y) + (Number(descriptor.busTrack) || 0) * 5
+            const x1 = leftLane.left + 6
+            const x2 = rightLane.left + 6
+            return `M ${x1.toFixed(1)} ${y.toFixed(1)} L ${x2.toFixed(1)} ${y.toFixed(1)}`
           }
           if (fromLane === undefined || toLane === undefined) return direct()
           const rightward = toLane.left > fromLane.left
+          const gutterOf = (lane, side) => side === 'right' ? lane.right + 5 : lane.left - 5
+          const fromGutter = rightward ? gutterOf(fromLane, 'right') : gutterOf(fromLane, 'left')
+          const toGutter = rightward ? gutterOf(toLane, 'left') : gutterOf(toLane, 'right')
+          // All cross-column links share the dedicated 28px corridor between
+          // the pipe strip and the lanes. Verticals live in column gutters, so
+          // no segment can enter a card or a pipe message.
           if (fromIndex >= 0 && toIndex >= 0 && Math.abs(fromIndex - toIndex) > 1) {
-            // Non-adjacent lanes (e.g. ORCHESTRATE -> TOOLS): a public bus below
-            // the lanes, never a straight line through the middle columns.
-            const busY = Math.max(fromLane.bottom, toLane.bottom) + 8
-            const exitX = rightward ? fromLane.right + 6 : fromLane.left - 6
-            const entryX = rightward ? toLane.left - 6 : toLane.right + 6
+            const busY = busChannel === undefined ? Math.min(fromLane.top, toLane.top) - 14 : busChannel.y
+            const track = Number(descriptor.busTrack) || 0
+            const y = busY + track * 5
             return roundedPolyline([
               { x: from.x, y: from.y },
-              { x: exitX, y: from.y },
-              { x: exitX, y: busY },
-              { x: entryX, y: busY },
-              { x: entryX, y: to.y },
+              { x: fromGutter, y: from.y },
+              { x: fromGutter, y },
+              { x: toGutter, y },
+              { x: toGutter, y: to.y },
               { x: to.x, y: to.y },
             ])
           }
-          const exitX = rightward ? fromLane.right + 4 : fromLane.left - 4
-          const entryX = rightward ? toLane.left - 4 : toLane.right + 4
+          // Adjacent columns: the S curve stays inside the 12-16px gutter
+          // between the two card frames.
+          const exitX = rightward ? fromLane.right + 3 : fromLane.left - 3
+          const entryX = rightward ? toLane.left - 3 : toLane.right + 3
           const midX = (exitX + entryX) / 2
-          return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${exitX.toFixed(1)} ${from.y.toFixed(1)} C ${midX.toFixed(1)} ${from.y.toFixed(1)}, ${midX.toFixed(1)} ${to.y.toFixed(1)}, ${entryX.toFixed(1)} ${to.y.toFixed(1)} L ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
+          return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${midX.toFixed(1)} ${from.y.toFixed(1)}, ${midX.toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
         }
 
         const linkRouteKind = descriptor => {
@@ -6836,6 +6862,35 @@ window.__ModuleLoader__.load({
           if (descriptor.from.startsWith('pipe:') || descriptor.to.startsWith('pipe:')) return 'pipe'
           if (fromIndex >= 0 && toIndex >= 0 && Math.abs(fromIndex - toIndex) > 1) return 'bus'
           return 'gutter'
+        }
+
+        /** Horizontal bus beams for pipe hover / delivery: corridor only. */
+        const corridorDescriptors = () => {
+          const beams = []
+          const toneOf = stage => stage === 'EXECUTE' ? 'verdict-back' : stage === 'HUMAN' ? 'validate-human' : 'exec-validate'
+          if (hoveredPipeSeq !== null) {
+            const message = asArray(pipeStatus?.messages).map(asRecord)
+              .find(record => String(record.seq ?? '') === String(hoveredPipeSeq))
+            if (message !== undefined) {
+              const fromStage = asText(message.from) ?? 'EXECUTE'
+              const toStage = asText(message.to) ?? 'HUMAN'
+              beams.push({
+                key: `hover-pipe:${hoveredPipeSeq}`, kind: 'bus', tone: toneOf(toStage),
+                fromLane: fromStage, toLane: toStage, busTrack: (Number(hoveredPipeSeq) || 0) % 5,
+              })
+            }
+          }
+          for (const event of motionEvents) {
+            const record = asRecord(event)
+            if (asText(record.kind) !== 'pipe-deliver') continue
+            const toStage = asText(record.to) ?? 'HUMAN'
+            const fromStage = asText(record.from) ?? 'EXECUTE'
+            beams.push({
+              key: `deliver-beam:${record.id}`, kind: 'bus', tone: toneOf(toStage),
+              fromLane: fromStage, toLane: toStage, busTrack: (Number(record.seq) || 0) % 5, fresh: true,
+            })
+          }
+          return beams
         }
 
         /** Transparent SVG link layer above the lanes, below popovers. */
@@ -6862,6 +6917,18 @@ window.__ModuleLoader__.load({
                   h('feMergeNode', { key: 'b', in: 'blur' }), h('feMergeNode', { key: 's', in: 'SourceGraphic' }),
                 ])]),
             ]),
+            ...corridorDescriptors().map(beam => h('path', {
+              key: beam.key,
+              'data-pm-link': beam.key,
+              'data-pm-bus-link': beam.key,
+              'data-pm-link-kind': beam.kind,
+              'data-pm-link-from-lane': beam.fromLane,
+              'data-pm-link-to-lane': beam.toLane,
+              'data-pm-link-route': 'bus',
+              className: `pmv2-link pmv2-link-bus${beam.fresh === true ? ' pmv2-link-flash' : ' pmv2-link-live'}`,
+              stroke: `url(#pmv2-grad-${beam.tone})`,
+              d: neuralPath({ from: 'bus', to: '', fromLane: beam.fromLane, toLane: beam.toLane, busTrack: beam.busTrack }),
+            })),
             ...descriptors.map(descriptor => h('path', {
               key: descriptor.key,
               'data-pm-link': descriptor.key,
@@ -7199,26 +7266,30 @@ window.__ModuleLoader__.load({
               const lastRun = asRecord(pipelineMember?.lastRun)
               const lastRunAt = Number(lastRun.at)
               const hasLastRun = Number.isFinite(lastRunAt)
-              const stats = hasLastRun
+              const statsSummary = hasLastRun
                 ? [
                   translate('pipeline.thisRound'),
                   Number(lastRun.toolCalls) > 0 ? translate('pipeline.cardDigestTools', { count: Number(lastRun.toolCalls) }) : undefined,
                   Number(lastRun.tokens) > 0 ? translate('pipeline.cardDigestTokens', { tokens: formatTokens(Number(lastRun.tokens)) }) : undefined,
-                  waitingAge(lastRunAt),
                 ].filter(Boolean).join(' · ')
                 : [
                   stateLabel,
                   tokens > 0 ? translate('pipeline.cardTokens', { tokens: formatTokens(tokens) }) : undefined,
                   toolCalls > 0 ? translate('pipeline.cardCalls', { count: toolCalls }) : undefined,
                 ].filter(Boolean).join(' · ')
+              const statsAge = hasLastRun ? waitingAge(lastRunAt) : ''
               return h('div', {
                 key: 'stats', 'data-pm-card-stats': retired ? 'retired' : 'live',
-                'data-pm-card-digest': hasLastRun ? stats : undefined,
+                'data-pm-card-digest': hasLastRun ? `${statsSummary}${statsAge === '' ? '' : ` · ${statsAge}`}` : undefined,
                 title: hasLastRun ? asText(lastRun.text) ?? '' : undefined,
                 className: 'pmv2-tabular',
                 style: { ...captionStyle, opacity: retired ? 0.8 : 1, display: 'flex', alignItems: 'center', gap: 4 },
               }, [
-                h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, stats),
+                h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, statsSummary),
+                statsAge === '' ? null : h('span', {
+                  key: 'age', 'data-pm-card-age': statsAge,
+                  style: { flex: 'none', whiteSpace: 'nowrap', opacity: 0.7, paddingLeft: 2 },
+                }, statsAge),
                 h('span', {
                   key: 'actions', className: 'pmv2-card-actions',
                   style: { display: 'inline-flex', gap: 3, flex: 'none' },
@@ -8205,6 +8276,11 @@ window.__ModuleLoader__.load({
           !loaded ? null : renderTaskBar(),
           !loaded ? null : renderPipelineHeader(),
           !loaded ? null : renderPipeStrip(),
+          !loaded ? null : h('div', {
+            key: 'bus-channel', 'data-pm-bus-channel': '1', 'aria-hidden': 'true',
+            className: 'pmv2-bus-channel',
+            style: { height: 28, flex: 'none', position: 'relative' },
+          }),
           lanes.failed && loaded
             ? h('p', { key: 'stale', role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', margin: 0 } },
               translate('tools.offlineReason', { error: lanes.error === '' ? '?' : lanes.error }))
@@ -8499,10 +8575,57 @@ window.__ModuleLoader__.load({
       return version
     }
 
+    // The DSH shell renders session buttons with full 36-char UUID labels; long
+    // ids overlap in the session tab strip. This cosmetic guard truncates only
+    // labels whose text starts with `session-`, preserving the full id in the
+    // title attribute. It never changes structure or click handlers.
+    function installUuidTruncation() {
+      if (typeof document === 'undefined' || typeof NodeFilter === 'undefined') return
+      if (installUuidTruncation.installed === true) return
+      installUuidTruncation.installed = true
+      const shorten = () => {
+        try {
+          const doc = document
+          const body = doc.body
+          if (body === null || body === undefined) return
+          const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+          let node = walker.nextNode()
+          while (node !== null) {
+            const text = String(node.nodeValue ?? '')
+            if (/^session-[0-9a-f]{8}-/i.test(text.trim()) && text.length > 22) {
+              const parent = node.parentElement
+              if (parent !== null && parent.getAttribute('data-pm-uuid-short') !== '1') {
+                parent.setAttribute('data-pm-uuid-short', '1')
+                if (parent.getAttribute('title') === null) parent.setAttribute('title', text.trim())
+                parent.style.maxWidth = '180px'
+                parent.style.overflow = 'hidden'
+                parent.style.textOverflow = 'ellipsis'
+                parent.style.whiteSpace = 'nowrap'
+                parent.style.flexShrink = '0'
+                const clean = text.trim()
+                node.nodeValue = text.replace(clean, `${clean.slice(0, 15)}…${clean.slice(-4)}`)
+              }
+            }
+            node = walker.nextNode()
+          }
+        } catch { /* cosmetic only */ }
+      }
+      shorten()
+      try {
+        const observer = new MutationObserver(() => {
+          try { clearTimeout(installUuidTruncation.timer) } catch { /* ignore */ }
+          installUuidTruncation.timer = setTimeout(shorten, 120)
+        })
+        const doc = document
+        observer.observe(doc.body ?? doc.documentElement, { childList: true, subtree: true })
+      } catch { /* observer is optional */ }
+    }
+
     return {
       inject: ['slots'],
       apply(ctx) {
         installLocale(ctx)
+        try { installUuidTruncation() } catch { /* cosmetic only */ }
         // The locale plugin awaits the native language bridge before it
         // provides the service, so activation order is not guaranteed: wait for
         // it optionally and bind the translator/dictionaries as soon as it

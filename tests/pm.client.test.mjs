@@ -3426,7 +3426,8 @@ function makeLocaleFace(active) {
       && /@keyframes pmv2-tool-flash/.test(flashCss)
       && !/#[0-9a-f]{3,6}\b/i.test(flashCss),
       `css=${flashCss.length}`)
-    // K236: pipe interchange paths come from the snapshot-diff motion events.
+    // K236: pipe rows are a vertical text list — hovering paints a corridor
+    // beam instead of cutting a cable through the list; delivery flashes too.
     states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', messages: [
       { seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: true, text: 'one' },
       { seq: 2, from: 'VALIDATE', to: 'HUMAN', delivered: true, text: 'two' },
@@ -3437,13 +3438,13 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const motionSlot = (() => {
-      const probe = [{ id: 'slot-probe', kind: 'pipe', seq: '0', to: 'HUMAN', at: Date.now() }]
+      const probe = [{ id: 'slot-probe', kind: 'pipe-deliver', seq: '0', from: 'EXECUTE', to: 'HUMAN', at: Date.now() }]
       const candidates = states.tools.map((entry, slot) => (Array.isArray(entry) && entry.length === 0 ? slot : -1)).filter(slot => slot >= 0)
       for (const slot of candidates) {
         const saved = states.tools[slot]
         try {
           states.tools[slot] = probe
-          if (findAll(renderTools(), node => node.props?.['data-pm-link-kind'] === 'pipe').length > 0) {
+          if (findAll(renderTools(), node => node.props?.['data-pm-bus-link'] !== undefined).length > 0) {
             states.tools[slot] = saved
             return slot
           }
@@ -3452,28 +3453,32 @@ function makeLocaleFace(active) {
       }
       return -1
     })()
+    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseEnter()
+    await flush()
+    const hoverPipeTree = renderTools()
+    const hoveredPipeRow = findAll(hoverPipeTree, node => node.props?.['data-pm-pipe-message'] === '1')[0]
+    const hoverBeam = findAll(hoverPipeTree, node => node.props?.['data-pm-bus-link'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseLeave()
+    await flush()
     if (motionSlot >= 0) {
-      states.tools[motionSlot] = [
-        { id: 'pipe-1', kind: 'pipe', seq: '1', from: 'EXECUTE', to: 'VALIDATE', at: Date.now() },
-        { id: 'pipe-2', kind: 'pipe', seq: '2', from: 'VALIDATE', to: 'HUMAN', at: Date.now() },
-      ]
+      states.tools[motionSlot] = [{ id: 'deliver-2', kind: 'pipe-deliver', seq: '2', from: 'VALIDATE', to: 'HUMAN', at: Date.now() }]
     }
-    const pipeLinkTree = renderTools()
-    const pipeLinks = linksOf(pipeLinkTree).filter(node => node.props['data-pm-link-kind'] === 'pipe')
-    const pipePath = (from, to) => pipeLinks.find(node => node.props['data-pm-link-from'] === from && node.props['data-pm-link-to'] === to)
-    const intoValidate = pipePath('card-right:s-run', 'pipe:1')
-    const outOfValidate = pipePath('pipe:1', 'card-left:s-wait2')
-    const intoHuman = pipePath('card-right:s-wait2', 'pipe:2')
-    const outOfHuman = pipePath('pipe:2', 'human')
+    const deliverTree = renderTools()
+    const deliverBeam = findAll(deliverTree, node => node.props?.['data-pm-bus-link'] !== undefined)[0]
+    const pipeCable = linksOf(deliverTree).some(node => String(node.props['data-pm-link-from'] ?? '').startsWith('pipe:')
+      || String(node.props['data-pm-link-to'] ?? '').startsWith('pipe:'))
     if (motionSlot >= 0) states.tools[motionSlot] = []
-    check('K236', motionSlot >= 0 && intoValidate !== undefined && outOfValidate !== undefined
-      && intoHuman !== undefined && outOfHuman !== undefined
-      && String(intoValidate.props.className).includes('pmv2-link-pipe')
-      && intoValidate.props.stroke === 'url(#pmv2-grad-exec-validate)'
-      && outOfValidate.props.stroke === 'url(#pmv2-grad-exec-validate)'
-      && outOfHuman.props.stroke === 'url(#pmv2-grad-validate-human)'
-      && outOfHuman.props['data-pm-link-to'] === 'human',
-      `slot=${motionSlot} links=${JSON.stringify(pipeLinks.map(node => [node.props['data-pm-link-from'], node.props['data-pm-link-to'], node.props.stroke]))}`)
+    check('K236', motionSlot >= 0
+      && hoveredPipeRow?.props['data-pm-pipe-hover'] === '1'
+      && hoverBeam?.props['data-pm-link-route'] === 'bus'
+      && hoverBeam?.props['data-pm-link-from-lane'] === 'EXECUTE'
+      && hoverBeam?.props['data-pm-link-to-lane'] === 'VALIDATE'
+      && deliverBeam?.props['data-pm-link-route'] === 'bus'
+      && deliverBeam?.props['data-pm-link-from-lane'] === 'VALIDATE'
+      && deliverBeam?.props['data-pm-link-to-lane'] === 'HUMAN'
+      && findAll(deliverTree, node => node.props?.['data-pm-link-kind'] === 'pipe').length === 0
+      && pipeCable === false,
+      `hover=${hoveredPipeRow?.props['data-pm-pipe-hover']} beam=${hoverBeam?.props['data-pm-link-from-lane']}->${hoverBeam?.props['data-pm-link-to-lane']} deliver=${deliverBeam?.props['data-pm-link-from-lane']}->${deliverBeam?.props['data-pm-link-to-lane']} cables=${linksOf(deliverTree).length}`)
     // ── visual cleanup: ports, lane routing, single stat row, selector tags ──
     // K245: every anchor the neural layer consumes exposes a port key.
     states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', messages: [
@@ -3487,8 +3492,14 @@ function makeLocaleFace(active) {
       && portKeys.includes('tool:s-run:bash') && portKeys.includes('pipe:3')
       && portKeys.includes('gate') && portKeys.includes('human'),
       `ports=${JSON.stringify(portKeys)}`)
-    // K246: links carry lane metadata and route around the board.
-    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+    // K246: adjacent live tool links need a running agent; non-adjacent lanes
+    // route through the corridor (checked through Hover X-Ray).
+    const routeItems = items.map(item => item.id === 's-idle'
+      ? { ...item, status: { ...item.status, lane: 'RUN' } }
+      : item)
+    states.tools[0] = laneState({ items: routeItems, total: routeItems.length, pipelines: [pipelineOf({ stages: {
+      ORCHESTRATE: { state: 'running', sessions: [{ sessionId: 's-idle', title: 'Idle session', state: 'running', live: true }] },
+      EXECUTE: { state: 'running', sessions: [{ sessionId: 's-run', title: 'Running session', state: 'running', live: true }] },
       TOOLS: { state: 'running', servers: [], active: [
         { sessionId: 's-run', toolName: 'bash', at: Date.now() - 1000, callId: 'c1' },
         { sessionId: 's-idle', toolName: 'edit', at: Date.now() - 800, callId: 'c2' },
@@ -3499,22 +3510,20 @@ function makeLocaleFace(active) {
     const routeTree = renderTools()
     const execToolLink = findAll(routeTree, node => node.props?.['data-pm-link-kind'] === 'tool'
       && node.props['data-pm-link-from'] === 'card-right:s-run')[0]
-    const orchToolLink = findAll(routeTree, node => node.props?.['data-pm-link-kind'] === 'tool'
-      && node.props['data-pm-link-from'] === 'card-right:s-idle')[0]
-    if (motionSlot >= 0) {
-      states.tools[motionSlot] = [{ id: 'pipe-r', kind: 'pipe', seq: '9', from: 'EXECUTE', to: 'VALIDATE', at: Date.now() }]
-    }
-    const pipeRouteTree = renderTools()
-    const pipeRouteLink = findAll(pipeRouteTree, node => node.props?.['data-pm-link-kind'] === 'pipe'
-      && node.props['data-pm-link-from'] === 'card-right:s-run')[0]
-    if (motionSlot >= 0) states.tools[motionSlot] = []
+    cardOf(renderTools(), 's-idle').props.onMouseEnter()
+    await flush()
+    const xrayRouteTree = renderTools()
+    const orchToolLink = findAll(xrayRouteTree, node => node.props?.['data-pm-link-kind'] === 'tool'
+      && node.props['data-pm-link-from-lane'] === 'ORCHESTRATE')[0]
+    cardOf(renderTools(), 's-idle').props.onMouseLeave()
+    drainTimers()
+    await flush()
     check('K246', execToolLink?.props['data-pm-link-from-lane'] === 'EXECUTE'
       && execToolLink?.props['data-pm-link-to-lane'] === 'TOOLS'
       && execToolLink?.props['data-pm-link-route'] === 'gutter'
-      && orchToolLink?.props['data-pm-link-from-lane'] === 'ORCHESTRATE'
-      && orchToolLink?.props['data-pm-link-route'] === 'bus'
-      && pipeRouteLink?.props['data-pm-link-route'] === 'pipe',
-      `exec=${execToolLink?.props['data-pm-link-route']} orch=${orchToolLink?.props['data-pm-link-route']} pipe=${pipeRouteLink?.props['data-pm-link-route']}`)
+      && orchToolLink?.props['data-pm-link-to-lane'] === 'TOOLS'
+      && orchToolLink?.props['data-pm-link-route'] === 'bus',
+      `exec=${execToolLink?.props['data-pm-link-route']} orch=${orchToolLink?.props['data-pm-link-route']} lanes=${orchToolLink?.props['data-pm-link-from-lane']}->${orchToolLink?.props['data-pm-link-to-lane']}`)
     // K247: one stat row per card; lastRun rows say "this round", others cumulative.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
       { sessionId: 's-sub', title: 'Child', state: 'running', live: true,
@@ -3607,6 +3616,127 @@ function makeLocaleFace(active) {
     check('K252', /\.pmv2-card-title/.test(titleCss) && /text-overflow: ellipsis/.test(titleCss)
       && /white-space: nowrap/.test(titleCss) && !/#[0-9a-f]{3,6}\b/i.test(titleCss),
       `css=${titleCss.length}`)
+    // ── corridor geometry: bus channel, idle gate, age slot, no-cap budget ──
+    // K253: the 28px fibre corridor sits between the pipe strip and the lanes;
+    // hovering a pipe row never spawns a cable that references the row.
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', messages: [
+      { seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: true, text: 'corridor' },
+    ] }] })
+    drainTimers()
+    await flush()
+    const channelTree = renderTools()
+    const channelNodes = findAll(channelTree, node => node.props?.['data-pm-bus-channel'] !== undefined)
+    const preOrder = findAll(channelTree, () => true)
+    const pipeIndex = preOrder.findIndex(node => node.props?.['data-pm-pipe'] !== undefined)
+    const channelIndex = preOrder.findIndex(node => node.props?.['data-pm-bus-channel'] !== undefined)
+    const stagesIndex = preOrder.findIndex(node => node.props?.['data-pm-stages'] !== undefined)
+    findAll(channelTree, node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseEnter()
+    await flush()
+    const hoveredCorridor = renderTools()
+    const pipeCables = linksOf(hoveredCorridor).filter(node => /pipe:/.test(String(node.props['data-pm-link-from'] ?? '')
+      + String(node.props['data-pm-link-to'] ?? '')))
+    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseLeave()
+    await flush()
+    const corridorCss = readMotionCss()
+    check('K253', channelNodes.length === 1 && pipeIndex >= 0 && pipeIndex < channelIndex && channelIndex < stagesIndex
+      && /\.pmv2-bus-channel/.test(corridorCss) && /repeating-linear-gradient/.test(corridorCss) && /28px/.test(corridorCss)
+      && pipeCables.length === 0,
+      `channels=${channelNodes.length} order=${pipeIndex}<${channelIndex}<${stagesIndex} cables=${pipeCables.length}`)
+    // K254: a stale active call for an idle agent paints no cable (double gate).
+    const idleItems = items.map(item => item.id === 's-run'
+      ? { ...item, status: { ...item.status, lane: 'IDLE' } }
+      : item)
+    const staleToolsStage = { state: 'running', servers: [], active: [{ sessionId: 's-run', toolName: 'bash', at: Date.now() - 1000 }] }
+    states.tools[0] = laneState({ items: idleItems, total: idleItems.length, pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'running', sessions: [{ sessionId: 's-run', title: 'Running session', state: 'running', live: true }] },
+      TOOLS: staleToolsStage,
+    } })] })
+    drainTimers()
+    await flush()
+    const idleGateLinks = linksOf(renderTools()).length
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'running', sessions: [{ sessionId: 's-run', title: 'Running session', state: 'running', live: true }] },
+      TOOLS: staleToolsStage,
+    } })] })
+    drainTimers()
+    await flush()
+    const runGateTree = renderTools()
+    const runGateLink = findAll(runGateTree, node => node.props?.['data-pm-link-kind'] === 'tool')[0]
+    check('K254', idleGateLinks === 0 && runGateLink?.props['data-pm-link-from'] === 'card-right:s-run',
+      `idleLinks=${idleGateLinks} runLink=${runGateLink?.props['data-pm-link-from']}`)
+    // K255: the last-run age is its own slot, not part of the digest summary.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
+      { sessionId: 's-sub', title: 'Child', state: 'running', live: true,
+        lastRun: { at: Date.now() - 60000, toolCalls: 3, tokens: 12400, text: 'patched' } },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    const ageCard = cardOf(renderTools(), 's-sub')
+    const ageStats = findAll(ageCard ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0]
+    const ageNode = findAll(ageCard ?? {}, node => node.props?.['data-pm-card-age'] !== undefined)[0]
+    const ageSummaryNode = findAll(ageStats ?? {}, node => node.props?.key === 'text')[0]
+    check('K255', String(ageStats?.props['data-pm-card-digest'] ?? '').includes('3 calls')
+      && String(ageStats?.props['data-pm-card-digest'] ?? '').includes('12.4k tok')
+      && ageNode !== undefined && /1m/.test(textOf(ageNode))
+      && /1m/.test(textOf(ageSummaryNode)) === false,
+      `digest=${JSON.stringify(ageStats?.props['data-pm-card-digest'])} age=${JSON.stringify(textOf(ageNode ?? {}))} summary=${JSON.stringify(textOf(ageSummaryNode ?? {}))}`)
+    // K256: stage entries without a live agent render the split fallback card.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'idle', sessions: [
+      { sessionId: 's-ghost', title: 'Ghost worker', state: 'idle' },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    const fallbackTree = renderTools()
+    const fallbackCard = findAll(fallbackTree, node => node.props?.['data-pm-stage-card'] === 'EXECUTE'
+      && node.props?.['data-pm-session'] === 's-ghost')[0]
+    const fallbackTitle = findAll(fallbackCard ?? {}, node => String(node.props?.className ?? '').split(' ').includes('pmv2-card-title'))[0]
+    const fallbackState = findAll(fallbackCard ?? {}, node => node.props?.['data-pm-card-state'] !== undefined)[0]
+    check('K256', fallbackCard !== undefined
+      && String(fallbackCard.props.className ?? '').includes('pmv2-card-active') === false
+      && String(fallbackCard.props.className ?? '').includes('pmv2-card-retired') === false
+      && fallbackTitle !== undefined && textOf(fallbackTitle) === 'Ghost worker'
+      && fallbackState?.props['data-pm-card-state'] === 'idle' && textOf(fallbackState) === 'idle'
+      && textOf(fallbackCard) !== 'Ghost worker · idle',
+      `card=${fallbackCard?.props.className} title=${JSON.stringify(textOf(fallbackTitle ?? {}))} state=${JSON.stringify(textOf(fallbackState ?? {}))}`)
+    // K257: uncapped tokens are display-only; the ratio bar follows the turn cap.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: { maxTurns: 3, turnsUsed: 1, maxTokens: 0, tokensUsed: 1349521926 } })] })
+    drainTimers()
+    await flush()
+    const noCapTree = renderTools()
+    const noCapChip = findAll(noCapTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const noCapBar = findAll(noCapTree, node => node.props?.['data-pm-budget-ratio'] !== undefined)[0]
+    check('K257', /1\.3B tok · no cap/.test(textOf(noCapChip))
+      && noCapBar?.props['data-pm-budget-ratio'] === '33',
+      `text=${JSON.stringify(textOf(noCapChip ?? {}))} ratio=${noCapBar?.props['data-pm-budget-ratio']}`)
+    // K258: hovering a pipe row leaves the header count/badge and layout alone.
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 2, undelivered: 1, messages: [
+      { seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: true, text: 'a' },
+      { seq: 2, from: 'VALIDATE', to: 'HUMAN', delivered: false, text: 'b' },
+    ] }] })
+    drainTimers()
+    await flush()
+    const pipeHeaderOf = tree => {
+      const strip = findAll(tree, node => node.props?.['data-pm-pipe'] !== undefined)[0]
+      const badge = findAll(strip ?? {}, node => node.props?.['data-pm-pipe-undelivered-badge'] !== undefined)[0]
+      const list = findAll(strip ?? {}, node => node.props?.['data-pm-pipe-list'] !== undefined)[0]
+      return {
+        text: textOf(strip), count: strip?.props['data-pm-pipe-count'], undelivered: strip?.props['data-pm-pipe-undelivered'],
+        badge: textOf(badge ?? {}), list: list?.props['data-pm-pipe-list'], padding: strip?.props.style?.padding,
+      }
+    }
+    const beforeHoverHeader = pipeHeaderOf(renderTools())
+    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '2')[0].props.onMouseEnter()
+    await flush()
+    const afterHoverHeader = pipeHeaderOf(renderTools())
+    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '2')[0].props.onMouseLeave()
+    await flush()
+    check('K258', beforeHoverHeader.text === afterHoverHeader.text
+      && beforeHoverHeader.count === afterHoverHeader.count
+      && beforeHoverHeader.undelivered === afterHoverHeader.undelivered
+      && beforeHoverHeader.badge === afterHoverHeader.badge
+      && beforeHoverHeader.list === afterHoverHeader.list
+      && beforeHoverHeader.padding === afterHoverHeader.padding,
+      `before=${JSON.stringify(beforeHoverHeader.badge)} after=${JSON.stringify(afterHoverHeader.badge)} list=${afterHoverHeader.list}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()
