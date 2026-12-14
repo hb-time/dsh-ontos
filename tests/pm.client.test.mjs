@@ -3990,6 +3990,225 @@ function makeLocaleFace(active) {
       && mixedCost?.props['data-pm-budget-cost-unpriced'] === '0'
       && mixedLegacy?.props['data-pm-budget-legacy'] === '1400000000',
       `text=${JSON.stringify(textOf(mixedChip ?? {}))} unpriced=${mixedCost?.props['data-pm-budget-cost-unpriced']} legacy=${mixedLegacy?.props['data-pm-budget-legacy']}`)
+    // ── Route A: transcript drawer, capsules, geometry, pure helpers ───────
+    const baseFetchForTranscript = globalThis.fetch
+    const transcriptCalls = []
+    let transcriptQueue = []
+    const mockTranscriptFetch = () => {
+      globalThis.fetch = async (url, init) => {
+        const request = JSON.parse(init.body)
+        if (request.verb === 'invoke' && request.args?.action === 'transcript') {
+          transcriptCalls.push(request.args)
+          const response = transcriptQueue.shift() ?? { live: true, rows: [] }
+          return { ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK', data: response } }) }
+        }
+        return baseFetchForTranscript(url, init)
+      }
+    }
+    const transcriptTree = () => renderTools()
+    const inspectorOf = tree => findAll(tree, node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const refreshInspector = async () => {
+      findAll(renderTools(), node => node.props?.['data-pm-inspector-refresh'] !== undefined)[0].props.onClick()
+      await flush(120)
+      return transcriptTree()
+    }
+    // The stub harness never re-runs state effects after mount, so the drawer's
+    // initial transcript state is seeded through its hook slot: locate the slot
+    // once with a probe row, then write the real session state before refresh.
+    const inspectorTranscriptSlot = () => {
+      const probe = { sessionId: 's-run', loading: false, rows: [{ seq: 99, type: 'user', text: 'SLOT-PROBE' }],
+        error: null, live: true, readOnly: false, hasMore: false, nextBefore: null, seq: 0, at: Date.now() }
+      const candidates = states.tools.map((entry, slot) => (entry === null ? slot : -1)).filter(slot => slot >= 0)
+      for (const slot of candidates) {
+        const saved = states.tools[slot]
+        states.tools[slot] = probe
+        try {
+          if (/SLOT-PROBE/.test(textOf(inspectorOf(renderTools())))) { states.tools[slot] = saved; return slot }
+        } catch { /* candidate slot is not the transcript store */ }
+        states.tools[slot] = saved
+      }
+      return -1
+    }
+    const seedTranscriptState = (slot, sessionId) => {
+      if (slot < 0) return
+      states.tools[slot] = { sessionId, loading: false, rows: [], error: null,
+        live: true, readOnly: false, hasMore: false, nextBefore: null, seq: 0, at: Date.now() }
+    }
+    // K269: transcript rows (user/assistant+tool-call/result) in order, live mode.
+    transcriptQueue = [{ live: true, readOnly: false, hasMore: false, rows: [
+      { seq: 1, type: 'user', text: 'hello operator' },
+      { seq: 2, type: 'assistant', reasoning: 'thinking about it', toolCalls: [{ name: 'bash', callId: 'c1', input: '{"cmd":"ls"}' }] },
+      { seq: 3, type: 'tool-result', text: 'file.txt', isError: false },
+    ] }]
+    transcriptCalls.length = 0
+    mockTranscriptFetch()
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    const transcriptSlot = inspectorTranscriptSlot()
+    seedTranscriptState(transcriptSlot, 's-run')
+    const loadedInspector = await refreshInspector()
+    const transcriptSessionDrawer = inspectorOf(loadedInspector)
+    const transcriptBox = findAll(transcriptSessionDrawer ?? {}, node => node.props?.['data-pm-inspector-transcript'] !== undefined)[0]
+    const transcriptRows = findAll(transcriptBox ?? {}, node => node.props?.['data-pm-transcript-row'] !== undefined)
+    const readonlyMode = findAll(transcriptSessionDrawer ?? {}, node => node.props?.['data-pm-inspector-readonly'] !== undefined)[0]
+    const transcriptPre = findAll(transcriptBox ?? {}, node => node.props?.['data-pm-transcript-pre'] !== undefined)
+    const preText = transcriptPre.map(textOf).join('\n')
+    check('K269', transcriptSessionDrawer?.props['data-pm-inspector'] === 'session'
+      && transcriptBox?.props['data-pm-inspector-transcript'] === 's-run'
+      && transcriptBox.props['data-pm-inspector-timeline'] === '1'
+      && transcriptRows.map(node => `${node.props['data-pm-transcript-row']}:${node.props['data-pm-transcript-kind']}`).join(',') === '1:user,2:assistant,3:tool-result'
+      && /hello operator/.test(preText) && /thinking about it/.test(preText)
+      && /bash/.test(textOf(transcriptRows[1] ?? {})) && /\{"cmd":"ls"\}/.test(preText)
+      && /file.txt/.test(textOf(transcriptRows[2] ?? {}))
+      && readonlyMode?.props['data-pm-inspector-readonly'] === '0'
+      && findAll(transcriptSessionDrawer ?? {}, node => node.props?.['data-pm-inspector-prompt'] !== undefined).length === 1
+      && findAll(transcriptSessionDrawer ?? {}, node => node.props?.['data-pm-inspector-send'] !== undefined).length === 1
+      && findAll(transcriptSessionDrawer ?? {}, node => node.props?.['data-pm-inspector-readonly-banner'] !== undefined).length === 0,
+      `rows=${transcriptRows.map(node => node.props['data-pm-transcript-kind']).join(',')} pre=${JSON.stringify(preText.slice(0, 200))}`)
+    // K269b: the older window fetches with before=nextBefore and prepends.
+    transcriptQueue = [
+      { live: true, rows: [{ seq: 3, type: 'assistant', text: 'three' }, { seq: 2, type: 'user', text: 'two' }], hasMore: true, nextBefore: 1 },
+      { live: true, rows: [{ seq: 1, type: 'user', text: 'one' }], hasMore: false },
+    ]
+    transcriptCalls.length = 0
+    seedTranscriptState(transcriptSlot, 's-run')
+    await refreshInspector()
+    const olderButton = findAll(renderTools(), node => node.props?.['data-pm-inspector-older'] !== undefined)[0]
+    olderButton.props.onClick()
+    await flush(120)
+    const pagedTree = transcriptTree()
+    const pagedRows = findAll(findAll(pagedTree, node => node.props?.['data-pm-inspector-transcript'] !== undefined)[0] ?? {},
+      node => node.props?.['data-pm-transcript-row'] !== undefined)
+    check('K269b', transcriptCalls.length === 2
+      && transcriptCalls[0].args.before === undefined && transcriptCalls[1].args.before === 2
+      && pagedRows.map(node => node.props['data-pm-transcript-row']).join(',') === '1,2,3'
+      && /one/.test(textOf(pagedRows[0])),
+      `calls=${JSON.stringify(transcriptCalls.map(call => call.args))} rows=${pagedRows.map(node => node.props['data-pm-transcript-row']).join(',')}`)
+    findAll(pagedTree, node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    // K269c: retired members replay read-only with a banner and no composer.
+    transcriptQueue = [{ live: false, readOnly: true, hasMore: false, rows: [{ seq: 1, type: 'user', text: 'retired message' }] }]
+    transcriptCalls.length = 0
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'idle', sessions: [
+      { sessionId: 's-sub', title: 'Child', state: 'idle', live: false },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-sub').props.onClick({ target: {} })
+    await flush()
+    seedTranscriptState(transcriptSlot, 's-sub')
+    const retiredInspector = await refreshInspector()
+    const retiredDrawer = inspectorOf(retiredInspector)
+    check('K269c', retiredDrawer?.props['data-pm-inspector-readonly'] === undefined
+      && findAll(retiredDrawer ?? {}, node => node.props?.['data-pm-inspector-readonly'] !== undefined)[0]?.props['data-pm-inspector-readonly'] === '1'
+      && findAll(retiredDrawer ?? {}, node => node.props?.['data-pm-inspector-readonly-banner'] !== undefined).length === 1
+      && findAll(retiredDrawer ?? {}, node => node.props?.['data-pm-inspector-prompt'] !== undefined).length === 0
+      && findAll(retiredDrawer ?? {}, node => node.props?.['data-pm-inspector-send'] !== undefined).length === 0
+      && /retired message/.test(textOf(retiredDrawer)),
+      `mode=${findAll(retiredDrawer ?? {}, node => node.props?.['data-pm-inspector-readonly'] !== undefined)[0]?.props['data-pm-inspector-readonly']} banner=${findAll(retiredDrawer ?? {}, node => node.props?.['data-pm-inspector-readonly-banner'] !== undefined).length}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    globalThis.fetch = baseFetchForTranscript
+    // K270: top-level session capsules.
+    const capsuleRoot = 'session-abcdef12-3456-7890-abcd-ef1234567890'
+    states.tools[0] = laneState({ pipelines: [
+      pipelineOf({ rootSessionId: 's-idle', title: 'Idle session' }),
+      pipelineOf({ rootSessionId: capsuleRoot, title: 'Brand new run' }),
+    ] })
+    drainTimers()
+    await flush()
+    const capsuleTree = renderTools()
+    const capsules = findAll(capsuleTree, node => node.props?.['data-pm-session-capsule'] !== undefined)
+    const activeCapsule = capsules.find(node => String(node.props.className ?? '').includes('pmv2-session-capsule-active'))
+    capsules[1].props.onClick()
+    await flush()
+    const switchedCapsuleRoot = findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
+    check('K270', capsules.length === 2
+      && capsules.map(node => node.props['data-pm-session-capsule']).join(',') === `s-idle,${capsuleRoot}`
+      && capsules[1].props['data-pm-session-capsule-tail'] === '567890'
+      && /Brand new run · #567890/.test(textOf(capsules[1]))
+      && activeCapsule?.props['data-pm-session-capsule'] === 's-idle'
+      && switchedCapsuleRoot === capsuleRoot
+      && capsules.every(node => node.props['data-pm-session-capsule'] !== 's-sub'),
+      `capsules=${JSON.stringify(capsules.map(node => [node.props['data-pm-session-capsule'], textOf(node)]))} root=${switchedCapsuleRoot}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    // K271: pure route geometry + gated idle overlay.
+    const { busRouteGeometry, adjacentRouteGeometry } = module.__test
+    const corridor = { top: 100, bottom: 128, y: 114 }
+    const laneA = { left: 0, right: 200 }
+    const laneB = { right: 800, left: 600 }
+    const busRoute = busRouteGeometry({ x: 190, y: 40 }, { x: 610, y: 40 }, laneA, laneB, corridor, 2)
+    const busHorizontal = busRoute.points.filter(point => point.y === busRoute.y)
+    const adjacentRoute = adjacentRouteGeometry({ x: 490, y: 40 }, { x: 610, y: 80 }, { left: 300, right: 500 }, laneB)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: { state: 'idle', active: [], servers: [] } } })] })
+    drainTimers()
+    await flush()
+    const idleOverlayTree = renderTools()
+    const idleLinkCount = linksOf(idleOverlayTree).length
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    cardOf(renderTools(), 's-run').props.onMouseEnter()
+    await flush()
+    const xrayTranscriptTree = renderTools()
+    const xrayLinkNodes = linksOf(xrayTranscriptTree)
+    const xrayLineage = xrayLinkNodes.filter(node => node.props['data-pm-link-kind'] === 'lineage')
+    const xrayTools = xrayLinkNodes.filter(node => node.props['data-pm-link-kind'] === 'tool')
+    cardOf(renderTools(), 's-run').props.onMouseLeave()
+    drainTimers()
+    await flush()
+    check('K271', busRoute !== null && busRoute.inCorridor === true
+      && busRoute.y >= corridor.top && busRoute.y <= corridor.bottom
+      && busRoute.fromGutter > laneA.right && busRoute.toGutter < laneB.left
+      && busHorizontal.length >= 2 && busHorizontal.every(point => point.y >= corridor.top && point.y <= corridor.bottom)
+      && adjacentRoute?.inGutter === true
+      && adjacentRoute.exitX > 500 && adjacentRoute.entryX < laneB.left
+      && idleLinkCount === 0
+      && xrayLineage.length === 1 && xrayTools.length >= 1
+      && xrayTools.every(node => node.props['data-pm-link-from'] === 'card-right:s-run'),
+      `bus=${JSON.stringify(busRoute?.points ?? null)} adj=${JSON.stringify(adjacentRoute ? { exitX: adjacentRoute.exitX, entryX: adjacentRoute.entryX, inGutter: adjacentRoute.inGutter } : null)} idle=${idleLinkCount} xray=${xrayLinkNodes.length}`)
+    // K272: exported pure helpers (labels, merge, read-only).
+    const { shortSessionLabel, transcriptMerge, transcriptReadOnly } = module.__test
+    const longLabel = shortSessionLabel('A long session title that should be truncated', capsuleRoot, 12)
+    const cjkLabel = shortSessionLabel('这是一个非常长的中文会话标题用于测试截断效果', 'session-12345678-aaaa-bbbb-cccc-123456789abc', 8)
+    const mergedOlder = transcriptMerge([{ seq: 2, type: 'user', text: 'b' }], [{ seq: 1, type: 'user', text: 'a' }, { seq: 2, type: 'user', text: 'b-dup' }], 'older')
+    const mergedReplace = transcriptMerge([{ seq: 3, type: 'assistant', text: 'c' }], [{ seq: 1, type: 'user', text: 'a' }, { seq: 2, type: 'user', text: 'b' }, { seq: 3, type: 'assistant', text: 'c2' }], 'replace')
+    check('K272', longLabel.tail === '567890'
+      && /…/.test(longLabel.label) && /#567890$/.test(longLabel.label)
+      && Array.from(cjkLabel.label.replace(/ · #[0-9a-z]+$/i, '')).length <= 9
+      && mergedOlder.map(row => row.seq).join(',') === '1,2'
+      && mergedOlder[1].text === 'b'
+      && mergedReplace.map(row => row.seq).join(',') === '1,2,3'
+      && transcriptReadOnly({ memberLive: false }) === true
+      && transcriptReadOnly({ readOnly: true }) === true
+      && transcriptReadOnly({ live: false }) === true
+      && transcriptReadOnly({ live: true, readOnly: false }) === false,
+      `long=${JSON.stringify(longLabel)} cjk=${JSON.stringify(cjkLabel.label)} older=${JSON.stringify(mergedOlder)} replace=${mergedReplace.map(row => row.text).join(',')}`)
+    // K273: card title truncation capsule and state split.
+    const splitTitle = 'A very long member title that should truncate · running'
+    const splitItems = [...items, { id: 's-title', status: { lane: 'RUN', title: splitTitle, queue: {} } }]
+    states.tools[0] = laneState({ items: splitItems, total: splitItems.length, pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'running', sessions: [{ sessionId: 's-title', title: splitTitle, state: 'running', live: true }] },
+    } })] })
+    drainTimers()
+    await flush()
+    const splitCard = cardOf(renderTools(), 's-title')
+    const splitTitleSpan = findAll(splitCard ?? {}, node => String(node.props?.className ?? '').split(' ').includes('pmv2-card-title'))[0]
+    const splitStateSpan = findAll(splitCard ?? {}, node => node.props?.['data-pm-card-state'] !== undefined)[0]
+    const titleFlex = String(splitTitleSpan?.props.style?.flex ?? '')
+    const stateFlex = String(splitStateSpan?.props.style?.flex ?? '')
+    check('K273', splitTitleSpan !== undefined
+      && (titleFlex === '1' || /^1 /.test(titleFlex)) && splitTitleSpan.props.style?.minWidth === 0
+      && splitStateSpan?.props['data-pm-card-state'] === 'running'
+      && (stateFlex === 'none' || /^0 0/.test(stateFlex)) && splitStateSpan.props.style?.whiteSpace === 'nowrap'
+      && String(textOf(splitTitleSpan)).endsWith(' · running') === false
+      && textOf(splitCard).includes('A very long member title that should truncate · running') === false,
+      `title=${JSON.stringify(textOf(splitTitleSpan ?? {}))} state=${splitStateSpan?.props['data-pm-card-state']} flex=${titleFlex}/${stateFlex}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -4039,9 +4258,18 @@ function makeLocaleFace(active) {
     && String(cardOf(renderTools(), 's-idle').props.className).includes('pmv2-card-focused'),
     `dock=${idleDock?.props['data-pm-dock']}`)
   dockInput().props.onChange({ target: { value: '  hello  ' } })
-  await dockButton('Send').props.onClick()
-  check('K24b', bodyOf().args.uri === 'pm://dsh/session/s-idle' && bodyOf().args.action === 'prompt'
-    && bodyOf().args.args.text === 'hello' && bodyOf().args.args.mode === 'queue', JSON.stringify(bodyOf().args))
+  const callsBeforeSend = calls.length
+  const dockSend = findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
+  await dockSend.props.onClick()
+  await flush()
+  // Focus now also opens the transcript drawer (which may issue later RPCs),
+  // so look for the prompt call in the slice instead of assuming it is last;
+  // the dock send button is targeted by attr because the drawer has its own.
+  const sendCall = calls.slice(callsBeforeSend).find(call => call.body.args?.uri === 'pm://dsh/session/s-idle'
+    && call.body.args?.action === 'prompt')
+  check('K24b', sendCall !== undefined
+    && sendCall.body.args.args.text === 'hello' && sendCall.body.args.args.mode === 'queue',
+    JSON.stringify(sendCall?.body.args ?? calls.slice(callsBeforeSend).map(call => call.body.args)))
   const runDock = await focus('s-run')
   check('K24c', runDock.props['data-pm-dock'] === 's-run'
     && cardOf(renderTools(), 's-idle').props['data-pm-card-focused'] === undefined

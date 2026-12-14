@@ -229,6 +229,7 @@ export function sessionsProvider(ctx) {
     traits: ['Describable'],
     actionSpecs: {
       tail: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      transcript: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
       create: { risk: 'R1', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
       prompt: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
       mentions: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
@@ -274,6 +275,14 @@ export function sessionsProvider(ctx) {
           tail: {
             risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none',
             args: { limit: { type: 'int', default: 20 }, since: { type: 'int' } },
+          },
+          transcript: {
+            risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none',
+            args: {
+              limit: { type: 'int', default: 40, description: 'Max renderable rows (1–120).' },
+              before: { type: 'int', description: 'Return rows older than this event seq (pagination).' },
+            },
+            description: 'Read-only full transcript window (message text/reasoning, tool-call arguments and tool results) for the panel inspector; retired children are read from the persisted log.',
           },
           prompt: {
             risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none',
@@ -322,6 +331,7 @@ export function sessionsProvider(ctx) {
         reconcile: 'observe',
         actions: {
           tail: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
+          transcript: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
           create: { risk: 'R1', idempotent: false, returns: 'result', compensate: 'none' },
           prompt: { risk: 'R2', idempotent: false, returns: 'result', compensate: 'none' },
           mentions: { risk: 'R0', idempotent: true, returns: 'result', compensate: 'none' },
@@ -503,7 +513,175 @@ export function sessionsProvider(ctx) {
           return fail('NOT_FOUND', `session "${m.id}" is not readable: ${String(error?.message ?? error)}`)
         }
       },
+
+      /**
+       * Read a bounded, read-only transcript window for the inspector drawer:
+       * real message text/reasoning, tool-call arguments and tool results from
+       * the live event log or (for retired children) the persisted log through
+       * the session query engine. This is an owner/console read (R0) and is
+       * deliberately separate from the redacted 2s lane snapshot.
+       */
+      async transcript(hub, m, args = {}) {
+        const limit = Math.max(1, Math.min(Number(args?.limit ?? 40), MAX_TRANSCRIPT_ROWS))
+        const before = Number.isFinite(Number(args?.before)) ? Math.max(0, Math.floor(Number(args.before))) : undefined
+        const session = sessions.get(m.id)
+        if (session !== undefined) {
+          let end = Number(session.seq ?? 0)
+          if (!Number.isFinite(end)) end = 0
+          if (before !== undefined) end = Math.min(end, before)
+          // Bounded backwards window: enough events to yield `limit` renderable
+          // rows without replaying a whole long session on each poll.
+          const since = Math.max(0, end - Math.max(80, limit * 8))
+          let events
+          try {
+            events = session.snapshotEvents(since, end)
+          } catch {
+            return fail('NOT_SUPPORTED', 'this session does not expose event snapshots')
+          }
+          const window = transcriptRows(events, limit)
+          return ok({
+            live: true,
+            readOnly: false,
+            seq: Number(session.seq ?? 0),
+            ...window,
+          }, { uri: m.uri })
+        }
+        if (query === undefined || typeof query.readSession !== 'function') {
+          return fail('NOT_FOUND', `session "${m.id}" is not live and no session query engine is mounted`)
+        }
+        try {
+          const snapshot = await query.readSession(m.id)
+          const events = Array.isArray(snapshot?.events) ? snapshot.events : []
+          const seq = events.length === 0 ? 0 : Number(events.at(-1)?.seq ?? events.length - 1) + 1
+          const scoped = before === undefined
+            ? events
+            : events.filter(event => Number(event?.seq ?? 0) < before)
+          const window = transcriptRows(scoped, limit)
+          return ok({
+            live: false,
+            readOnly: true,
+            seq,
+            ...window,
+          }, { uri: m.uri })
+        } catch (error) {
+          return fail('NOT_FOUND', `session "${m.id}" is not readable: ${String(error?.message ?? error)}`)
+        }
+      },
     },
+  }
+}
+
+/** Bounded full-transcript rows for the inspector (read-only replay). */
+const MAX_TRANSCRIPT_ROWS = 120
+const MAX_TRANSCRIPT_TEXT = 12000
+
+function transcriptTextOf(content) {
+  if (!Array.isArray(content)) return { text: '', blocks: [] }
+  const parts = []
+  let truncated = false
+  for (const block of content) {
+    if (block === null || typeof block !== 'object') continue
+    if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text)
+    else if (block.type === 'image') parts.push('[image]')
+  }
+  let text = parts.join('\n').trim()
+  if (text.length > MAX_TRANSCRIPT_TEXT) {
+    text = `${text.slice(0, MAX_TRANSCRIPT_TEXT)}…`
+    truncated = true
+  }
+  return { text, truncated }
+}
+
+/**
+ * Normalize raw session events into renderable transcript rows. User and
+ * assistant messages carry text/reasoning/tool calls; tool results carry their
+ * bound output. `tool/call` is skipped when the assistant message already
+ * exposed the same call, so the drawer never prints duplicates.
+ */
+function transcriptRows(events, limit) {
+  const rows = []
+  const seenCalls = new Set()
+  for (const raw of Array.isArray(events) ? events : []) {
+    const event = raw !== null && typeof raw === 'object' ? raw : {}
+    const data = event.data !== null && typeof event.data === 'object' ? event.data : {}
+    const time = Number.isFinite(Number(event.time)) ? Number(event.time) : null
+    const turn = Number.isInteger(Number(data.turn)) ? Number(data.turn) : undefined
+    const step = Number.isInteger(Number(data.step)) ? Number(data.step) : undefined
+    const base = { seq: Number(event.seq), time, ...turn === undefined ? {} : { turn }, ...step === undefined ? {} : { step } }
+    if (event.type === 'user/message') {
+      const content = Array.isArray(data.content) ? data.content : data.message?.content
+      const { text, truncated } = transcriptTextOf(content)
+      if (text === '') continue
+      rows.push({ ...base, type: 'user', text, ...truncated ? { truncated: true } : {} })
+    } else if (event.type === 'assistant/message') {
+      const message = data.message !== null && typeof data.message === 'object' ? data.message : {}
+      const content = Array.isArray(message.content) ? message.content : []
+      const textParts = []
+      const reasoningParts = []
+      const toolCalls = []
+      for (const block of content) {
+        if (block === null || typeof block !== 'object') continue
+        if (block.type === 'text' && typeof block.text === 'string') textParts.push(block.text)
+        else if (block.type === 'reasoning' && typeof block.text === 'string') reasoningParts.push(block.text)
+        else if (block.type === 'tool-call') {
+          const callId = typeof block.id === 'string' ? block.id : undefined
+          if (callId !== undefined) seenCalls.add(callId)
+          toolCalls.push({
+            callId: callId ?? null,
+            name: typeof block.name === 'string' ? block.name : 'tool',
+            input: typeof block.arguments === 'string' ? block.arguments.slice(0, MAX_TRANSCRIPT_TEXT) : JSON.stringify(block.arguments ?? {}).slice(0, MAX_TRANSCRIPT_TEXT),
+          })
+        }
+      }
+      let text = textParts.join('\n').trim()
+      let truncated = false
+      if (text.length > MAX_TRANSCRIPT_TEXT) { text = `${text.slice(0, MAX_TRANSCRIPT_TEXT)}…`; truncated = true }
+      let reasoning = reasoningParts.join('\n').trim()
+      if (reasoning.length > MAX_TRANSCRIPT_TEXT) { reasoning = `${reasoning.slice(0, MAX_TRANSCRIPT_TEXT)}…`; truncated = true }
+      const source = message.source !== null && typeof message.source === 'object' ? message.source : {}
+      const usage = data.usage !== null && typeof data.usage === 'object' ? data.usage : undefined
+      if (text === '' && reasoning === '' && toolCalls.length === 0) continue
+      rows.push({
+        ...base, type: 'assistant',
+        ...text === '' ? {} : { text }, ...reasoning === '' ? {} : { reasoning },
+        ...toolCalls.length === 0 ? {} : { toolCalls },
+        ...typeof source.provider === 'string' ? { provider: source.provider } : {},
+        ...typeof source.model === 'string' ? { model: source.model } : {},
+        ...usage === undefined ? {} : {
+          usage: {
+            inputTokens: Number(usage.inputTokens) || 0,
+            outputTokens: Number(usage.outputTokens) || 0,
+            cacheReadTokens: Number(usage.cacheReadTokens) || 0,
+            totalTokens: Number(usage.totalTokens) || 0,
+          },
+        },
+        ...truncated ? { truncated: true } : {},
+      })
+    } else if (event.type === 'tool/call') {
+      const callId = typeof data.callId === 'string' ? data.callId : undefined
+      if (callId !== undefined && seenCalls.has(callId)) continue
+      const name = typeof data.name === 'string' ? data.name : 'tool'
+      const input = typeof data.arguments === 'string' ? data.arguments.slice(0, MAX_TRANSCRIPT_TEXT) : JSON.stringify(data.arguments ?? {}).slice(0, MAX_TRANSCRIPT_TEXT)
+      rows.push({ ...base, type: 'tool-call', callId: callId ?? null, name, input })
+    } else if (event.type === 'tool/result') {
+      const message = data.message !== null && typeof data.message === 'object' ? data.message : {}
+      const { text, truncated } = transcriptTextOf(message.content)
+      if (text === '') continue
+      rows.push({
+        ...base, type: 'tool-result',
+        callId: typeof message.toolCallId === 'string' ? message.toolCallId : null,
+        isError: message.isError === true,
+        text, ...truncated ? { truncated: true } : {},
+      })
+    }
+  }
+  rows.sort((left, right) => Number(left.seq ?? 0) - Number(right.seq ?? 0))
+  const hasMore = rows.length > limit
+  const visible = hasMore ? rows.slice(-limit) : rows
+  return {
+    rows: visible,
+    hasMore,
+    nextBefore: visible.length === 0 ? null : Number(visible[0].seq) || 0,
   }
 }
 

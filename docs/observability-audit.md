@@ -205,7 +205,7 @@ pmctl 'history limit=10'
 - 表达面：聊天框仍是 textarea（透明文本 + 对齐层），命令/技能 token 渲染为**纯文字 chip**（`data-pm-ref-token`，无图标），文件/文件夹/会话渲染为 **14px 图标 + 名称 chip**，`title` = 显示名；claim 命令选中后插入**本地化 token chip** 并显示原生灰色参数提示（`data-pm-dock-hint`），发送前把 token 回译成规范名（`/目标` → `/goal`）；无参数命令选中即执行并消费 token。
 - 已知偏差：textarea 方案下 chip 的可见宽度被原始 token 的字符宽度约束（原生 chip 宽度参与排版），因此长路径/会话 mention 的 chip 与后续文字之间会出现原生没有的空白；命令/技能 token 的宽度与显示完全一致，无此问题。若要做到像素级一致，下一步需要把 composer 换成 contenteditable（原生就是 Lexical）。
 
-验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 19 个离线套件 1292 项检查全绿；线上 bundle rev `a117d580333f`、495656 字节，与仓库逐字节一致。
+验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 19 个离线套件 1301 项检查全绿；线上 bundle rev `c6b7c0b6c0d7`、521120 字节，与仓库逐字节一致。
 
 ## 11. 面板文案固定英文，不跟随 DSH 语言
 
@@ -221,7 +221,7 @@ pmctl 'history limit=10'
 3. 新增 `useLocaleRefresh(ctx)`：在**状态栏 StatusDock** 与**全局面板 GlobalPanel** 里订阅 locale 快照，切换语言时 bump 一次渲染；单词表按调用读 active 语言，重渲染即可全量更新（mention 菜单下次打开也立即是新语言）。hooks 追加在既有 hook 之后，不改变原有槽位。
 4. 激活时序仍兜底：`ctx.inject(['locale'])` 等迟到服务 + 组件挂载时重读（K55h/K55i）。
 
-验证：K55d 用真实形状的 locale face（快照对象 + `bind`）断言 `mention.section.add === '添加'`、`mention.cmd.goal.label === '目标'`；K55e 在同一个模块里把 active 切到 `en` 后再次 `translate` 立即得到 `Add`/`Goal`（无需重新注册）；K55f 覆盖没有 `bind()` 的精简组合；K55g 断言两个组件都调用 `useLocaleRefresh` 且不依赖 `boundTranslate`；K55h/K55i 覆盖激活时序——apply 时 locale 服务尚未 provide，可选 `ctx.inject(['locale'])` 在服务出现后完成绑定，翻译从英文回退切到中文；K55j 覆盖注册被宿主拒绝的情形，断言仍渲染本地字典而不是 i18n key。client 417/417、19 套件 1292 项全绿（含 pm.pipeline 258/258、pm.journey 10/10）。
+验证：K55d 用真实形状的 locale face（快照对象 + `bind`）断言 `mention.section.add === '添加'`、`mention.cmd.goal.label === '目标'`；K55e 在同一个模块里把 active 切到 `en` 后再次 `translate` 立即得到 `Add`/`Goal`（无需重新注册）；K55f 覆盖没有 `bind()` 的精简组合；K55g 断言两个组件都调用 `useLocaleRefresh` 且不依赖 `boundTranslate`；K55h/K55i 覆盖激活时序——apply 时 locale 服务尚未 provide，可选 `ctx.inject(['locale'])` 在服务出现后完成绑定，翻译从英文回退切到中文；K55j 覆盖注册被宿主拒绝的情形，断言仍渲染本地字典而不是 i18n key。client 424/424、19 套件 1301 项全绿（含 pm.pipeline 258/258、pm.journey 10/10）。
 
 ## 12. APPROVE 泳道永远是空的
 
@@ -274,6 +274,6 @@ pmctl 'history limit=10'
 - 验证门 `verdict` 守卫线上生效：VALIDATE 无会话时 `INVALID_ARGUMENT`（`send_back advance:true` 同样被守卫），`status.validation` 保持 null；
 - 阶段契约 `set_contract` 线上生效并落盘：`status.contracts.EXECUTE = {output:"模块A", acceptance:"测试全绿"}`，状态文件同值；
 - 运行时状态持久化：`set_goal live-persistence-probe` 后完整重载插件，`status.goal` 恢复；状态文件 `$DSH_HOME/programmatter/pipeline-state.json`（version 1、原子写、损坏/未来版本忽略、dispose flush）；
-- 面板 bundle rev `a117d580333f`（495656 字节）与仓库逐字节一致，刷新后五泳道主界面可用。
+- 面板 bundle rev `c6b7c0b6c0d7`（521120 字节）与仓库逐字节一致，刷新后五泳道主界面可用。
 
-**离线验证**：`pm.pipeline.test.mjs` 258/258、`pm.client.test.mjs` 417/417；全套 19/19 套件 1292 项绿。
+**离线验证**：`pm.pipeline.test.mjs` 258/258、`pm.client.test.mjs` 424/424；全套 19/19 套件 1301 项绿。

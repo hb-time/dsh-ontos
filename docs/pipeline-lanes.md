@@ -144,7 +144,7 @@
 - **主次动作**：`推进` 是主按钮（固定高对比配色 `rgb(37,99,235)` + 白字，避免主题 brand 为浅色时白底白字）（`data-pm-stage-advance`，显示可推进人数 `Advance (N)`，禁用时 title 说明原因），；操作栏只保留 `推进` 与 `提供信息`，成员增删收进成员区头部（`成员 · N` + `+ 分配` / `+ 派新`，`data-pm-member-head`），空态只保留说明文案，不再重复分配按钮；TOOLS 列不再提供「提供信息」；
 - **空态可操作**：空阶段是虚线槽 + `+ 分配` 按钮；无契约的可分配阶段显示虚线 `+ 添加阶段契约`（点击直接开编辑器），有契约则常驻 1–2 行摘要；
 - **验证门禁条**：VALIDATE 列的 `data-pm-stage-gate` 固定在**列底部**（契约条→成员区→输出裁决的阅读流，和编排/执行的契约/成员区水平对齐）；Round、最近判定、暗色 toggle「打回后自动推进」、绿描边放行 / 琥珀描边打回；打回按 toggle 决定 `advance/recruit`；
-- **右侧检视抽屉**：`data-pm-inspector` 滑出面板（460px，不离开五泳道），统一承载三类深挖：会话（`data-pm-inspector="session"`，含状态/模型/目录/用量、实时事件瀑布、排队注入指令、打开 dock/移出）、工件（`data-pm-inspector="artifact"`，内容预览 + 编辑/提交）、工具调用（`data-pm-inspector="tool"`，名称/会话/阶段/callId/时长；入参由 Host 事件桥脱敏，可一键跳到会话）；成员卡 `↗`、工件行 `↗`、工具行点击都能打开。
+- **右侧会话本体透视抽屉**：点击任意成员卡（含根会话/活跃/退役子会话）或 `↗`，从右侧滑出 520px（≤62%）抽屉，五泳道仍完整可见并可继续刷新；抽屉打开时点其他卡原地切换 session。内容为**真实 transcript**：`user/assistant` 文本、`reasoning`（折叠）、工具调用原始入参、工具结果原文，以及顶部状态/模型/目录/分项用量。首次加载最近 40 行，顶部「加载更早」用 `before=<firstSeq>` 分页；transcript 通过独立 `session.transcript` 只读调用按需拉取，**不进入 2s 主轮询**；仅 running 会话在抽屉打开时每 4s 轻量增量合并（按 `seq:type` 去重）。活跃会话保留排队输入框；`live:false` 退役子会话显示「只读回放」横幅、禁用输入，并从持久化 session log 读取完整历史。`Esc`/关闭按钮收起。工件与工具检视仍复用同一抽屉（`artifact`/`tool`），工具入参仍按事件桥脱敏说明。
 - **管道剧本（Playbooks）**：目标与契约都为空时，管道头出现 `模板初始化`（`data-pm-pipeline-template`）→ 菜单三选一（功能开发 / 缺陷排查与修复 / 调研与文档，`data-pm-template`），一次写入目标、EXECUTE/VALIDATE 契约、回合预算和 VALIDATE 只读 preset。
 - **一键接力 `送去验证`**：EXECUTE 有 live 成员且 VALIDATE 无 live 成员时，EXECUTE 操作栏出现 `data-pm-stage-relay=VALIDATE`，一次完成：记录并投递 EXECUTE→VALIDATE 交接消息、必要时 recruit 只读验证体、推进 VALIDATE。
 - **末轮摘要回执**：每次 turn 结束，成员卡多一行 `data-pm-card-digest`（`N 次调用 · X tok · 时间` + 末条 assistant 文本摘要）；回执随 `meters` 持久化，重启后冷会话也能显示。
@@ -157,6 +157,9 @@
 - **端到端离线旅程**：`tests/pm.journey.test.mjs` 只用 PM verbs 走完 goal/契约 → stage.assign → stage.advance（契约注入）→ stage.provide（投递）→ send_back+nudge → artifact draft/write/commit(humanVerified) → pass → terminate/只读归档。
 - **工具列双区**：上半区「MCP / Sandbox 服务」始终可见（含空态「未接入」），下半区「最近调用」最多 8 条；两区都是统一弱描边子容器（`data-pm-tool-zone=servers|active`）；TOOLS 列头标 `共享`（`data-pm-lane-flow=shared`），其余四列带 `›` 流转标记，避免误读为交接阶段；server 行带「探测」「重启」按钮，分别调用 `pm://dsh/mcp/<id>` 的 `probe` / `restart`；没有 id 的 server 只读。
 - **只读归档**：terminated 管道进入只读模式——assign/release/set_goal/set_budget/set_contract/draft_artifact/artifact write+commit+discard/pause 全部返回 `CONFLICT`（`read-only archive`），面板里契约 chip 与工件提交按钮也相应禁用；读取与 pipe 审计消息仍可用。
+- **顶部会话胶囊条**：当存在 ≥2 个活跃顶层管道时，在泳道上方显示一行 `data-pm-session-capsules`；每枚胶囊 = 语义短标题 + `#<6位短ID>`（`data-pm-session-capsule` / `data-pm-session-capsule-tail`），当前管道高亮；`flex:0 0 auto` + 最大宽 220px + 单行省略号，整行横向滚动并带两侧渐隐遮罩；管道仅从顶层会话派生，子智能体会话不会进入该条。DSH shell 顶栏的 UUID 文本也会在存在多标签时套用同一语义短名/短 ID（`window.__pmSessionCapsules`），并标记容器为横向滚动 + 遮罩，避免互相叠字。
+- **总线走廊严格几何**：信息管道与五列之间保留 28px `data-pm-bus-channel`。所有跨非相邻列的路由只经该走廊：端口→列缝竖线→走廊内水平线（track 间距 5px，Y 严格 clamp 在 corridor top/bottom 内）→目标列缝竖线→端口；空闲且无 hover/瞬态事件时 SVG 连线数为 0；X-Ray 最多点亮 lineage + 当前 running 工具 2 条；相邻列直连的控制点固定在列缝内，不再压住正文/开关。
+- **卡片标题/状态胶囊**：标题 `flex:1 1 auto + min-width:0 + ellipsis`，右侧状态为 `flex:0 0 auto` 的独立胶囊（最大 96px），避免“标题 + · idle”硬切汉字；1280–1920px 下不裁切正文。
 - **按工作区切分**：工作区标签页渲染在**工具栏中间空位**（`data-pm-workspace-tabs`），不额外占一行；有 running/waiting 管道的工作区标签带 6px 呼吸点（`data-pm-workspace-activity`）。管道选择器不再重复工作区前缀（由管道头 workspace chip 承担）。管道状态带 `workspaceId/workspaceTitle/workspacePath/workspaceOrder`（根会话的 workspace 归属；session 无归属时回退到 workspace 行的 `sessionIds`）。面板顶部有工作区标签页（`data-pm-workspace-tabs`，含「全部工作区」）：选中某工作区后，管道选择器只列该工作区的管道、泳道只显示该工作区管道、新建会话会落到该工作区；管道头显示工作区 chip（`data-pm-workspace-chip`，title 为路径）。只有全部管道属于同一工作区时不显示标签页。
 - **管道选择器分组**：多个管道时选择器按 active / archived（terminated）分组，默认优先当前屏上或第一个进行中的管道，避免落到已终止管道；「全部工作区」模式下选项文本带工作区前缀。
 - **五列泳道**（固定顺序；每列是通高轨道容器 `data-pm-lane-surface`：底色/边框/圆角/min-height；宽屏用非对称宽度 `0.9 / 1.3 / 1 / 1 / 1.2 fr`，窄面板下容器横向滚动而不是把五列压成细条）：
@@ -184,7 +187,8 @@
 
 ### 客户端 data 属性（供离线测试断言）
 
-`data-pm-pipeline`、`data-pm-pipeline-goal`、`data-pm-pipeline-budget`、`data-pm-pipeline-terminated`、`data-pm-stage`（值 = 五个阶段之一）、`data-pm-stage-state`、`data-pm-stage-count`、`data-pm-stage-card`、`data-pm-stage-assign`、`data-pm-stage-release`、`data-pm-stage-advance`、`data-pm-stage-provide`（移出阶段在共享 dock 的更多菜单里，属性 `data-pm-dock-stage-action=release`）、`data-pm-pipe`、`data-pm-pipe-message`、`data-pm-pipe-from`、`data-pm-pipe-to`、`data-pm-pipe-count`、`data-pm-pipe-undelivered`、`data-pm-human-pending`、`data-pm-human-artifact`、`data-pm-artifact-state`、`data-pm-artifact-version`、`data-pm-tool-active`、`data-pm-tool-server`、`data-pm-drawer`（次级界面覆盖层）。
+`data-pm-pipeline`、`data-pm-pipeline-goal`、`data-pm-pipeline-budget`、`data-pm-pipeline-terminated`、`data-pm-stage`（值 = 五个阶段之一）、`data-pm-stage-state`、`data-pm-stage-count`、`data-pm-stage-card`、`data-pm-stage-assign`、`data-pm-stage-release`、`data-pm-stage-advance`、`data-pm-stage-provide`（移出阶段在共享 dock 的更多菜单里，属性 `data-pm-dock-stage-action=release`）、`data-pm-pipe`、`data-pm-pipe-message`、`data-pm-pipe-from`、`data-pm-pipe-to`、`data-pm-pipe-count`、`data-pm-pipe-undelivered`、`data-pm-human-pending`、`data-pm-human-artifact`、`data-pm-artifact-state`、`data-pm-artifact-version`、`data-pm-tool-active`、`data-pm-tool-server`、`data-pm-drawer`（次级界面覆盖层）、`data-pm-session-capsules`/`data-pm-session-capsule`/`data-pm-session-capsule-tail`、`data-pm-inspector-transcript`/`data-pm-transcript-row`/`data-pm-transcript-kind`、`data-pm-inspector-readonly`/`data-pm-inspector-readonly-banner`、`data-pm-inspector-older`、`data-pm-inspector-refresh`。
+- **7 路轮询合并评估（未落地）**：现有 `loadLanes` 每 2s `Promise.all` 7 个 `list` 调用（agent/event/approval/pipeline/pipe/artifact/stage）。合并需要 Host 新增 revisioned `pm/snapshot?sinceRev` 路由（鉴权/脱敏/失败降级/SSE 语义一起改）并重写客户端降级路径，改动面跨 channel/http 与全部泳道数据源，超出本轮 A 的可控边界；保留现状，留待路线 B。
 
 ## 4. 验收（Host 侧）
 
@@ -252,7 +256,7 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `a117d580333f`（495656 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `c6b7c0b6c0d7`（521120 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；

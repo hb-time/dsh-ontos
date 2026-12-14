@@ -331,6 +331,63 @@ async function invoke(provider, id, action, args = {}, exec = {}) {
     JSON.stringify(bareList[0].status))
 }
 
+// ── Session transcript: full text/tool rows, pagination, cold read-only ─────
+{
+  const events = [
+    { seq: 0, type: 'turn/start', time: 1, data: { turn: 1 } },
+    { seq: 1, type: 'user/message', time: 2, data: { content: [{ type: 'text', text: 'hello transcript' }] } },
+    { seq: 2, type: 'assistant/message', time: 3, data: {
+      turn: 1, step: 1,
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'think first' },
+          { type: 'text', text: 'running a tool' },
+          { type: 'tool-call', id: 'c1', name: 'bash', arguments: '{"command":"echo hi"}' },
+        ],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+      usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 3, totalTokens: 18 },
+    } },
+    { seq: 3, type: 'tool/call', time: 3, data: { turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"echo hi"}' } },
+    { seq: 4, type: 'tool/result', time: 4, data: {
+      turn: 1, step: 1,
+      message: { role: 'tool', toolCallId: 'c1', isError: false, content: [{ type: 'text', text: 'hi\n' }] },
+    } },
+  ]
+  const live = {
+    id: 't-live', seq: 5, header: { id: 't-live' },
+    snapshotEvents(from, to) { return events.slice(from, to) },
+  }
+  const ctx = fakeCtx({
+    sessions: { list: () => [live], get: id => (id === 't-live' ? live : undefined) },
+    sessionQuery: {
+      listSessions: async () => [],
+      readSession: async () => ({ events }),
+    },
+  })
+  const provider = sessionsProvider(ctx)
+  const matter = { id: 't-live', uri: 'pm://dsh/session/t-live' }
+  const liveTranscript = await provider.actions.transcript(ctx, matter, { limit: 10 })
+  const inside = liveTranscript.data?.rows ?? []
+  const coldTranscript = await provider.actions.transcript(ctx, { id: 't-cold', uri: 'pm://dsh/session/t-cold' }, { limit: 10 })
+  const paged = await provider.actions.transcript(ctx, matter, { limit: 1, before: 4 })
+  check('O56', liveTranscript.ok === true && liveTranscript.data.live === true && liveTranscript.data.readOnly === false
+    && inside.length === 3
+    && inside[0].type === 'user' && inside[0].text === 'hello transcript'
+    && inside[1].type === 'assistant' && inside[1].text === 'running a tool' && inside[1].reasoning === 'think first'
+    && inside[1].toolCalls?.[0]?.name === 'bash' && inside[1].toolCalls?.[0]?.input === '{"command":"echo hi"}'
+    && inside[1].model === 'm' && inside[1].usage?.cacheReadTokens === 3
+    && inside[2].type === 'tool-result' && inside[2].text === 'hi' && inside[2].callId === 'c1'
+    && inside.filter(row => row.type === 'tool-call').length === 0,
+    JSON.stringify({ rows: inside.map(row => row.type), code: liveTranscript.code }))
+  check('O56b', coldTranscript.ok === true && coldTranscript.data.live === false && coldTranscript.data.readOnly === true
+    && coldTranscript.data.rows.length === 3
+    && paged.ok === true && paged.data.rows.length === 1 && paged.data.hasMore === true
+    && paged.data.rows.every(row => row.seq < 4),
+    JSON.stringify({ cold: coldTranscript.data?.rows?.length, paged: paged.data }))
+}
+
 // ── Session detail: cwd provider keeps its own kind ─────────────────────────
 {
   const workingDirectory = { defaultDirectory: '/opt/dsh/Basic', get: () => '/opt/dsh/Basic', async set() { return '/opt/dsh/Next' } }

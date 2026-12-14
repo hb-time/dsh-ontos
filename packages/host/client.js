@@ -129,6 +129,18 @@ window.__ModuleLoader__.load({
       'tools.dockUpgradeHint': 'Scaffold a pipeline from this conversation and open the board',
       'tools.dockUpgradeNoSession': 'No focused session to upgrade',
       'tools.dockUpgraded': 'Pipeline scaffolded',
+      'pipeline.sessionCapsules': 'Top-level sessions',
+      'pipeline.inspectorLive': 'live',
+      'pipeline.inspectorReadOnly': 'read-only replay',
+      'pipeline.inspectorReadOnlyHint': 'This child session has ended; showing the persisted transcript in read-only mode.',
+      'pipeline.inspectorRefresh': 'Reload transcript',
+      'pipeline.inspectorLoadOlder': 'Load earlier',
+      'pipeline.inspectorLoading': 'Loading transcript…',
+      'pipeline.inspectorUser': 'user',
+      'pipeline.inspectorAssistant': 'assistant',
+      'pipeline.inspectorToolCall': 'tool call',
+      'pipeline.inspectorToolResult': 'tool result',
+      'pipeline.inspectorReasoning': 'reasoning',
       'pipeline.inspectorClose': 'Close inspector',
       'pipeline.inspectorState': 'State',
       'pipeline.inspectorModel': 'Model',
@@ -612,6 +624,18 @@ window.__ModuleLoader__.load({
       'tools.dockUpgradeHint': '把这个对话初始化为管道并打开面板',
       'tools.dockUpgradeNoSession': '没有可升级的聚焦会话',
       'tools.dockUpgraded': '管道已初始化',
+      'pipeline.sessionCapsules': '顶层会话',
+      'pipeline.inspectorLive': '实时',
+      'pipeline.inspectorReadOnly': '只读回放',
+      'pipeline.inspectorReadOnlyHint': '该子会话已结束，以只读模式展示持久化对话记录。',
+      'pipeline.inspectorRefresh': '重新加载对话',
+      'pipeline.inspectorLoadOlder': '加载更早',
+      'pipeline.inspectorLoading': '正在加载对话…',
+      'pipeline.inspectorUser': '用户',
+      'pipeline.inspectorAssistant': '助手',
+      'pipeline.inspectorToolCall': '工具调用',
+      'pipeline.inspectorToolResult': '工具结果',
+      'pipeline.inspectorReasoning': '思考过程',
       'pipeline.inspectorClose': '关闭检视',
       'pipeline.inspectorState': '状态',
       'pipeline.inspectorModel': '模型',
@@ -2273,6 +2297,10 @@ window.__ModuleLoader__.load({
 }
 .pmv2-tabular, .pmv2-tabular * { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 .pmv2-card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pmv2-session-capsules { display: flex; gap: 4px; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding: 1px 14px; flex: none; scroll-behavior: smooth; mask-image: linear-gradient(to right, transparent 0, black 12px, black calc(100% - 12px), transparent 100%); -webkit-mask-image: linear-gradient(to right, transparent 0, black 12px, black calc(100% - 12px), transparent 100%); }
+.pmv2-session-capsule { flex: 0 0 auto; max-width: 220px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; line-height: 18px; min-height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.pmv2-session-capsule:hover { background: var(--dsw-alias-bg-layer-1, transparent); }
+.pmv2-session-capsule-active { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); font-weight: 600; }
 .pmv2-link { transition: opacity 160ms ease; }
 .pmv2-lane-head-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pmv2-lane-head-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -3382,6 +3410,101 @@ window.__ModuleLoader__.load({
           || Number(asRecord(left).seq ?? 0) - Number(asRecord(right).seq ?? 0))
     }
 
+    /** Semantic short label for the shell/top capsules: title + last-6 id. */
+    function shortSessionLabel(title, id, maxTitle = 20) {
+      const sid = String(id ?? '')
+      const tail = sid.replace(/^session-/, '').replace(/[^0-9a-z]/gi, '').slice(-6) || sid.slice(-6)
+      let name = String(title ?? '').trim()
+      if (name === '' || name === sid || /^session-[0-9a-f-]{8,}$/i.test(name)) {
+        name = sid.replace(/^session-/, '').slice(0, 8) || sid
+      }
+      name = name.replace(/^session-/, '').replace(/\s*·\s*(idle|running|waiting|busy|空闲|运行中|等待|忙碌)$/i, '')
+      const chars = Array.from(name)
+      if (chars.length > maxTitle) name = `${chars.slice(0, maxTitle).join('')}…`
+      return { label: `${name} · #${tail}`, title: `${String(title ?? sid).trim() || sid} · ${sid}`, tail }
+    }
+
+    /** True when the drawer must render a read-only replay (retired child). */
+    function transcriptReadOnly({ live, readOnly, memberLive } = {}) {
+      if (memberLive === false) return true
+      if (readOnly === true) return true
+      return live === false
+    }
+
+    /**
+     * Merge transcript windows by row identity. `older` prepends, `newer`
+     * appends; the result is seq-sorted and de-duplicated so the drawer's
+     * incremental refresh can never print a message twice.
+     */
+    function transcriptMerge(current, incoming, direction = 'replace') {
+      const map = new Map()
+      const add = row => {
+        if (row === null || typeof row !== 'object' || row.seq === undefined) return
+        map.set(`${row.seq}:${row.type ?? ''}`, row)
+      }
+      if (direction === 'older') for (const row of asArray(incoming)) add(row)
+      for (const row of asArray(current)) add(row)
+      if (direction === 'newer' || direction === 'replace') for (const row of asArray(incoming)) add(row)
+      return [...map.values()].sort((left, right) => Number(left.seq ?? 0) - Number(right.seq ?? 0))
+    }
+
+    /**
+     * Bus route for non-adjacent lanes: verticals stay in column gutters, the
+     * horizontal run stays strictly inside the dedicated corridor band. Returns
+     * the polyline points so tests can assert the geometry contract.
+     */
+    function busRouteGeometry(from, to, fromLane, toLane, corridor, track = 0) {
+      if (from === undefined || to === undefined || fromLane === undefined || toLane === undefined || corridor === undefined) return null
+      const clampTrack = Number.isFinite(Number(track)) ? Number(track) : 0
+      const top = Number(corridor.top)
+      const bottom = Number(corridor.bottom)
+      const center = Number.isFinite(Number(corridor.y)) ? Number(corridor.y) : (top + bottom) / 2
+      const y = Math.min(bottom - 4, Math.max(top + 4, center + clampTrack * 5))
+      const rightward = toLane.left > fromLane.left
+      const fromGutter = rightward ? fromLane.right + 5 : fromLane.left - 5
+      const toGutter = rightward ? toLane.left - 5 : toLane.right + 5
+      return {
+        y,
+        fromGutter,
+        toGutter,
+        minX: Math.min(fromGutter, toGutter),
+        maxX: Math.max(fromGutter, toGutter),
+        inCorridor: y >= top && y <= bottom,
+        points: [
+          { x: from.x, y: from.y },
+          { x: fromGutter, y: from.y },
+          { x: fromGutter, y },
+          { x: toGutter, y },
+          { x: toGutter, y: to.y },
+          { x: to.x, y: to.y },
+        ],
+      }
+    }
+
+    /** Adjacent-lane S curve whose control points live in the column gutter. */
+    function adjacentRouteGeometry(from, to, fromLane, toLane) {
+      if (from === undefined || to === undefined || fromLane === undefined || toLane === undefined) return null
+      const rightward = toLane.left > fromLane.left
+      const exitX = rightward ? fromLane.right + 3 : fromLane.left - 3
+      const entryX = rightward ? toLane.left - 3 : toLane.right + 3
+      const midX = (exitX + entryX) / 2
+      const low = Math.min(exitX, entryX)
+      const high = Math.max(exitX, entryX)
+      return {
+        start: from,
+        end: to,
+        controls: [
+          { x: midX, y: from.y },
+          { x: midX, y: to.y },
+        ],
+        exitX,
+        entryX,
+        midX,
+        inGutter: midX >= low && midX <= high,
+        path: `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${midX.toFixed(1)} ${from.y.toFixed(1)}, ${midX.toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`,
+      }
+    }
+
     /** Group agent snapshots into the three lanes, each sorted by display name. */
     function groupLanes(items) {
       const groups = { IDLE: [], RUN: [], APPROVE: [] }
@@ -3821,6 +3944,9 @@ window.__ModuleLoader__.load({
         // Right-hand slide-over inspector: session / artifact / tool call.
         const [inspector, setInspector] = ReactRef.useState(null)
         const [inspectorPrompt, setInspectorPrompt] = ReactRef.useState('')
+        // Full transcript is fetched on demand through the session provider,
+        // never mixed into the 2s lane snapshot: the main poll stays lean.
+        const [inspectorTranscript, setInspectorTranscript] = ReactRef.useState(null)
         const [templateBusy, setTemplateBusy] = ReactRef.useState(false)
         const [templateMenuOpen, setTemplateMenuOpen] = ReactRef.useState(false)
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
@@ -6813,11 +6939,14 @@ window.__ModuleLoader__.load({
           }
           // Hover X-Ray: lineage + every live tool + pipe row of the hovered session.
           if (xraySession !== null) {
+            // X-Ray is a local spotlight: at most the lineage edge plus the
+            // one running tool call of the hovered member.
             push({ key: `xray-lineage:${xraySession}`, kind: 'lineage', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${xraySession}`, fromLane: 'ORCHESTRATE', toLane: laneOfSession(xraySession) })
-            for (const call of activeCalls) {
-              const record = asRecord(call)
-              if (asText(record.sessionId) !== xraySession) continue
-              const toolName = asText(record.toolName) ?? ''
+            const call = activeCalls
+              .map(asRecord)
+              .find(record => asText(record.sessionId) === xraySession)
+            if (call !== undefined) {
+              const toolName = asText(call.toolName) ?? ''
               push({ key: `xray-tool:${xraySession}:${toolName}`, kind: 'tool', tone: 'exec-tool', from: cardPortFacingTools(xraySession), to: `tool:${xraySession}:${toolName}`, fromLane: laneOfSession(xraySession), toLane: 'TOOLS' })
             }
           }
@@ -6914,7 +7043,15 @@ window.__ModuleLoader__.load({
             const channel = root.querySelector('[data-pm-bus-channel]')
             if (channel !== null) {
               const rect = channel.getBoundingClientRect()
-              coords.bus = { x: rect.left - base.left + rect.width / 2, y: rect.top - base.top + rect.height / 2 }
+              coords.bus = {
+                x: rect.left - base.left + rect.width / 2,
+                y: rect.top - base.top + rect.height / 2,
+                top: rect.top - base.top,
+                bottom: rect.bottom - base.top,
+                left: rect.left - base.left,
+                right: rect.right - base.left,
+                height: rect.height,
+              }
             }
             for (const node of root.querySelectorAll('[data-pm-lane-surface]')) {
               const stage = node.getAttribute('data-pm-lane-surface')
@@ -6978,7 +7115,13 @@ window.__ModuleLoader__.load({
             const leftLane = laneRect(descriptor.fromLane)
             const rightLane = laneRect(descriptor.toLane)
             if (leftLane === undefined || rightLane === undefined) return ''
-            const y = (busChannel === undefined ? Math.min(leftLane.top, rightLane.top) - 14 : busChannel.y) + (Number(descriptor.busTrack) || 0) * 5
+            const corridor = busChannel === undefined
+              ? { y: Math.min(leftLane.top, rightLane.top) - 14, top: Math.min(leftLane.top, rightLane.top) - 28, bottom: Math.min(leftLane.top, rightLane.top) }
+              : busChannel
+            const top = Number(corridor.top)
+            const bottom = Number(corridor.bottom)
+            const center = Number.isFinite(Number(corridor.y)) ? Number(corridor.y) : (top + bottom) / 2
+            const y = Math.min(bottom - 4, Math.max(top + 4, center + (Number(descriptor.busTrack) || 0) * 5))
             const x1 = leftLane.left + 6
             const x2 = rightLane.left + 6
             return `M ${x1.toFixed(1)} ${y.toFixed(1)} L ${x2.toFixed(1)} ${y.toFixed(1)}`
@@ -6992,24 +7135,16 @@ window.__ModuleLoader__.load({
           // the pipe strip and the lanes. Verticals live in column gutters, so
           // no segment can enter a card or a pipe message.
           if (fromIndex >= 0 && toIndex >= 0 && Math.abs(fromIndex - toIndex) > 1) {
-            const busY = busChannel === undefined ? Math.min(fromLane.top, toLane.top) - 14 : busChannel.y
-            const track = Number(descriptor.busTrack) || 0
-            const y = busY + track * 5
-            return roundedPolyline([
-              { x: from.x, y: from.y },
-              { x: fromGutter, y: from.y },
-              { x: fromGutter, y },
-              { x: toGutter, y },
-              { x: toGutter, y: to.y },
-              { x: to.x, y: to.y },
-            ])
+            const corridor = busChannel === undefined
+              ? { y: Math.min(fromLane.top, toLane.top) - 14, top: Math.min(fromLane.top, toLane.top) - 28, bottom: Math.min(fromLane.top, toLane.top) }
+              : busChannel
+            const geometry = busRouteGeometry(from, to, fromLane, toLane, corridor, Number(descriptor.busTrack) || 0)
+            return geometry === null ? direct() : roundedPolyline(geometry.points)
           }
-          // Adjacent columns: the S curve stays inside the 12-16px gutter
-          // between the two card frames.
-          const exitX = rightward ? fromLane.right + 3 : fromLane.left - 3
-          const entryX = rightward ? toLane.left - 3 : toLane.right + 3
-          const midX = (exitX + entryX) / 2
-          return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${midX.toFixed(1)} ${from.y.toFixed(1)}, ${midX.toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
+          // Adjacent columns: the S curve's controls live strictly in the
+          // column gutter between the two card frames.
+          const adjacent = adjacentRouteGeometry(from, to, fromLane, toLane)
+          return adjacent === null ? direct() : adjacent.path
         }
 
         const linkRouteKind = descriptor => {
@@ -7167,6 +7302,42 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        /**
+         * Top session capsule strip: semantic short name + last-6 id, one row,
+         * horizontally scrollable with edge fades. Subagent sessions never
+         * appear here: pipelines are derived from top-level sessions only.
+         */
+        function renderSessionCapsuleStrip() {
+          const live = visiblePipelineStatuses
+            .filter(entry => asRecord(entry).terminated !== true)
+            .map(asRecord)
+          if (live.length <= 1) return null
+          try {
+            window.__pmSessionCapsules = Object.fromEntries(live.map(entry => {
+              const id = asText(entry.rootSessionId) ?? ''
+              return [id, shortSessionLabel(asText(entry.title), id)]
+            }))
+          } catch { /* cosmetic shell labels only */ }
+          return h('div', {
+            key: 'session-capsules', 'data-pm-session-capsules': '1',
+            className: 'pmv2-session-capsules',
+            role: 'tablist', 'aria-label': translate('pipeline.sessionCapsules'),
+          }, live.map(entry => {
+            const id = asText(entry.rootSessionId) ?? ''
+            const short = shortSessionLabel(asText(entry.title), id)
+            const active = id === pipelineRoot
+            return h('button', {
+              key: id, type: 'button', role: 'tab',
+              'data-pm-session-capsule': id,
+              'data-pm-session-capsule-tail': short.tail,
+              'aria-selected': active,
+              title: short.title,
+              className: active ? 'pmv2-session-capsule pmv2-session-capsule-active' : 'pmv2-session-capsule',
+              onClick: () => setRootOverride(id),
+            }, short.label)
+          }))
+        }
+
         /** Compact task bar: active top-level pipelines, focus stage and attention. */
         function renderTaskBar() {
           const active = pipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
@@ -7254,14 +7425,27 @@ window.__ModuleLoader__.load({
             const member = [...ASSIGNABLE_STAGES]
               .map(name => stageSessions(name).find(entry => entry.sessionId === id))
               .find(entry => entry !== undefined)
-            const rows = timelineRows(eventsOfSession(sessionEvents, id))
-            body.push(header(asText(status.title) ?? id))
+            const transcript = inspectorTranscript !== null && inspectorTranscript.sessionId === id ? inspectorTranscript : null
+            const readOnly = transcriptReadOnly({
+              live: transcript?.live,
+              readOnly: transcript?.readOnly,
+              memberLive: member?.live,
+            })
+            const rows = asArray(transcript?.rows)
+            const fresh = Number(member?.freshTokens) || 0
+            const cache = Number(member?.cacheReadTokens) || 0
+            const cost = Number(member?.cost) || 0
+            body.push(header(asText(status.title) ?? asText(member?.title) ?? id))
             body.push(h('div', { key: 'meta', style: { display: 'flex', flexDirection: 'column', gap: 2, ...captionStyle, flex: 'none' } }, [
-              h('span', { key: 'id', style: { fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' } }, id),
+              h('span', { key: 'id', style: { fontFamily: 'var(--dsw-alias-font-family-mono, monospace)', overflowWrap: 'anywhere' } }, id),
               h('span', { key: 'state' }, `${translate('pipeline.inspectorState')}: ${asText(member?.state) ?? asText(status.lane) ?? 'unknown'}`),
-              h('span', { key: 'model' }, `${translate('pipeline.inspectorModel')}: ${asText(status.model) ?? '—'}`),
+              h('span', { key: 'model' }, `${translate('pipeline.inspectorModel')}: ${asText(status.model) ?? asText(asRecord(member).model) ?? '—'}`),
               h('span', { key: 'cwd' }, `${translate('pipeline.inspectorCwd')}: ${asText(status.cwd) ?? '—'}`),
-              h('span', { key: 'meters' }, `${translate('pipeline.inspectorMeters')}: ${formatTokens(Number(member?.tokens) || 0)} tok · ${Number(member?.toolCalls) || 0} calls`),
+              h('span', { key: 'meters' }, `${translate('pipeline.inspectorMeters')}: ${formatTokens(Number(member?.tokens) || fresh + cache)} tok · ${Number(member?.toolCalls) || 0} calls · ${formatTokens(fresh)} fresh · ${formatTokens(cache)} cached · ${cost.toFixed(4)} ${asText(member?.currency) ?? 'USD'}${member?.costIncomplete === true ? ' *' : ''}`),
+              h('span', {
+                key: 'mode', 'data-pm-inspector-readonly': readOnly ? '1' : '0',
+                style: readOnly ? { color: 'var(--dsw-alias-state-warn-primary)' } : { color: 'var(--dsw-alias-state-success-primary)' },
+              }, readOnly ? translate('pipeline.inspectorReadOnly') : translate('pipeline.inspectorLive')),
             ]))
             body.push(h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap', flex: 'none' } }, [
               h('button', {
@@ -7269,6 +7453,12 @@ window.__ModuleLoader__.load({
                 style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 },
                 onClick: () => { focusAgent(agent ?? { id }); close() },
               }, translate('pipeline.cardInspect')),
+              h('button', {
+                key: 'refresh', type: 'button', 'data-pm-inspector-refresh': id,
+                disabled: transcript?.loading === true,
+                style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 11 }, transcript?.loading === true),
+                onClick: () => { fetchInspectorTranscript(id, undefined, 'replace').catch(() => {}) },
+              }, translate('pipeline.inspectorRefresh')),
               member?.stage === undefined || member.stage === 'ORCHESTRATE'
                 ? null
                 : h('button', {
@@ -7277,28 +7467,51 @@ window.__ModuleLoader__.load({
                   onClick: () => stageAction(`release-${id}`, member.stage, 'release', { sessionId: id }, translate('pipeline.released')),
                 }, translate('pipeline.release')),
             ].filter(Boolean)))
-            body.push(h('div', { key: 'prompt', style: { display: 'flex', gap: 4, flex: 'none' } }, [
-              h('input', {
-                key: 'input', type: 'text', value: inspectorPrompt,
-                'data-pm-inspector-prompt': '1',
-                placeholder: translate('pipeline.inspectorPromptHint'),
-                onChange: event => setInspectorPrompt(event.target.value),
-                onKeyDown: event => { if (event.key === 'Enter') sendInspectorPrompt(id) },
-                style: { ...inputStyle, flex: 1, fontSize: 11 },
-              }),
-              h('button', {
-                key: 'send', type: 'button', 'data-pm-inspector-send': id,
-                disabled: inspectorPrompt.trim() === '' || busy !== '',
-                style: withDisabled(primaryButtonStyle, inspectorPrompt.trim() === '' || busy !== ''),
-                onClick: () => sendInspectorPrompt(id),
-              }, translate('pipeline.inspectorSend')),
-            ]))
+            body.push(readOnly
+              ? h('div', {
+                key: 'readonly', 'data-pm-inspector-readonly-banner': '1',
+                style: { ...captionStyle, flex: 'none', padding: '3px 6px', border: '1px dashed var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)', opacity: 0.85 },
+              }, translate('pipeline.inspectorReadOnlyHint'))
+              : h('div', { key: 'prompt', style: { display: 'flex', gap: 4, flex: 'none' } }, [
+                h('input', {
+                  key: 'input', type: 'text', value: inspectorPrompt,
+                  'data-pm-inspector-prompt': '1',
+                  placeholder: translate('pipeline.inspectorPromptHint'),
+                  onChange: event => setInspectorPrompt(event.target.value),
+                  onKeyDown: event => { if (event.key === 'Enter') sendInspectorPrompt(id) },
+                  style: { ...inputStyle, flex: 1, fontSize: 11 },
+                }),
+                h('button', {
+                  key: 'send', type: 'button', 'data-pm-inspector-send': id,
+                  disabled: inspectorPrompt.trim() === '' || busy !== '',
+                  style: withDisabled(primaryButtonStyle, inspectorPrompt.trim() === '' || busy !== ''),
+                  onClick: () => sendInspectorPrompt(id),
+                }, translate('pipeline.inspectorSend')),
+              ]))
             body.push(h('div', {
-              key: 'timeline', 'data-pm-inspector-timeline': '1',
-              style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 2 },
-            }, [rows.length === 0
-              ? h('span', { key: 'empty', style: captionStyle }, translate('pipeline.inspectorNoEvents'))
-              : renderWaterfall(rows)]))
+              key: 'transcript', 'data-pm-inspector-transcript': id, 'data-pm-inspector-timeline': '1',
+              style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 3 },
+            }, [
+              transcript?.hasMore === true
+                ? h('button', {
+                  key: 'older', type: 'button', 'data-pm-inspector-older': '1',
+                  disabled: transcript?.loading === true || transcript?.nextBefore === null,
+                  style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none', alignSelf: 'flex-start' },
+                    transcript?.loading === true || transcript?.nextBefore === null),
+                  onClick: () => { fetchInspectorTranscript(id, transcript?.nextBefore, 'older').catch(() => {}) },
+                }, translate('pipeline.inspectorLoadOlder'))
+                : null,
+              transcript?.error !== null && transcript?.error !== undefined
+                ? h('span', { key: 'error', 'data-pm-inspector-error': '1', style: { ...captionStyle, color: 'var(--dsw-alias-state-error-primary)' } }, transcript.error)
+                : null,
+              transcript?.loading === true && rows.length === 0
+                ? h('span', { key: 'loading', 'data-pm-inspector-loading': '1', style: captionStyle }, translate('pipeline.inspectorLoading'))
+                : null,
+              transcript !== null && transcript?.loading !== true && rows.length === 0 && transcript?.error === null
+                ? h('span', { key: 'empty', style: captionStyle }, translate('pipeline.inspectorNoEvents'))
+                : null,
+              ...rows.map((row, index) => renderTranscriptRow(row, index)),
+            ]))
           } else if (inspector.kind === 'artifact') {
             const artifact = artifactRows.find(entry => asText(entry.id) === inspector.id)
             const artifactId = inspector.id
@@ -7348,7 +7561,7 @@ window.__ModuleLoader__.load({
           return h('aside', {
             key: 'inspector', 'data-pm-inspector': inspector.kind,
             style: {
-              position: 'absolute', top: 0, right: 0, bottom: 0, width: 460, maxWidth: '62%', zIndex: 45,
+              position: 'absolute', top: 0, right: 0, bottom: 0, width: inspector.kind === 'session' ? 520 : 460, maxWidth: '62%', zIndex: 45,
               display: 'flex', flexDirection: 'column', gap: 8, padding: 10, overflow: 'hidden',
               background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
               borderLeft: '1px solid var(--dsw-alias-border-l1)',
@@ -7426,9 +7639,18 @@ window.__ModuleLoader__.load({
               const target = event?.target
               if (target !== undefined && target !== null && typeof target.closest === 'function'
                 && target.closest('button, input, textarea, select, [data-pm-approval]') !== null) return
+              // Clicking a member opens/switches the transcript drawer while the
+              // five lanes remain visible; the dock focus keeps its old meaning.
+              setInspector({ kind: 'session', id })
               focusAgent(agent)
             },
             ref: node => registerCard(id, node),
+            tabIndex: 0,
+            onKeyDown: event => {
+              if (event?.key !== 'Enter' && event?.key !== ' ') return
+              if (typeof event.preventDefault === 'function') event.preventDefault()
+              setInspector({ kind: 'session', id })
+            },
             'data-pm-card-retired': pipelineMember?.live === false ? '1' : undefined,
             'data-pm-card-port-left': id,
             'data-pm-card-port-right': id,
@@ -7460,13 +7682,23 @@ window.__ModuleLoader__.load({
               }),
               h('span', {
                 key: 'title', title: rawTitle, className: 'pmv2-card-title',
-                style: { fontSize: 13, fontWeight: 600, minWidth: 0, flex: 1 },
+                style: {
+                  fontSize: 13, fontWeight: 600, minWidth: 0, flex: '1 1 auto',
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                },
               }, title),
+              // State is an independent, non-shrinking capsule: the title may
+              // ellipsize but the state label can never collide with/chevron
+              // into the last CJK glyph.
               h('span', {
                 key: 'state', 'data-pm-card-state': titleState ?? (pipelineMember?.live === false ? 'retired' : ''),
                 style: {
-                  ...captionStyle, ...TABULAR, flex: 'none', whiteSpace: 'nowrap',
-                  opacity: titleState === undefined ? 0 : 0.8,
+                  ...captionStyle, ...TABULAR, flex: '0 0 auto', whiteSpace: 'nowrap',
+                  overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 96,
+                  ...titleState === undefined ? { opacity: 0 } : {
+                    opacity: 0.8, padding: '0 5px', borderRadius: 999,
+                    border: '1px solid var(--dsw-alias-border-l1)',
+                  },
                 },
               }, titleState === undefined ? '' : titleState),
               sessionBadge(id),
@@ -7747,6 +7979,187 @@ window.__ModuleLoader__.load({
         }
         const assignedSessionIds = new Set()
         for (const stage of ASSIGNABLE_STAGES) for (const entry of stageSessions(stage)) assignedSessionIds.add(entry.sessionId)
+
+        const inspectorSessionId = inspector?.kind === 'session' ? asText(inspector.id) : undefined
+        const inspectorMember = inspectorSessionId === undefined
+          ? undefined
+          : [...ASSIGNABLE_STAGES]
+            .map(name => stageSessions(name).find(entry => entry.sessionId === inspectorSessionId))
+            .find(entry => entry !== undefined)
+        const inspectorAgent = inspectorSessionId === undefined ? undefined : agentById.get(inspectorSessionId)
+        const inspectorActive = asText(asRecord(inspectorAgent?.status).lane) === 'RUN'
+          || asText(inspectorMember?.state) === 'running'
+
+        /** Fetch one transcript window for the drawer (never the lane poll). */
+        const fetchInspectorTranscript = async (sessionId, before, direction) => {
+          if (sessionId === undefined || sessionId === '') return
+          const args = { limit: direction === 'older' ? 30 : 40 }
+          if (before !== undefined && before !== null) args.before = before
+          let outcome
+          try {
+            outcome = await callHost(ctx, 'pm/verb', {
+              verb: 'invoke',
+              args: { uri: `pm://dsh/session/${encodeURIComponent(sessionId)}`, action: 'transcript', args },
+            })
+          } catch (error) {
+            outcome = { ok: false, error: String(error && error.message ? error.message : error) }
+          }
+          if (outcome.ok !== true) {
+            setInspectorTranscript(current => current !== null && current.sessionId === sessionId
+              ? { ...current, loading: false, error: String(outcome.error ?? 'transcript unavailable') }
+              : current)
+            return
+          }
+          const envelope = asRecord(outcome.value)
+          const data = asRecord(envelope.data)
+          if (envelope.ok === false) {
+            setInspectorTranscript(current => current !== null && current.sessionId === sessionId
+              ? { ...current, loading: false, error: asText(envelope.message) ?? asText(envelope.code) ?? 'transcript unavailable' }
+              : current)
+            return
+          }
+          const rows = asArray(data.rows).map(asRecord)
+          setInspectorTranscript(current => {
+            if (current === null || current.sessionId !== sessionId) return current
+            const merged = direction === 'older'
+              ? transcriptMerge(current.rows, rows, 'older')
+              : direction === 'newer' ? transcriptMerge(current.rows, rows, 'newer') : transcriptMerge(current.rows, rows, 'replace')
+            const first = merged.length === 0 ? null : Number(asRecord(merged[0]).seq)
+            return {
+              ...current,
+              loading: false,
+              error: null,
+              rows: merged,
+              live: data.live === true,
+              readOnly: transcriptReadOnly({
+                live: data.live,
+                readOnly: data.readOnly,
+                memberLive: inspectorMember?.live,
+              }),
+              hasMore: direction === 'older' ? data.hasMore === true : (direction === 'replace' ? data.hasMore === true : current.hasMore),
+              nextBefore: first,
+              seq: Number(data.seq) || current.seq,
+              at: Date.now(),
+            }
+          })
+        }
+
+        ReactRef.useEffect(() => {
+          if (inspectorSessionId === undefined) {
+            setInspectorTranscript(null)
+            return undefined
+          }
+          setInspectorTranscript({
+            sessionId: inspectorSessionId, loading: true, rows: [], error: null,
+            live: inspectorMember?.live !== false, readOnly: inspectorMember?.live === false,
+            hasMore: false, nextBefore: null, seq: 0, at: Date.now(),
+          })
+          let cancelled = false
+          ;(async () => {
+            await fetchInspectorTranscript(inspectorSessionId, undefined, 'replace')
+            if (cancelled) return
+          })().catch(() => {})
+          return () => { cancelled = true }
+        }, [inspectorSessionId])
+
+        // Light incremental refresh only while the drawer is open on a running
+        // session; idle/retired drawers load once (retired is pure read-only).
+        ReactRef.useEffect(() => {
+          if (inspectorSessionId === undefined || inspectorActive !== true) return undefined
+          let cancelled = false
+          const timer = setInterval(() => {
+            if (cancelled) return
+            fetchInspectorTranscript(inspectorSessionId, undefined, 'newer').catch(() => {})
+          }, 4000)
+          timer?.unref?.()
+          return () => { cancelled = true; clearInterval(timer) }
+        }, [inspectorSessionId, inspectorActive])
+
+        // Escape closes without stealing keys from the composer/inputs.
+        ReactRef.useEffect(() => {
+          if (inspector === null) return undefined
+          const onKey = event => {
+            if (event?.key !== 'Escape') return
+            const target = event?.target
+            if (target !== undefined && target !== null && typeof target.closest === 'function'
+              && target.closest('input, textarea, [contenteditable="true"]') !== null) return
+            setInspector(null)
+            setContractForm(null)
+          }
+          window.addEventListener('keydown', onKey)
+          return () => window.removeEventListener('keydown', onKey)
+        }, [inspector])
+
+        /** One transcript row (message / tool call / tool result). */
+        function renderTranscriptRow(row, index) {
+          const record = asRecord(row)
+          const kind = asText(record.type) ?? 'event'
+          const seq = Number(record.seq)
+          const label = kind === 'user'
+            ? translate('pipeline.inspectorUser')
+            : kind === 'assistant' ? translate('pipeline.inspectorAssistant')
+              : kind === 'tool-result' ? translate('pipeline.inspectorToolResult')
+                : translate('pipeline.inspectorToolCall')
+          const tone = kind === 'user'
+            ? 'var(--dsw-alias-brand-primary)'
+            : kind === 'assistant' ? 'var(--dsw-alias-label-primary)'
+              : record.isError === true ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-warn-primary)'
+          const pre = (key, value, extra = {}) => h('pre', {
+            key, 'data-pm-transcript-pre': '1',
+            style: {
+              margin: 0, padding: '3px 5px', fontSize: 10, lineHeight: 1.45,
+              fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
+              whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 220, overflow: 'auto',
+              background: 'var(--dsw-alias-bg-layer-1, transparent)',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+              ...extra,
+            },
+          }, value)
+          const children = [
+            h('div', { key: 'head', style: { display: 'flex', gap: 6, alignItems: 'center', flex: 'none' } }, [
+              h('span', { key: 'label', style: { ...captionStyle, fontWeight: 700, color: tone } }, label),
+              asText(record.model) === undefined ? null : h('span', { key: 'model', style: { ...captionStyle, opacity: 0.7 } }, `${asText(record.provider) ?? ''}/${asText(record.model)}`),
+              h('span', { key: 'seq', style: { ...captionStyle, marginLeft: 'auto', opacity: 0.5 } }, `#${seq}`),
+            ]),
+          ]
+          if (asText(record.text) !== undefined && record.text !== '') children.push(pre('text', asText(record.text)))
+          if (asText(record.reasoning) !== undefined) {
+            children.push(h('details', { key: 'reasoning', style: { flex: 'none' } }, [
+              h('summary', { key: 'summary', style: { ...captionStyle, cursor: 'pointer', opacity: 0.8 } }, translate('pipeline.inspectorReasoning')),
+              pre('reasoning-text', asText(record.reasoning), { marginTop: 2 }),
+            ]))
+          }
+          for (const [callIndex, call] of asArray(record.toolCalls).entries()) {
+            const tool = asRecord(call)
+            children.push(h('div', { key: `call-${callIndex}`, 'data-pm-transcript-tool': asText(tool.name) ?? 'tool', style: { display: 'flex', flexDirection: 'column', gap: 2, flex: 'none' } }, [
+              h('span', { key: 'name', style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } },
+                `↗ ${asText(tool.name) ?? 'tool'}${asText(tool.callId) === undefined ? '' : ` · ${asText(tool.callId)}`}`),
+              pre('input', asText(tool.input) ?? '{}'),
+            ]))
+          }
+          if (kind === 'tool-call') {
+            children.push(h('span', { key: 'name', style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)', flex: 'none' } },
+              `↗ ${asText(record.name) ?? 'tool'}${asText(record.callId) === undefined ? '' : ` · ${asText(record.callId)}`}`))
+            children.push(pre('input', asText(record.input) ?? '{}'))
+          }
+          if (record.usage !== undefined && record.usage !== null) {
+            const usage = asRecord(record.usage)
+            children.push(h('span', { key: 'usage', style: { ...captionStyle, opacity: 0.55, flex: 'none' } },
+              `in ${formatTokens(Number(usage.inputTokens) || 0)} · cache ${formatTokens(Number(usage.cacheReadTokens) || 0)} · out ${formatTokens(Number(usage.outputTokens) || 0)}`))
+          }
+          return h('article', {
+            key: `${kind}-${seq}-${index}`,
+            'data-pm-transcript-row': String(seq),
+            'data-pm-transcript-kind': kind,
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 2, flex: 'none',
+              padding: '4px 5px', borderRadius: 'var(--dsw-radius-sm)',
+              borderLeft: `2px solid ${tone}`,
+              background: kind === 'user' ? 'transparent' : 'var(--dsw-alias-bg-layer-1, transparent)',
+            },
+          }, children)
+        }
+
         const pipelineTerminated = pipeline.terminated === true
         const pipelinePaused = pipeline.paused === true
         const budget = asRecord(pipeline.budget)
@@ -8545,6 +8958,7 @@ window.__ModuleLoader__.load({
           ]),
           noteFor('new-session'),
           renderFilters(),
+          !loaded ? null : renderSessionCapsuleStrip(),
           !loaded ? null : renderTaskBar(),
           !loaded ? null : renderPipelineHeader(),
           !loaded ? null : renderModelPolicyForm(),
@@ -8863,23 +9277,55 @@ window.__ModuleLoader__.load({
           if (body === null || body === undefined) return
           const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
           let node = walker.nextNode()
+          const marked = new Set()
           while (node !== null) {
             const text = String(node.nodeValue ?? '')
-            if (/^session-[0-9a-f]{8}-/i.test(text.trim()) && text.length > 22) {
+            const clean = text.trim()
+            if (/^session-[0-9a-f]{8}-/i.test(clean) && clean.length > 22) {
               const parent = node.parentElement
               if (parent !== null && parent.getAttribute('data-pm-uuid-short') !== '1') {
                 parent.setAttribute('data-pm-uuid-short', '1')
-                if (parent.getAttribute('title') === null) parent.setAttribute('title', text.trim())
-                parent.style.maxWidth = '180px'
+                // The panel publishes semantic labels for top-level sessions;
+                // otherwise keep the deterministic id compaction.
+                let label
+                try {
+                  const capsule = window.__pmSessionCapsules?.[clean]
+                  if (capsule !== undefined && capsule !== null) label = capsule.label
+                } catch { /* cosmetic only */ }
+                if (label === undefined) label = `${clean.slice(0, 15)}…${clean.slice(-4)}`
+                parent.setAttribute('title', (() => {
+                  try {
+                    const capsule = window.__pmSessionCapsules?.[clean]
+                    return capsule?.title ?? clean
+                  } catch { return clean }
+                })())
+                parent.style.maxWidth = '220px'
                 parent.style.overflow = 'hidden'
                 parent.style.textOverflow = 'ellipsis'
                 parent.style.whiteSpace = 'nowrap'
                 parent.style.flexShrink = '0'
-                const clean = text.trim()
-                node.nodeValue = text.replace(clean, `${clean.slice(0, 15)}…${clean.slice(-4)}`)
+                node.nodeValue = text.replace(clean, label)
+                marked.add(parent)
               }
             }
             node = walker.nextNode()
+          }
+          // Multi-tab shell strips: keep one scrollable row with edge fades so
+          // capsules cannot overlap; single buttons keep their own ellipsis.
+          const containers = new Set()
+          for (const parent of marked) {
+            const container = parent.parentElement
+            if (container !== null) containers.add(container)
+          }
+          for (const container of containers) {
+            const count = [...container.querySelectorAll('[data-pm-uuid-short="1"]')].length
+            if (count < 2) continue
+            container.setAttribute('data-pm-capsule-scroll', '1')
+            container.style.overflowX = 'auto'
+            container.style.overflowY = 'hidden'
+            container.style.scrollbarWidth = 'thin'
+            container.style.maskImage = 'linear-gradient(to right, transparent 0, black 12px, black calc(100% - 12px), transparent 100%)'
+            container.style.webkitMaskImage = container.style.maskImage
           }
         } catch { /* cosmetic only */ }
       }
@@ -8966,6 +9412,7 @@ window.__ModuleLoader__.load({
         mentionSegments, renderRefChip, svgIcon, mentionToken, fileMention, triggerBoundaryOk,
         rankByName, alignmentScore, relativeAge, commandRowOf, slashMenuRows, skillMenuRows,
         commandCatalogOf, claimedCommandHint, referenceMenuRows, NATIVE_ICONS,
+        shortSessionLabel, transcriptReadOnly, transcriptMerge, busRouteGeometry, adjacentRouteGeometry,
       },
     }
   },
