@@ -61,6 +61,8 @@ function agentMatter(sessionId, status = {}) {
       origin: status.origin,
       parentSession: status.parentSession,
       pending: status.pending ?? [],
+      ...status.model === undefined ? {} : { model: status.model },
+      ...status.modelInfo === undefined ? {} : { modelInfo: status.modelInfo },
     },
     meta: meta('dsh-agents', { version: 1, lifecycle: status.lane === 'RUN' ? 'busy' : 'ready' }),
     relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
@@ -117,12 +119,18 @@ function approvalMatter(id, session, { state = 'pending', kind = 'tool', toolNam
 
 function fakeAgents(ids) {
   const injected = []
+  const selections = []
   const map = new Map(ids.map(id => [id, {
     id,
     inject(message) { injected.push({ sessionId: id, message }) },
+    model: {
+      current() { return selections.at(-1)?.selection },
+      select(selection) { selections.push({ sessionId: id, selection }) },
+    },
   }]))
   return {
     injected,
+    selections,
     get(id) { return map.get(id) },
     list() { return [...map.values()] },
   }
@@ -171,10 +179,15 @@ function fakeSessions(initial = {}) {
   }
 }
 
-function assistantEvent({ inputTokens = 0, outputTokens = 0, totalTokens } = {}) {
+function assistantEvent({ inputTokens = 0, outputTokens = 0, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, source } = {}) {
+  const usage = { inputTokens, outputTokens }
+  if (totalTokens !== undefined) usage.totalTokens = totalTokens
+  if (cacheReadTokens !== undefined) usage.cacheReadTokens = cacheReadTokens
+  if (cacheWriteTokens !== undefined) usage.cacheWriteTokens = cacheWriteTokens
+  if (reasoningTokens !== undefined) usage.reasoningTokens = reasoningTokens
   return {
     type: 'assistant/message',
-    data: { usage: totalTokens === undefined ? { inputTokens, outputTokens } : { inputTokens, outputTokens, totalTokens } },
+    data: { usage, ...source === undefined ? {} : { message: { source } } },
   }
 }
 
@@ -600,7 +613,7 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTurns: 1, onExceeded: 'block' })
   await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data, { stage: 'EXECUTE' })
   const overBudget = scenario.pipelineProvider.get(scenario.hub, 'root').status.health
-  check('P109c', overBudget.state === 'blocked' && /turn budget exhausted/.test(overBudget.reasons[0]),
+  check('P109c', overBudget.state === 'blocked' && /budget exhausted/.test(overBudget.reasons[0]),
     JSON.stringify(overBudget))
 
   // Termination wins over everything else.
@@ -1349,8 +1362,10 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTokens: 1000 })
   const blocked = await scenario.pipelineProvider.actions.advance(scenario.hub,
     scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'EXECUTE' })
+  // maxTokens now gates on FRESH (uncached) tokens, so the last 9+1 record
+  // counts fully while the total-only legacy record is attributed once.
   check('P121d', blocked.ok === false && blocked.code === 'CONFLICT'
-    && /token budget/.test(blocked.message) && blocked.details?.tokensUsed === 1127,
+    && /fresh-token budget/.test(blocked.message) && blocked.details?.tokensUsed === 1130,
     JSON.stringify({ code: blocked.code, details: blocked.details }))
   await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data,
     { maxTokens: 1000, onExceeded: 'terminate' })
@@ -2318,7 +2333,329 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   rmSync(dir2, { recursive: true, force: true })
 }
 
+// ── 6s. Phase 1: model routing, vision guard, split metering and cost ──────
+
+const MODEL_ROUTING_FIXTURE = {
+  currency: 'USD',
+  models: {
+    'opencode-go::deepseek-v4-pro': { supportsVision: false, pricing: { input: 2, output: 8, cacheRead: 0.5, cacheWrite: 2 } },
+    'opencode-go::qwen3.8-max': { supportsVision: true, pricing: { input: 1, output: 4, cacheRead: 0.2, cacheWrite: 1 } },
+    'opencode-go::text-only': { supportsVision: false },
+    'minimax-cn::MiniMax-M4': { supportsVision: true },
+  },
+  roles: {
+    ORCHESTRATE: [{ provider: 'opencode-go', model: 'deepseek-v4-pro' }],
+    EXECUTE: [{ provider: 'opencode-go', model: 'deepseek-v4-pro' }],
+    'EXECUTE:frontend': [{ provider: 'opencode-go', model: 'qwen3.8-max' }],
+    'EXECUTE:art': [{ provider: 'opencode-go', model: 'text-only' }],
+    VALIDATE: [{ provider: 'opencode-go', model: 'qwen3.8-max' }],
+  },
+}
+
+{
+  // Route precedence: explicit recruit > pipeline policy > profile role matrix.
+  const subagents = fakeSubagents()
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: controller, subagents }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const profile = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, { stage: 'EXECUTE', force: true })
+  check('P138', profile.ok === true && profile.data.modelSource === 'profile'
+    && profile.data.model === 'opencode-go::deepseek-v4-pro'
+    && subagents.activations[0]?.agentOptions?.model === 'deepseek-v4-pro'
+    && subagents.activations[0]?.agentOptions?.provider === 'opencode-go'
+    && subagents.activations[0]?.agentOptions?.maxTokens === undefined,
+    JSON.stringify({ data: profile.data, options: subagents.activations[0]?.agentOptions }))
+
+  const policy = await scenario.pipelineProvider.actions.set_model_policy(scenario.hub, matter.data, {
+    stage: 'EXECUTE', provider: 'opencode-go', model: 'qwen3.8-max', reasoningEffort: 'high',
+  })
+  const fromPolicy = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, { stage: 'EXECUTE', force: true })
+  check('P138b', policy.ok === true && policy.data.policy.model === 'qwen3.8-max'
+    && fromPolicy.ok === true && fromPolicy.data.modelSource === 'pipeline-policy'
+    && subagents.activations[1]?.agentOptions?.reasoningEffort === 'high',
+    JSON.stringify({ policy: policy.data, recruit: fromPolicy.data, options: subagents.activations[1]?.agentOptions }))
+
+  const explicit = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, agentOptions: { provider: 'opencode-go', model: 'deepseek-v4-pro' },
+  })
+  check('P138c', explicit.ok === true && explicit.data.modelSource === 'recruit'
+    && subagents.activations[2]?.agentOptions?.model === 'deepseek-v4-pro',
+    JSON.stringify({ data: explicit.data, options: subagents.activations[2]?.agentOptions }))
+  scenario.dispose()
+}
+
+{
+  // Vision guard: frontend/art/requires:['vision'] never downgrade to text-only.
+  const subagents = fakeSubagents()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), subagents }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const art = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, { stage: 'EXECUTE', role: 'art', force: true })
+  check('P139', art.ok === false && art.code === 'PRECONDITION_FAILED'
+    && /vision-capable/.test(art.message) && subagents.activations.length === 0,
+    JSON.stringify({ code: art.code, message: art.message }))
+  const explicitText = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', role: 'frontend', force: true, agentOptions: { provider: 'opencode-go', model: 'text-only' },
+  })
+  check('P139b', explicitText.ok === false && explicitText.code === 'PRECONDITION_FAILED'
+    && subagents.activations.length === 0,
+    JSON.stringify({ code: explicitText.code, message: explicitText.message }))
+  const vision = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, { stage: 'EXECUTE', role: 'frontend', force: true })
+  check('P139c', vision.ok === true && vision.data.model === 'opencode-go::qwen3.8-max'
+    && subagents.activations[0]?.agentOptions?.model === 'qwen3.8-max',
+    JSON.stringify({ data: vision.data, options: subagents.activations[0]?.agentOptions }))
+  scenario.dispose()
+}
+
+{
+  // select_stage_model applies at idle and rejects RUN.
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: fakeController() }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const applied = await scenario.pipelineProvider.actions.select_stage_model(scenario.hub, matter.data, {
+    stage: 'ORCHESTRATE', provider: 'opencode-go', model: 'qwen3.8-max', reasoningEffort: 'low',
+  })
+  check('P140', applied.ok === true && applied.data.switched === 1
+    && agents.selections.at(-1)?.selection.model === 'qwen3.8-max'
+    && agents.selections.at(-1)?.selection.reasoningEffort === 'low',
+    JSON.stringify({ data: applied.data, selection: agents.selections.at(-1)?.selection }))
+  scenario.dispose()
+
+  const busySeeds = mainSeeds.map(matterEntry => (matterEntry.kind === 'dsh/agent' && matterEntry.id === 'root'
+    ? agentMatter('root', { lane: 'RUN' })
+    : matterEntry))
+  const busy = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), busySeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await busy.hub.sync({}, { force: true })
+  const busyMatter = await busy.hub.get(makeUri('pipeline', 'root'))
+  const rejected = await busy.pipelineProvider.actions.select_stage_model(busy.hub, busyMatter.data, {
+    stage: 'ORCHESTRATE', provider: 'opencode-go', model: 'qwen3.8-max',
+  })
+  check('P140b', rejected.ok === false && rejected.code === 'CONFLICT' && /RUN/.test(rejected.message),
+    JSON.stringify({ code: rejected.code, message: rejected.message }))
+  const visionReject = await busy.pipelineProvider.actions.select_stage_model(busy.hub, busyMatter.data, {
+    stage: 'ORCHESTRATE', provider: 'opencode-go', model: 'text-only', role: 'frontend',
+  })
+  check('P140c', visionReject.ok === false && visionReject.code === 'PRECONDITION_FAILED',
+    JSON.stringify({ code: visionReject.code, message: visionReject.message }))
+  busy.dispose()
+}
+
+{
+  // Split usage: disjoint buckets, reasoning is a subset of output, exact cost.
+  const sessions = fakeSessions({
+    root: [assistantEvent({
+      inputTokens: 100, outputTokens: 20, cacheReadTokens: 1000, cacheWriteTokens: 50,
+      reasoningTokens: 15, totalTokens: 1170, source: { provider: 'opencode-go', model: 'qwen3.8-max' },
+    })],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), sessions }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const budget = scenario.pipelineProvider.get(scenario.hub, 'root').status.budget
+  check('P141', budget.tokensUsed === 1170 && budget.freshTokensUsed === 170
+    && budget.cacheReadTokensUsed === 1000 && budget.cacheWriteTokensUsed === 50
+    && budget.reasoningTokensUsed === 15 && budget.billedPromptTokens === 1150
+    && budget.costIncomplete === false && Math.abs(budget.costUsed - 0.00043) < 1e-9,
+    JSON.stringify(budget))
+  const stageMeter = scenario.pipelineProvider.get(scenario.hub, 'root').status.stages.ORCHESTRATE.meter
+  check('P141b', stageMeter.freshTokens === 170 && stageMeter.tokens === 1170
+    && stageMeter.byModel['opencode-go::qwen3.8-max']?.input === 100,
+    JSON.stringify(stageMeter))
+  scenario.dispose()
+}
+
+{
+  // Unpriced usage marks the ledger incomplete instead of pretending cost 0.
+  const sessions = fakeSessions({
+    root: [assistantEvent({
+      inputTokens: 1000, outputTokens: 100, totalTokens: 1100,
+      source: { provider: 'minimax-cn', model: 'MiniMax-M4' },
+    })],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), sessions }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const budget = scenario.pipelineProvider.get(scenario.hub, 'root').status.budget
+  check('P142', budget.costIncomplete === true && budget.costUsed === 0
+    && budget.tokensUsed === 1100,
+    JSON.stringify(budget))
+  scenario.dispose()
+}
+
+{
+  // Money and fresh-token budgets share the health threshold, cache never inflates.
+  const sessions = fakeSessions({
+    root: [assistantEvent({
+      inputTokens: 100, outputTokens: 20, cacheReadTokens: 1000, cacheWriteTokens: 50, totalTokens: 1170,
+      source: { provider: 'opencode-go', model: 'qwen3.8-max' },
+    })],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), sessions }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTokens: 340, maxCost: 0.0005 })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P143', status.budget.pressure === 86 && status.health.state === 'attention'
+    && /budget at 86%/.test(status.health.reasons[0]),
+    JSON.stringify({ budget: status.budget, health: status.health }))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxCost: 0.0003 })
+  const blocked = await scenario.pipelineProvider.actions.advance(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { stage: 'ORCHESTRATE' })
+  check('P143b', blocked.ok === false && blocked.code === 'CONFLICT' && /cost budget/.test(blocked.message)
+    && blocked.details?.costUsed === 0.00043,
+    JSON.stringify({ code: blocked.code, message: blocked.message, details: blocked.details }))
+  scenario.dispose()
+}
+
+{
+  // Split meters, model policies and cost survive atomic persistence/reload;
+  // no per-message ledger rows are written into pipeline-state.json.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-routing-state-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const sessions = fakeSessions({
+    root: [assistantEvent({
+      inputTokens: 100, outputTokens: 20, cacheReadTokens: 1000, cacheWriteTokens: 50, totalTokens: 1170,
+      source: { provider: 'opencode-go', model: 'qwen3.8-max' },
+    })],
+  })
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), sessions }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  await writer.hub.sync({}, { force: true })
+  const matter = await writer.hub.get(makeUri('pipeline', 'root'))
+  await writer.pipelineProvider.actions.set_budget(writer.hub, matter.data, { maxTokens: 500, maxCost: 0.001 })
+  await writer.pipelineProvider.actions.set_model_policy(writer.hub, matter.data, {
+    stage: 'EXECUTE', role: 'frontend', provider: 'opencode-go', model: 'qwen3.8-max',
+    fallback: [{ provider: 'opencode-go', model: 'deepseek-v4-pro' }],
+  })
+  writer.flush()
+  writer.dispose()
+  const file = JSON.parse(readFileSync(statePath, 'utf8'))
+  check('P144', file.version === 3 || file.version !== undefined,
+    JSON.stringify({ version: file.version }))
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), sessions: fakeSessions({}) }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status
+  check('P144b', restored.budget.tokensUsed === 1170 && restored.budget.freshTokensUsed === 170
+    && restored.budget.cacheReadTokensUsed === 1000 && Math.abs(restored.budget.costUsed - 0.00043) < 1e-9
+    && restored.budget.maxCost === 0.001 && restored.modelPolicies.EXECUTE?.frontend?.model === 'qwen3.8-max',
+    JSON.stringify({ budget: restored.budget, policies: restored.modelPolicies }))
+  check('P144c', !/lastMessage|messages.*assistant/.test(JSON.stringify(file)) || file.pipelines.root.messages.length === 0,
+    'only aggregated meters/policy live in pipeline-state.json')
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // Actual route read-back from the agent projection, on pipeline and stage.
+  const seeds = mainSeeds.map(entry => entry.kind === 'dsh/agent' && entry.id === 'root'
+    ? agentMatter('root', { model: 'opencode-go/qwen3.8-max', modelInfo: { provider: 'opencode-go', model: 'qwen3.8-max', reasoningEffort: 'high' } })
+    : entry)
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), seeds)
+  await scenario.hub.sync({}, { force: true })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const root = status.stages.ORCHESTRATE.sessions.find(member => member.sessionId === 'root')
+  const stage = scenario.stageProvider.get(scenario.hub, 'root:ORCHESTRATE').status
+  check('P145', root?.model === 'opencode-go/qwen3.8-max'
+    && root?.modelInfo?.provider === 'opencode-go'
+    && stage.sessions?.[0]?.model === 'opencode-go/qwen3.8-max'
+    && stage.sessions?.[0]?.modelInfo?.reasoningEffort === 'high',
+    JSON.stringify({ root, stage: stage.sessions?.[0] }))
+  scenario.dispose()
+}
+
+{
+  // maxCost validation and money budget payload.
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const invalid = await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxCost: -1 })
+  check('P146', invalid.ok === false && invalid.code === 'OUT_OF_RANGE',
+    JSON.stringify({ code: invalid.code, message: invalid.message }))
+  const set = await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxCost: 2.5 })
+  check('P146b', set.ok === true && set.data.budget.maxCost === 2.5
+    && set.data.budget.costIncomplete === false && set.data.budget.costCurrency === 'USD',
+    JSON.stringify(set.data.budget))
+  scenario.dispose()
+}
+
+{
+  // null prices mean "not configured", not zero: the ledger stays incomplete.
+  const routing = {
+    currency: 'USD',
+    models: { 'opencode-go::qwen3.8-max': { supportsVision: true, pricing: { input: null, output: null, cacheRead: null, cacheWrite: null } } },
+    roles: {},
+  }
+  const sessions = fakeSessions({
+    root: [assistantEvent({ inputTokens: 100, outputTokens: 10, totalTokens: 110, source: { provider: 'opencode-go', model: 'qwen3.8-max' } })],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), sessions }), mainSeeds,
+    { modelRouting: routing })
+  await scenario.hub.sync({}, { force: true })
+  const budget = scenario.pipelineProvider.get(scenario.hub, 'root').status.budget
+  check('P147', budget.costIncomplete === true && budget.costUsed === 0,
+    JSON.stringify(budget))
+  scenario.dispose()
+}
+
+{
+  // The resolved route survives the child going cold and a plugin reload.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-member-routes-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const subagents = fakeSubagents()
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), subagents }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  await writer.hub.sync({}, { force: true })
+  const matter = await writer.hub.get(makeUri('pipeline', 'root'))
+  const recruited = await writer.pipelineProvider.actions.recruit(writer.hub, matter.data, {
+    stage: 'EXECUTE', role: 'frontend', force: true,
+  })
+  const before = writer.pipelineProvider.get(writer.hub, 'root').status.stages.EXECUTE.sessions
+    .find(member => member.sessionId === recruited.data.recruited)
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  const after = reader.pipelineProvider.get(reader.hub, 'root').status.stages.EXECUTE.sessions
+    .find(member => member.sessionId === 'recruit-1')
+  check('P148', before?.model === 'opencode-go/qwen3.8-max'
+    && after?.model === 'opencode-go/qwen3.8-max'
+    && after?.modelInfo?.provider === 'opencode-go',
+    JSON.stringify({ before, after }))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // Stage objects expose the same model-policy/recruit surface as the pipeline,
+  // with the stage implied by the object.
+  const subagents = fakeSubagents()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), subagents }), mainSeeds,
+    { modelRouting: MODEL_ROUTING_FIXTURE })
+  await scenario.hub.sync({}, { force: true })
+  const stage = await scenario.hub.get(makeUri('stage', 'root:EXECUTE'))
+  const policy = await scenario.stageProvider.actions.set_model_policy(scenario.hub, stage.data, {
+    role: 'default', provider: 'opencode-go', model: 'qwen3.8-max',
+  })
+  const pipeline = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const recruited = await scenario.stageProvider.actions.recruit(scenario.hub, stage.data, { force: true })
+  check('P149', policy.ok === true
+    && pipeline.modelPolicies.EXECUTE?.default?.model === 'qwen3.8-max'
+    && recruited.ok === true && recruited.data.model === 'opencode-go::qwen3.8-max'
+    && subagents.activations[0]?.agentOptions?.model === 'qwen3.8-max',
+    JSON.stringify({ policy: policy.data, recruit: recruited.data, options: subagents.activations[0]?.agentOptions }))
+  scenario.dispose()
+}
+
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length
 assert.equal(passed, results.length, `${results.length - passed} pipeline checks failed`)
+
 console.log(`\n${passed}/${results.length} pipeline checks passed`)

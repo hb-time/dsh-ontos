@@ -159,6 +159,26 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
       'pipeline.budgetTokensNoCap': '{used} tok · no cap',
+      'pipeline.budgetFreshTokens': '{used}/{max} fresh',
+      'pipeline.budgetFreshNoCap': '{used} fresh tok',
+      'pipeline.budgetCacheRead': '{tokens} cached',
+      'pipeline.budgetCost': '{cost} {currency}',
+      'pipeline.costIncompleteHint': 'Some routes in this pipeline have no price configured, so money is incomplete (marked *). Token meters are exact.',
+      'pipeline.budgetBreakdown': 'Breakdown',
+      'pipeline.budgetBreakdownHint': 'Show fresh/cached tokens and cost per stage and per model',
+      'pipeline.budgetBreakdownStages': 'By stage (fresh · cache · cost)',
+      'pipeline.budgetBreakdownModels': 'By model',
+      'pipeline.modelPolicy': 'Model policy',
+      'pipeline.modelPolicyHint': 'Per-pipeline stage/role model override; recruit precedence: explicit > policy > profile matrix > parent',
+      'pipeline.modelPolicySaved': 'Model policy saved',
+      'pipeline.modelPolicyCleared': 'Model policy cleared',
+      'pipeline.modelPolicyNone': 'no pipeline route overrides',
+      'pipeline.modelRole': 'Role',
+      'pipeline.modelRoleHint': 'role e.g. default/coding/frontend/art',
+      'pipeline.modelProvider': 'Provider',
+      'pipeline.modelProviderHint': 'provider id',
+      'pipeline.modelName': 'Model',
+      'pipeline.modelNameHint': 'model id',
       'pipeline.budgetTools': '{used}/{max} calls',
       'pipeline.overflow': 'ring {evicted} evict / {rejected} reject',
       'pipeline.policyPreset': 'preset: {preset}',
@@ -291,6 +311,7 @@ window.__ModuleLoader__.load({
       'pipeline.artifactSaved': 'Artifact saved',
       'pipeline.edit': 'Edit',
       'pipeline.save': 'Save',
+      'pipeline.clear': 'Clear',
       'pipeline.gatePass': 'Approve',
       'pipeline.gateSendBack': 'Send back',
       'pipeline.pipePass': 'validation passed',
@@ -618,6 +639,26 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTokens': '{used}/{max} tok',
       'pipeline.budgetTokensUsed': '{used} tok',
       'pipeline.budgetTokensNoCap': '{used} tok · 未设上限',
+      'pipeline.budgetFreshTokens': '{used}/{max} 新增',
+      'pipeline.budgetFreshNoCap': '{used} 新增 tok',
+      'pipeline.budgetCacheRead': '{tokens} 缓存读',
+      'pipeline.budgetCost': '{cost} {currency}',
+      'pipeline.costIncompleteHint': '该管道有未定价模型，金额账目不完整（标 *）；Token 计量是精确的。',
+      'pipeline.budgetBreakdown': '明细',
+      'pipeline.budgetBreakdownHint': '展开查看分阶段、分模型的新增/缓存 Token 与成本',
+      'pipeline.budgetBreakdownStages': '分阶段（新增 · 缓存 · 成本）',
+      'pipeline.budgetBreakdownModels': '分模型',
+      'pipeline.modelPolicy': '模型策略',
+      'pipeline.modelPolicyHint': '单管道阶段/角色模型覆写；优先级：recruit 显式 > 管道策略 > profile 矩阵 > 父会话',
+      'pipeline.modelPolicySaved': '模型策略已保存',
+      'pipeline.modelPolicyCleared': '模型策略已清除',
+      'pipeline.modelPolicyNone': '无管道级路由覆写',
+      'pipeline.modelRole': '角色',
+      'pipeline.modelRoleHint': '角色，如 default/coding/frontend/art',
+      'pipeline.modelProvider': '服务商',
+      'pipeline.modelProviderHint': 'provider id',
+      'pipeline.modelName': '模型',
+      'pipeline.modelNameHint': 'model id',
       'pipeline.budgetTools': '{used}/{max} 次调用',
       'pipeline.overflow': '环 {evicted} 淘汰 / {rejected} 拒绝',
       'pipeline.policyPreset': '预设：{preset}',
@@ -750,6 +791,7 @@ window.__ModuleLoader__.load({
       'pipeline.artifactSaved': '工件已保存',
       'pipeline.edit': '编辑',
       'pipeline.save': '保存',
+      'pipeline.clear': '清除',
       'pipeline.gatePass': '放行',
       'pipeline.gateSendBack': '打回',
       'pipeline.pipePass': '验证通过',
@@ -3780,6 +3822,9 @@ window.__ModuleLoader__.load({
         const [motionMode, setMotionMode] = ReactRef.useState('full')
         const [xraySession, setXraySession] = ReactRef.useState(null)
         const [hoveredPipeSeq, setHoveredPipeSeq] = ReactRef.useState(null)
+        const [budgetBreakdownOpen, setBudgetBreakdownOpen] = ReactRef.useState(false)
+        const [modelPolicyOpen, setModelPolicyOpen] = ReactRef.useState(false)
+        const [modelPolicyDraft, setModelPolicyDraft] = ReactRef.useState({ stage: 'EXECUTE', role: 'default', provider: '', model: '' })
         const [neuralGeometry, setNeuralGeometry] = ReactRef.useState({})
         const [motionEvents, setMotionEvents] = ReactRef.useState([])
         const [blackout, setBlackout] = ReactRef.useState(false)
@@ -4936,10 +4981,19 @@ window.__ModuleLoader__.load({
             : ''
           const maxToolCalls = Number(asRecord(pipeline.budget).maxToolCalls) || 0
           const toolCallsUsed = Number(asRecord(pipeline.budget).toolCallsUsed) || 0
+          const freshTokensUsed = Number(asRecord(pipeline.budget).freshTokensUsed) || 0
+          // Legacy payloads only carried an aggregate tokensUsed; keep the bar
+          // and text honest rather than showing a zero fresh meter.
+          const freshMeter = freshTokensUsed > 0 ? freshTokensUsed : tokensUsed
+          const cacheReadTokensUsed = Number(asRecord(pipeline.budget).cacheReadTokensUsed) || 0
+          const maxCost = Number(asRecord(pipeline.budget).maxCost) || 0
+          const costUsed = Number(asRecord(pipeline.budget).costUsed) || 0
+          const costIncomplete = asRecord(pipeline.budget).costIncomplete === true
+          const costCurrency = asText(asRecord(pipeline.budget).costCurrency) ?? 'USD'
           const tokenText = maxTokens > 0
-            ? ` · ${translate('pipeline.budgetTokens', { used: formatTokens(tokensUsed), max: formatTokens(maxTokens) })}`
-            : tokensUsed > 0
-              ? ` · ${translate('pipeline.budgetTokensUsed', { used: formatTokens(tokensUsed) })}`
+            ? ` · ${translate('pipeline.budgetFreshTokens', { used: formatTokens(freshMeter), max: formatTokens(maxTokens) })}`
+            : freshMeter > 0
+              ? ` · ${translate('pipeline.budgetFreshNoCap', { used: formatTokens(freshMeter) })}`
               : ''
           const toolText = maxToolCalls > 0
             ? ` · ${translate('pipeline.budgetTools', { used: toolCallsUsed, max: maxToolCalls })}`
@@ -4972,12 +5026,18 @@ window.__ModuleLoader__.load({
           const budgetText = (maxTurns > 0
             ? translate('pipeline.budgetTurns', { used: turnsUsed, max: maxTurns })
             : translate('pipeline.budgetUnlimited')) + policy + tokenText + toolText
+          // The Host already combines turn/fresh-token/tool/cost pressure with
+          // the same thresholds as health; prefer it over a second formula.
+          const hostPressure = Number(asRecord(pipeline.budget).pressure)
           const budgetRatios = [
             maxTurns > 0 ? turnsUsed / maxTurns : 0,
-            maxTokens > 0 ? tokensUsed / maxTokens : 0,
+            maxTokens > 0 ? freshMeter / maxTokens : 0,
             maxToolCalls > 0 ? toolCallsUsed / maxToolCalls : 0,
+            maxCost > 0 ? costUsed / maxCost : 0,
           ].filter(ratio => Number.isFinite(ratio) && ratio > 0)
-          const budgetRatio = budgetRatios.length === 0 ? 0 : Math.min(1, Math.max(...budgetRatios))
+          const budgetRatio = Number.isFinite(hostPressure)
+            ? Math.min(1, Math.max(0, hostPressure / 100))
+            : budgetRatios.length === 0 ? 0 : Math.min(1, Math.max(...budgetRatios))
           const budgetBarColor = budgetRatio >= 0.9
             ? 'var(--dsw-alias-state-error-primary)'
             : budgetRatio >= 0.7 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-brand-primary)'
@@ -5145,23 +5205,86 @@ window.__ModuleLoader__.load({
                   policy,
                   maxTokens > 0
                     ? h('span', {
-                      key: 'tokens', 'data-pm-counter': 'tokens',
-                      ref: node => animateCounter(node, tokensUsed, value => ` · ${translate('pipeline.budgetTokens', { used: formatTokens(value), max: formatTokens(maxTokens) })}`),
-                    }, ` · ${translate('pipeline.budgetTokens', { used: formatTokens(tokensUsed), max: formatTokens(maxTokens) })}`)
-                    : tokensUsed > 0
+                      key: 'tokens', 'data-pm-counter': 'tokens', 'data-pm-counter-bucket': 'fresh',
+                      ref: node => animateCounter(node, freshMeter, value => ` · ${translate('pipeline.budgetFreshTokens', { used: formatTokens(value), max: formatTokens(maxTokens) })}`),
+                    }, ` · ${translate('pipeline.budgetFreshTokens', { used: formatTokens(freshMeter), max: formatTokens(maxTokens) })}`)
+                    : freshMeter > 0
                       ? h('span', {
-                        key: 'tokens-used', 'data-pm-counter': 'tokens',
-                        ref: node => animateCounter(node, tokensUsed, value => ` · ${translate('pipeline.budgetTokensNoCap', { used: formatTokens(value) })}`),
-                      }, ` · ${translate('pipeline.budgetTokensNoCap', { used: formatTokens(tokensUsed) })}`)
+                        key: 'tokens-used', 'data-pm-counter': 'tokens', 'data-pm-counter-bucket': 'fresh',
+                        ref: node => animateCounter(node, freshMeter, value => ` · ${translate('pipeline.budgetFreshNoCap', { used: formatTokens(value) })}`),
+                      }, ` · ${translate('pipeline.budgetFreshNoCap', { used: formatTokens(freshMeter) })}`)
                       : '',
+                  cacheReadTokensUsed > 0
+                    ? h('span', { key: 'cache', 'data-pm-budget-cache': String(cacheReadTokensUsed), style: { opacity: 0.7 } },
+                      ` · ${translate('pipeline.budgetCacheRead', { tokens: formatTokens(cacheReadTokensUsed) })}`)
+                    : null,
                   maxToolCalls > 0
                     ? h('span', {
                       key: 'tools', 'data-pm-counter': 'tools',
                       ref: node => animateCounter(node, toolCallsUsed, value => ` · ${translate('pipeline.budgetTools', { used: value, max: maxToolCalls })}`),
                     }, ` · ${translate('pipeline.budgetTools', { used: toolCallsUsed, max: maxToolCalls })}`)
                     : '',
+                  costUsed > 0 || maxCost > 0
+                    ? h('span', {
+                      key: 'cost', 'data-pm-budget-cost': costUsed.toFixed(6),
+                      'data-pm-budget-cost-incomplete': costIncomplete ? '1' : '0',
+                      title: costIncomplete ? translate('pipeline.costIncompleteHint') : undefined,
+                      style: { color: costIncomplete ? 'var(--dsw-alias-state-warn-primary)' : undefined },
+                    }, ` · ${translate('pipeline.budgetCost', { cost: costUsed.toFixed(4), currency: costCurrency })}${maxCost > 0 ? `/${maxCost}` : ''}${costIncomplete ? ' *' : ''}`)
+                    : null,
                 ]),
-                maxTurns > 0 || maxTokens > 0 || maxToolCalls > 0
+                h('button', {
+                  key: 'breakdown-toggle', type: 'button',
+                  'data-pm-budget-breakdown-toggle': budgetBreakdownOpen ? 'open' : 'closed',
+                  'aria-expanded': budgetBreakdownOpen,
+                  title: translate('pipeline.budgetBreakdownHint'),
+                  style: { ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10, flex: 'none' },
+                  onClick: event => {
+                    if (typeof event?.stopPropagation === 'function') event.stopPropagation()
+                    setBudgetBreakdownOpen(current => !current)
+                  },
+                }, translate('pipeline.budgetBreakdown')),
+                budgetBreakdownOpen
+                  ? h('span', {
+                    key: 'breakdown', 'data-pm-budget-breakdown': '1',
+                    style: {
+                      flexBasis: '100%', display: 'flex', flexDirection: 'column', gap: 2,
+                      padding: '4px 6px', fontSize: 10,
+                      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                    },
+                  }, [
+                    h('span', { key: 'head', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.budgetBreakdownStages')),
+                    ...STAGES.map(stage => {
+                      const stageMeter = asRecord(asRecord(asRecord(pipeline.budget).stages)[stage])
+                      // asRecord always returns an object: an omitted stage is
+                      // empty, so skip zero rows instead of drawing five fake ones.
+                      if (Object.keys(stageMeter).length === 0) return null
+                      return h('span', {
+                        key: `stage-${stage}`, 'data-pm-budget-stage-row': stage,
+                        style: { display: 'flex', gap: 6, alignItems: 'center' },
+                      }, [
+                        h('span', { key: 'name', style: { flex: 'none', color: STAGE_COLORS[stage] } }, stageLabel(stage)),
+                        h('span', { key: 'fresh', className: 'pmv2-tabular', style: { flex: 'none' } }, `fresh ${formatTokens(Number(stageMeter.freshTokens) || 0)}`),
+                        h('span', { key: 'cache', className: 'pmv2-tabular', style: { flex: 'none', opacity: 0.7 } }, `cache ${formatTokens(Number(stageMeter.cacheReadTokens) || 0)}`),
+                        h('span', { key: 'cost', className: 'pmv2-tabular', style: { flex: 'none', marginLeft: 'auto' } },
+                          `${Number(stageMeter.cost).toFixed(4)} ${asText(asRecord(pipeline.budget).costCurrency) ?? 'USD'}${stageMeter.costIncomplete === true ? ' *' : ''}`),
+                      ])
+                    }).filter(Boolean),
+                    h('span', { key: 'models', style: { ...captionStyle, fontWeight: 600, marginTop: 2 } }, translate('pipeline.budgetBreakdownModels')),
+                    ...Object.entries(asRecord(asRecord(pipeline.budget).byModel)).map(([route, usage]) => h('span', {
+                      key: `model-${route}`, 'data-pm-budget-model-row': route,
+                      style: { display: 'flex', gap: 6, alignItems: 'center' },
+                    }, [
+                      h('span', { key: 'route', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, route),
+                      h('span', { key: 'fresh', className: 'pmv2-tabular', style: { flex: 'none' } }, `fresh ${formatTokens(Number(asRecord(usage).input) + Number(asRecord(usage).cacheWrite) + Number(asRecord(usage).output))}`),
+                      h('span', { key: 'cache', className: 'pmv2-tabular', style: { flex: 'none', opacity: 0.7 } }, `cache ${formatTokens(Number(asRecord(usage).cacheRead) || 0)}`),
+                    ])),
+                    costIncomplete
+                      ? h('span', { key: 'incomplete', style: { color: 'var(--dsw-alias-state-warn-primary)' } }, translate('pipeline.costIncompleteHint'))
+                      : null,
+                  ])
+                  : null,
+                maxTurns > 0 || maxTokens > 0 || maxToolCalls > 0 || maxCost > 0
                   ? h('span', {
                     key: 'bar', 'data-pm-pipeline-budget-bar': '1',
                     'data-pm-budget-ratio': String(Math.round(budgetRatio * 100)),
@@ -5186,6 +5309,14 @@ window.__ModuleLoader__.load({
                   ])
                   : null,
               ].filter(Boolean)),
+            h('button', {
+              key: 'model-policy', type: 'button',
+              'data-pm-model-policy': modelPolicyOpen ? 'open' : 'closed',
+              'aria-expanded': modelPolicyOpen,
+              title: translate('pipeline.modelPolicyHint'),
+              style: { ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11, flex: 'none' },
+              onClick: () => setModelPolicyOpen(current => !current),
+            }, translate('pipeline.modelPolicy')),
             (() => {
               const cruise = asRecord(pipeline.cruise)
               const enabled = cruise.enabled === true
@@ -6946,6 +7077,71 @@ window.__ModuleLoader__.load({
           ])
         }
 
+        /** Minimal stage/role model override editor (console/RPC is the same action). */
+        function renderModelPolicyForm() {
+          if (modelPolicyOpen !== true) return null
+          const draft = asRecord(modelPolicyDraft)
+          const policies = asRecord(pipeline.modelPolicies)
+          const field = (key, labelKey, valueKey, placeholder) => h('input', {
+            key, type: 'text', value: String(draft[valueKey] ?? ''),
+            [valueKey === 'role' ? 'data-pm-model-policy-role' : `data-pm-model-policy-${valueKey}`]: '1',
+            placeholder: translate(placeholder),
+            onChange: event => setModelPolicyDraft(current => ({ ...current, [valueKey]: event.target.value })),
+            style: { ...inputStyle, minWidth: 96, padding: '1px 5px', fontSize: 11, flex: 'none' },
+          })
+          return h('section', {
+            key: 'model-policy-form', 'data-pm-model-policy-form': '1',
+            style: {
+              display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, padding: '5px 8px',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-layer-1, transparent)', fontSize: 11,
+            },
+          }, [
+            h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.modelPolicy')),
+            h('select', {
+              key: 'stage', value: String(draft.stage ?? 'EXECUTE'),
+              'data-pm-model-policy-stage': '1',
+              onChange: event => setModelPolicyDraft(current => ({ ...current, stage: event.target.value })),
+              style: { ...inputStyle, padding: '1px 4px', fontSize: 11, flex: 'none' },
+            }, ASSIGNABLE_STAGES.map(stage => h('option', { key: stage, value: stage }, stageLabel(stage)))),
+            field('role', 'pipeline.modelRole', 'role', 'pipeline.modelRoleHint'),
+            field('provider', 'pipeline.modelProvider', 'provider', 'pipeline.modelProviderHint'),
+            field('model', 'pipeline.modelName', 'model', 'pipeline.modelNameHint'),
+            h('button', {
+              key: 'save', type: 'button', 'data-pm-model-policy-save': '1',
+              disabled: String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === '',
+              style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
+                String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === ''),
+              onClick: () => {
+                pipelineAction('model-policy', 'set_model_policy', {
+                  stage: String(draft.stage ?? 'EXECUTE'),
+                  role: String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim(),
+                  provider: String(draft.provider ?? '').trim(),
+                  model: String(draft.model ?? '').trim(),
+                }, translate('pipeline.modelPolicySaved'))
+              },
+            }, translate('pipeline.save')),
+            h('button', {
+              key: 'clear', type: 'button', 'data-pm-model-policy-clear': '1',
+              style: { ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
+              onClick: () => pipelineAction('model-policy-clear', 'set_model_policy', {
+                stage: String(draft.stage ?? 'EXECUTE'),
+                role: String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim(),
+                clear: true,
+              }, translate('pipeline.modelPolicyCleared')),
+            }, translate('pipeline.clear')),
+            noteFor('model-policy'),
+            noteFor('model-policy-clear'),
+            h('span', { key: 'spacer', style: { flex: 1 } }),
+            Object.entries(policies).length === 0
+              ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.7 } }, translate('pipeline.modelPolicyNone'))
+              : h('span', { key: 'current', 'data-pm-model-policy-current': '1', style: { ...captionStyle, opacity: 0.8 } },
+                Object.entries(policies).map(([stage, byRole]) => Object.entries(asRecord(byRole))
+                  .map(([role, route]) => `${stage}${role === 'default' ? '' : `:${role}`} → ${asText(asRecord(route).provider)}/${asText(asRecord(route).model)}`)
+                  .join(' · ')).join(' · ')),
+          ])
+        }
+
         /** Compact task bar: active top-level pipelines, focus stage and attention. */
         function renderTaskBar() {
           const active = pipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
@@ -7249,6 +7445,21 @@ window.__ModuleLoader__.load({
                 },
               }, titleState === undefined ? '' : titleState),
               sessionBadge(id),
+              asText(pipelineMember?.model ?? status.model) === undefined
+                ? null
+                : h('span', {
+                  key: 'model', 'data-pm-card-model': asText(pipelineMember?.model ?? status.model) ?? '',
+                  title: (() => {
+                    const info = asRecord(pipelineMember?.modelInfo ?? status.modelInfo)
+                    return `${asText(info.provider) ?? ''}/${asText(info.model) ?? ''}${asText(info.reasoningEffort) === undefined ? '' : ` · effort ${asText(info.reasoningEffort)}`}`
+                  })(),
+                  style: {
+                    ...captionStyle, ...TABULAR, flex: 'none', maxWidth: 120,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                    padding: '0 4px', fontSize: 9, opacity: 0.85,
+                  },
+                }, (asText(pipelineMember?.model ?? status.model) ?? '').replace(/^.*\//, '')),
               subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
               h('span', {
                 key: 'port-right', 'data-port-key': `card-right:${id}`, 'data-port-edge': 'right', 'aria-hidden': 'true',
@@ -7266,15 +7477,35 @@ window.__ModuleLoader__.load({
               const lastRun = asRecord(pipelineMember?.lastRun)
               const lastRunAt = Number(lastRun.at)
               const hasLastRun = Number.isFinite(lastRunAt)
+              const memberFresh = Number(pipelineMember?.freshTokens) || 0
+              const memberCache = Number(pipelineMember?.cacheReadTokens) || 0
+              const memberCost = Number(pipelineMember?.cost) || 0
+              const memberCostIncomplete = pipelineMember?.costIncomplete === true
               const statsSummary = hasLastRun
                 ? [
                   translate('pipeline.thisRound'),
                   Number(lastRun.toolCalls) > 0 ? translate('pipeline.cardDigestTools', { count: Number(lastRun.toolCalls) }) : undefined,
-                  Number(lastRun.tokens) > 0 ? translate('pipeline.cardDigestTokens', { tokens: formatTokens(Number(lastRun.tokens)) }) : undefined,
+                  Number(lastRun.freshTokens ?? lastRun.tokens) > 0
+                    ? translate('pipeline.budgetFreshNoCap', { used: formatTokens(Number(lastRun.freshTokens ?? lastRun.tokens)) })
+                    : undefined,
+                  Number(lastRun.cacheReadTokens) > 0
+                    ? translate('pipeline.budgetCacheRead', { tokens: formatTokens(Number(lastRun.cacheReadTokens)) })
+                    : undefined,
+                  Number(lastRun.cost) > 0 || lastRun.costIncomplete === true
+                    ? `${Number(lastRun.cost || 0).toFixed(4)} ${asText(lastRun.currency) ?? 'USD'}${lastRun.costIncomplete === true ? ' *' : ''}`
+                    : undefined,
                 ].filter(Boolean).join(' · ')
                 : [
                   stateLabel,
-                  tokens > 0 ? translate('pipeline.cardTokens', { tokens: formatTokens(tokens) }) : undefined,
+                  (memberFresh > 0 || memberCache > 0)
+                    ? (memberFresh > 0 ? translate('pipeline.budgetFreshNoCap', { used: formatTokens(memberFresh) }) : undefined)
+                    : tokens > 0 ? translate('pipeline.cardTokens', { tokens: formatTokens(tokens) }) : undefined,
+                  memberFresh > 0 && memberCache > 0
+                    ? translate('pipeline.budgetCacheRead', { tokens: formatTokens(memberCache) })
+                    : undefined,
+                  memberCost > 0 || memberCostIncomplete
+                    ? `${memberCost.toFixed(4)} ${asText(pipelineMember?.currency) ?? 'USD'}${memberCostIncomplete ? ' *' : ''}`
+                    : undefined,
                   toolCalls > 0 ? translate('pipeline.cardCalls', { count: toolCalls }) : undefined,
                 ].filter(Boolean).join(' · ')
               const statsAge = hasLastRun ? waitingAge(lastRunAt) : ''
@@ -7460,7 +7691,16 @@ window.__ModuleLoader__.load({
               origin: asText(asRecord(entry).origin),
               live: asRecord(entry).live === false ? false : undefined,
               tokens: Number(asRecord(entry).tokens) || 0,
+              freshTokens: Number(asRecord(entry).freshTokens) || 0,
+              cacheReadTokens: Number(asRecord(entry).cacheReadTokens) || 0,
+              cacheWriteTokens: Number(asRecord(entry).cacheWriteTokens) || 0,
+              reasoningTokens: Number(asRecord(entry).reasoningTokens) || 0,
+              cost: Number(asRecord(entry).cost) || 0,
+              costIncomplete: asRecord(entry).costIncomplete === true,
+              currency: asText(asRecord(entry).currency),
               toolCalls: Number(asRecord(entry).toolCalls) || 0,
+              model: asText(asRecord(entry).model),
+              modelInfo: asRecord(entry).modelInfo ?? null,
               lastRun: asRecord(entry).lastRun ?? null,
               agent: agentById.get(sessionId),
             }
@@ -8275,6 +8515,7 @@ window.__ModuleLoader__.load({
           renderFilters(),
           !loaded ? null : renderTaskBar(),
           !loaded ? null : renderPipelineHeader(),
+          !loaded ? null : renderModelPolicyForm(),
           !loaded ? null : renderPipeStrip(),
           !loaded ? null : h('div', {
             key: 'bus-channel', 'data-pm-bus-channel': '1', 'aria-hidden': 'true',

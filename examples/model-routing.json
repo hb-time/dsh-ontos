@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "currency": "USD",
+  "models": {
+    "opencode-go::deepseek-v4-pro": { "supportsVision": false, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "opencode-go::deepseek-v4.1-flash": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "opencode-go::qwen3.8-max": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "opencode-go::claude-haiku-5-5": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "opencode-go::gemini-4-argon": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "opencode-go::glm-5.3": { "supportsVision": false, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "opencode-go::glm-5.3-flash": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "opencode-go::kimi-k3": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "minimax-cn::MiniMax-M4": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } },
+    "minimax-cn::MiniMax-M3": { "supportsVision": true, "pricing": { "input": null, "output": null, "cacheRead": null, "cacheWrite": null } }
+  },
+  "roles": {
+    "ORCHESTRATE": [{ "provider": "opencode-go", "model": "deepseek-v4-pro" }],
+    "EXECUTE": [{ "provider": "opencode-go", "model": "deepseek-v4-pro" }],
+    "EXECUTE:default": [{ "provider": "opencode-go", "model": "deepseek-v4-pro" }],
+    "EXECUTE:coding": [
+      { "provider": "opencode-go", "model": "deepseek-v4-pro" },
+      { "provider": "opencode-go", "model": "qwen3.8-max" }
+    ],
+    "EXECUTE:frontend": [
+      { "provider": "opencode-go", "model": "qwen3.8-max" },
+      { "provider": "opencode-go", "model": "claude-haiku-5-5" }
+    ],
+    "EXECUTE:art": [
+      { "provider": "minimax-cn", "model": "MiniMax-M4" },
+      { "provider": "opencode-go", "model": "gemini-4-argon" }
+    ],
+    "VALIDATE": [
+      { "provider": "opencode-go", "model": "gemini-4-argon" },
+      { "provider": "opencode-go", "model": "qwen3.8-max" }
+    ],
+    "VALIDATE:default": [
+      { "provider": "opencode-go", "model": "gemini-4-argon" },
+      { "provider": "opencode-go", "model": "qwen3.8-max" }
+    ]
+  }
+}

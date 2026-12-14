@@ -8,6 +8,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -295,6 +296,28 @@ function defaultPipelineStateFile() {
   return home.length > 0 ? join(home, 'programmatter', 'pipeline-state.json') : undefined
 }
 
+/**
+ * Profile-level model routing matrix: role → route defaults, vision
+ * capabilities and the per-1M price table. Kept outside business code so an
+ * operator can change models/prices without a plugin build.
+ */
+function defaultModelRoutingFile() {
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  return home.length > 0 ? join(home, 'programmatter', 'model-routing.json') : undefined
+}
+
+function loadModelRouting(file) {
+  if (file === undefined) return undefined
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return parsed !== null && typeof parsed === 'object' ? parsed : undefined
+  } catch {
+    // Missing/invalid config simply leaves routing unconfigured: recruits keep
+    // inheriting the parent Agent model instead of failing activation.
+    return undefined
+  }
+}
+
 /** A takeover object only exists after `begin`, so invoke must be allowed to create it. */
 function takeoverMarked(provider) {
   provider.createOnInvoke = true
@@ -406,6 +429,8 @@ export function createBus(ctx, options = {}) {
       stateFile: options.pipelineStateFile === null
         ? undefined
         : options.pipelineStateFile ?? (options.registryFile === null ? undefined : defaultPipelineStateFile()),
+      modelRouting: options.modelRouting
+        ?? loadModelRouting(options.modelRoutingFile ?? defaultModelRoutingFile()),
     })
     const providers = [
       hubProvider(ctx, hub),

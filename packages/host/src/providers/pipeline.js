@@ -64,6 +64,8 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   set_goal: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_budget: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_policy: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_model_policy: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  select_stage_model: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   set_cruise: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   terminate: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   draft_artifact: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
@@ -87,6 +89,8 @@ const STAGE_ACTION_SPECS = Object.freeze({
   provide: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   verdict: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   recruit: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  set_model_policy: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  select_stage_model: { risk: 'R1', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const ARTIFACT_ACTION_SPECS = Object.freeze({
@@ -227,6 +231,11 @@ function intOf(value, fallback = 0) {
   return Number.isInteger(value) && value >= 0 ? value : fallback
 }
 
+function finiteNumberOr(value, fallback = 0) {
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? number : fallback
+}
+
 function stateSnapshot(runtime) {
   const pipelines = {}
   for (const [root, state] of runtime.pipelines) {
@@ -237,14 +246,23 @@ function stateSnapshot(runtime) {
         maxTurns: intOf(state.budget?.maxTurns),
         maxTokens: intOf(state.budget?.maxTokens),
         maxToolCalls: intOf(state.budget?.maxToolCalls),
+        maxCost: finiteNumberOr(state.budget?.maxCost, 0),
         onExceeded: state.budget?.onExceeded === 'terminate' ? 'terminate' : 'block',
       },
       turnsUsed: intOf(state.turnsUsed),
       tokensUsed: intOf(state.tokensUsed),
+      freshTokensUsed: intOf(state.freshTokensUsed),
+      cacheReadTokensUsed: intOf(state.cacheReadTokensUsed),
+      cacheWriteTokensUsed: intOf(state.cacheWriteTokensUsed),
+      costUsed: finiteNumberOr(state.costUsed, 0),
+      costIncomplete: state.costIncomplete === true,
+      costCurrency: typeof state.costCurrency === 'string' ? state.costCurrency : 'USD',
       toolCallsUsed: intOf(state.toolCallsUsed),
       pendingAdvance: state.pendingAdvance ?? null,
       cruise: state.cruise ?? null,
       stagePolicies: state.stagePolicies ?? {},
+      modelPolicies: state.modelPolicies ?? {},
+      memberRoutes: state.memberRoutes ?? {},
       terminated: state.terminated === true,
       terminatedReason: typeof state.terminatedReason === 'string' ? state.terminatedReason : null,
       createdAt: intOf(state.createdAt),
@@ -274,10 +292,11 @@ function stateSnapshot(runtime) {
     meterCount += 1
     meters[sessionId] = {
       seq: intOf(cache.seq),
-      tokens: intOf(cache.tokens),
+      ...usageTotalsOfMeter(cache),
       toolCalls: intOf(cache.toolCalls),
+      byModel: cache.byModel ?? {},
       // Persist the last-run receipt so a restarted panel still shows what the
-      // last turn did, even when the session itself is cold.
+      // last turn did and cost, even when the session itself is cold.
       lastRun: cache.lastRun ?? null,
     }
   }
@@ -371,10 +390,17 @@ function loadRuntimeState(runtime) {
         maxTurns: intOf(entry.budget?.maxTurns),
         maxTokens: intOf(entry.budget?.maxTokens),
         maxToolCalls: intOf(entry.budget?.maxToolCalls),
+        maxCost: finiteNumberOr(entry.budget?.maxCost, 0),
         onExceeded: entry.budget?.onExceeded === 'terminate' ? 'terminate' : 'block',
       },
       turnsUsed: intOf(entry.turnsUsed),
       tokensUsed: intOf(entry.tokensUsed),
+      freshTokensUsed: intOf(entry.freshTokensUsed),
+      cacheReadTokensUsed: intOf(entry.cacheReadTokensUsed),
+      cacheWriteTokensUsed: intOf(entry.cacheWriteTokensUsed),
+      costUsed: finiteNumberOr(entry.costUsed, 0),
+      costIncomplete: entry.costIncomplete === true,
+      costCurrency: typeof entry.costCurrency === 'string' ? entry.costCurrency : 'USD',
       toolCallsUsed: intOf(entry.toolCallsUsed),
       cruise: (() => {
         const raw = entry.cruise
@@ -408,6 +434,46 @@ function loadRuntimeState(runtime) {
           if (!STAGES.includes(stage) || policy === null || typeof policy !== 'object') continue
           const preset = textOf(policy.preset)
           if (preset !== undefined && preset.length > 0) policies[stage] = { preset: preset.slice(0, 120) }
+        }
+        return policies
+      })(),
+      memberRoutes: (() => {
+        const routes = {}
+        const raw = entry.memberRoutes
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return routes
+        for (const [sessionId, route] of Object.entries(raw)) {
+          if (typeof sessionId !== 'string' || route === null || typeof route !== 'object') continue
+          const provider = textOf(route.provider)
+          const model = textOf(route.model)
+          if (provider === undefined || model === undefined) continue
+          routes[sessionId] = {
+            provider, model,
+            ...textOf(route.reasoningEffort) === undefined ? {} : { reasoningEffort: textOf(route.reasoningEffort) },
+            ...textOf(route.source) === undefined ? {} : { source: textOf(route.source) },
+            ...Number.isFinite(Number(route.at)) ? { at: Number(route.at) } : {},
+          }
+        }
+        return routes
+      })(),
+      modelPolicies: (() => {
+        const policies = {}
+        const raw = entry.modelPolicies
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return policies
+        for (const [stage, byRole] of Object.entries(raw)) {
+          if (!STAGES.includes(stage) || byRole === null || typeof byRole !== 'object' || Array.isArray(byRole)) continue
+          const roles = {}
+          for (const [role, route] of Object.entries(byRole)) {
+            if (route === null || typeof route !== 'object' || Array.isArray(route)) continue
+            const provider = textOf(route.provider)
+            const model = textOf(route.model)
+            if (provider === undefined || model === undefined) continue
+            roles[role] = {
+              provider, model,
+              ...textOf(route.reasoningEffort) === undefined ? {} : { reasoningEffort: textOf(route.reasoningEffort) },
+              ...Array.isArray(route.fallback) ? { fallback: route.fallback.filter(item => item !== null && typeof item === 'object') } : {},
+            }
+          }
+          if (Object.keys(roles).length > 0) policies[stage] = roles
         }
         return policies
       })(),
@@ -497,9 +563,20 @@ function loadRuntimeState(runtime) {
       if (typeof sessionId !== 'string' || sessionId.length === 0) continue
       if (cache === null || typeof cache !== 'object') continue
       const seq = intOf(cache.seq)
-      const tokens = intOf(cache.tokens)
       const toolCalls = intOf(cache.toolCalls)
-      if (seq < 0 || tokens < 0 || toolCalls < 0) continue
+      if (seq < 0 || toolCalls < 0) continue
+      const hasSplit = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'total']
+        .every(field => cache[field] === undefined || Number.isFinite(Number(cache[field])))
+      const totals = hasSplit
+        ? usageTotalsOfMeter(cache)
+        : { ...emptyUsageTotals(), input: intOf(cache.tokens), total: intOf(cache.tokens) }
+      const byModel = {}
+      if (cache.byModel !== null && typeof cache.byModel === 'object' && !Array.isArray(cache.byModel)) {
+        for (const [key, usage] of Object.entries(cache.byModel)) {
+          if (typeof key !== 'string' || usage === null || typeof usage !== 'object') continue
+          byModel[key] = usageTotalsOfMeter(usage)
+        }
+      }
       const rawRun = cache.lastRun
       const lastRun = rawRun !== null && typeof rawRun === 'object' && Number.isFinite(Number(rawRun.at))
         ? {
@@ -507,13 +584,22 @@ function loadRuntimeState(runtime) {
           durationMs: Number.isFinite(Number(rawRun.durationMs)) ? Math.max(0, Number(rawRun.durationMs)) : null,
           toolCalls: Math.max(0, intOf(rawRun.toolCalls)),
           tokens: Math.max(0, intOf(rawRun.tokens)),
+          freshTokens: Math.max(0, intOf(rawRun.freshTokens)),
+          cacheReadTokens: Math.max(0, intOf(rawRun.cacheReadTokens)),
+          inputTokens: Math.max(0, intOf(rawRun.inputTokens)),
+          outputTokens: Math.max(0, intOf(rawRun.outputTokens)),
+          cacheWriteTokens: Math.max(0, intOf(rawRun.cacheWriteTokens)),
+          reasoningTokens: Math.max(0, intOf(rawRun.reasoningTokens)),
+          cost: Number.isFinite(Number(rawRun.cost)) ? Number(rawRun.cost) : 0,
+          costIncomplete: rawRun.costIncomplete === true,
+          currency: typeof rawRun.currency === 'string' ? rawRun.currency : 'USD',
           tools: rawRun.tools !== null && typeof rawRun.tools === 'object' && !Array.isArray(rawRun.tools)
             ? Object.fromEntries(Object.entries(rawRun.tools).filter(([name, count]) => typeof name === 'string' && Number.isFinite(Number(count))).map(([name, count]) => [name, Number(count)]))
             : {},
           text: typeof rawRun.text === 'string' ? rawRun.text.slice(0, 240) : null,
         }
         : null
-      runtime.tokenCache.set(sessionId, { seq, tokens, toolCalls, lastRun })
+      runtime.tokenCache.set(sessionId, { seq, ...totals, toolCalls, byModel, lastRun })
       restored += 1
     }
   }
@@ -541,15 +627,253 @@ function ensureRuntimeUsable(runtime) {
   return runtime.disposed === true ? fail('NOT_SUPPORTED', 'the pipeline runtime was disposed') : undefined
 }
 
-/** Tokens carried by one usage record (totalTokens wins; 0 when unusable). */
-function tokensOfUsage(usage) {
-  if (usage === null || typeof usage !== 'object') return 0
-  const total = Number(usage.totalTokens)
-  if (Number.isFinite(total) && total > 0) return Math.round(total)
-  const input = Number(usage.inputTokens)
-  const output = Number(usage.outputTokens)
-  const summed = (Number.isFinite(input) ? input : 0) + (Number.isFinite(output) ? output : 0)
-  return Number.isFinite(summed) && summed > 0 ? Math.round(summed) : 0
+/**
+ * Split one LLM usage record into the disjoint buckets the Host defines:
+ * `inputTokens` is uncached input only, `cacheRead/cacheWrite` are separate
+ * prompt buckets, and `reasoningTokens` is a SUBSET of `outputTokens` (the
+ * Host token meter rejects reasoning > output). Therefore:
+ *   billedPrompt = input + cacheRead + cacheWrite
+ *   total        = totalTokens when exact, else billedPrompt + output
+ *   fresh        = input + cacheWrite + output (cache reads are not new work)
+ * Reasoning is informational and must never be added to total or cost again.
+ */
+function usageOfRecord(usage) {
+  const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0, valid: false }
+  if (usage === null || typeof usage !== 'object') return empty
+  const count = value => Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.round(Number(value)) : undefined
+  const input = count(usage.inputTokens)
+  const output = count(usage.outputTokens)
+  if (input === undefined || output === undefined) {
+    // Some older/seeded payloads only carried a provider total. Keep metering
+    // alive by treating the known total as fresh input; a real Host record
+    // always carries the disjoint input/output pair, so this is compatibility
+    // only and never double counts because the message is counted once.
+    const soleTotal = count(usage.totalTokens)
+    if (soleTotal === undefined || soleTotal <= 0) return empty
+    return { ...empty, input: soleTotal, total: soleTotal, valid: true }
+  }
+  const cacheRead = count(usage.cacheReadTokens) ?? 0
+  const cacheWrite = count(usage.cacheWriteTokens) ?? 0
+  const reasoningRaw = count(usage.reasoningTokens) ?? 0
+  const reasoning = Math.min(reasoningRaw, output)
+  const billedPrompt = input + cacheRead + cacheWrite
+  const exactTotal = count(usage.totalTokens)
+  // totalTokens is the provider's exact full-call total when present; an older
+  // seeded record may be internally inconsistent, but it is still the total the
+  // Host logged, so meter it once instead of re-deriving a larger number.
+  let total = exactTotal !== undefined ? exactTotal : billedPrompt + output
+  // Degenerate seeds may carry only a total with a zero prompt/output pair.
+  // Attribute that total to fresh input once, so legacy meters keep working
+  // without inventing a cache split that the record never had.
+  if (total > 0 && billedPrompt === 0 && output === 0) {
+    return { ...empty, input: total, total, valid: true }
+  }
+  return { input, output, cacheRead, cacheWrite, reasoning, total, valid: true }
+}
+
+/** Which provider/model produced one assistant message (source route). */
+function routeOfMessage(event) {
+  const message = event?.data?.message ?? event?.message
+  const source = message?.source
+  if (source === null || typeof source !== 'object') return undefined
+  const provider = textOf(source.provider)
+  const model = textOf(source.model)
+  return provider === undefined || model === undefined ? undefined : { provider, model }
+}
+
+function routeKeyOf(provider, model) {
+  return `${provider}::${model}`
+}
+
+function finitePrice(value) {
+  // null/empty means "price not configured"; Number(null) would otherwise turn
+  // it into a free model and falsely complete the ledger.
+  if (value === null || value === undefined || value === '') return undefined
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? number : undefined
+}
+
+/**
+ * Profile-level model routing config. Business code carries no model matrix:
+ * everything here arrives from the profile file (`model-routing.json`) or a
+ * test fixture, and defaults are empty so an unconfigured host simply keeps
+ * inheriting the parent Agent's model.
+ */
+function normalizeModelRouting(raw) {
+  const config = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const models = {}
+  if (config.models !== null && typeof config.models === 'object' && !Array.isArray(config.models)) {
+    for (const [key, entry] of Object.entries(config.models)) {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+      const provider = textOf(entry.provider) ?? key.split('::')[0]
+      const model = textOf(entry.model) ?? key.split('::').slice(1).join('::')
+      if (provider === undefined || model === undefined) continue
+      const pricingRaw = entry.pricing !== null && typeof entry.pricing === 'object' ? entry.pricing : {}
+      const pricing = {
+        input: finitePrice(pricingRaw.input),
+        output: finitePrice(pricingRaw.output),
+        cacheRead: finitePrice(pricingRaw.cacheRead),
+        cacheWrite: finitePrice(pricingRaw.cacheWrite),
+        // Reasoning is a subset of output; accepted for documentation only.
+        reasoning: finitePrice(pricingRaw.reasoning),
+      }
+      const priced = ['input', 'output', 'cacheRead', 'cacheWrite'].some(field => pricing[field] !== undefined)
+      models[routeKeyOf(provider, model)] = {
+        provider,
+        model,
+        supportsVision: entry.supportsVision === true,
+        priced,
+        pricing,
+      }
+    }
+  }
+  const roles = {}
+  if (config.roles !== null && typeof config.roles === 'object' && !Array.isArray(config.roles)) {
+    for (const [key, value] of Object.entries(config.roles)) {
+      const list = Array.isArray(value) ? value : [value]
+      const routes = []
+      for (const candidate of list) {
+        if (candidate === null || typeof candidate !== 'object') continue
+        const provider = textOf(candidate.provider)
+        const model = textOf(candidate.model)
+        if (provider === undefined || model === undefined) continue
+        routes.push({
+          provider,
+          model,
+          ...textOf(candidate.reasoningEffort) === undefined ? {} : { reasoningEffort: textOf(candidate.reasoningEffort) },
+        })
+      }
+      if (routes.length > 0) roles[key] = routes
+    }
+  }
+  const currency = textOf(config.currency)
+  return { version: 1, currency: currency === undefined ? 'USD' : currency.slice(0, 12), models, roles }
+}
+
+function configuredModel(routing, provider, model) {
+  if (routing === undefined || routing === null) return undefined
+  return routing.models[routeKeyOf(provider, model)]
+}
+
+/** Candidate routes for a stage/role, most specific first (profile only). */
+function configuredRoutes(routing, stage, role) {
+  if (routing === undefined || routing === null) return []
+  const keys = []
+  if (role !== undefined) keys.push(`${stage}:${role}`)
+  keys.push(stage)
+  if (role !== undefined) keys.push(`${stage}:default`)
+  if (role === undefined) keys.push(`${stage}:default`)
+  const routes = []
+  for (const key of keys) {
+    for (const route of routing.roles[key] ?? []) routes.push(route)
+  }
+  return routes
+}
+
+function emptyUsageTotals() {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 }
+}
+
+function usageTotalsOfMeter(meter) {
+  return {
+    input: intOf(meter?.input),
+    output: intOf(meter?.output),
+    cacheRead: intOf(meter?.cacheRead),
+    cacheWrite: intOf(meter?.cacheWrite),
+    reasoning: intOf(meter?.reasoning),
+    total: intOf(meter?.total),
+  }
+}
+
+function addUsageTotals(target, usage) {
+  target.input += usage.input
+  target.output += usage.output
+  target.cacheRead += usage.cacheRead
+  target.cacheWrite += usage.cacheWrite
+  target.reasoning += usage.reasoning
+  target.total += usage.total
+  return target
+}
+
+function derivedUsage(summary) {
+  const billedPrompt = summary.input + summary.cacheRead + summary.cacheWrite
+  return {
+    ...summary,
+    billedPrompt,
+    fresh: summary.input + summary.cacheWrite + summary.output,
+    cacheHit: summary.cacheRead,
+  }
+}
+
+function emptyMeter() {
+  return { seq: 0, ...emptyUsageTotals(), toolCalls: 0, byModel: {}, lastRun: null, digest: null, legacy: false }
+}
+
+/** USD/currency cost for one route's usage; unpriced routes stay incomplete. */
+function costOfRouteUsage(routing, key, usage) {
+  const entry = configuredModel(routing, key.split('::')[0], key.split('::').slice(1).join('::'))
+  if (entry === undefined || entry.priced !== true) {
+    return { cost: 0, priced: false }
+  }
+  const price = entry.pricing
+  const cost = (usage.input / 1e6) * (price.input ?? 0)
+    + (usage.output / 1e6) * (price.output ?? 0)
+    + (usage.cacheRead / 1e6) * (price.cacheRead ?? 0)
+    + (usage.cacheWrite / 1e6) * (price.cacheWrite ?? 0)
+  return { cost: Number.isFinite(cost) ? cost : 0, priced: true }
+}
+
+/**
+ * Cost + incompleteness for a byModel map. A route with usage but no price
+ * marks the ledger incomplete instead of pretending it cost zero.
+ */
+function costOfByModel(routing, byModel) {
+  let cost = 0
+  let priced = 0
+  let unpriced = 0
+  const currency = routing?.currency ?? 'USD'
+  for (const [key, usage] of Object.entries(byModel ?? {})) {
+    const total = intOf(usage?.total)
+    const outcome = costOfRouteUsage(routing, key, usage)
+    if (outcome.priced) priced += 1
+    else if (total > 0) unpriced += 1
+    cost += outcome.cost
+  }
+  return {
+    cost: Math.round(cost * 1e6) / 1e6,
+    costIncomplete: unpriced > 0,
+    unpricedRoutes: unpriced,
+    pricedRoutes: priced,
+    currency,
+  }
+}
+
+function meterSummary(meter, routing) {
+  const totals = derivedUsage(usageTotalsOfMeter(meter))
+  const cost = costOfByModel(routing, meter?.byModel)
+  return { ...totals, cost, toolCalls: intOf(meter?.toolCalls) }
+}
+
+/** Fold per-session meters into one pipeline total (without double counting). */
+function sumMeters(runtime, meterList) {
+  const totals = emptyUsageTotals()
+  let toolCalls = 0
+  const byModel = {}
+  for (const meter of meterList) {
+    addUsageTotals(totals, usageTotalsOfMeter(meter))
+    toolCalls += intOf(meter?.toolCalls)
+    for (const [key, usage] of Object.entries(meter?.byModel ?? {})) {
+      const bucket = byModel[key] ?? (byModel[key] = emptyUsageTotals())
+      addUsageTotals(bucket, usageTotalsOfMeter(usage))
+    }
+  }
+  const summary = derivedUsage(totals)
+  return {
+    ...summary,
+    toolCalls,
+    byModel,
+    cost: costOfByModel(runtime?.modelRouting, byModel),
+  }
 }
 
 /** Remember pipeline member sessions so retired executors keep their tokens. */
@@ -577,31 +901,30 @@ function rememberSessions(runtime, state, ids) {
 }
 
 /**
- * Pull token usage from the sessions service: every known member session's
- * `assistant/message` events carry provider usage. Scanning is incremental via
- * a per-session sequence watermark, so each event is counted once.
+ * Pull token usage from the sessions service. Every known member session's
+ * `assistant/message` events carry provider usage; scanning is incremental via
+ * a per-session sequence watermark so each event is counted exactly once.
+ * Buckets are disjoint (see usageOfRecord), and cached prompt tokens are kept
+ * separate from fresh ones instead of inflating the uncached meter.
  */
 function pullTokenUsage(runtime, state, rootSessionId) {
   const sessions = runtime.sessions
-  if (sessions === undefined || sessions === null || typeof sessions.get !== 'function') {
-    return Math.max(intOf(state?.tokensUsed), runtime.tokensByRoot?.get(rootSessionId) ?? 0)
-  }
   const known = new Set([rootSessionId, ...(Array.isArray(state?.knownSessions) ? state.knownSessions : [])])
-  let total = 0
-  let toolCalls = 0
+  const meters = []
   for (const sessionId of known) {
     let session
     try {
-      session = sessions.get(sessionId)
+      session = sessions === undefined || sessions === null || typeof sessions.get !== 'function'
+        ? undefined
+        : sessions.get(sessionId)
     } catch {
       session = undefined
     }
-    const cache = runtime.tokenCache.get(sessionId) ?? { seq: 0, tokens: 0, toolCalls: 0 }
+    const cache = runtime.tokenCache.get(sessionId) ?? emptyMeter()
     if (session === undefined || session === null) {
       // A retired/cold session may no longer be readable; its persisted meter
       // still counts toward the pipeline budget.
-      total += cache.tokens
-      toolCalls += cache.toolCalls
+      meters.push(cache)
       continue
     }
     let end = Number(session.seq)
@@ -613,44 +936,59 @@ function pullTokenUsage(runtime, state, rootSessionId) {
       } catch {
         events = []
       }
-      const digest = cache.digest ?? { startedAt: null, toolCalls: 0, tokens: 0, text: null, tools: {} }
+      const digest = cache.digest ?? {
+        startedAt: null, toolCalls: 0, ...emptyUsageTotals(), byModel: {}, text: null, tools: {},
+      }
       for (const event of events) {
         const type = event?.type
         if (type === 'turn/start') {
           digest.startedAt = Number(event.time) || null
           digest.toolCalls = 0
-          digest.tokens = 0
+          for (const key of Object.keys(emptyUsageTotals())) digest[key] = 0
+          digest.byModel = {}
           digest.text = null
           digest.tools = {}
           digest.active = true
           continue
         }
-        // Session events keep the projected payload under `data`; older seeded
-        // shapes may expose `usage` directly.
         if (type === 'assistant/message') {
-          const usageTokens = tokensOfUsage(event.data?.usage ?? event.usage)
-          cache.tokens += usageTokens
-          digest.tokens += usageTokens
+          const usage = usageOfRecord(event.data?.usage ?? event.usage)
+          if (usage.valid === true) {
+            addUsageTotals(cache, usage)
+            addUsageTotals(digest, usage)
+            const route = routeOfMessage(event)
+            if (route !== undefined) {
+              const key = routeKeyOf(route.provider, route.model)
+              addUsageTotals(cache.byModel[key] ?? (cache.byModel[key] = emptyUsageTotals()), usage)
+              addUsageTotals(digest.byModel[key] ?? (digest.byModel[key] = emptyUsageTotals()), usage)
+            }
+          }
           const text = digestTextOf(event)
           if (text !== undefined) digest.text = text
-        }
-        // Tool-call meter: one `tool/call` per dispatched tool invocation, so a
-        // maxToolCalls budget can stop a runaway loop between advances.
-        else if (type === 'tool/call') {
+        } else if (type === 'tool/call') {
           cache.toolCalls += 1
           digest.toolCalls += 1
           const name = textOf(event.data?.name)
           if (name !== undefined) digest.tools[name] = (digest.tools[name] ?? 0) + 1
         } else if (type === 'turn/end') {
-          // Structured last-run receipt for the member card: what the last turn
-          // did, how long it took, how much it cost, and a readable excerpt.
+          const last = derivedUsage(usageTotalsOfMeter(digest))
+          const cost = costOfByModel(runtime.modelRouting, digest.byModel)
           cache.lastRun = {
             at: Number(event.time) || null,
             durationMs: digest.startedAt === null || Number(event.time) === undefined
               ? null
               : Math.max(0, Number(event.time) - digest.startedAt),
             toolCalls: digest.toolCalls,
-            tokens: digest.tokens,
+            tokens: last.total,
+            freshTokens: last.fresh,
+            cacheReadTokens: last.cacheRead,
+            inputTokens: last.input,
+            outputTokens: last.output,
+            cacheWriteTokens: last.cacheWrite,
+            reasoningTokens: last.reasoning,
+            cost: cost.cost,
+            costIncomplete: cost.costIncomplete,
+            currency: cost.currency,
             tools: { ...digest.tools },
             text: digest.text === null ? null : digest.text.slice(0, 240),
           }
@@ -661,22 +999,40 @@ function pullTokenUsage(runtime, state, rootSessionId) {
       cache.seq = end
       runtime.tokenCache.set(sessionId, cache)
     }
-    total += cache.tokens
-    toolCalls += cache.toolCalls
+    meters.push(cache)
   }
-  const metered = Math.max(total, runtime.tokensByRoot?.get(rootSessionId) ?? 0, intOf(state?.tokensUsed))
+  if (runtime.syntheticMeters !== undefined && runtime.syntheticMeters.has(rootSessionId)) {
+    meters.push(runtime.syntheticMeters.get(rootSessionId))
+  }
+  const summary = sumMeters(runtime, meters)
+  // Legacy state written by older plugins only carried a collapsed total.
+  // Preserve it as uncosted input so budgets do not shrink after an upgrade.
+  const persistedTotal = intOf(state?.tokensUsed)
+  if (persistedTotal > summary.total) {
+    const delta = persistedTotal - summary.total
+    summary.input += delta
+    summary.total += delta
+    summary.fresh += delta
+    summary.billedPrompt += delta
+  }
   if (state !== undefined && state !== null) {
-    if (state.tokensUsed !== metered) {
-      state.tokensUsed = metered
-      // Persist the meter lazily through the same debounced write-through.
-      markDirty(runtime)
+    let changed = false
+    const assigned = {
+      tokensUsed: summary.total,
+      freshTokensUsed: summary.fresh,
+      cacheReadTokensUsed: summary.cacheRead,
+      cacheWriteTokensUsed: summary.cacheWrite,
+      costUsed: summary.cost.cost,
+      costIncomplete: summary.cost.costIncomplete,
+      costCurrency: summary.cost.currency,
+      toolCallsUsed: summary.toolCalls,
     }
-    if (intOf(state.toolCallsUsed) !== toolCalls) {
-      state.toolCallsUsed = toolCalls
-      markDirty(runtime)
+    for (const [key, value] of Object.entries(assigned)) {
+      if (state[key] !== value) { state[key] = value; changed = true }
     }
+    if (changed) markDirty(runtime)
   }
-  return metered
+  return summary
 }
 
 /** Text of one assistant message event, when the session log carries blocks. */
@@ -696,9 +1052,17 @@ function toolCallTotal(runtime, state) {
   return Math.max(intOf(state?.toolCallsUsed), 0)
 }
 
-/** Tokens metered so far for one pipeline root. */
-function tokenTotal(runtime, state, rootSessionId) {
+/**
+ * Full derived meter (total/fresh/cache/cost) for one pipeline root. The
+ * previous `tokenTotal` number contract now returns the exact total tokens.
+ */
+function pipelineMeter(runtime, state, rootSessionId) {
   return pullTokenUsage(runtime, state, rootSessionId)
+}
+
+/** Tokens metered so far for one pipeline root (exact total, cache included). */
+function tokenTotal(runtime, state, rootSessionId) {
+  return pullTokenUsage(runtime, state, rootSessionId).total
 }
 
 /** True when the pipeline was explicitly terminated (no state creation). */
@@ -726,12 +1090,22 @@ function ensurePipelineState(runtime, rootSessionId) {
     const at = runtime.now()
     state = {
       goal: '',
-      budget: { maxTurns: 0, maxTokens: 0, maxToolCalls: 0, onExceeded: 'block' },
+      budget: { maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 0, onExceeded: 'block' },
       turnsUsed: 0,
       tokensUsed: 0,
+      freshTokensUsed: 0,
+      cacheReadTokensUsed: 0,
+      cacheWriteTokensUsed: 0,
+      costUsed: 0,
+      costIncomplete: false,
+      costCurrency: 'USD',
       toolCallsUsed: 0,
       /** Per-stage execution policy (VALIDATE can pin a read-only agent preset). */
       stagePolicies: {},
+      /** Stage/role model overrides: { stage: { role|default: route } }. */
+      modelPolicies: {},
+      /** Resolved route per member session, kept after the child goes cold. */
+      memberRoutes: {},
       /** A refused advance is retried a bounded number of times. */
       pendingAdvance: null,
       /** Bounded semi-automatic hand-off ("cruise"): off by default. */
@@ -805,6 +1179,16 @@ function sessionRecord(id, session, agent, approvalPending) {
       ?? textOf(read(session, 'status.parentSessionId'))
       ?? textOf(read(session, 'status.parentSession')),
     lane: textOf(read(agent, 'status.lane')),
+    model: textOf(read(agent, 'status.model')),
+    modelInfo: (() => {
+      const info = read(agent, 'status.modelInfo')
+      if (!isRecord(info)) return undefined
+      return clean({
+        provider: textOf(info.provider),
+        model: textOf(info.model),
+        reasoningEffort: textOf(info.reasoningEffort),
+      })
+    })(),
     // dsh/session is the authority on liveness: the agent projection can keep
     // lane=RUN after a subagent's turn ended (retired session), so member state
     // must clamp to the session's live flag instead of trusting a stale lane.
@@ -903,6 +1287,8 @@ function memberOf(record, rootSessionId) {
     state: memberState(record),
     origin: record.origin ?? (record.id === rootSessionId ? 'root' : null),
     ...record.live === undefined ? {} : { live: record.live },
+    ...record.model === undefined ? {} : { model: record.model },
+    ...record.modelInfo === undefined ? {} : { modelInfo: record.modelInfo },
   }
 }
 
@@ -1080,20 +1466,24 @@ async function performAdvance(runtime, env, hub, rootSessionId, stage, requested
   }
   const turnsUsed = Number(state.turnsUsed) || 0
   const maxTurns = Number(state.budget?.maxTurns) || 0
-  const metersUsed = { turns: turnsUsed, tokens: tokenTotal(runtime, state, rootSessionId), tools: toolCallTotal(runtime, state) }
+  const currentMeter = pipelineMeter(runtime, state, rootSessionId)
+  const maxCost = finiteNumberOr(state.budget?.maxCost, 0)
+  const metersUsed = { turns: turnsUsed, tokens: currentMeter.fresh, tools: currentMeter.toolCalls, cost: currentMeter.cost.cost }
   const limits = {
     turns: maxTurns,
     tokens: Number(state.budget?.maxTokens) || 0,
     tools: Number(state.budget?.maxToolCalls) || 0,
+    cost: maxCost,
   }
-  const exhausted = ['turns', 'tokens', 'tools'].find(kind => limits[kind] > 0 && metersUsed[kind] >= limits[kind])
+  const exhausted = ['turns', 'tokens', 'tools', 'cost'].find(kind => limits[kind] > 0 && metersUsed[kind] >= limits[kind])
   if (exhausted !== undefined) {
-    const label = exhausted === 'turns' ? 'turn' : exhausted === 'tokens' ? 'token' : 'tool-call'
+    const label = exhausted === 'turns' ? 'turn' : exhausted === 'tokens' ? 'fresh-token' : exhausted === 'tools' ? 'tool-call' : 'cost'
     const unit = exhausted === 'tokens' ? ' tokens' : exhausted === 'tools' ? ' calls' : ''
     const detail = `${label} budget is exhausted (${metersUsed[exhausted]}/${limits[exhausted]}${unit})`
     const budgetDetails = {
-      maxTurns, maxTokens: limits.tokens, maxToolCalls: limits.tools,
-      turnsUsed: metersUsed.turns, tokensUsed: metersUsed.tokens, toolCallsUsed: metersUsed.tools,
+      maxTurns, maxTokens: limits.tokens, maxToolCalls: limits.tools, maxCost,
+      turnsUsed: metersUsed.turns, tokensUsed: metersUsed.tokens, toolCallsUsed: metersUsed.tools, costUsed: metersUsed.cost,
+      costIncomplete: currentMeter.cost.costIncomplete,
     }
     if (state.budget?.onExceeded === 'terminate') {
       if (state.terminated !== true) {
@@ -1205,6 +1595,96 @@ function recruitPromptText(runtime, rootSessionId, stage, instruction) {
   return lines.join('\n')
 }
 
+function normalizeRouteCandidate(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const provider = textOf(raw.provider)
+  const model = textOf(raw.model)
+  if (provider === undefined || model === undefined) return undefined
+  return {
+    provider,
+    model,
+    ...textOf(raw.reasoningEffort) === undefined ? {} : { reasoningEffort: textOf(raw.reasoningEffort) },
+  }
+}
+
+/** Role-specific additional routes persisted on a pipeline policy. */
+function policyRouteCandidates(state, stage, role) {
+  const byRole = state.modelPolicies?.[stage]
+  if (byRole === null || typeof byRole !== 'object') return []
+  const keys = [role === undefined ? 'default' : role, 'default']
+  const routes = []
+  for (const key of [...new Set(keys)]) {
+    const policy = byRole[key]
+    if (policy === null || typeof policy !== 'object') continue
+    const route = normalizeRouteCandidate(policy)
+    if (route !== undefined) routes.push(route)
+    for (const fallback of Array.isArray(policy.fallback) ? policy.fallback : []) {
+      const candidate = normalizeRouteCandidate(fallback)
+      if (candidate !== undefined) routes.push(candidate)
+    }
+  }
+  return routes
+}
+
+function roleNeedsVision(role, requires) {
+  const normalized = textOf(role)?.toLowerCase()
+  if (normalized === 'frontend' || normalized === 'art' || normalized === 'vision' || normalized === 'design') return true
+  return Array.isArray(requires) && requires.map(item => String(item).toLowerCase()).includes('vision')
+}
+
+function routeVisionCapability(runtime, route) {
+  const entry = configuredModel(runtime.modelRouting, route.provider, route.model)
+  return entry !== undefined && entry.supportsVision === true
+}
+
+/**
+ * Resolve one recruit route with the mandated precedence:
+ * recruit explicit > pipeline stage/role policy > profile role matrix >
+ * agent-default inheritance. Vision guards are strict: a role or task that
+ * requires vision NEVER silently downgrades to a text-only/unknown model.
+ */
+function resolveRecruitRoute(runtime, state, stage, options) {
+  const role = textOf(options?.role)
+  const requiresVision = roleNeedsVision(role, options?.requires)
+  const explicit = normalizeRouteCandidate(options?.agentOptions)
+    ?? normalizeRouteCandidate({ provider: options?.provider, model: options?.model, reasoningEffort: options?.reasoningEffort })
+  const groups = []
+  if (explicit !== undefined) groups.push({ source: 'recruit', routes: [explicit] })
+  const policyRoutes = policyRouteCandidates(state, stage, role)
+  if (policyRoutes.length > 0) groups.push({ source: 'pipeline-policy', routes: policyRoutes })
+  const profileRoutes = configuredRoutes(runtime.modelRouting, stage, role)
+  if (profileRoutes.length > 0) groups.push({ source: 'profile', routes: profileRoutes })
+  const tried = []
+  for (const group of groups) {
+    for (const route of group.routes) {
+      const supportsVision = routeVisionCapability(runtime, route)
+      tried.push({ ...route, source: group.source, supportsVision })
+      if (requiresVision === true && supportsVision !== true) continue
+      return { ok: true, route, source: group.source, supportsVision, requiresVision, tried }
+    }
+    // An explicit recruit route or an explicit pipeline policy that cannot
+    // serve a vision task is a hard error: falling through to the profile
+    // matrix would silently ignore the operator's explicit choice.
+    if (requiresVision === true && (group.source === 'recruit' || group.source === 'pipeline-policy')) {
+      return {
+        ok: false,
+        code: 'PRECONDITION_FAILED',
+        message: `the explicit ${group.source === 'recruit' ? 'recruit route' : 'pipeline model policy'} has no vision-capable candidate; refusing to fall back to another route silently`,
+        details: { stage, role: role ?? null, source: group.source, tried },
+      }
+    }
+  }
+  if (requiresVision === true) {
+    return {
+      ok: false,
+      code: 'PRECONDITION_FAILED',
+      message: `role "${role ?? 'task'}" requires a vision-capable model, but no resolved route has supportsVision=true; refusing to downgrade to a text-only model`,
+      details: { stage, role: role ?? null, requires: options?.requires ?? null, tried },
+    }
+  }
+  return { ok: true, route: undefined, source: 'inherit', supportsVision: false, requiresVision, tried }
+}
+
 /**
  * Spawn-on-advance: recruit a fresh subagent into a stage that has no live
  * member (retired executors cannot be woken). Uses the Host subagent service
@@ -1221,18 +1701,23 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   if (state.paused === true) return { ok: false, code: 'CONFLICT', message: 'the pipeline is paused; resume it before recruiting', details: { paused: true } }
   const turnsUsed = Number(state.turnsUsed) || 0
   const maxTurns = Number(state.budget?.maxTurns) || 0
-  const tokensUsedNow = tokenTotal(runtime, state, rootSessionId)
+  const currentMeter = pipelineMeter(runtime, state, rootSessionId)
+  const tokensUsedNow = currentMeter.fresh
   const maxTokens = Number(state.budget?.maxTokens) || 0
-  const toolCallsUsedNow = toolCallTotal(runtime, state)
+  const toolCallsUsedNow = currentMeter.toolCalls
   const maxToolCalls = Number(state.budget?.maxToolCalls) || 0
+  const maxCost = finiteNumberOr(state.budget?.maxCost, 0)
   if (maxTurns > 0 && turnsUsed >= maxTurns) {
     return { ok: false, code: 'CONFLICT', message: `the pipeline turn budget is exhausted (${turnsUsed}/${maxTurns}); raise maxTurns with set_budget or terminate`, details: { maxTurns, turnsUsed } }
   }
   if (maxTokens > 0 && tokensUsedNow >= maxTokens) {
-    return { ok: false, code: 'CONFLICT', message: `the pipeline token budget is exhausted (${tokensUsedNow}/${maxTokens}); raise maxTokens with set_budget or terminate`, details: { maxTokens, tokensUsed: tokensUsedNow } }
+    return { ok: false, code: 'CONFLICT', message: `the pipeline fresh-token budget is exhausted (${tokensUsedNow}/${maxTokens}); cache reads are not charged twice, raise maxTokens with set_budget or terminate`, details: { maxTokens, freshTokensUsed: tokensUsedNow, cacheReadTokensUsed: currentMeter.cacheRead } }
   }
   if (maxToolCalls > 0 && toolCallsUsedNow >= maxToolCalls) {
     return { ok: false, code: 'CONFLICT', message: `the pipeline tool-call budget is exhausted (${toolCallsUsedNow}/${maxToolCalls}); raise maxToolCalls with set_budget or terminate`, details: { maxToolCalls, toolCallsUsed: toolCallsUsedNow } }
+  }
+  if (maxCost > 0 && currentMeter.cost.cost >= maxCost) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline cost budget is exhausted (${currentMeter.cost.cost}/${maxCost} ${currentMeter.cost.currency}); raise maxCost with set_budget or terminate`, details: { maxCost, costUsed: currentMeter.cost.cost, costIncomplete: currentMeter.cost.costIncomplete } }
   }
   const observation = observeStore(hub)
   const ids = stageIds(runtime, rootSessionId, stage, observation)
@@ -1266,6 +1751,9 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   // A stage policy can pin a read-only agent preset for VALIDATE recruits; an
   // explicit recruit preset wins over the persisted policy.
   const requestedPreset = textOf(options.preset) ?? textOf(state.stagePolicies?.[stage]?.preset)
+  const routed = resolveRecruitRoute(runtime, state, stage, options)
+  if (routed.ok !== true) return routed
+  const route = routed.route
   const startRecruit = async presetId => {
     const signal = new AbortController().signal
     return subagents.startActivation({
@@ -1277,6 +1765,9 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
       signal,
       delivery: 'caller',
       ...presetId === undefined ? {} : { agentPreset: presetId },
+      // Route fields only. `maxTokens` on agentOptions is a per-model-request
+      // completion cap, so pipeline budgets must never be forwarded here.
+      ...route === undefined ? {} : { agentOptions: { ...route } },
     })
   }
   let activation
@@ -1320,10 +1811,20 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   runtime.assignments.set(rootSessionId, overrides)
   state.turnsUsed += 1
   state.lastAdvancedAt = runtime.now()
+  state.memberRoutes = state.memberRoutes ?? {}
+  state.memberRoutes[childId] = route === undefined
+    ? { provider: 'inherit', model: 'inherit', source: routed.source, at: runtime.now() }
+    : { ...route, source: routed.source, at: runtime.now() }
   touchPipeline(runtime, state)
   return {
     ok: true,
-    recruited: { sessionId: childId, stage, preset: requestedPreset ?? null },
+    recruited: {
+      sessionId: childId,
+      stage,
+      preset: requestedPreset ?? null,
+      ...route === undefined ? {} : { model: routeKeyOf(route.provider, route.model), provider: route.provider, modelId: route.model },
+      modelSource: routed.source,
+    },
     prompt,
     ...warnings.length === 0 ? {} : { warnings },
   }
@@ -1352,10 +1853,33 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   const validateIds = stageIds(runtime, rootSessionId, 'VALIDATE', observation)
   const membersOf = ids => ids.map(id => {
     const cache = runtime.tokenCache.get(id)
+    const summary = meterSummary(cache, runtime.modelRouting)
+    const persistedRoute = state.memberRoutes?.[id]
+    const base = memberOf(recordFor(observation, id), rootSessionId)
+    const routeFallback = base.model === undefined && persistedRoute !== undefined
+      ? {
+        // Match dsh/agent's `provider/model` spelling so cold and live members
+        // expose the same route string to the panel.
+        model: `${persistedRoute.provider}/${persistedRoute.model}`,
+        modelInfo: clean({
+          provider: persistedRoute.provider,
+          model: persistedRoute.model,
+          reasoningEffort: persistedRoute.reasoningEffort,
+        }),
+      }
+      : {}
     return {
-      ...memberOf(recordFor(observation, id), rootSessionId),
-      tokens: cache?.tokens ?? 0,
-      toolCalls: cache?.toolCalls ?? 0,
+      ...base,
+      ...routeFallback,
+      tokens: summary.total,
+      freshTokens: summary.fresh,
+      cacheReadTokens: summary.cacheRead,
+      cacheWriteTokens: summary.cacheWrite,
+      reasoningTokens: summary.reasoning,
+      cost: summary.cost.cost,
+      costIncomplete: summary.cost.costIncomplete,
+      currency: summary.cost.currency,
+      toolCalls: summary.toolCalls,
       lastRun: cache?.lastRun ?? null,
     }
   })
@@ -1367,7 +1891,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   const memberIds = new Set([rootSessionId, ...orchestrateIds, ...executeIds, ...validateIds])
   rememberSessions(runtime, state, [...memberIds])
   // Refresh the persisted token meter on every derived read (incremental).
-  pullTokenUsage(runtime, state, rootSessionId)
+  const meter = pipelineMeter(runtime, state, rootSessionId)
   const terminated = state.terminated === true
   // A tool start with no end from a retired session is history, not activity:
   // keep only calls whose session is still live (hosts without a session
@@ -1414,13 +1938,42 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       note: null,
     },
   }
+  const stageMeter = ids => {
+    const caches = ids
+      .map(id => runtime.tokenCache.get(id))
+      .filter(cache => cache !== undefined)
+    const summary = sumMeters(runtime, caches)
+    return {
+      tokens: summary.total,
+      freshTokens: summary.fresh,
+      cacheReadTokens: summary.cacheRead,
+      cacheWriteTokens: summary.cacheWrite,
+      reasoningTokens: summary.reasoning,
+      toolCalls: summary.toolCalls,
+      cost: summary.cost.cost,
+      costIncomplete: summary.cost.costIncomplete,
+      currency: summary.cost.currency,
+      byModel: summary.byModel,
+    }
+  }
+  stages.ORCHESTRATE.meter = stageMeter(orchestrateIds)
+  stages.EXECUTE.meter = stageMeter(executeIds)
+  stages.VALIDATE.meter = stageMeter(validateIds)
+  stages.TOOLS.meter = stageMeter([])
+  stages.HUMAN.meter = stageMeter([])
   // One glanceable health verdict for the pipeline header: terminated, a
   // blocking human decision, an exhausted budget, a stage waiting, or ok.
-  const budgetExhausted = Number(state.budget?.maxTurns) > 0 && Number(state.turnsUsed) >= Number(state.budget.maxTurns)
+  const maxCost = finiteNumberOr(state.budget?.maxCost, 0)
+  const budgetExhausted = (Number(state.budget?.maxTurns) > 0 && Number(state.turnsUsed) >= Number(state.budget.maxTurns))
+    || (Number(state.budget?.maxTokens) > 0 && meter.fresh >= Number(state.budget.maxTokens))
+    || (maxCost > 0 && meter.cost.cost >= maxCost)
   const budgetRatios = [
     Number(state.budget?.maxTurns) > 0 ? Number(state.turnsUsed) / Number(state.budget.maxTurns) : 0,
-    Number(state.budget?.maxTokens) > 0 ? tokenTotal(runtime, state, rootSessionId) / Number(state.budget.maxTokens) : 0,
-    Number(state.budget?.maxToolCalls) > 0 ? toolCallTotal(runtime, state) / Number(state.budget.maxToolCalls) : 0,
+    // The progress bar and health use the same uncached "fresh" numerator:
+    // cache reads never inflate the token bar.
+    Number(state.budget?.maxTokens) > 0 ? meter.fresh / Number(state.budget.maxTokens) : 0,
+    Number(state.budget?.maxToolCalls) > 0 ? meter.toolCalls / Number(state.budget.maxToolCalls) : 0,
+    maxCost > 0 ? meter.cost.cost / maxCost : 0,
   ]
   const budgetPressure = Math.max(0, ...budgetRatios.filter(ratio => Number.isFinite(ratio)))
   const budgetPressureLabel = `budget at ${Math.round(budgetPressure * 100)}%`
@@ -1432,7 +1985,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       : pending.length > 0
       ? { state: 'blocked', reasons: [`${pending.length} pending decision(s)`] }
       : budgetExhausted
-        ? { state: 'blocked', reasons: [`turn budget exhausted (${state.turnsUsed}/${state.budget.maxTurns})`] }
+        ? { state: 'blocked', reasons: [`budget exhausted (${budgetPressureLabel})`] }
         : budgetPressure >= 1
           ? { state: 'blocked', reasons: [budgetPressureLabel] }
           : budgetPressure >= 0.8
@@ -1453,10 +2006,31 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       maxTurns: state.budget.maxTurns,
       maxTokens: state.budget.maxTokens,
       maxToolCalls: intOf(state.budget.maxToolCalls),
+      maxCost,
       onExceeded: state.budget.onExceeded,
       turnsUsed: state.turnsUsed,
-      tokensUsed: tokenTotal(runtime, state, rootSessionId),
-      toolCallsUsed: toolCallTotal(runtime, state),
+      // total includes cache reads; fresh is the uncached billable work the
+      // token bar uses. cacheRead is reported separately so a huge cached
+      // context can never masquerade as fresh spend.
+      tokensUsed: meter.total,
+      freshTokensUsed: meter.fresh,
+      cacheReadTokensUsed: meter.cacheRead,
+      cacheWriteTokensUsed: meter.cacheWrite,
+      reasoningTokensUsed: meter.reasoning,
+      billedPromptTokens: meter.billedPrompt,
+      costUsed: meter.cost.cost,
+      costIncomplete: meter.cost.costIncomplete,
+      costCurrency: meter.cost.currency,
+      toolCallsUsed: meter.toolCalls,
+      byModel: meter.byModel,
+      stages: {
+        ORCHESTRATE: stages.ORCHESTRATE.meter,
+        EXECUTE: stages.EXECUTE.meter,
+        TOOLS: stages.TOOLS.meter,
+        VALIDATE: stages.VALIDATE.meter,
+        HUMAN: stages.HUMAN.meter,
+      },
+      pressure: Math.round(budgetPressure * 100),
     },
     pendingAdvance: state.pendingAdvance === null || state.pendingAdvance === undefined
       ? null
@@ -1467,6 +2041,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       dropped: intOf(state.knownSessionsDropped),
     },
     stagePolicies: state.stagePolicies ?? {},
+    modelPolicies: state.modelPolicies ?? {},
     terminated,
     terminatedReason: state.terminatedReason ?? null,
     paused: state.paused === true,
@@ -1544,12 +2119,9 @@ async function runCruise(runtime, env, hub, rootSessionId) {
   const status = pipelineStatus(runtime, rootSessionId, observation)
   if (status.validation?.verdict === 'pass') { stopCruise(runtime, state, 'validation passed — hand to human'); return { ok: true, stopped: 'passed' } }
   if (arrayOf(status.stages.HUMAN.pending).length > 0) { stopCruise(runtime, state, 'human decision pending'); return { ok: true, stopped: 'human' } }
-  const budgetRatios = [
-    Number(state.budget?.maxTurns) > 0 ? Number(state.turnsUsed) / Number(state.budget.maxTurns) : 0,
-    Number(state.budget?.maxTokens) > 0 ? tokenTotal(runtime, state, rootSessionId) / Number(state.budget.maxTokens) : 0,
-    Number(state.budget?.maxToolCalls) > 0 ? toolCallTotal(runtime, state) / Number(state.budget.maxToolCalls) : 0,
-  ]
-  if (budgetRatios.some(ratio => ratio >= 0.8)) { stopCruise(runtime, state, 'budget at 80% — hand to human'); return { ok: true, stopped: 'budget' } }
+  // Cruise stops on the same combined pressure as the header/health: turns,
+  // fresh tokens, tool calls and money (80% attention threshold).
+  if (Number(status.budget?.pressure) >= 80) { stopCruise(runtime, state, 'budget at 80% — hand to human'); return { ok: true, stopped: 'budget' } }
   const liveIdsOf = stage => stageIds(runtime, rootSessionId, stage, observation).filter(id => observation.liveSessions.has(id))
   const executeLive = liveIdsOf('EXECUTE')
   const validateLive = liveIdsOf('VALIDATE')
@@ -1917,7 +2489,16 @@ function toStageMatter(runtime, rootSessionId, stage, observation, status) {
     title: member.title,
     state: member.state,
     tokens: member.tokens,
+    freshTokens: member.freshTokens,
+    cacheReadTokens: member.cacheReadTokens,
+    cacheWriteTokens: member.cacheWriteTokens,
+    reasoningTokens: member.reasoningTokens,
+    cost: member.cost,
+    costIncomplete: member.costIncomplete,
+    currency: member.currency,
     toolCalls: member.toolCalls,
+    model: member.model,
+    modelInfo: member.modelInfo,
     lastRun: member.lastRun,
   }))
   const assignable = ASSIGNABLE_STAGES.includes(stage)
@@ -1940,6 +2521,7 @@ function toStageMatter(runtime, rootSessionId, stage, observation, status) {
       assignable,
       contract: assignable ? (pipeline.contracts?.[stage] ?? null) : null,
       verdict: stage === 'VALIDATE' ? (pipeline.validation ?? null) : null,
+      meter: metaStage.meter ?? null,
       hint: metaStage.note ?? null,
       pipelineHealth: pipeline.health?.state ?? 'ok',
       pipelineTerminated: pipeline.terminated === true,
@@ -2066,11 +2648,38 @@ function pipelineProvider(env) {
             ...PIPELINE_ACTION_SPECS.set_budget,
             args: {
               maxTurns: { type: 'int' },
-              maxTokens: { type: 'int' },
+              maxTokens: { type: 'int', description: 'Fresh (uncached) token budget; cache reads are reported separately and never inflate this meter.' },
               maxToolCalls: { type: 'int' },
+              maxCost: { type: 'number', description: 'Money budget in the profile currency; unpriced models mark the ledger incomplete instead of costing zero.' },
               onExceeded: { type: 'string', enum: ['block', 'terminate'] },
             },
-            description: 'Set non-negative turn/token/tool-call budgets (meters) of the pipeline and what an exhausted budget does: block advance/recruit or terminate the pipeline.',
+            description: 'Set non-negative turn/fresh-token/tool-call/cost budgets of the pipeline and what an exhausted budget does: block advance/recruit or terminate the pipeline.',
+          },
+          set_model_policy: {
+            ...PIPELINE_ACTION_SPECS.set_model_policy,
+            args: {
+              stage: { type: 'string', enum: [...ASSIGNABLE_STAGES], required: true },
+              role: { type: 'string', description: 'Role key (default: "default").' },
+              provider: { type: 'string' },
+              model: { type: 'string' },
+              reasoningEffort: { type: 'string' },
+              fallback: { type: 'array', items: { type: 'object' }, description: 'Fallback routes [{provider, model, reasoningEffort?}].' },
+              clear: { type: 'bool', description: 'Clear this stage/role override.' },
+            },
+            description: 'Persist a per-pipeline stage/role model override (atomically written). Recruit resolution: explicit > this policy > profile role matrix > parent model.',
+          },
+          select_stage_model: {
+            ...PIPELINE_ACTION_SPECS.select_stage_model,
+            args: {
+              stage: { type: 'string', enum: [...STAGES], required: true },
+              provider: { type: 'string', required: true },
+              model: { type: 'string', required: true },
+              reasoningEffort: { type: 'string' },
+              sessionId: { type: 'string', description: 'Apply to one session instead of every member of the stage.' },
+              role: { type: 'string', description: 'Optional role for the vision capability guard.' },
+              requires: { type: 'array', items: { type: 'string' } },
+            },
+            description: 'Switch existing member sessions at a turn boundary (idle only). RUN/busy sessions are rejected; no hot swap, no silent queue.',
           },
           set_cruise: {
             ...PIPELINE_ACTION_SPECS.set_cruise,
@@ -2098,9 +2707,15 @@ function pipelineProvider(env) {
               instruction: { type: 'string' },
               force: { type: 'bool' },
               preset: { type: 'string' },
-              provider: { type: 'string' },
+              provider: { type: 'string', description: 'Subagent backend; defaults to spawn.' },
+              role: { type: 'string', description: 'Role used for model routing: default | coding | frontend | art | …' },
+              requires: { type: 'array', items: { type: 'string' }, description: 'Capability requirements, e.g. ["vision"].' },
+              agentOptions: {
+                type: 'object',
+                description: 'Explicit route override { provider, model, reasoningEffort? }. maxTokens is rejected because it is a per-request completion cap.',
+              },
             },
-            description: 'Spawn-on-advance: recruit a fresh subagent into an empty EXECUTE/VALIDATE stage using the Host subagent service; the prompt carries the stage contract and unread stage messages.',
+            description: 'Spawn-on-advance: recruit a fresh subagent into an empty EXECUTE/VALIDATE stage. Route resolution: explicit > pipeline stage/role policy > profile role matrix > parent inheritance; frontend/art/vision tasks are refused when the target model is not vision-capable.',
           },
           pause: {
             ...PIPELINE_ACTION_SPECS.pause,
@@ -2368,30 +2983,156 @@ function pipelineProvider(env) {
           if (value < 0) return fail('OUT_OF_RANGE', `${field} must be >= 0`, { details: { field, value } })
           patch[field] = value
         }
+        if (args?.maxCost !== undefined) {
+          const value = Number(args.maxCost)
+          if (!Number.isFinite(value) || value < 0) {
+            return fail('OUT_OF_RANGE', 'maxCost must be a finite number >= 0', { details: { field: 'maxCost', value: args.maxCost } })
+          }
+          patch.maxCost = value
+        }
         if (args?.onExceeded !== undefined) {
           if (args.onExceeded !== 'block' && args.onExceeded !== 'terminate') {
             return fail('INVALID_ARGUMENT', 'onExceeded must be "block" or "terminate"', { details: { field: 'onExceeded', available: ['block', 'terminate'] } })
           }
           patch.onExceeded = args.onExceeded
         }
-        if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns, maxTokens, maxToolCalls and/or onExceeded')
+        if (Object.keys(patch).length === 0) return fail('INVALID_ARGUMENT', 'set_budget requires maxTurns, maxTokens, maxToolCalls, maxCost and/or onExceeded')
         const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_budget')
         if (readOnly !== undefined) return readOnly
         const state = ensurePipelineState(runtime, rootSessionId)
         Object.assign(state.budget, patch)
         touchPipeline(runtime, state)
         persistNow(runtime)
+        const meter = pipelineMeter(runtime, state, rootSessionId)
         return ok({
           budget: {
             maxTurns: state.budget.maxTurns,
             maxTokens: state.budget.maxTokens,
             maxToolCalls: intOf(state.budget.maxToolCalls),
+            maxCost: finiteNumberOr(state.budget.maxCost, 0),
             onExceeded: state.budget.onExceeded,
             turnsUsed: state.turnsUsed,
-            tokensUsed: tokenTotal(runtime, state, rootSessionId),
-            toolCallsUsed: toolCallTotal(runtime, state),
+            tokensUsed: meter.total,
+            freshTokensUsed: meter.fresh,
+            cacheReadTokensUsed: meter.cacheRead,
+            costUsed: meter.cost.cost,
+            costIncomplete: meter.cost.costIncomplete,
+            costCurrency: meter.cost.currency,
+            toolCallsUsed: meter.toolCalls,
           },
         }, { uri: m.uri })
+      },
+
+      async set_model_policy(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'set_model_policy')
+        if (readOnly !== undefined) return readOnly
+        const stage = String(args?.stage ?? '')
+        if (!ASSIGNABLE_STAGES.includes(stage)) {
+          return fail('INVALID_ARGUMENT', 'set_model_policy stage must be ORCHESTRATE, EXECUTE or VALIDATE', { details: { stage, available: [...ASSIGNABLE_STAGES] } })
+        }
+        const role = textOf(args?.role) ?? 'default'
+        const state = ensurePipelineState(runtime, rootSessionId)
+        state.modelPolicies = state.modelPolicies ?? {}
+        const byRole = state.modelPolicies[stage] ?? {}
+        state.modelPolicies[stage] = byRole
+        if (args?.clear === true) {
+          delete byRole[role]
+          if (Object.keys(byRole).length === 0) delete state.modelPolicies[stage]
+          touchPipeline(runtime, state)
+          persistNow(runtime)
+          return ok({ stage, role, cleared: true, modelPolicies: state.modelPolicies }, { uri: m.uri })
+        }
+        const provider = textOf(args?.provider)
+        const model = textOf(args?.model)
+        if (provider === undefined || model === undefined) {
+          return fail('INVALID_ARGUMENT', 'set_model_policy requires provider and model (or clear:true)')
+        }
+        const fallback = []
+        for (const candidate of Array.isArray(args?.fallback) ? args.fallback : []) {
+          const route = normalizeRouteCandidate(candidate)
+          if (route === undefined) continue
+          fallback.push(route)
+        }
+        byRole[role] = clean({
+          provider,
+          model,
+          ...textOf(args?.reasoningEffort) === undefined ? {} : { reasoningEffort: textOf(args.reasoningEffort) },
+          ...fallback.length === 0 ? {} : { fallback },
+          updatedAt: runtime.now(),
+        })
+        touchPipeline(runtime, state)
+        persistNow(runtime)
+        const entry = configuredModel(runtime.modelRouting, provider, model)
+        return ok({
+          stage,
+          role,
+          policy: byRole[role],
+          modelPolicies: state.modelPolicies,
+          configured: entry === undefined ? null : { supportsVision: entry.supportsVision, priced: entry.priced },
+        }, { uri: m.uri })
+      },
+
+      async select_stage_model(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const readOnly = ensureNotTerminated(runtime, rootSessionId, 'select_stage_model')
+        if (readOnly !== undefined) return readOnly
+        const stage = stageOf(args?.stage)
+        if (stage === undefined) return fail('INVALID_ARGUMENT', 'select_stage_model requires a known stage')
+        const provider = textOf(args?.provider)
+        const model = textOf(args?.model)
+        if (provider === undefined || model === undefined) {
+          return fail('INVALID_ARGUMENT', 'select_stage_model requires provider and model')
+        }
+        const reasoningEffort = textOf(args?.reasoningEffort)
+        const requiresVision = roleNeedsVision(args?.role, args?.requires)
+        if (requiresVision === true && routeVisionCapability(runtime, { provider, model }) !== true) {
+          return fail('PRECONDITION_FAILED', `model ${provider}/${model} is not vision-capable; refusing to switch a vision task to it`, {
+            retryable: false,
+            details: { provider, model, role: args?.role ?? null },
+          })
+        }
+        const observation = observeStore(hub)
+        const explicit = textOf(args?.sessionId)
+        const ids = explicit === undefined ? stageIds(runtime, rootSessionId, stage, observation) : [explicit]
+        if (ids.length === 0) return fail('INVALID_ARGUMENT', 'select_stage_model found no target sessions', { details: { stage } })
+        const agents = env.agents
+        if (agents === undefined) return fail('NOT_SUPPORTED', 'the agents service is not mounted')
+        const applied = []
+        for (const sessionId of ids) {
+          const agent = agents.get?.(sessionId)
+          if (agent === undefined) {
+            return fail('CONFLICT', `session ${sessionId} is not live; only live sessions can switch model`, { retryable: true, details: { sessionId } })
+          }
+          const lane = textOf(read(observation.agents.get(sessionId), 'status.lane')) ?? textOf(read(observation.sessions.get(sessionId), 'status.lane'))
+          if (lane === 'RUN') {
+            return fail('CONFLICT', `session ${sessionId} is RUN; model switching is only allowed at a turn boundary (idle)`, {
+              retryable: true,
+              details: { sessionId, lane, switched: applied },
+            })
+          }
+          if (agent.model === undefined || typeof agent.model.select !== 'function') {
+            return fail('NOT_SUPPORTED', `session ${sessionId} does not expose model selection`)
+          }
+          try {
+            agent.model.select(clean({ provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } }))
+            const state = ensurePipelineState(runtime, rootSessionId)
+            state.memberRoutes = state.memberRoutes ?? {}
+            state.memberRoutes[sessionId] = clean({ provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort }, source: 'manual', at: runtime.now() })
+            applied.push(sessionId)
+          } catch (error) {
+            return fail('PRECONDITION_FAILED', `model switch failed for ${sessionId}: ${String(error?.message ?? error)}`, { details: { sessionId, applied } })
+          }
+        }
+        touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
+        persistNow(runtime)
+        return ok({ stage, provider, model, applied, switched: applied.length }, { uri: m.uri })
       },
 
       async set_cruise(hub, m, args = {}) {
@@ -2556,6 +3297,9 @@ function pipelineProvider(env) {
           force: args?.force === true,
           provider: args?.provider,
           preset: args?.preset,
+          role: args?.role,
+          requires: args?.requires,
+          agentOptions: args?.agentOptions,
         })
         if (result.ok !== true) {
           return fail(result.code, result.message, {
@@ -2564,7 +3308,13 @@ function pipelineProvider(env) {
           })
         }
         return ok(
-          { stage: result.recruited.stage, recruited: result.recruited.sessionId, preset: result.recruited.preset ?? null },
+          {
+            stage: result.recruited.stage,
+            recruited: result.recruited.sessionId,
+            preset: result.recruited.preset ?? null,
+            model: result.recruited.model ?? null,
+            modelSource: result.recruited.modelSource ?? 'inherit',
+          },
           { uri: m.uri, ...result.warnings === undefined ? {} : { warnings: result.warnings } },
         )
       },
@@ -2949,8 +3699,29 @@ function stageProvider(env, pipeline, pipe) {
           },
           recruit: {
             ...STAGE_ACTION_SPECS.recruit,
-            args: { instruction: { type: 'string' }, force: { type: 'bool' }, provider: { type: 'string' } },
-            description: 'Spawn-on-advance: recruit a fresh subagent into this stage (EXECUTE/VALIDATE) when no live member can be woken.',
+            args: {
+              instruction: { type: 'string' }, force: { type: 'bool' }, provider: { type: 'string' },
+              role: { type: 'string' }, requires: { type: 'array', items: { type: 'string' } },
+              agentOptions: { type: 'object' },
+            },
+            description: 'Spawn-on-advance: recruit a fresh subagent into this stage (EXECUTE/VALIDATE) with the same route resolution/vision guard as the pipeline action; the stage is implied by the object.',
+          },
+          set_model_policy: {
+            ...STAGE_ACTION_SPECS.set_model_policy,
+            args: {
+              role: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
+              reasoningEffort: { type: 'string' }, fallback: { type: 'array', items: { type: 'object' } }, clear: { type: 'bool' },
+            },
+            description: 'Persist this stage/role model override (stage implied by the object).',
+          },
+          select_stage_model: {
+            ...STAGE_ACTION_SPECS.select_stage_model,
+            args: {
+              provider: { type: 'string', required: true }, model: { type: 'string', required: true },
+              reasoningEffort: { type: 'string' }, sessionId: { type: 'string' }, role: { type: 'string' },
+              requires: { type: 'array', items: { type: 'string' } },
+            },
+            description: 'Switch this stage members at an idle turn boundary (RUN is rejected).',
           },
         },
         lifecycle: { states: ['cold', 'idle', 'running', 'waiting', 'done'] },
@@ -3015,6 +3786,18 @@ function stageProvider(env, pipeline, pipe) {
         return run(hub, m, 'recruit', args)
       },
 
+      async set_model_policy(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        return run(hub, m, 'set_model_policy', args)
+      },
+
+      async select_stage_model(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        return run(hub, m, 'select_stage_model', args)
+      },
+
       async verdict(hub, m, args = {}) {
         const blocked = ensureRuntimeUsable(runtime)
         if (blocked !== undefined) return blocked
@@ -3067,6 +3850,8 @@ export function createPipelineProviders(ctx, options = {}) {
   // pipeline root so they keep counting after an executor retires.
   runtime.tokensByRoot = new Map()
   runtime.lineageRoots = new Map()
+  runtime.syntheticMeters = new Map()
+  runtime.modelRouting = normalizeModelRouting(options.modelRouting)
   runtime.sessions = sessions
   runtime.advanceRetryDelayMs = Number.isFinite(options.advanceRetryDelayMs) ? Math.max(1, Number(options.advanceRetryDelayMs)) : 1500
   runtime.advanceRetryAttempts = Number.isFinite(options.advanceRetryAttempts) ? Math.max(1, Math.min(5, Number(options.advanceRetryAttempts))) : 2
@@ -3080,8 +3865,8 @@ export function createPipelineProviders(ctx, options = {}) {
     if (runtime.disposed === true) return
     if (session === null || typeof session !== 'object') return
     if (event === null || typeof event !== 'object' || event.name !== 'assistant/message') return
-    const tokens = tokensOfUsage(event.usage)
-    if (tokens === 0) return
+    const usage = usageOfRecord(event.usage)
+    if (usage.valid !== true || usage.total === 0) return
     const sessionId = textOf(session.id)
     if (sessionId === undefined) return
     const directParent = textOf(session.header?.parentSession)
@@ -3092,10 +3877,19 @@ export function createPipelineProviders(ctx, options = {}) {
         : (runtime.lineageRoots.get(directParent) ?? directParent)
       runtime.lineageRoots.set(sessionId, root)
     }
-    runtime.tokensByRoot.set(root, (runtime.tokensByRoot.get(root) ?? 0) + tokens)
+    const meter = runtime.syntheticMeters.get(root) ?? emptyMeter()
+    addUsageTotals(meter, usage)
+    const route = event.source !== null && typeof event.source === 'object' ? event.source : undefined
+    const provider = textOf(route?.provider)
+    const model = textOf(route?.model)
+    if (provider !== undefined && model !== undefined) {
+      const key = routeKeyOf(provider, model)
+      addUsageTotals(meter.byModel[key] ?? (meter.byModel[key] = emptyUsageTotals()), usage)
+    }
+    runtime.syntheticMeters.set(root, meter)
     const state = runtime.pipelines.get(root)
     if (state !== undefined) {
-      state.tokensUsed = Math.max(intOf(state.tokensUsed), runtime.tokensByRoot.get(root))
+      state.tokensUsed = intOf(state.tokensUsed) + usage.total
       touchPipeline(runtime, state)
     }
   }

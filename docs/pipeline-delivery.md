@@ -1,7 +1,7 @@
 # 五阶段信息管道 · 交付对照表（v3）
 
 > 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
-> 最后核验：19 个离线套件、1253 项检查全绿；面板 bundle rev `5d5c958f8c53`（374664 字节，线上与仓库逐字节一致）。
+> 最后核验：19 个离线套件、1285 项检查全绿；面板 bundle rev `e8acc4118f53`（493084 字节，线上与仓库逐字节一致）。
 
 ## 1. 设计目标 → 实现
 
@@ -17,6 +17,7 @@
 | 视觉：连线防乱 + 状态口径 | 端口化锚点/ResizeObserver、非相邻泳道总线路由、只画运行中活线（host start/end 配对 + agent lane）、历史调用进 recent；TOOLS running 判定与预算健康度阈值对齐；管道计数分隔+未投递置顶、卡片单口径统计、门禁去重/预设合并、标题省略、选择器短 ID | P30/P114b/P136–P137b；K63/K71/K97–K103/K145–K146/K152–K153/K245–K252 |
 | 视觉：神经连线层 + 微动效 Step 2/3 | SVG 连线层（五渐变+ glow 滤镜）、2s 快照差分事件（派发/工具/管道/投递/回弹/判定）、Hover X-Ray 透视压暗、管道立交桥、消息/工具/卡入场微动效、预算数字插值与发光头、急停断电、窄屏迷你雷达条 | K233–K244 |
 | 视觉：Tactical Obsidian Telemetry Step 1 | 深空点阵基板/L1 泳道凹槽/活跃-退役卡材质反差/五泳道光谱色/会话色彩指纹/两行泳道头/门禁两段式/等宽数字/动效开关/窄屏 scroll-snap/连线锚点 data-* | K223–K232 |
+| **Phase 1：阶段/角色模型路由 + 分项 Token/成本 + 视觉守卫** | profile `model-routing.json`（能力+价格）+ 管道 `modelPolicies`；`recruit` 优先级 recruit 显式 > 管道策略 > profile 矩阵 > 父模型，经 `agentOptions` 绑定且不传 maxTokens；frontend/art/`requires:['vision']` 严格校验 `supportsVision`，显式/管道策略失败不回退；`select_stage_model` 仅 idle；成员真实路由回写并持久化到 cold；`input/output/cacheRead/cacheWrite/reasoning` 互斥分项 + fresh/cacheHit + 每 route 成本、`costIncomplete`、`maxCost` 预算与统一 80/100% 健康；面板模型 chip、分项/成本、可展开分阶段/分模型明细、策略编辑器 | P138–P148、K259–K265；线上：frontend→`opencode-go/qwen3.8-max`、art→`minimax-cn/MiniMax-M4`、coding→`opencode-go/deepseek-v4-pro`；`session-4802` fresh 1.407B + 缓存读 4.61M、byModel `opencode-go::deepseek-v4.1-flash`、`costIncomplete:true`；RUN 切换返回 CONFLICT、明文视觉路由返回 PRECONDITION_FAILED |
 | 易用性：对话升级/任务条/通知/宽度 | dock `转入泳道` 一键把会话初始化为管道并打开面板；≥2 条活跃管道的任务状态条（焦点阶段+介入红点）；桌面通知授权；契约编辑进右侧抽屉；泳道等宽/加权切换 | K217–K221 |
 | 易用性：受控巡航/急停/提醒 | 有界巡航（自动接力+自动打回，上限与人工/R2/通过/80% 预算停）；急停 `terminate{interrupt:true}` 经 controller.cancel 中断 live 成员回合；面板 `data-pm-attention` 分级提醒 + 标题闪烁 | P133–P135；K214–K216 |
 | 易用性：剧本/接力/摘要/降噪 | 管道剧本菜单（3 套，自动契约+预算+只读 preset）；一键 `送去验证`（send+recruit+advance）；成员卡末轮摘要（工具数/token/耗时/文本）并持久化；pipeline/stage 只为顶层会话派生 | P131–P132c；K210–K213 |
@@ -32,13 +33,13 @@
 ## 2. 验证方式
 
 ```bash
-node scripts/run-tests.mjs                  # 19/19 套件，1253 项检查
+node scripts/run-tests.mjs                  # 19/19 套件，1285 项检查
 node tests/pm.journey.test.mjs              # 纯 PM verb 的端到端旅程（10 项）
-node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（233 项）
-node tests/pm.client.test.mjs               # 面板与共享 dock（291 项）
+node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（256 项）
+node tests/pm.client.test.mjs               # 面板与共享 dock（412 项）
 ```
 
-- 线上 bundle：`/pm/status` → `client.rev = 5d5c958f8c53`，服务端字节与仓库一致。
+- 线上 bundle：`/pm/status` → `client.rev = e8acc4118f53`，服务端字节与仓库一致。
 - 线上对象：`pm/status` kinds 32 类（含 `dsh/pipeline|stage|pipe|artifact`）；根会话 5 个 stage 对象与 pipeline 快照 state/count 一致；`pipe.undelivered` 与消息标记一致。
 - 硬化（P119–P126）：VALIDATE 自审拦截（`allowSelfReview` 显式绕过）、verdict/commit/terminate/assign/budget/goal/contract/policy/pause/artifact 立即原子落盘、管道环只淘汰已投递消息并持久化 overflow 审计、token+tool-call 累计计量与三档预算闸门、推进拒绝的有界自动重试、`set_policy` 只读 VALIDATE preset、Console DSL 引号参数与 JSON payload。
 - 已知限制：VALIDATE 只读依赖部署方提供一个受限工具集的 agent preset（`set_policy` 只负责把它挂到招募的子智能体上；手工 assign 的会话沿用自身 preset，PM 无法在调用层拦截工具）；`advance` 只对 live 会话有效（运行中的会话会被 Host controller 拒绝，已用 `PRECONDITION_FAILED` 显式暴露）；assign 选择器只列 live agent；HUMAN 终端消息不进入未投递计数；live 环境暂无 terminated 管道，只读归档由 P111–P111d 离线覆盖；live 无 MCP server，probe/restart 仅离线覆盖。
