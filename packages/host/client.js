@@ -5219,6 +5219,7 @@ window.__ModuleLoader__.load({
             }, [
               h('span', {
                 key: 'dot', 'aria-hidden': 'true',
+                className: healthState === 'blocked' ? 'pmv2-dot-waiting' : healthState === 'attention' ? 'pmv2-dot-run' : undefined,
                 style: {
                   width: 6, height: 6, borderRadius: 999, flex: 'none', marginRight: 5,
                   background: healthState === undefined ? 'var(--dsw-alias-border-l1)'
