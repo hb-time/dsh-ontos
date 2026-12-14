@@ -1840,7 +1840,7 @@ function makeLocaleFace(active) {
     check('K168', textOf(execAdvance) === 'Advance (1)' && execAdvance?.props.disabled === false
       && execAdvance?.props.style?.background === 'rgb(37, 99, 235)'
       && emptyAdvance?.props.disabled === true
-      && emptyAdvance?.props.title === 'No live idle member to advance',
+      && emptyAdvance?.props.title === 'No members · recruit before advancing',
       `advance=${JSON.stringify(textOf(execAdvance ?? {}))} emptyTitle=${JSON.stringify(emptyAdvance?.props.title)}`)
     // Goal inline edit: the goal text opens a prefilled input.
     const goalTextOf = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-goal-text'] !== undefined)[0]
@@ -4523,6 +4523,41 @@ function makeLocaleFace(active) {
       && stagesGrid?.props.style?.height === '100%'
       && String(stagesGrid.props.style?.gridTemplateColumns ?? '').length > 0,
       `actions=${JSON.stringify(textOf(actionsToggle))} goal=${JSON.stringify(textOf(goalText))} deliverAll=${deliverAll?.props['data-pm-pipe-deliver-all']}`)
+    // K281: dead lanes are explained instead of silently disabling advance.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'idle', sessions: [] },
+      VALIDATE: { state: 'idle', sessions: [] },
+    } })] })
+    drainTimers()
+    await flush()
+    const emptyLaneTree = renderTools()
+    const diagnosis = findAll(emptyLaneTree, node => node.props?.['data-pm-pipeline-diagnosis'] !== undefined)[0]
+    const diagnosisActions = findAll(emptyLaneTree, node => node.props?.['data-pm-diagnosis-action'] !== undefined)
+      .map(node => node.props['data-pm-diagnosis-action'])
+    const emptyCta = findAll(emptyLaneTree, node => node.props?.['data-pm-stage-recruit-cta'] === 'EXECUTE')[0]
+    const emptyBlocker = findAll(emptyLaneTree, node => node.props?.['data-pm-lane-blocker'] === 'empty')[0]
+    const emptyAdvance = findAll(emptyLaneTree, node => node.props?.['data-pm-stage-advance'] === 'EXECUTE')[0]
+    check('K281', diagnosis?.props['data-pm-pipeline-diagnosis'] === 'execute-empty'
+      && /does not create members or drive the whole pipeline|不会自动派成员或驱动整条流水线/.test(textOf(diagnosis))
+      && diagnosisActions.join(',') === 'recruit-execute,open-orchestrate,configure'
+      && emptyCta?.props['data-pm-stage-lane-empty'] === '1'
+      && emptyBlocker !== undefined && emptyAdvance?.props.disabled === true
+      && /No members|本列暂无成员/.test(String(emptyAdvance?.props.title ?? '')),
+      `diagnosis=${diagnosis?.props['data-pm-pipeline-diagnosis']} actions=${diagnosisActions.join(',')} cta=${emptyCta?.props['data-pm-stage-recruit-cta']}`)
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'idle', sessions: [{ sessionId: 's-old', title: 'Retired', state: 'idle', live: false }] },
+      VALIDATE: { state: 'idle', sessions: [] },
+    } })] })
+    drainTimers()
+    await flush()
+    const retiredLaneTree = renderTools()
+    const retiredDiagnosis = findAll(retiredLaneTree, node => node.props?.['data-pm-pipeline-diagnosis'] !== undefined)[0]
+    const retiredCta = findAll(retiredLaneTree, node => node.props?.['data-pm-stage-recruit-cta'] === 'EXECUTE')[0]
+    const retiredBlocker = findAll(retiredLaneTree, node => node.props?.['data-pm-lane-blocker'] === 'retired')[0]
+    check('K281b', retiredDiagnosis?.props['data-pm-pipeline-diagnosis'] === 'execute-retired'
+      && retiredCta?.props['data-pm-stage-lane-retired'] === '1'
+      && retiredBlocker !== undefined,
+      `diagnosis=${retiredDiagnosis?.props['data-pm-pipeline-diagnosis']} cta=${retiredCta?.props['data-pm-stage-recruit-cta']}`)
     states.tools[0] = laneState()
     // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
     // K274: the four drawer modes share one slot and never stack.

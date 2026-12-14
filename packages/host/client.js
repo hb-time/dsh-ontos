@@ -307,6 +307,17 @@ window.__ModuleLoader__.load({
       'pipeline.memberBase.execute': 'Worker',
       'pipeline.memberBase.validate': 'Read-only verifier',
       'pipeline.memberBase.orchestrate': 'Orchestrator',
+      'pipeline.blockerEmpty': 'No members · recruit before advancing',
+      'pipeline.blockerRetired': 'All members retired · recruit again',
+      'pipeline.recruitCta': 'Recruit',
+      'pipeline.recruitAgainCta': 'Recruit again',
+      'pipeline.diagnosisChainTitle': 'Execution chain not started',
+      'pipeline.diagnosisChainBody': 'Advance only prompts live members already in that lane; it does not create members or drive the whole pipeline. Recruit EXECUTE first, or send the goal to ORCHESTRATE.',
+      'pipeline.diagnosisGoalSaved': 'The goal is saved but not dispatched.',
+      'pipeline.diagnosisNoGoal': 'No goal configured yet.',
+      'pipeline.recruitExecute': 'Recruit EXECUTE',
+      'pipeline.openOrchestrator': 'Open ORCHESTRATE',
+      'pipeline.configureGoal': 'Configure',
       'pipeline.memberState.retired': 'retired',
       'pipeline.memberState.idle': 'idle',
       'pipeline.memberState.running': 'running',
@@ -845,6 +856,17 @@ window.__ModuleLoader__.load({
       'pipeline.memberBase.execute': '执行体',
       'pipeline.memberBase.validate': '只读验收',
       'pipeline.memberBase.orchestrate': '编排',
+      'pipeline.blockerEmpty': '本列暂无成员 · 先派成员才能推进',
+      'pipeline.blockerRetired': '成员全部已退役 · 需重新派成员',
+      'pipeline.recruitCta': '派成员',
+      'pipeline.recruitAgainCta': '重新派成员',
+      'pipeline.diagnosisChainTitle': '执行链未建立',
+      'pipeline.diagnosisChainBody': '「推进」只向本列已有存活成员发继续提示，不会自动派成员或驱动整条流水线。请先派执行体，或把目标发给编排。',
+      'pipeline.diagnosisGoalSaved': '目标目前仅存档，未下发。',
+      'pipeline.diagnosisNoGoal': '尚未配置目标。',
+      'pipeline.recruitExecute': '派执行体',
+      'pipeline.openOrchestrator': '查看编排',
+      'pipeline.configureGoal': '配置',
       'pipeline.memberState.retired': '已退役',
       'pipeline.memberState.idle': '空闲',
       'pipeline.memberState.running': '运行中',
@@ -4218,7 +4240,14 @@ window.__ModuleLoader__.load({
           if (!outcome.ok) { report(key, outcome.error, true); return false }
           const envelope = asRecord(outcome.value)
           if (envelope.ok === false) { report(key, `${envelope.code}: ${envelope.message ?? ''}`, true); return false }
-          report(key, okText)
+          const warnings = asArray(envelope.warnings).map(String).filter(Boolean)
+          if (warnings.length > 0) {
+            // An ok envelope can still carry a no-op warning (e.g. advance with
+            // no live sessions). Show it instead of reporting a false success.
+            report(key, `${okText} · ${warnings.join(' · ')}`, true)
+          } else {
+            report(key, okText)
+          }
           lanes.reload()
           return true
         }
@@ -5408,6 +5437,55 @@ window.__ModuleLoader__.load({
                   },
                 }, confirmTerminate ? translate('pipeline.terminateConfirm') : translate('pipeline.terminate'))),
           ].filter(Boolean))
+        }
+
+        /**
+         * Visible diagnosis for the most common dead pipeline: no live EXECUTE
+         * member. The old UI silently disabled "advance", which looked like a
+         * broken button instead of an unstarted execution chain.
+         */
+        function renderPipelineDiagnosis() {
+          if (loaded !== true || pipelineTerminated) return null
+          const executeLive = stageSessions('EXECUTE').filter(entry => entry.live !== false)
+          if (executeLive.length > 0) return null
+          const rootMember = stageSessions('ORCHESTRATE')[0]
+          const goal = asText(pipeline.goal)
+          const executeSessions = stageSessions('EXECUTE')
+          const allRetired = executeSessions.length > 0
+          return h('section', {
+            key: 'pipeline-diagnosis', 'data-pm-pipeline-diagnosis': allRetired ? 'execute-retired' : 'execute-empty',
+            role: 'status',
+            style: {
+              display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', padding: '4px 8px', flex: 'none',
+              border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-layer-1, transparent)', minWidth: 0,
+            },
+          }, [
+            h('span', { key: 'title', style: { fontSize: 11, fontWeight: 700, color: 'var(--dsw-alias-state-warn-primary)', flex: 'none' } },
+              translate('pipeline.diagnosisChainTitle')),
+            h('span', {
+              key: 'body', 'data-pm-pipeline-diagnosis-body': '1',
+              style: { ...captionStyle, flex: '1 1 280px', minWidth: 0, whiteSpace: 'normal', lineHeight: 1.35, opacity: 0.9 },
+            }, `${translate('pipeline.diagnosisChainBody')} ${goal === undefined || goal === '' ? translate('pipeline.diagnosisNoGoal') : translate('pipeline.diagnosisGoalSaved')}`),
+            h('span', { key: 'actions', style: { display: 'inline-flex', gap: 4, flex: 'none' } }, [
+              h('button', {
+                key: 'recruit-execute', type: 'button', 'data-pm-diagnosis-action': 'recruit-execute',
+                style: { ...primaryButtonStyle, minHeight: 22, padding: '0 8px', fontSize: 10 },
+                onClick: () => setMemberMenuStage('EXECUTE'),
+              }, translate('pipeline.recruitExecute')),
+              h('button', {
+                key: 'open-root', type: 'button', 'data-pm-diagnosis-action': 'open-orchestrate',
+                disabled: rootMember === undefined,
+                style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10 }, rootMember === undefined),
+                onClick: () => { if (rootMember !== undefined) setInspector({ kind: 'session', id: rootMember.sessionId }) },
+              }, translate('pipeline.openOrchestrator')),
+              h('button', {
+                key: 'config', type: 'button', 'data-pm-diagnosis-action': 'configure',
+                style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10 },
+                onClick: () => setInspector({ kind: 'config' }),
+              }, translate('pipeline.configureGoal')),
+            ]),
+          ])
         }
 
         /** Pipeline header: goal, budget, termination state. */
@@ -6615,7 +6693,8 @@ window.__ModuleLoader__.load({
           const advancable = ASSIGNABLE_STAGES.includes(stage)
             ? entries.filter(entry => entry.live !== false && entry.state !== 'running' && entry.state !== 'waiting').length
             : 0
-          const hasLiveMember = entries.some(entry => entry.live !== false)
+          const liveEntries = entries.filter(entry => entry.live !== false)
+          const hasLiveMember = liveEntries.length > 0
           const validateLive = stage === 'EXECUTE'
             ? stageSessions('VALIDATE').some(entry => entry.live !== false)
             : false
@@ -6631,7 +6710,7 @@ window.__ModuleLoader__.load({
             }
             await invoke('relay-advance', stageUriOf('VALIDATE'), 'advance', {}, translate('pipeline.advanced'))
           }
-          const advanceDisabled = busy !== '' || pipelineTerminated || pipelinePaused || entries.length === 0
+          const advanceDisabled = busy !== '' || pipelineTerminated || pipelinePaused || hasLiveMember === false
           const advanceStyle = advanceDisabled
             ? withDisabled({ ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11 }, true)
             : advancable > 0
@@ -6639,13 +6718,17 @@ window.__ModuleLoader__.load({
               : { ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11 }
           const actions = []
           if (ASSIGNABLE_STAGES.includes(stage)) {
+            const emptyLane = entries.length === 0
+            const allRetired = entries.length > 0 && hasLiveMember === false
             actions.push(h('button', {
               key: 'advance', type: 'button', 'data-pm-stage-advance': stage,
               disabled: advanceDisabled,
               title: advanceDisabled
                 ? pipelineTerminated ? translate('pipeline.terminated')
                   : pipelinePaused ? translate('pipeline.paused')
-                    : translate('pipeline.advanceBlocked')
+                    : hasLiveMember === false
+                      ? translate(entries.length === 0 ? 'pipeline.blockerEmpty' : 'pipeline.blockerRetired')
+                      : translate('pipeline.advanceBlocked')
                 : pipeline.pendingAdvance !== null && pipeline.pendingAdvance !== undefined
                   && asText(asRecord(pipeline.pendingAdvance).stage) === stage
                   ? translate('pipeline.advanceRetry', { count: Number(asRecord(pipeline.pendingAdvance).attempts) || 1 })
@@ -6653,6 +6736,22 @@ window.__ModuleLoader__.load({
               style: advanceStyle,
               onClick: () => stageAction(`advance-${stage}`, stage, 'advance', {}, translate('pipeline.advanced')),
             }, advancable > 0 ? translate('pipeline.advanceCount', { count: advancable }) : translate('pipeline.advance')))
+            if (stage !== 'ORCHESTRATE' && (emptyLane || allRetired)) {
+              // The disabled advance alone is a silent dead end; expose the
+              // actual blocker and give the one useful next step next to it.
+              actions.push(h('button', {
+                key: 'recruit-cta', type: 'button', 'data-pm-stage-recruit-cta': stage,
+                'data-pm-stage-lane-empty': emptyLane ? '1' : '0',
+                'data-pm-stage-lane-retired': allRetired ? '1' : '0',
+                disabled: busy !== '' || pipelineTerminated || pipelinePaused,
+                title: translate(emptyLane ? 'pipeline.blockerEmpty' : 'pipeline.blockerRetired'),
+                style: withDisabled({ ...primaryButtonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11 }, busy !== '' || pipelineTerminated || pipelinePaused),
+                onClick: event => {
+                  event?.stopPropagation?.()
+                  setMemberMenuStage(stage)
+                },
+              }, `${emptyLane ? translate('pipeline.recruitCta') : translate('pipeline.recruitAgainCta')} +`))
+            }
           }
           if (stage === 'EXECUTE' && hasLiveMember === true && validateLive === false) {
             actions.push(h('button', {
@@ -6799,6 +6898,18 @@ window.__ModuleLoader__.load({
               ].filter(Boolean)),
             ]),
             actions.length === 0 ? null : h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
+            ASSIGNABLE_STAGES.includes(stage) && stage !== 'ORCHESTRATE' && hasLiveMember === false
+              ? h('div', {
+                key: 'lane-blocker', 'data-pm-lane-blocker': entries.length === 0 ? 'empty' : 'retired',
+                role: 'status',
+                style: {
+                  ...captionStyle, padding: '2px 6px', borderRadius: 'var(--dsw-radius-sm)',
+                  border: '1px dashed var(--dsw-alias-state-warn-primary)',
+                  color: 'var(--dsw-alias-state-warn-primary)', opacity: 0.9,
+                  whiteSpace: 'normal', lineHeight: 1.35,
+                },
+              }, translate(entries.length === 0 ? 'pipeline.blockerEmpty' : 'pipeline.blockerRetired'))
+              : null,
             stage === 'EXECUTE' ? noteFor('relay-send') : null,
             stage === 'EXECUTE' ? noteFor('relay-recruit') : null,
             stage === 'EXECUTE' ? noteFor('relay-advance') : null,
@@ -9334,6 +9445,7 @@ window.__ModuleLoader__.load({
             style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 8 },
           }, [
           !loaded ? null : renderPipelineHeader(),
+          !loaded ? null : renderPipelineDiagnosis(),
           filtersOpen ? renderFilters() : null,
           !loaded ? null : renderPipeStrip(),
           !loaded ? null : h('div', {
