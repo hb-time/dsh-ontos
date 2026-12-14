@@ -4523,41 +4523,87 @@ function makeLocaleFace(active) {
       && stagesGrid?.props.style?.height === '100%'
       && String(stagesGrid.props.style?.gridTemplateColumns ?? '').length > 0,
       `actions=${JSON.stringify(textOf(actionsToggle))} goal=${JSON.stringify(textOf(goalText))} deliverAll=${deliverAll?.props['data-pm-pipe-deliver-all']}`)
-    // K281: dead lanes are explained instead of silently disabling advance.
+    // K281: empty pipeline gets ONE compact launch row (no duplicate yellow
+    // lane warning), with template/goal/mode and a real launch request.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
       EXECUTE: { state: 'idle', sessions: [] },
       VALIDATE: { state: 'idle', sessions: [] },
     } })] })
     drainTimers()
     await flush()
-    const emptyLaneTree = renderTools()
-    const diagnosis = findAll(emptyLaneTree, node => node.props?.['data-pm-pipeline-diagnosis'] !== undefined)[0]
-    const diagnosisActions = findAll(emptyLaneTree, node => node.props?.['data-pm-diagnosis-action'] !== undefined)
-      .map(node => node.props['data-pm-diagnosis-action'])
-    const emptyCta = findAll(emptyLaneTree, node => node.props?.['data-pm-stage-recruit-cta'] === 'EXECUTE')[0]
-    const emptyBlocker = findAll(emptyLaneTree, node => node.props?.['data-pm-lane-blocker'] === 'empty')[0]
-    const emptyAdvance = findAll(emptyLaneTree, node => node.props?.['data-pm-stage-advance'] === 'EXECUTE')[0]
-    check('K281', diagnosis?.props['data-pm-pipeline-diagnosis'] === 'execute-empty'
-      && /does not create members or drive the whole pipeline|不会自动派成员或驱动整条流水线/.test(textOf(diagnosis))
-      && diagnosisActions.join(',') === 'recruit-execute,open-orchestrate,configure'
-      && emptyCta?.props['data-pm-stage-lane-empty'] === '1'
-      && emptyBlocker !== undefined && emptyAdvance?.props.disabled === true
-      && /No members|本列暂无成员/.test(String(emptyAdvance?.props.title ?? '')),
-      `diagnosis=${diagnosis?.props['data-pm-pipeline-diagnosis']} actions=${diagnosisActions.join(',')} cta=${emptyCta?.props['data-pm-stage-recruit-cta']}`)
-    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
-      EXECUTE: { state: 'idle', sessions: [{ sessionId: 's-old', title: 'Retired', state: 'idle', live: false }] },
-      VALIDATE: { state: 'idle', sessions: [] },
-    } })] })
+    const launchTree = renderTools()
+    const launchBar = findAll(launchTree, node => node.props?.['data-pm-pipeline-launchbar'] !== undefined)[0]
+    const launchTemplate = findAll(launchTree, node => node.props?.['data-pm-launch-template'] !== undefined)[0]
+    const launchGoalInput = findAll(launchTree, node => node.props?.['data-pm-launch-goal'] !== undefined)[0]
+    const launchToggle = findAll(launchTree, node => node.props?.['data-pm-launch-toggle'] !== undefined)[0]
+    const launchSubmit = findAll(launchTree, node => node.props?.['data-pm-launch-submit'] !== undefined)[0]
+    const emptyAdvance = findAll(launchTree, node => node.props?.['data-pm-stage-advance'] === 'EXECUTE')[0]
+    check('K281', launchBar?.props['data-pm-pipeline-launchbar'] === 'orchestrate'
+      && launchTemplate?.props.value === 'coding'
+      && launchGoalInput?.props.placeholder.length > 0
+      && /Launch|启动/.test(textOf(launchSubmit))
+      && launchToggle?.props['data-pm-launch-toggle'] === 'orchestrate'
+      && findAll(launchTree, node => node.props?.['data-pm-pipeline-diagnosis'] !== undefined).length === 0
+      && findAll(launchTree, node => node.props?.['data-pm-lane-blocker'] !== undefined).length === 0
+      && findAll(launchTree, node => node.props?.['data-pm-stage-recruit-cta'] !== undefined).length === 0
+      && emptyAdvance?.props.disabled === true,
+      `bar=${launchBar?.props['data-pm-pipeline-launchbar']} template=${launchTemplate?.props.value} submit=${JSON.stringify(textOf(launchSubmit ?? {}))}`)
+    launchGoalInput.props.onChange({ target: { value: 'Ship launch UI' } })
+    await flush()
+    const launchArgsBefore = calls.length
+    launchToggle.props.onClick()
+    await flush()
+    const directToggle = findAll(renderTools(), node => node.props?.['data-pm-launch-toggle'] !== undefined)[0]
+    const directBar = findAll(renderTools(), node => node.props?.['data-pm-pipeline-launchbar'] !== undefined)[0]
+    const directSubmit = findAll(renderTools(), node => node.props?.['data-pm-launch-submit'] !== undefined)[0]
+    directSubmit.props.onClick()
+    await flush()
+    const launchCall = calls.slice(launchArgsBefore).find(call => call.body.args?.action === 'launch')
+    check('K281b', directToggle?.props['data-pm-launch-toggle'] === 'direct'
+      && directBar?.props['data-pm-pipeline-launchbar'] === 'direct'
+      && directSubmit?.props['data-pm-launch-submit'] === 'direct'
+      && /direct|直派/.test(textOf(directSubmit))
+      && launchCall?.body.args?.uri === 'pm://dsh/pipeline/s-idle'
+      && launchCall?.body.args?.args?.goal === 'Ship launch UI'
+      && launchCall?.body.args?.args?.mode === 'direct'
+      && launchCall?.body.args?.args?.template === 'coding',
+      JSON.stringify({ toggle: directToggle?.props['data-pm-launch-toggle'], call: launchCall?.body.args?.args }))
+    // K281d: dispatched goal + live EXECUTE hides the launch bar.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goalDispatchedAt: timelineNow, template: 'coding' })] })
     drainTimers()
     await flush()
-    const retiredLaneTree = renderTools()
-    const retiredDiagnosis = findAll(retiredLaneTree, node => node.props?.['data-pm-pipeline-diagnosis'] !== undefined)[0]
-    const retiredCta = findAll(retiredLaneTree, node => node.props?.['data-pm-stage-recruit-cta'] === 'EXECUTE')[0]
-    const retiredBlocker = findAll(retiredLaneTree, node => node.props?.['data-pm-lane-blocker'] === 'retired')[0]
-    check('K281b', retiredDiagnosis?.props['data-pm-pipeline-diagnosis'] === 'execute-retired'
-      && retiredCta?.props['data-pm-stage-lane-retired'] === '1'
-      && retiredBlocker !== undefined,
-      `diagnosis=${retiredDiagnosis?.props['data-pm-pipeline-diagnosis']} cta=${retiredCta?.props['data-pm-stage-recruit-cta']}`)
+    const dispatchedTree = renderTools()
+    check('K281d', findAll(dispatchedTree, node => node.props?.['data-pm-pipeline-launchbar'] !== undefined).length === 0,
+      'a dispatched goal with a live EXECUTE lane does not show the launch bar')
+    // K281c: execute-retired uses the in-lane continuation CTA, never the top bar.
+    states.tools[0] = laneState({
+      pipelines: [pipelineOf({ stages: {
+        EXECUTE: { state: 'idle', sessions: [{ sessionId: 's-old', title: 'Retired', state: 'idle', live: false }] },
+        VALIDATE: { state: 'idle', sessions: [] },
+      } })],
+      pipes: [{ rootSessionId: 's-idle', count: 1, undelivered: 1, messages: [
+        { seq: 1, from: 'VALIDATE', to: 'EXECUTE', delivered: false, text: 'SEND_BACK: fix it' },
+      ] }],
+    })
+    drainTimers()
+    await flush()
+    const retiredLaunchTree = renderTools()
+    const retiredBar = findAll(retiredLaunchTree, node => node.props?.['data-pm-pipeline-launchbar'] !== undefined)[0]
+    const retiredCta = findAll(retiredLaunchTree, node => node.props?.['data-pm-stage-resume-execute'] === 'EXECUTE')[0]
+    const retiredBlocker = findAll(retiredLaunchTree, node => node.props?.['data-pm-lane-blocker'] === 'retired')[0]
+    const retireArgsBefore = calls.length
+    retiredCta.props.onClick()
+    await flush()
+    const resumeCall = calls.slice(retireArgsBefore).find(call => call.body.args?.action === 'recruit')
+    check('K281c', retiredBar === undefined
+      && retiredCta?.props['data-pm-stage-resume-undelivered'] === '1'
+      && /续派执行体|Continue EXECUTE/.test(textOf(retiredCta))
+      && retiredBlocker !== undefined
+      && findAll(retiredLaunchTree, node => node.props?.['data-pm-lane-blocker'] === 'empty').length === 0
+      && resumeCall?.body.args?.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
+      && resumeCall?.body.args?.action === 'recruit'
+      && resumeCall?.body.args?.args?.drainPipe === true,
+      JSON.stringify({ bar: retiredBar?.props['data-pm-pipeline-launchbar'], cta: textOf(retiredCta ?? {}), call: resumeCall?.body.args?.args }))
     states.tools[0] = laneState()
     // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
     // K274: the four drawer modes share one slot and never stack.

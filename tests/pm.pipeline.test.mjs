@@ -2761,6 +2761,213 @@ const MODEL_ROUTING_FIXTURE = {
   rmSync(dir, { recursive: true, force: true })
 }
 
+
+// ── launch: atomic orchestrate/direct + the no-double-advance contract ──────
+{
+  const subagents = fakeSubagents()
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: controller, subagents }), [
+    sessionMatter('root', { title: 'Launch root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', output: 'custom output' })
+  const launched = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'Ship the launch feature', template: 'coding' })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const prompt = controller.calls[0]?.content?.[0]?.text ?? ''
+  check('P154', launched.ok === true && launched.data.mode === 'orchestrate'
+    && launched.data.template === 'coding'
+    && launched.data.contractsFilled.includes('EXECUTE') && launched.data.contractsFilled.includes('VALIDATE')
+    && status.goal === 'Ship the launch feature' && Number.isFinite(status.goalDispatchedAt)
+    && status.template === 'coding'
+    && status.contracts.EXECUTE.output === 'custom output' && status.contracts.EXECUTE.input !== undefined
+    && status.contracts.VALIDATE.acceptance.includes('自审')
+    && status.stages.EXECUTE.sessions.length === 0
+    && controller.calls.length === 1 && /\[pipeline launch\]/.test(prompt)
+    && /Ship the launch feature/.test(prompt) && /EXECUTE/.test(prompt)
+    && subagents.activations.length === 0 && status.lastAdvancedAt === null,
+    JSON.stringify({ data: launched.data, status: { goal: status.goal, contracts: status.contracts, dispatched: status.goalDispatchedAt }, calls: controller.calls.length, activations: subagents.activations.length }))
+  scenario.dispose()
+}
+
+{
+  const subagents = fakeSubagents()
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: controller, subagents }), [
+    sessionMatter('root', { title: 'Direct root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const direct = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'Direct EXECUTE task', mode: 'direct', template: 'coding' })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const activation = subagents.activations[0]
+  check('P154b', direct.ok === true && direct.data.mode === 'direct'
+    && direct.data.recruited === 'recruit-1' && direct.data.stage === 'EXECUTE'
+    && direct.data.advanced.length === 0
+    && subagents.activations.length === 1 && controller.calls.length === 0
+    && /^Direct EXECUTE task\n/.test(activation.prompt[0].text)
+    && status.stages.EXECUTE.sessions.some(member => member.sessionId === 'recruit-1')
+    && status.budget.turnsUsed === 1
+    && Number.isFinite(status.goalDispatchedAt),
+    JSON.stringify({ data: direct.data, activations: subagents.activations.length, calls: controller.calls.length, turns: status.budget.turnsUsed }))
+  // Budget preflight failure must not touch goal/contracts or spawn again.
+  const before = JSON.parse(JSON.stringify({ goal: status.goal, contracts: status.contracts }))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub, matter.data, { maxTurns: 1 })
+  const exhausted = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'Must not replace', mode: 'direct', template: 'research' })
+  const after = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P155', exhausted.ok === false && exhausted.code === 'CONFLICT'
+    && after.goal === before.goal
+    && JSON.stringify(after.contracts) === JSON.stringify(before.contracts)
+    && subagents.activations.length === 1,
+    JSON.stringify({ code: exhausted.code, goal: after.goal, activations: subagents.activations.length }))
+  scenario.dispose()
+}
+
+{
+  // Paused / terminated / vision guard / double-click all fail before writes.
+  const subagents = fakeSubagents()
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: controller, subagents }), [
+    sessionMatter('root', { title: 'Guard root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  await scenario.pipelineProvider.actions.set_goal(scenario.hub, matter.data, { text: 'original goal' })
+  await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', output: 'original output' })
+  await scenario.pipelineProvider.actions.pause(scenario.hub, matter.data, { reason: 'hold' })
+  const paused = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'paused goal', template: 'coding' })
+  const pausedStatus = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P155b', paused.ok === false && paused.code === 'CONFLICT'
+    && pausedStatus.goal === 'original goal'
+    && pausedStatus.contracts.EXECUTE.output === 'original output'
+    && controller.calls.length === 0 && subagents.activations.length === 0,
+    JSON.stringify({ code: paused.code, goal: pausedStatus.goal, calls: controller.calls.length }))
+  await scenario.pipelineProvider.actions.resume(scenario.hub, matter.data)
+  const vision = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'vision goal', mode: 'direct', role: 'frontend', requires: ['vision'] })
+  const visionStatus = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P155c', vision.ok === false && vision.code === 'PRECONDITION_FAILED'
+    && visionStatus.goal === 'original goal'
+    && visionStatus.contracts.EXECUTE.output === 'original output'
+    && subagents.activations.length === 0,
+    JSON.stringify({ code: vision.code, goal: visionStatus.goal }))
+  await scenario.pipelineProvider.actions.terminate(scenario.hub, matter.data, { reason: 'done' })
+  const terminated = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'terminated goal' })
+  check('P155d', terminated.ok === false && terminated.code === 'CONFLICT', terminated.code)
+  scenario.dispose()
+}
+
+{
+  // Reentry lock: a second launch while the first prompt is in flight is refused.
+  let releasePrompt
+  const gate = new Promise(resolve => { releasePrompt = resolve })
+  const controller = {
+    calls: [],
+    async prompt(request) { this.calls.push(request); await gate; return { sessionId: request.sessionId } },
+    async cancel() { return { accepted: true } },
+  }
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: controller }), [
+    sessionMatter('root', { title: 'Lock root' }),
+    agentMatter('root'),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const first = scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, { goal: 'first launch' })
+  await Promise.resolve()
+  const second = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, { goal: 'second launch' })
+  releasePrompt()
+  const firstResult = await first
+  check('P155e', firstResult.ok === true && second.ok === false && second.code === 'CONFLICT'
+    && controller.calls.length === 1,
+    JSON.stringify({ first: firstResult.code ?? firstResult.ok, second: second.code, calls: controller.calls.length }))
+  scenario.dispose()
+}
+
+{
+  // execute-retired continuation drains unread messages only after spawn success.
+  const subagents = fakeSubagents()
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: controller, subagents }), [
+    sessionMatter('root', { title: 'Retired root' }),
+    agentMatter('root'),
+    sessionMatter('old-exec', { title: 'You are the EXECUTE stage', live: false, origin: 'subagent', parentSession: 'root' }),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const pendingPipe = await scenario.hub.get(makeUri('pipe', 'root'))
+  await scenario.pipeProvider.actions.send(scenario.hub, pendingPipe.data,
+    { from: 'VALIDATE', to: 'EXECUTE', text: 'SEND_BACK: fix the failed assertion' })
+  const beforePipe = scenario.pipeProvider.get(scenario.hub, 'root')
+  const beforeMessage = beforePipe.status.messages[0]
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const continued = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data,
+    { stage: 'EXECUTE', drainPipe: true })
+  const afterPipe = scenario.pipeProvider.get(scenario.hub, 'root')
+  const afterMessage = afterPipe.status.messages[0]
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P156', continued.ok === true && continued.data.drained.length === 1
+    && beforeMessage.delivered !== true && afterMessage.delivered === true
+    && /SEND_BACK: fix the failed assertion/.test(subagents.activations[0].prompt[0].text)
+    && status.stages.EXECUTE.sessions.some(member => member.sessionId === 'recruit-1')
+    && status.budget.turnsUsed === 1,
+    JSON.stringify({ code: continued.code, message: continued.message, data: continued.data, before: beforeMessage.delivered, after: afterMessage.delivered }))
+  scenario.dispose()
+}
+
+{
+  // Failed continuation leaves the message undelivered.
+  const failing = { activations: [], async startActivation() { throw new Error('spawn unavailable') } }
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), subagents: failing }), [
+    sessionMatter('root', { title: 'Fail root' }),
+    agentMatter('root'),
+    sessionMatter('old-exec', { title: 'You are the EXECUTE stage', live: false, origin: 'subagent', parentSession: 'root' }),
+  ])
+  await scenario.hub.sync({}, { force: true })
+  const pipeMatter = await scenario.hub.get(makeUri('pipe', 'root'))
+  await scenario.pipeProvider.actions.send(scenario.hub, pipeMatter.data,
+    { from: 'VALIDATE', to: 'EXECUTE', text: 'must stay unread' })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const failed = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data,
+    { stage: 'EXECUTE', drainPipe: true })
+  const afterPipe = scenario.pipeProvider.get(scenario.hub, 'root')
+  check('P156b', failed.ok === false && failed.code === 'UNAVAILABLE'
+    && afterPipe.status.messages[0].delivered !== true,
+    JSON.stringify({ code: failed.code, delivered: afterPipe.status.messages[0].delivered }))
+  scenario.dispose()
+}
+
+
+{
+  // Launch state is written immediately, not left to the 120ms debounce.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-launch-state-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const controller = fakeController()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: controller }), [
+    sessionMatter('root', { title: 'Persist launch' }),
+    agentMatter('root'),
+  ], { stateFile: statePath })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const launched = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data,
+    { goal: 'Persist this launch', template: 'research' })
+  const raw = JSON.parse(readFileSync(statePath, 'utf8'))
+  const persisted = Object.values(raw.pipelines ?? {})[0] ?? {}
+  check('P157', launched.ok === true && persisted.goal === 'Persist this launch'
+    && persisted.template === 'research' && Number.isFinite(persisted.goalDispatchedAt),
+    JSON.stringify({ goal: persisted.goal, template: persisted.template, dispatched: persisted.goalDispatchedAt }))
+  scenario.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length
 assert.equal(passed, results.length, `${results.length - passed} pipeline checks failed`)

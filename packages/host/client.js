@@ -318,6 +318,26 @@ window.__ModuleLoader__.load({
       'pipeline.recruitExecute': 'Recruit EXECUTE',
       'pipeline.openOrchestrator': 'Open ORCHESTRATE',
       'pipeline.configureGoal': 'Configure',
+      'pipeline.launchTitle': 'Launch pipeline',
+      'pipeline.launchGoalPlaceholder': 'Goal: what should the pool deliver?',
+      'pipeline.launchTemplateLabel': 'Template',
+      'pipeline.launchTemplate.coding': 'Coding',
+      'pipeline.launchTemplate.frontend': 'Frontend',
+      'pipeline.launchTemplate.research': 'Research',
+      'pipeline.launchTemplateHint.coding': 'Runnable code + tests pass, read-only validation',
+      'pipeline.launchTemplateHint.frontend': 'Visual implementation + vision-capable read-only validation',
+      'pipeline.launchTemplateHint.research': 'Structured findings + source verification',
+      'pipeline.launchOrchestrate': 'Launch (ORCHESTRATE decomposes)',
+      'pipeline.launchDirect': 'Launch (direct EXECUTE)',
+      'pipeline.launchSwitchDirect': 'Switch to direct EXECUTE',
+      'pipeline.launchSwitchOrchestrate': 'Switch to ORCHESTRATE',
+      'pipeline.launchModeHint': 'ORCHESTRATE decomposes the goal; direct spawns one EXECUTE member',
+      'pipeline.launching': 'Launching…',
+      'pipeline.launchDone': 'Pipeline launched',
+      'pipeline.resumeExecute': '+ Continue EXECUTE',
+      'pipeline.resumeExecuteWith': '+ Continue EXECUTE (bring {count} unread)',
+      'pipeline.resumeExecuteHint': 'Spawn one fresh EXECUTE with its contract + unread messages; marks them delivered only after success',
+      'pipeline.resumeDone': 'EXECUTE continued',
       'pipeline.memberState.retired': 'retired',
       'pipeline.memberState.idle': 'idle',
       'pipeline.memberState.running': 'running',
@@ -867,6 +887,26 @@ window.__ModuleLoader__.load({
       'pipeline.recruitExecute': '派执行体',
       'pipeline.openOrchestrator': '查看编排',
       'pipeline.configureGoal': '配置',
+      'pipeline.launchTitle': '启动流水线',
+      'pipeline.launchGoalPlaceholder': '目标：这次要让泳池交付什么？',
+      'pipeline.launchTemplateLabel': '模板',
+      'pipeline.launchTemplate.coding': '编码',
+      'pipeline.launchTemplate.frontend': '前端',
+      'pipeline.launchTemplate.research': '调研',
+      'pipeline.launchTemplateHint.coding': '可运行代码 + 测试通过，只读验证',
+      'pipeline.launchTemplateHint.frontend': '界面/视觉实现 + 视觉能力只读验收',
+      'pipeline.launchTemplateHint.research': '结构化结论 + 来源核验',
+      'pipeline.launchOrchestrate': '启动流水线（编排拆解）',
+      'pipeline.launchDirect': '启动流水线（直派执行体）',
+      'pipeline.launchSwitchDirect': '切为直派执行',
+      'pipeline.launchSwitchOrchestrate': '切为编排拆解',
+      'pipeline.launchModeHint': '编排拆解由根会话拆任务；直派会直接招募一个执行体',
+      'pipeline.launching': '启动中…',
+      'pipeline.launchDone': '流水线已启动',
+      'pipeline.resumeExecute': '+ 续派执行体',
+      'pipeline.resumeExecuteWith': '+ 续派执行体（带入 {count} 条未投递）',
+      'pipeline.resumeExecuteHint': '按当前契约 + 未投递消息一次性拉起执行体；成功后才标记已投递',
+      'pipeline.resumeDone': '执行体已续派',
       'pipeline.memberState.retired': '已退役',
       'pipeline.memberState.idle': '空闲',
       'pipeline.memberState.running': '运行中',
@@ -4125,6 +4165,9 @@ window.__ModuleLoader__.load({
         // drawer-side budget editor state.
         const [navOpen, setNavOpen] = ReactRef.useState(false)
         const [memberMenuStage, setMemberMenuStage] = ReactRef.useState(null)
+        const [launchMode, setLaunchMode] = ReactRef.useState('orchestrate')
+        const [launchTemplate, setLaunchTemplate] = ReactRef.useState('coding')
+        const [launchGoal, setLaunchGoal] = ReactRef.useState('')
         const [settingsOpen, setSettingsOpen] = ReactRef.useState(false)
         const [budgetForm, setBudgetForm] = ReactRef.useState({ maxTurns: '', maxTokens: '', maxToolCalls: '', maxCost: '' })
         const [modelPolicyOpen, setModelPolicyOpen] = ReactRef.useState(false)
@@ -5440,55 +5483,84 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * Visible diagnosis for the most common dead pipeline: no live EXECUTE
-         * member. The old UI silently disabled "advance", which looked like a
-         * broken button instead of an unstarted execution chain.
+         * Single compact launch row. It replaces the old multi-line yellow
+         * diagnosis and the lane-level repeated warning:
+         * [template] [goal] [launch via ORCHESTRATE] [switch to direct].
          */
-        function renderPipelineDiagnosis() {
+        function renderLaunchBar() {
           if (loaded !== true || pipelineTerminated) return null
-          const executeLive = stageSessions('EXECUTE').filter(entry => entry.live !== false)
-          if (executeLive.length > 0) return null
-          const rootMember = stageSessions('ORCHESTRATE')[0]
-          const goal = asText(pipeline.goal)
           const executeSessions = stageSessions('EXECUTE')
-          const allRetired = executeSessions.length > 0
+          const executeLive = executeSessions.filter(entry => entry.live !== false)
+          const allRetired = executeSessions.length > 0 && executeLive.length === 0
+          // Retired pipelines use the in-lane "续派执行体" action instead.
+          if (allRetired) return null
+          const dispatchedKnown = Object.prototype.hasOwnProperty.call(pipeline, 'goalDispatchedAt')
+          const dispatchedAt = Number(pipeline.goalDispatchedAt)
+          const goalDispatched = Number.isFinite(dispatchedAt) && dispatchedAt > 0
+          if (executeSessions.length > 0 && goalDispatched) return null
+          if (executeSessions.length > 0 && dispatchedKnown === false) return null
+          const effectiveGoal = launchGoal !== '' ? launchGoal : (asText(pipeline.goal) ?? '')
+          const launching = busy === 'pipeline-launch'
+          const template = launchTemplate
+          const submitLabel = launching
+            ? translate('pipeline.launching')
+            : launchMode === 'direct' ? translate('pipeline.launchDirect') : translate('pipeline.launchOrchestrate')
+          const templateLabel = key => translate(`pipeline.launchTemplate.${key}`)
           return h('section', {
-            key: 'pipeline-diagnosis', 'data-pm-pipeline-diagnosis': allRetired ? 'execute-retired' : 'execute-empty',
-            role: 'status',
+            key: 'pipeline-launchbar',
+            'data-pm-pipeline-launchbar': launchMode,
+            'data-pm-goal-dispatched': goalDispatched ? '1' : '0',
+            role: 'region',
+            'aria-label': translate('pipeline.launchTitle'),
             style: {
-              display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', padding: '4px 8px', flex: 'none',
-              border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 'var(--dsw-radius-md)',
-              background: 'var(--dsw-alias-bg-layer-1, transparent)', minWidth: 0,
+              display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap', minWidth: 0,
+              padding: '3px 6px', flex: 'none', overflow: 'hidden',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-layer-1, transparent)',
             },
           }, [
-            h('span', { key: 'title', style: { fontSize: 11, fontWeight: 700, color: 'var(--dsw-alias-state-warn-primary)', flex: 'none' } },
-              translate('pipeline.diagnosisChainTitle')),
-            h('span', {
-              key: 'body', 'data-pm-pipeline-diagnosis-body': '1',
-              style: { ...captionStyle, flex: '1 1 280px', minWidth: 0, whiteSpace: 'normal', lineHeight: 1.35, opacity: 0.9 },
-            }, `${translate('pipeline.diagnosisChainBody')} ${goal === undefined || goal === '' ? translate('pipeline.diagnosisNoGoal') : translate('pipeline.diagnosisGoalSaved')}`),
-            h('span', { key: 'actions', style: { display: 'inline-flex', gap: 4, flex: 'none' } }, [
-              h('button', {
-                key: 'recruit-execute', type: 'button', 'data-pm-diagnosis-action': 'recruit-execute',
-                style: { ...primaryButtonStyle, minHeight: 22, padding: '0 8px', fontSize: 10 },
-                onClick: () => setMemberMenuStage('EXECUTE'),
-              }, translate('pipeline.recruitExecute')),
-              h('button', {
-                key: 'open-root', type: 'button', 'data-pm-diagnosis-action': 'open-orchestrate',
-                disabled: rootMember === undefined,
-                style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10 }, rootMember === undefined),
-                onClick: () => { if (rootMember !== undefined) setInspector({ kind: 'session', id: rootMember.sessionId }) },
-              }, translate('pipeline.openOrchestrator')),
-              h('button', {
-                key: 'config', type: 'button', 'data-pm-diagnosis-action': 'configure',
-                style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10 },
-                onClick: () => setInspector({ kind: 'config' }),
-              }, translate('pipeline.configureGoal')),
-            ]),
+            h('span', { key: 'title', style: { fontSize: 11, fontWeight: 700, flex: 'none', color: 'var(--dsw-alias-brand-primary)' } },
+              translate('pipeline.launchTitle')),
+            h('select', {
+              key: 'template', 'data-pm-launch-template': template,
+              value: template, 'aria-label': translate('pipeline.launchTemplateLabel'),
+              title: translate(`pipeline.launchTemplateHint.${template}`),
+              onChange: event => setLaunchTemplate(event.target.value),
+              style: { ...inputStyle, flex: 'none', width: 104, minHeight: 22, padding: '0 4px', fontSize: 10 },
+            }, ['coding', 'frontend', 'research'].map(key => h('option', { key, value: key }, templateLabel(key)))),
+            h('input', {
+              key: 'goal', type: 'text', 'data-pm-launch-goal': '1',
+              value: effectiveGoal,
+              placeholder: translate('pipeline.launchGoalPlaceholder'),
+              'aria-label': translate('pipeline.launchGoalPlaceholder'),
+              onChange: event => setLaunchGoal(event.target.value),
+              style: { ...inputStyle, flex: '1 1 180px', minWidth: 100, minHeight: 22, padding: '0 6px', fontSize: 11 },
+            }),
+            h('button', {
+              key: 'submit', type: 'button', 'data-pm-launch-submit': launchMode,
+              'data-pm-launch-busy': launching ? '1' : '0',
+              disabled: launching || busy !== '' || effectiveGoal.trim() === '',
+              style: withDisabled({ ...primaryButtonStyle, minHeight: 22, padding: '0 8px', fontSize: 11, flex: 'none' }, launching || busy !== '' || effectiveGoal.trim() === ''),
+              onClick: async event => {
+                event?.stopPropagation?.()
+                const goal = effectiveGoal.trim()
+                if (goal === '' || launching) return
+                const ok = await invoke('pipeline-launch', pipelineUri(), 'launch', {
+                  goal, mode: launchMode, template,
+                }, translate('pipeline.launchDone'))
+                if (ok) setLaunchGoal('')
+              },
+            }, submitLabel),
+            h('button', {
+              key: 'mode', type: 'button', 'data-pm-launch-toggle': launchMode,
+              title: translate('pipeline.launchModeHint'),
+              style: { ...buttonStyle, minHeight: 22, padding: '0 6px', fontSize: 10, flex: 'none' },
+              onClick: () => setLaunchMode(current => current === 'orchestrate' ? 'direct' : 'orchestrate'),
+            }, launchMode === 'orchestrate' ? '▾ ' + translate('pipeline.launchSwitchDirect') : '▾ ' + translate('pipeline.launchSwitchOrchestrate')),
           ])
         }
 
-        /** Pipeline header: goal, budget, termination state. */
+        /** Pipeline header: goal, budget, termination state. */        /** Pipeline header: goal, budget, termination state. */
         function renderPipelineHeader() {
           const saveBudget = () => {
             const parsed = Number.parseInt(budgetDraft, 10)
@@ -6695,6 +6767,8 @@ window.__ModuleLoader__.load({
             : 0
           const liveEntries = entries.filter(entry => entry.live !== false)
           const hasLiveMember = liveEntries.length > 0
+          const emptyLane = entries.length === 0
+          const allRetired = entries.length > 0 && hasLiveMember === false
           const validateLive = stage === 'EXECUTE'
             ? stageSessions('VALIDATE').some(entry => entry.live !== false)
             : false
@@ -6718,8 +6792,6 @@ window.__ModuleLoader__.load({
               : { ...buttonStyle, minHeight: 22, padding: '1px 8px', fontSize: 11 }
           const actions = []
           if (ASSIGNABLE_STAGES.includes(stage)) {
-            const emptyLane = entries.length === 0
-            const allRetired = entries.length > 0 && hasLiveMember === false
             actions.push(h('button', {
               key: 'advance', type: 'button', 'data-pm-stage-advance': stage,
               disabled: advanceDisabled,
@@ -6736,21 +6808,23 @@ window.__ModuleLoader__.load({
               style: advanceStyle,
               onClick: () => stageAction(`advance-${stage}`, stage, 'advance', {}, translate('pipeline.advanced')),
             }, advancable > 0 ? translate('pipeline.advanceCount', { count: advancable }) : translate('pipeline.advance')))
-            if (stage !== 'ORCHESTRATE' && (emptyLane || allRetired)) {
-              // The disabled advance alone is a silent dead end; expose the
-              // actual blocker and give the one useful next step next to it.
+            if (stage !== 'ORCHESTRATE' && allRetired) {
+              // Retired is NOT a new task: continue the old EXECUTE chain with
+              // its contract + unread messages in one spawn, and never advance.
+              const resumeDisabled = busy !== '' || pipelineTerminated || pipelinePaused
               actions.push(h('button', {
-                key: 'recruit-cta', type: 'button', 'data-pm-stage-recruit-cta': stage,
-                'data-pm-stage-lane-empty': emptyLane ? '1' : '0',
-                'data-pm-stage-lane-retired': allRetired ? '1' : '0',
-                disabled: busy !== '' || pipelineTerminated || pipelinePaused,
-                title: translate(emptyLane ? 'pipeline.blockerEmpty' : 'pipeline.blockerRetired'),
-                style: withDisabled({ ...primaryButtonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11 }, busy !== '' || pipelineTerminated || pipelinePaused),
+                key: 'resume-execute', type: 'button', 'data-pm-stage-resume-execute': stage,
+                'data-pm-stage-resume-undelivered': String(laneUndelivered),
+                disabled: resumeDisabled,
+                title: translate('pipeline.resumeExecuteHint'),
+                style: withDisabled({ ...primaryButtonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11 }, resumeDisabled),
                 onClick: event => {
                   event?.stopPropagation?.()
-                  setMemberMenuStage(stage)
+                  stageAction('resume-execute', stage, 'recruit', { drainPipe: true }, translate('pipeline.resumeDone'))
                 },
-              }, `${emptyLane ? translate('pipeline.recruitCta') : translate('pipeline.recruitAgainCta')} +`))
+              }, laneUndelivered > 0
+                ? translate('pipeline.resumeExecuteWith', { count: laneUndelivered })
+                : translate('pipeline.resumeExecute')))
             }
           }
           if (stage === 'EXECUTE' && hasLiveMember === true && validateLive === false) {
@@ -6898,17 +6972,16 @@ window.__ModuleLoader__.load({
               ].filter(Boolean)),
             ]),
             actions.length === 0 ? null : h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
-            ASSIGNABLE_STAGES.includes(stage) && stage !== 'ORCHESTRATE' && hasLiveMember === false
+            ASSIGNABLE_STAGES.includes(stage) && stage !== 'ORCHESTRATE' && allRetired
               ? h('div', {
-                key: 'lane-blocker', 'data-pm-lane-blocker': entries.length === 0 ? 'empty' : 'retired',
+                key: 'lane-blocker', 'data-pm-lane-blocker': 'retired',
                 role: 'status',
                 style: {
                   ...captionStyle, padding: '2px 6px', borderRadius: 'var(--dsw-radius-sm)',
-                  border: '1px dashed var(--dsw-alias-state-warn-primary)',
-                  color: 'var(--dsw-alias-state-warn-primary)', opacity: 0.9,
-                  whiteSpace: 'normal', lineHeight: 1.35,
+                  border: '1px dashed var(--dsw-alias-border-l1)',
+                  opacity: 0.72, whiteSpace: 'normal', lineHeight: 1.35,
                 },
-              }, translate(entries.length === 0 ? 'pipeline.blockerEmpty' : 'pipeline.blockerRetired'))
+              }, translate('pipeline.blockerRetired'))
               : null,
             stage === 'EXECUTE' ? noteFor('relay-send') : null,
             stage === 'EXECUTE' ? noteFor('relay-recruit') : null,
@@ -8507,6 +8580,13 @@ window.__ModuleLoader__.load({
         for (const stage of ASSIGNABLE_STAGES) for (const entry of stageSessions(stage)) assignedSessionIds.add(entry.sessionId)
 
         ReactRef.useEffect(() => {
+          setLaunchMode('orchestrate')
+          setLaunchGoal('')
+          setLaunchTemplate(typeof pipeline.template === 'string' && ['coding', 'frontend', 'research'].includes(pipeline.template)
+            ? pipeline.template : 'coding')
+        }, [pipelineRoot])
+
+        ReactRef.useEffect(() => {
           if (inspector?.kind !== 'config') return
           setModelPolicyOpen(true)
           const preset = asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset) ?? ''
@@ -9445,7 +9525,7 @@ window.__ModuleLoader__.load({
             style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 8 },
           }, [
           !loaded ? null : renderPipelineHeader(),
-          !loaded ? null : renderPipelineDiagnosis(),
+          !loaded ? null : renderLaunchBar(),
           filtersOpen ? renderFilters() : null,
           !loaded ? null : renderPipeStrip(),
           !loaded ? null : h('div', {

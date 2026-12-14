@@ -48,6 +48,40 @@ const DEFAULT_RECRUIT_INSTRUCTION = 'Continue this stage: make concrete progress
 const DISPLAY_NAME_MAX = 14
 const STAGE_BASE_LABELS = { ORCHESTRATE: '编排', EXECUTE: '执行体', VALIDATE: '只读验收' }
 const ROLE_LABELS = { default: '执行体', coding: '编码', frontend: '前端', art: '美术', vision: '视觉', design: '设计' }
+
+/** Minimal first-launch templates; they only fill EMPTY contracts. */
+const LAUNCH_TEMPLATES = Object.freeze({
+  coding: {
+    role: 'coding',
+    requires: [],
+    description: '编码实现：可运行代码、构建/测试通过、无回归',
+    contracts: {
+      EXECUTE: { input: '编码任务与验收标准', output: '可运行的代码变更与变更说明', acceptance: '构建/测试通过，无回归' },
+      VALIDATE: { input: '执行体交付物与证据', output: '放行或打回理由', acceptance: '独立只读复核，不得自审' },
+    },
+  },
+  frontend: {
+    role: 'frontend',
+    requires: ['vision'],
+    description: '前端/视觉：界面与视觉产出，必须使用视觉能力模型做只读验收',
+    contracts: {
+      EXECUTE: { input: '界面/交互/视觉任务', output: '可运行的界面实现与视觉截图/说明', acceptance: '界面可运行，视觉与交互符合验收标准' },
+      VALIDATE: { input: '界面实现与视觉证据', output: '带视觉证据的验收结论', acceptance: '独立只读验收，视觉能力模型必选，不得自审' },
+    },
+  },
+  research: {
+    role: 'default',
+    requires: [],
+    description: '通用调研：结构化结论与证据来源',
+    contracts: {
+      EXECUTE: { input: '调研问题与范围', output: '结构化结论、证据来源与不确定性', acceptance: '结论可追溯，来源可核验' },
+      VALIDATE: { input: '调研结论与来源清单', output: '事实核验与覆盖度结论', acceptance: '独立核验，覆盖关键问题，不得自审' },
+    },
+  },
+})
+const LAUNCH_MODES = new Set(['orchestrate', 'direct'])
+/** Reentry guard for a user double-clicking launch. */
+const LAUNCH_LOCK_MS = 15000
 /** On-disk state document version; a mismatch means "start fresh". */
 const STATE_VERSION = 1
 /** Debounce for write-through persistence (assignments, pipes, artifacts). */
@@ -78,6 +112,7 @@ const PIPELINE_ACTION_SPECS = Object.freeze({
   pause: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   resume: { risk: 'R1', idempotent: true, allowedIn: ['*'], returns: 'result', compensate: 'none' },
   recruit: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
+  launch: { risk: 'R2', idempotent: false, allowedIn: ['*'], returns: 'result', compensate: 'none' },
 })
 
 const PIPE_ACTION_SPECS = Object.freeze({
@@ -246,6 +281,8 @@ function stateSnapshot(runtime) {
     const pipe = runtime.pipes.get(root)
     pipelines[root] = {
       goal: typeof state.goal === 'string' ? state.goal : '',
+      template: typeof state.template === 'string' ? state.template : null,
+      goalDispatchedAt: Number.isFinite(state.goalDispatchedAt) ? state.goalDispatchedAt : null,
       budget: {
         maxTurns: intOf(state.budget?.maxTurns),
         maxTokens: intOf(state.budget?.maxTokens),
@@ -519,6 +556,8 @@ function loadRuntimeState(runtime) {
       terminatedReason: typeof entry.terminatedReason === 'string' ? entry.terminatedReason : null,
       contracts,
       lastAdvancedAt: Number.isFinite(entry.lastAdvancedAt) ? entry.lastAdvancedAt : null,
+      template: typeof entry.template === 'string' && LAUNCH_TEMPLATES[entry.template] !== undefined ? entry.template : null,
+      goalDispatchedAt: Number.isFinite(entry.goalDispatchedAt) ? entry.goalDispatchedAt : null,
       paused: entry.paused === true,
       pausedReason: typeof entry.pausedReason === 'string' ? entry.pausedReason : null,
       knownSessions: Array.isArray(entry.knownSessions)
@@ -1137,6 +1176,9 @@ function ensurePipelineState(runtime, rootSessionId) {
     const at = runtime.now()
     state = {
       goal: '',
+      /** Last launch template key and the epoch the goal was actually dispatched. */
+      template: null,
+      goalDispatchedAt: null,
       budget: { maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 0, onExceeded: 'block' },
       turnsUsed: 0,
       tokensUsed: 0,
@@ -1865,6 +1907,13 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
     explicit: options.displayName, stage, role: options.role, instruction, round, spawnSeq,
   })
   const prompt = recruitPromptText(runtime, rootSessionId, stage, instruction)
+  // Snapshot exactly the unread messages that made it into this prompt; a
+  // message arriving during activation must stay unread for the next turn.
+  const drainedSeqs = options.drainPipe === true
+    ? new Set((runtime.pipes.get(rootSessionId)?.messages ?? [])
+      .filter(message => message.to === stage && message.delivered !== true)
+      .map(message => message.seq))
+    : null
   // A stage policy can pin a read-only agent preset for VALIDATE recruits; an
   // explicit recruit preset wins over the persisted policy.
   const requestedPreset = textOf(options.preset) ?? textOf(state.stagePolicies?.[stage]?.preset)
@@ -1917,6 +1966,21 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   }
   const childId = textOf(activation?.childId)
   if (childId === undefined) return { ok: false, code: 'INTERNAL', message: 'the subagent service returned no child session id' }
+  // Continuation mode: the recruit prompt already carried the stage contract
+  // and all unread messages. Mark them delivered ONLY after the spawn succeeded,
+  // so a failed activation cannot lose messages (and a success cannot double
+  // deliver them later).
+  const drained = []
+  if (drainedSeqs !== null) {
+    const pipe = runtime.pipes.get(rootSessionId)
+    for (const message of pipe?.messages ?? []) {
+      if (message.to !== stage || message.delivered === true || !drainedSeqs.has(message.seq)) continue
+      message.delivered = true
+      message.deliveredAt = runtime.now()
+      drained.push(message.seq)
+    }
+    if (drained.length > 0) touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
+  }
   // Fire-and-forget: the child runs on its own; the pipeline observes it.
   try {
     activation?.result?.catch?.(() => {})
@@ -1951,11 +2015,255 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
       displayName,
       spawnSeq,
       round,
+      drained,
       ...route === undefined ? {} : { model: routeKeyOf(route.provider, route.model), provider: route.provider, modelId: route.model },
       modelSource: routed.source,
     },
     prompt,
     ...warnings.length === 0 ? {} : { warnings },
+  }
+}
+
+/** Snapshot/restore the fields a failed launch must leave untouched. */
+function launchStateSnapshot(state) {
+  return {
+    goal: state.goal,
+    template: state.template,
+    goalDispatchedAt: state.goalDispatchedAt,
+    updatedAt: state.updatedAt,
+    contracts: JSON.parse(JSON.stringify(state.contracts ?? {})),
+  }
+}
+
+function restoreLaunchState(state, snapshot) {
+  state.goal = snapshot.goal
+  state.template = snapshot.template
+  state.goalDispatchedAt = snapshot.goalDispatchedAt
+  state.updatedAt = snapshot.updatedAt
+  state.contracts = snapshot.contracts
+}
+
+/**
+ * Preflight for `launch`: read-only checks BEFORE any goal/contract mutation.
+ * Returns an envelope on failure, or the prepared execution context.
+ */
+function launchPreflight(runtime, env, hub, rootSessionId, mode, options) {
+  if (runtime.disposed === true) return { ok: false, code: 'NOT_SUPPORTED', message: 'the pipeline runtime was disposed' }
+  const state = ensurePipelineState(runtime, rootSessionId)
+  if (state.terminated === true) {
+    return { ok: false, code: 'CONFLICT', message: 'the pipeline is terminated; launch is closed', details: { terminatedReason: state.terminatedReason ?? null } }
+  }
+  if (state.paused === true) {
+    return { ok: false, code: 'CONFLICT', message: 'the pipeline is paused; resume it before launching', details: { paused: true, pausedReason: state.pausedReason ?? null } }
+  }
+  const meter = pipelineMeter(runtime, state, rootSessionId)
+  const maxTurns = Number(state.budget?.maxTurns) || 0
+  const maxTokens = Number(state.budget?.maxTokens) || 0
+  const maxToolCalls = Number(state.budget?.maxToolCalls) || 0
+  const maxCost = finiteNumberOr(state.budget?.maxCost, 0)
+  if (maxTurns > 0 && (Number(state.turnsUsed) || 0) >= maxTurns) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline turn budget is exhausted (${Number(state.turnsUsed) || 0}/${maxTurns}); raise maxTurns with set_budget or terminate` }
+  }
+  if (maxTokens > 0 && meter.fresh >= maxTokens) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline fresh-token budget is exhausted (${meter.fresh}/${maxTokens}); raise maxTokens with set_budget or terminate` }
+  }
+  if (maxToolCalls > 0 && meter.toolCalls >= maxToolCalls) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline tool-call budget is exhausted (${meter.toolCalls}/${maxToolCalls}); raise maxToolCalls with set_budget or terminate` }
+  }
+  if (maxCost > 0 && meter.cost.cost >= maxCost) {
+    return { ok: false, code: 'CONFLICT', message: `the pipeline cost budget is exhausted (${meter.cost.cost}/${maxCost} ${meter.cost.currency}); raise maxCost with set_budget or terminate` }
+  }
+  const observation = observeStore(hub)
+  if (!observation.liveSessions.has(rootSessionId)) {
+    return { ok: false, code: 'CONFLICT', message: 'the pipeline root session is not live; open its conversation before launching', details: { rootSessionId } }
+  }
+  const parent = env.agents?.get?.(rootSessionId)
+  if (parent === undefined) {
+    return { ok: false, code: 'CONFLICT', message: 'the pipeline root session is not live; open its conversation before launching', details: { rootSessionId } }
+  }
+  const rootLane = textOf(read(observation.agents.get(rootSessionId), 'status.lane')) ?? textOf(read(parent, 'status.lane'))
+  if (rootLane === 'APPROVE') {
+    return { ok: false, code: 'CONFLICT', message: 'the root session is waiting for an approval; resolve it before launching', details: { rootSessionId, lane: rootLane } }
+  }
+  if (mode === 'direct') {
+    const subagents = serviceOf(env.ctx, 'subagents')
+    if (subagents === undefined || typeof subagents.startActivation !== 'function') {
+      return { ok: false, code: 'NOT_SUPPORTED', message: 'the subagent service is not mounted; direct launch is unavailable' }
+    }
+    const routed = resolveRecruitRoute(runtime, state, 'EXECUTE', {
+      role: options.role,
+      requires: options.requires,
+      agentOptions: options.agentOptions,
+    })
+    if (routed.ok !== true) return routed
+    return { ok: true, state, parent, observation, route: routed.route, routeSource: routed.source, subagents }
+  }
+  if (env.controller === undefined || typeof env.controller.prompt !== 'function') {
+    return { ok: false, code: 'NOT_SUPPORTED', message: 'the Host session controller is not mounted; orchestrate launch is unavailable' }
+  }
+  return { ok: true, state, parent, observation }
+}
+
+/** Fill ONLY empty EXECUTE/VALIDATE contract fields from a launch template. */
+function applyLaunchTemplate(state, templateKey, at) {
+  const template = templateKey === null || templateKey === undefined ? undefined : LAUNCH_TEMPLATES[templateKey]
+  if (template === undefined) return []
+  const filled = []
+  for (const [stage, defaults] of Object.entries(template.contracts)) {
+    const current = state.contracts?.[stage] ?? {}
+    const next = { ...current }
+    let touched = false
+    for (const field of ['input', 'output', 'acceptance']) {
+      if (typeof next[field] === 'string' && next[field].trim() !== '') continue
+      if (typeof defaults[field] !== 'string' || defaults[field].trim() === '') continue
+      next[field] = defaults[field]
+      touched = true
+    }
+    if (touched) {
+      state.contracts = state.contracts ?? {}
+      state.contracts[stage] = { ...next, updatedAt: at }
+      filled.push(stage)
+    }
+  }
+  return filled
+}
+
+/** Structured first-launch prompt sent to the ORCHESTRATE root. */
+function launchPromptText(state, goal, templateKey, contractsFilled, instruction) {
+  const template = templateKey === null || templateKey === undefined ? undefined : LAUNCH_TEMPLATES[templateKey]
+  const contracts = {}
+  for (const stage of ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']) {
+    if (state.contracts?.[stage] !== undefined) contracts[stage] = state.contracts[stage]
+  }
+  const lines = [
+    '[pipeline launch] 你是这条五阶段流水线的 ORCHESTRATE（编排）根会话。',
+    `目标: ${goal}`,
+  ]
+  if (template !== undefined) lines.push(`启动模板: ${templateKey} — ${template.description}`)
+  if (Object.keys(contracts).length > 0) {
+    lines.push('', '[stage contracts]')
+    for (const [stage, contract] of Object.entries(contracts)) {
+      const parts = ['input', 'output', 'acceptance'].filter(field => textOf(contract?.[field]) !== undefined)
+        .map(field => `${field}: ${contract[field]}`)
+      lines.push(`- ${stage}: ${parts.join(' | ')}`)
+    }
+  }
+  lines.push(
+    '',
+    '[你的职责]',
+    '- 先拆解目标为可执行子任务，必要时细化阶段契约；不要自己承担 EXECUTE 的实现工作。',
+    '- 通过 PM 工具（pm://dsh/pipeline/... 的 recruit / advance）招募或推进 EXECUTE 执行体；执行体只拿到它需要的任务上下文。',
+    '- 执行体返回后，再招募独立的 VALIDATE 只读验收体，或通过 EXECUTE→VALIDATE 的 relay 流程交接。',
+    '- 验证通过后交给 HUMAN；不要绕过 HUMAN 的人工闸门，也不要自动终止流水线。',
+    '- 本次 launch 已下发目标；不要再让用户重复点击“推进”才能启动。',
+  )
+  if (typeof instruction === 'string' && instruction.trim() !== '') lines.push('', `[操作者补充] ${instruction.trim()}`)
+  return lines.join('\n')
+}
+
+/**
+ * Atomic composite launch: preflight first, then either prompt ORCHESTRATE
+ * (default) or perform exactly ONE EXECUTE recruit (direct). Never both, and
+ * never an extra advance after a recruit.
+ */
+async function launchPipeline(runtime, env, hub, rootSessionId, args = {}) {
+  const mode = args.mode === undefined ? 'orchestrate' : textOf(args.mode)
+  if (mode === undefined || !LAUNCH_MODES.has(mode)) {
+    return { ok: false, code: 'INVALID_ARGUMENT', message: "mode must be 'orchestrate' or 'direct'" }
+  }
+  const templateKey = args.template === undefined ? null : textOf(args.template)
+  if (templateKey !== null && LAUNCH_TEMPLATES[templateKey] === undefined) {
+    return { ok: false, code: 'INVALID_ARGUMENT', message: `unknown launch template: ${templateKey}`, details: { available: Object.keys(LAUNCH_TEMPLATES) } }
+  }
+  const template = templateKey === null ? undefined : LAUNCH_TEMPLATES[templateKey]
+  const state = ensurePipelineState(runtime, rootSessionId)
+  const requestedGoal = typeof args.goal === 'string' ? args.goal.trim() : ''
+  const existingGoal = textOf(state.goal) ?? ''
+  const goal = requestedGoal !== '' ? requestedGoal : existingGoal
+  if (goal === '') return { ok: false, code: 'INVALID_ARGUMENT', message: 'launch requires a non-empty goal (or an existing pipeline goal)' }
+  if (goal.length > 4000) return { ok: false, code: 'OUT_OF_RANGE', message: 'goal exceeds 4000 characters' }
+  const role = textOf(args.role) ?? template?.role
+  const requires = Array.isArray(args.requires) ? args.requires.map(String) : template?.requires ?? []
+  const options = { role, requires, instruction: typeof args.instruction === 'string' ? args.instruction.trim() : '' }
+
+  runtime.launchLocks = runtime.launchLocks ?? new Map()
+  const now = runtime.now()
+  const lock = runtime.launchLocks.get(rootSessionId)
+  if (lock !== undefined && now - Number(lock.at) < LAUNCH_LOCK_MS) {
+    return { ok: false, code: 'CONFLICT', message: 'launch is already in flight for this pipeline', details: { retryable: true, since: lock.at } }
+  }
+  const token = { at: now }
+  runtime.launchLocks.set(rootSessionId, token)
+  try {
+    // ZERO side effects before this point: every failure above is preflight.
+    const preflight = launchPreflight(runtime, env, hub, rootSessionId, mode, options)
+    if (preflight.ok !== true) return preflight
+    const snapshot = launchStateSnapshot(state)
+    try {
+      state.goal = goal
+      if (templateKey !== null) state.template = templateKey
+      const contractsFilled = applyLaunchTemplate(state, templateKey, now)
+      if (mode === 'orchestrate') {
+        const prompt = launchPromptText(state, goal, templateKey, contractsFilled, options.instruction)
+        const signal = new AbortController().signal
+        await env.controller.prompt({
+          requestId: randomUUID(),
+          sessionId: rootSessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: prompt }],
+        }, signal)
+        state.goalDispatchedAt = runtime.now()
+        touchPipeline(runtime, state)
+        persistNow(runtime)
+        return {
+          ok: true,
+          data: {
+            mode: 'orchestrate',
+            goal,
+            template: templateKey,
+            contractsFilled,
+            dispatchedAt: state.goalDispatchedAt,
+            target: 'ORCHESTRATE',
+            sessionId: rootSessionId,
+            promptChars: prompt.length,
+          },
+        }
+      }
+      // Direct: exactly one recruit; startActivation already sends its first
+      // prompt, so there MUST NOT be an additional advance here.
+      const recruited = await recruitStage(runtime, env, hub, rootSessionId, 'EXECUTE', {
+        instruction: options.instruction !== '' ? options.instruction : goal,
+        role,
+        requires,
+        drainPipe: false,
+      })
+      if (recruited.ok !== true) {
+        restoreLaunchState(state, snapshot)
+        return recruited
+      }
+      state.goalDispatchedAt = runtime.now()
+      touchPipeline(runtime, state)
+      persistNow(runtime)
+      return {
+        ok: true,
+        data: {
+          mode: 'direct',
+          goal,
+          template: templateKey,
+          contractsFilled,
+          dispatchedAt: state.goalDispatchedAt,
+          target: 'EXECUTE',
+          recruited: recruited.recruited.sessionId,
+          ...recruited.recruited,
+          advanced: [], // explicit: recruit's first prompt is the only turn
+        },
+      }
+    } catch (error) {
+      restoreLaunchState(state, snapshot)
+      return { ok: false, code: 'UNAVAILABLE', message: `launch failed: ${String(error?.message ?? error)}` }
+    }
+  } finally {
+    if (runtime.launchLocks.get(rootSessionId) === token) runtime.launchLocks.delete(rootSessionId)
   }
 }
 
@@ -2190,6 +2498,8 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     contracts: state.contracts ?? {},
     validation: state.validation ?? null,
     lastAdvancedAt: Number.isFinite(state.lastAdvancedAt) ? state.lastAdvancedAt : null,
+    template: typeof state.template === 'string' && LAUNCH_TEMPLATES[state.template] !== undefined ? state.template : null,
+    goalDispatchedAt: Number.isFinite(state.goalDispatchedAt) ? state.goalDispatchedAt : null,
     lastMessageAt: (() => {
       const pipe = runtime.pipes.get(rootSessionId)
       const last = pipe?.messages?.at(-1)
@@ -2843,6 +3153,18 @@ function pipelineProvider(env) {
             description: 'Pin a stage execution policy. VALIDATE can pin a read-only agent preset used by recruit; clear restores the parent composition.',
           },
           terminate: { ...PIPELINE_ACTION_SPECS.terminate, args: { reason: { type: 'string' }, interrupt: { type: 'bool' } } },
+          launch: {
+            ...PIPELINE_ACTION_SPECS.launch,
+            args: {
+              goal: { type: 'string', description: 'Target goal; falls back to the existing pipeline goal.' },
+              mode: { type: 'string', enum: ['orchestrate', 'direct'], description: "Default: orchestrate (let ORCHESTRATE decompose). direct spawns one EXECUTE member." },
+              template: { type: 'string', enum: Object.keys(LAUNCH_TEMPLATES), description: 'Optional minimal contract/role preset; never overwrites non-empty user contracts.' },
+              role: { type: 'string', description: 'Direct mode role; defaults from the template.' },
+              requires: { type: 'array', items: { type: 'string' }, description: 'Direct mode capability requirements, e.g. ["vision"].' },
+              instruction: { type: 'string', description: 'Optional extra operator instruction for the dispatched prompt.' },
+            },
+            description: 'Atomic first launch: preflight (terminated/paused/budget/root live/vision), fill only EMPTY template contracts, then either prompt ORCHESTRATE (default) or perform exactly one EXECUTE recruit (direct). Never adds a second advance.',
+          },
           recruit: {
             ...PIPELINE_ACTION_SPECS.recruit,
             args: {
@@ -2858,6 +3180,7 @@ function pipelineProvider(env) {
                 type: 'object',
                 description: 'Explicit route override { provider, model, reasoningEffort? }. maxTokens is rejected because it is a per-request completion cap.',
               },
+              drainPipe: { type: 'bool', description: 'Mark unread stage messages delivered only after the spawn succeeds (continuation mode).' },
             },
             description: 'Spawn-on-advance: recruit a fresh subagent into an empty EXECUTE/VALIDATE stage. Route resolution: explicit > pipeline stage/role policy > profile role matrix > parent inheritance; frontend/art/vision tasks are refused when the target model is not vision-capable.',
           },
@@ -2971,6 +3294,21 @@ function pipelineProvider(env) {
           { stage, advanced: result.advanced, ...result.failed === undefined ? {} : { failed: result.failed } },
           { uri: m.uri, ...result.warnings.length > 0 ? { warnings: result.warnings } : {} },
         )
+      },
+
+      async launch(hub, m, args = {}) {
+        const blocked = ensureRuntimeUsable(runtime)
+        if (blocked !== undefined) return blocked
+        const rootSessionId = rootIdOf(m)
+        if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
+        const result = await launchPipeline(runtime, env, hub, rootSessionId, args)
+        if (result.ok !== true) {
+          return fail(result.code, result.message, {
+            ...result.code === 'CONFLICT' || result.code === 'PRECONDITION_FAILED' ? { retryable: false } : {},
+            ...result.details === undefined ? {} : { details: result.details },
+          })
+        }
+        return ok(result.data, { uri: m.uri })
       },
 
       async provide(hub, m, args = {}) {
@@ -3445,6 +3783,7 @@ function pipelineProvider(env) {
           requires: args?.requires,
           agentOptions: args?.agentOptions,
           displayName: args?.displayName,
+          drainPipe: args?.drainPipe === true,
         })
         if (result.ok !== true) {
           return fail(result.code, result.message, {
@@ -3458,6 +3797,7 @@ function pipelineProvider(env) {
             recruited: result.recruited.sessionId,
             preset: result.recruited.preset ?? null,
             displayName: result.recruited.displayName ?? null,
+            drained: result.recruited.drained ?? [],
             spawnSeq: result.recruited.spawnSeq ?? null,
             round: result.recruited.round ?? null,
             model: result.recruited.model ?? null,
@@ -3850,7 +4190,7 @@ function stageProvider(env, pipeline, pipe) {
             args: {
               instruction: { type: 'string' }, force: { type: 'bool' }, provider: { type: 'string' },
               role: { type: 'string' }, requires: { type: 'array', items: { type: 'string' } },
-              agentOptions: { type: 'object' }, displayName: { type: 'string' },
+              agentOptions: { type: 'object' }, displayName: { type: 'string' }, drainPipe: { type: 'bool' },
             },
             description: 'Spawn-on-advance: recruit a fresh subagent into this stage (EXECUTE/VALIDATE) with the same route resolution/vision guard as the pipeline action; the stage is implied by the object.',
           },

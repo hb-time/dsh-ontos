@@ -247,7 +247,7 @@ profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1318 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1330 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 19 套全跑，逐套打印一行摘要
@@ -257,14 +257,14 @@ node tests/pm.conformance.mjs         # 单套
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
 | `pm.conformance.mjs` | 78/78 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
-| `pm.client.test.mjs` | 437/437 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
+| `pm.client.test.mjs` | 439/439 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析（含引号参数与 `k:=<urlencoded-json>` 结构化 payload）、块命令、计划预检、回环端点与令牌鉴权 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（含 prepend 回归）、humanOnly 策略、provider 生命周期 |
 | `pm.journey.test.mjs` | 10/10 | 端到端（纯 PM verbs）：目标/契约、stage 分配/推进/提供信息、send_back nudge、工件 draft/write/commit(humanVerified)、pass、terminate 与只读归档 |
-| `pm.pipeline.test.mjs` | 262/262 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
+| `pm.pipeline.test.mjs` | 272/272 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、探针/指标端点、approvals 指标 |

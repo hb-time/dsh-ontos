@@ -1,7 +1,7 @@
 # 五阶段信息管道 · 交付对照表（v3）
 
 > 本文将用户最初的设计目标逐条映射到实现位置、动作与验证证据，便于验收与后续维护。
-> 最后核验：19 个离线套件、1318 项检查全绿；面板 bundle rev `9ab11356cd70`（555755 字节，线上与仓库逐字节一致）。
+> 最后核验：19 个离线套件、1330 项检查全绿；面板 bundle rev `d2846ffff46b`（560779 字节，线上与仓库逐字节一致）。
 
 ## 1. 设计目标 → 实现
 
@@ -18,10 +18,11 @@
 | 视觉：神经连线层 + 微动效 Step 2/3 | SVG 连线层（五渐变+ glow 滤镜）、2s 快照差分事件（派发/工具/管道/投递/回弹/判定）、Hover X-Ray 透视压暗、管道立交桥、消息/工具/卡入场微动效、预算数字插值与发光头、急停断电、窄屏迷你雷达条 | K233–K244 |
 | 视觉：Tactical Obsidian Telemetry Step 1 | 深空点阵基板/L1 泳道凹槽/活跃-退役卡材质反差/五泳道光谱色/会话色彩指纹/两行泳道头/门禁两段式/等宽数字/动效开关/窄屏 scroll-snap/连线锚点 data-* | K223–K232 |
 | **Phase 1：阶段/角色模型路由 + 分项 Token/成本 + 视觉守卫** | profile `model-routing.json`（能力+价格）+ 管道 `modelPolicies`；`recruit` 优先级 recruit 显式 > 管道策略 > profile 矩阵 > 父模型，经 `agentOptions` 绑定且不传 maxTokens；frontend/art/`requires:['vision']` 严格校验 `supportsVision`，显式/管道策略失败不回退；`select_stage_model` 仅 idle；成员真实路由回写并持久化到 cold；`input/output/cacheRead/cacheWrite/reasoning` 互斥分项 + fresh/cacheHit + 每 route 成本、`costIncomplete`、`maxCost` 预算与统一 80/100% 健康；面板模型 chip、分项/成本、可展开分阶段/分模型明细、策略编辑器 | P138–P148、K259–K265；线上：frontend→`opencode-go/qwen3.8-max`、art→`minimax-cn/MiniMax-M4`、coding→`opencode-go/deepseek-v4-pro`；`session-4802` fresh 1.407B + 缓存读 4.61M、byModel `opencode-go::deepseek-v4.1-flash`、`costIncomplete:true`；RUN 切换返回 CONFLICT、明文视觉路由返回 PRECONDITION_FAILED；后续校准：legacy 总账单独标记不计 fresh/金额、全未定价显示「未定价」、meters 冷会话优先淘汰；全新 3 轮工具管道 `session-fd3512f2` total 69,506 / fresh 21,250 / cache 48,256（命中 70%）、cost 0.003168 @ 占位价、`costIncomplete:false`；`session-4802` 原始 4,320 条 usage 实测缓存命中 96.5%，旧账 1.389B 已标记 legacy 不计 fresh |
-| **信息架构：四空间分流 + 1.5 层顶栏** | 主舞台只留 40px 紧凑顶栏、30px 单行信息管道通知、28px 走廊、五列；工作区/顶层管道切换收进 `☰` 导航；右侧统一抽屉切 `session/budget/config/pipe`（全账本、目标/五列契约/模型策略/只读预设、消息环/筛选/投递/阶段统计）；⚙ 收纳加权宽/动效/筛选/关闭面板与二次确认终止归档；泳道头去掉收发计数、成员动作收成 `+`/`···`、契约单行点开 config、人类列 0 待决折叠、工具列无服务零调用单行、卡片首行标题+6位ID、第二行模型/成本/调用/时间 | K274–K277；pipeline 262/262、client 437/437、19/19 套件 1318 项 |
-| **问题暴露：空链路/退役列诊断** | `EXECUTE` 无存活成员时显示琥珀诊断条（目标仅存档、推进不会自动派成员/驱动整条流程）+ 派执行体/查看编排/配置入口；空列/全退役列显示 blocker 原因和派成员 CTA，推进按钮保持可见但 disabled；advance 的 `advanced:[]` warnings 不再伪装成功 | K281/K281b；client 437/437、19/19 套件 1318 项 |
-| **Agent 语义命名 + 界面微调收口** | recruit prompt 指令前置/角色模板后置；`displayName` 自动（角色+指令+序号+轮次，≤14 字）与显式覆盖；`memberMeta/spawnSeq` 持久化并经冷会话投影；前端清洗 `You are the … stage`/中文角色模板/rooted 后缀，空标题回退 memberMeta→阶段#序号，重名追加序号；卡片首行 `#N + 语义名 + 短模型 + 退役/空闲/运行中/等待`，路径行与底层事件直译词移除；成员区两个 `+` 合并为单一菜单（分配/派新），人工列 `···` 移至列头，编排 `···` 防裁切；顶栏仅保留一个 `☰`、目标空态弱灰 placeholder；管道通知优先最新未投递并改为「投递全部 (N)」；五列通高撑满 | K274–K280b、P152–P153；pipeline 262/262、client 437/437、19/19 套件 1318 项 |
-| **路线 A：会话透视抽屉 + 28px 走廊零穿模 + 顶栏/紧凑收口** | 成员卡点击 520px 抽屉（真实 text/reasoning/工具入参/结果、分页、running 增量、退役只读回放、独立于 2s 主轮询）；28px 走廊路由纯函数（跨列竖线走缝、水平线 Y clamp、idle=0、X-Ray≤2、相邻直连控制点在缝内）；顶部语义短名+6位ID 胶囊横向滚动+渐隐、只显示顶层；卡片标题/状态胶囊分离 | K269–K273；O56/O56b（transcript 分页/冷读）；线上 transcript 实测：活跃 40 行窗口、冷子会话 `live:false/readOnly:true` 可读 6 行历史；19/19 套件 1318 项 |
+| **信息架构：四空间分流 + 1.5 层顶栏** | 主舞台只留 40px 紧凑顶栏、30px 单行信息管道通知、28px 走廊、五列；工作区/顶层管道切换收进 `☰` 导航；右侧统一抽屉切 `session/budget/config/pipe`（全账本、目标/五列契约/模型策略/只读预设、消息环/筛选/投递/阶段统计）；⚙ 收纳加权宽/动效/筛选/关闭面板与二次确认终止归档；泳道头去掉收发计数、成员动作收成 `+`/`···`、契约单行点开 config、人类列 0 待决折叠、工具列无服务零调用单行、卡片首行标题+6位ID、第二行模型/成本/调用/时间 | K274–K277；pipeline 272/272、client 439/439、19/19 套件 1330 项 |
+| **pipeline.launch 一键启动 + 续派** | 原子 R2 复合动作：preflight 四档预算/根 live/审批等待/视觉守卫；orchestrate 默认写目标、补齐空模板契约、`goalDispatchedAt` 后结构化唤醒编排（不偷跑 EXECUTE、无额外 advance）；direct 仅一次 EXECUTE recruit（instruction=goal，零 advance）；失败零写入、短锁防连点、成功立即落盘。空链路只留单行启动条，全退役列内 `+ 续派执行体（带入 N 条未投递）`，spawn 成功才标记投递 | P154–P157、K281–K281d；pipeline 272/272、client 439/439、19/19 套件 1330 项 |
+| **问题暴露：空链路/退役列诊断** | `EXECUTE` 无存活成员时显示琥珀诊断条（目标仅存档、推进不会自动派成员/驱动整条流程）+ 派执行体/查看编排/配置入口；空列/全退役列显示 blocker 原因和派成员 CTA，推进按钮保持可见但 disabled；advance 的 `advanced:[]` warnings 不再伪装成功 | K281/K281b；client 439/439、19/19 套件 1330 项 |
+| **Agent 语义命名 + 界面微调收口** | recruit prompt 指令前置/角色模板后置；`displayName` 自动（角色+指令+序号+轮次，≤14 字）与显式覆盖；`memberMeta/spawnSeq` 持久化并经冷会话投影；前端清洗 `You are the … stage`/中文角色模板/rooted 后缀，空标题回退 memberMeta→阶段#序号，重名追加序号；卡片首行 `#N + 语义名 + 短模型 + 退役/空闲/运行中/等待`，路径行与底层事件直译词移除；成员区两个 `+` 合并为单一菜单（分配/派新），人工列 `···` 移至列头，编排 `···` 防裁切；顶栏仅保留一个 `☰`、目标空态弱灰 placeholder；管道通知优先最新未投递并改为「投递全部 (N)」；五列通高撑满 | K274–K280b、P152–P153；pipeline 272/272、client 439/439、19/19 套件 1330 项 |
+| **路线 A：会话透视抽屉 + 28px 走廊零穿模 + 顶栏/紧凑收口** | 成员卡点击 520px 抽屉（真实 text/reasoning/工具入参/结果、分页、running 增量、退役只读回放、独立于 2s 主轮询）；28px 走廊路由纯函数（跨列竖线走缝、水平线 Y clamp、idle=0、X-Ray≤2、相邻直连控制点在缝内）；顶部语义短名+6位ID 胶囊横向滚动+渐隐、只显示顶层；卡片标题/状态胶囊分离 | K269–K273；O56/O56b（transcript 分页/冷读）；线上 transcript 实测：活跃 40 行窗口、冷子会话 `live:false/readOnly:true` 可读 6 行历史；19/19 套件 1330 项 |
 | 易用性：对话升级/任务条/通知/宽度 | dock `转入泳道` 一键把会话初始化为管道并打开面板；≥2 条活跃管道的任务状态条（焦点阶段+介入红点）；桌面通知授权；契约编辑进右侧抽屉；泳道等宽/加权切换 | K217–K221 |
 | 易用性：受控巡航/急停/提醒 | 有界巡航（自动接力+自动打回，上限与人工/R2/通过/80% 预算停）；急停 `terminate{interrupt:true}` 经 controller.cancel 中断 live 成员回合；面板 `data-pm-attention` 分级提醒 + 标题闪烁 | P133–P135；K214–K216 |
 | 易用性：剧本/接力/摘要/降噪 | 管道剧本菜单（3 套，自动契约+预算+只读 preset）；一键 `送去验证`（send+recruit+advance）；成员卡末轮摘要（工具数/token/耗时/文本）并持久化；pipeline/stage 只为顶层会话派生 | P131–P132c；K210–K213 |
@@ -34,16 +35,39 @@
 | 人工：HITL 审批、工件归档、版本化写入 | `dsh/approval` 决定队列；`dsh/artifact` 版本链 + humanOnly commit；HUMAN 汇总/历史/内容预览 | 审批套件；P77/P111；K86/K106–K109/K127–K131/K154–K156 |
 | 阶段契约与活动可观测 | `contracts{input,output,acceptance}` 随 advance 注入；`health`、`lastAdvancedAt`、`lastMessageAt`、in/out 计数 | P49–P99e、P108–P108c、P109–P109d；K90/K91/K112/K113/K119–K122 |
 
+## 1.1 `pipeline.launch` 入参与返回
+
+```json
+// invoke pm://dsh/pipeline/<root> launch
+{ "goal": "优化游戏 HUD 的帧率瓶颈", "mode": "orchestrate", "template": "frontend" }
+
+// 成功（orchestrate）
+{ "ok": true, "data": {
+  "mode": "orchestrate", "goal": "优化游戏 HUD 的帧率瓶颈", "template": "frontend",
+  "contractsFilled": ["EXECUTE", "VALIDATE"], "dispatchedAt": 1797246311798,
+  "target": "ORCHESTRATE", "sessionId": "session-…", "promptChars": 596
+} }
+
+// 成功（direct，仅一次 recruit；无额外 advance）
+{ "ok": true, "data": {
+  "mode": "direct", "recruited": "recruit-1", "stage": "EXECUTE",
+  "displayName": "前端 · …", "drained": [], "advanced": [],
+  "contractsFilled": ["EXECUTE", "VALIDATE"], "dispatchedAt": 1797246311798
+} }
+```
+
+失败（预算/暂停/终止/根会话非 live/审批等待/视觉路由不满足/防重入）返回 `CONFLICT` 或 `PRECONDITION_FAILED`，且在 preflight 完成前不写 goal/contracts/template/`goalDispatchedAt`。
+
 ## 2. 验证方式
 
 ```bash
-node scripts/run-tests.mjs                  # 19/19 套件，1318 项检查
+node scripts/run-tests.mjs                  # 19/19 套件，1330 项检查
 node tests/pm.journey.test.mjs              # 纯 PM verb 的端到端旅程（10 项）
-node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（258 项）
-node tests/pm.client.test.mjs               # 面板与共享 dock（429 项）
+node tests/pm.pipeline.test.mjs             # 管道/阶段/消息/工件/持久化（272 项）
+node tests/pm.client.test.mjs               # 面板与共享 dock（439 项）
 ```
 
-- 线上 bundle：`/pm/status` → `client.rev = 9ab11356cd70`，服务端字节与仓库一致。
+- 线上 bundle：`/pm/status` → `client.rev = d2846ffff46b`，服务端字节与仓库一致。
 - 线上对象：`pm/status` kinds 32 类（含 `dsh/pipeline|stage|pipe|artifact`）；根会话 5 个 stage 对象与 pipeline 快照 state/count 一致；`pipe.undelivered` 与消息标记一致。
 - 硬化（P119–P126）：VALIDATE 自审拦截（`allowSelfReview` 显式绕过）、verdict/commit/terminate/assign/budget/goal/contract/policy/pause/artifact 立即原子落盘、管道环只淘汰已投递消息并持久化 overflow 审计、token+tool-call 累计计量与三档预算闸门、推进拒绝的有界自动重试、`set_policy` 只读 VALIDATE preset、Console DSL 引号参数与 JSON payload。
 - 已知限制：VALIDATE 只读依赖部署方提供一个受限工具集的 agent preset（`set_policy` 只负责把它挂到招募的子智能体上；手工 assign 的会话沿用自身 preset，PM 无法在调用层拦截工具）；`advance` 只对 live 会话有效（运行中的会话会被 Host controller 拒绝，已用 `PRECONDITION_FAILED` 显式暴露）；assign 选择器只列 live agent；HUMAN 终端消息不进入未投递计数；live 环境暂无 terminated 管道，只读归档由 P111–P111d 离线覆盖；live 无 MCP server，probe/restart 仅离线覆盖。
