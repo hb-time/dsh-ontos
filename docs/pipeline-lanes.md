@@ -262,7 +262,7 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `6477b0710f6a`（548232 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `11915430d214`（548367 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；

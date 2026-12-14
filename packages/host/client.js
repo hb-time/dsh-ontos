@@ -8054,11 +8054,12 @@ window.__ModuleLoader__.load({
               if (target !== undefined && target !== null && typeof target.closest === 'function'
                 && target.closest('button, input, textarea, select, [data-pm-approval]') !== null) return
               // Clicking a member opens/switches the transcript drawer while the
-              // five lanes remain visible; the dock focus keeps its old meaning.
+              // five lanes remain visible. It must not also slide up the bottom
+              // dock: the dock is opened explicitly from the inspector/action.
               setInspector({ kind: 'session', id })
               setNavOpen(false)
               setSettingsOpen(false)
-              focusAgent(agent)
+              if (dock !== null) blurDock()
             },
             ref: node => registerCard(id, node),
             tabIndex: 0,
@@ -8066,6 +8067,7 @@ window.__ModuleLoader__.load({
               if (event?.key !== 'Enter' && event?.key !== ' ') return
               if (typeof event.preventDefault === 'function') event.preventDefault()
               setInspector({ kind: 'session', id })
+              if (dock !== null) blurDock()
             },
             'data-pm-card-retired': pipelineMember?.live === false ? '1' : undefined,
             'data-pm-card-port-left': id,

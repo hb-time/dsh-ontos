@@ -404,6 +404,14 @@ function makeLocaleFace(active) {
     hooks.reset()
     return element.type({})
   }
+  // Card click now opens the transcript drawer only. Tests that need the
+  // bottom dock must focus explicitly through the inspector's open action.
+  const focusDock = async (sessionId) => {
+    cardOf(renderTools(), sessionId).props.onClick({ target: {} })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-open'] === sessionId)[0]?.props.onClick()
+    await flush()
+  }
 
   panelStore.set('overview')
   const overview = renderPanel()
@@ -2633,6 +2641,11 @@ function makeLocaleFace(active) {
     await closePipeDrawerShared()
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
     await flush()
+    // Card click now opens the transcript drawer only; focus the bottom dock
+    // explicitly through the inspector's "open" action when a test needs it.
+    const focusRun = findAll(renderTools(), node => node.props?.['data-pm-inspector-open'] === 's-run')[0]
+    focusRun?.props.onClick()
+    await flush()
     sendDrawer = await openPipeDrawerShared()
     findAll(sendDrawer ?? {}, node => node.props?.['data-pm-pipe-send'] !== undefined)[0].props.onClick()
     await flush()
@@ -3142,8 +3155,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-    await flush()
+    await focusDock('s-run')
     const upgradeTree = renderTools()
     const upgradeButton = findAll(upgradeTree, node => node.props?.['data-pm-dock-upgrade'] !== undefined)[0]
     const callsBeforeUpgrade = calls.length
@@ -4636,10 +4648,20 @@ function makeLocaleFace(active) {
     await flush()
   }
 
-  // The shared dock carries the chat surface: focusing a card opens it.
+  // The shared dock carries the chat surface. Card click opens the transcript
+  // drawer only, so tests focus the dock explicitly via the inspector action.
   const focus = async (sessionId) => {
-    cardOf(renderTools(), sessionId).props.onClick({ target: {} })
-    await flush()
+    // Card click opens only the drawer; focus the dock through the inspector's
+    // open action. If that session was already focused, the first click closes
+    // the dock, so retry once to reach the open state.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      cardOf(renderTools(), sessionId).props.onClick({ target: {} })
+      await flush()
+      findAll(renderTools(), node => node.props?.['data-pm-inspector-open'] === sessionId)[0]?.props.onClick()
+      await flush()
+      const dockNode = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
+      if (dockNode !== undefined && dockNode.props['data-pm-dock-state'] === 'open') return dockNode
+    }
     return findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
   }
   const dockInput = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
@@ -4803,8 +4825,7 @@ function makeLocaleFace(active) {
 
   // '@' opens the host's own file/session discovery menu, inside the dock.
   const idleInputNode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] === 's-idle')[0]
-  cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
-  await flush()
+  await focus('s-idle')
   idleInputNode().props.onChange({ target: { value: 'compare @', selectionStart: 9 } })
   await flush()
   const menu = findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] === 's-idle')[0]
@@ -5294,16 +5315,23 @@ function makeLocaleFace(active) {
     check('K40b', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
       'clicking a card control does not open the waterfall')
 
-    // Clicking the card body focuses the conversation (dock opens); the
-    // Timeline control in the dock expands the waterfall INSIDE that card.
+    // Card body click opens the transcript drawer ONLY: the bottom dock must
+    // not slide up in the same gesture. The Timeline control in the explicitly
+    // focused dock expands the waterfall INSIDE that card.
     cardOf(renderTools(), 's-run').props.onClick(bodyClick())
     await flush()
+    const drawerOnly = renderTools()
+    check('K40c', findAll(drawerOnly, node => node.props?.['data-pm-inspector'] === 'session').length === 1
+      && findAll(drawerOnly, node => node.props?.['data-pm-dock'] !== undefined).length === 0
+      && findAll(drawerOnly, node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
+      'card click opens the drawer only (no dock, no waterfall)')
+    await focus('s-run')
     const focusedCard = cardOf(renderTools(), 's-run')
-    check('K40c', focusedCard.props['data-pm-card-focused'] === 'true'
+    check('K40c2', focusedCard.props['data-pm-card-focused'] === 'true'
       && String(focusedCard.props.className).includes('pmv2-card-focused')
       && findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock'] === 's-run'
       && findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
-      'clicking a card focuses it and opens the dock, without expanding a waterfall yet')
+      'explicit focus opens the dock without expanding a waterfall yet')
     await dockAction('timeline')
     await flush()
     const withTimeline = renderTools()
@@ -5334,8 +5362,7 @@ function makeLocaleFace(active) {
     check('K41', findAll(renderTools(), node => node.props?.['data-pm-waterfall'] !== undefined).length === 0,
       'the dock Timeline toggles the inline waterfall closed')
     // Moving the focus to another card expands that card's (empty) timeline.
-    cardOf(renderTools(), 's-idle').props.onClick(bodyClick())
-    await flush()
+    await focus('s-idle')
     await dockAction('timeline')
     const idleTimeline = findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-waterfall'] !== undefined)[0]
     check('K41b', idleTimeline?.props['data-pm-waterfall'] === 's-idle' && /No event yet/.test(textOf(idleTimeline)),
@@ -5353,8 +5380,7 @@ function makeLocaleFace(active) {
       && findAll(renderTools(), node => node.props?.['data-pm-dock-close'] !== undefined).length === 0,
       `dock=${closingDock?.props['data-pm-dock-state']}`)
     // An outside click while a card is focused also hides the dock.
-    cardOf(renderTools(), 's-run').props.onClick(bodyClick())
-    await flush()
+    await focus('s-run')
     check('K41d', findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock-state'] === 'open',
       're-focusing opens the dock again')
   }
@@ -5636,14 +5662,8 @@ function makeLocaleFace(active) {
 
   // ── dock: backgroundless shell, 4-row composer, send group + trigger popover ─
   {
-    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-    await flush()
-    // The preceding dock tests can leave this session focused; a click then
-    // folds the dock away, so make sure the shell is actually open.
-    if (findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined).length === 0) {
-      cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-      await flush()
-    }
+    // Card click only opens the transcript drawer now; focus the dock explicitly.
+    await focus('s-run')
     const dockMode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-mode'] !== undefined)[0].props['data-pm-dock-mode']
     const modelSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
     const composer = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
@@ -5788,8 +5808,7 @@ function makeLocaleFace(active) {
     button(dockOverlay, 'Cancel').props.onClick()
     await flush()
     // Moving the focus to the ORCHESTRATE session hides the release action.
-    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
-    await flush()
+    await focus('s-idle')
     const idleStageMenu = await openDockActions()
     const idleStageActions = findAll(idleStageMenu, node => node.props?.['data-pm-dock-stage-action'] !== undefined)
       .map(node => node.props['data-pm-dock-stage-action'])
@@ -5825,8 +5844,7 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     states.tools[0] = laneState()
-    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
-    await flush()
+    await focus('s-idle')
     const sendNode = () => findAll(renderTools(), node => node.props?.['data-pm-dock-send'] !== undefined)[0]
     const sendState = () => sendNode().props['data-pm-dock-send-state']
     findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
@@ -5867,8 +5885,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-    await flush()
+    await focus('s-run')
     findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
       .props.onChange({ target: { value: 'nope' } })
     globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'INTERNAL', message: 'boom' } }) })
@@ -5888,8 +5905,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
-    await flush()
+    await focus('s-idle')
     const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
     const menuOf = () => findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
     const menuRows = menu => findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
@@ -5913,8 +5929,7 @@ function makeLocaleFace(active) {
     // A plain sentence containing a slash does not open the menu.
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-    await flush()
+    await focus('s-run')
     input().props.onChange({ target: { value: 'and/or ', selectionStart: 7 } })
     await flush()
     check('K47d', menuOf() === undefined, 'a slash inside a word does not trigger the menu')
@@ -5929,8 +5944,7 @@ function makeLocaleFace(active) {
     // nothing lands in the draft, exactly like the native menu pick.
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
-    await flush()
+    await focus('s-idle')
     input().props.onChange({ target: { value: '/comp', selectionStart: 5 } })
     await flush()
     const compactRow = menuRows(menuOf()).find(node => node.props['data-pm-mention'] === '/compact')
@@ -5945,6 +5959,7 @@ function makeLocaleFace(active) {
     // draft keeps the spelling and Enter sends the canonical line.
     drainTimers()
     await flush()
+    await focus('s-idle')
     input().props.onChange({ target: { value: '/goal', selectionStart: 5 } })
     await flush()
     const goalRow = menuRows(menuOf()).find(node => node.props['data-pm-mention'] === '/goal')
@@ -5971,8 +5986,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-    await flush()
+    await focus('s-run')
     const row1 = () => findAll(renderTools(), node => node.props?.['data-pm-dock-switching'] !== undefined)[0]
     const modelSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
     let release
@@ -6002,8 +6016,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-    await flush()
+    await focus('s-run')
     const modelSelect = findAll(renderTools(), node => node.props?.['data-pm-dock-model'] !== undefined)[0]
     const groups = findAll(modelSelect, node => node.type === 'optgroup')
     const groupLabels = groups.map(node => node.props.label)
@@ -6029,8 +6042,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
-    await flush()
+    await focus('s-idle')
     const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
     const menuOf = () => findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
     const menuRows = menu => findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
@@ -6161,8 +6173,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-idle').props.onClick({ target: {} })
-    await flush()
+    await focus('s-idle')
     const input = () => findAll(renderTools(), node => node.props?.['data-pm-dock-input'] !== undefined)[0]
     const menuOf = () => findAll(renderTools(), node => node.props?.['data-pm-mention-menu'] !== undefined)[0]
     const menuRows = menu => findAll(menu, node => node.props?.['data-pm-mention'] !== undefined)
@@ -6354,8 +6365,7 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
-    await flush()
+    await focus('s-run')
     const effortSelect = () => findAll(renderTools(), node => node.props?.['data-pm-dock-effort'] !== undefined)[0]
     const effortOptions = findAll(effortSelect(), node => node.type === 'option').map(node => node.props.value)
     check('K48', effortSelect() !== undefined && effortSelect().props['data-pm-dock-effort'] === 'high'
