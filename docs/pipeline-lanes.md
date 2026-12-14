@@ -131,7 +131,11 @@
 
 ## 3. 客户端界面（唯一主界面）
 
-面板不再有 Tab 栏：主界面即五泳道管道视图。
+面板不再有 Tab 栏：主界面即五泳道管道视图。顶部四层压成 **1 条紧凑顶栏（约 40px）+ 1 条单行信息管道通知（约 30px）+ 28px 走廊**；其余按职责分流到左侧导航抽屉、右侧四模式抽屉与右上 ⚙ 偏好层，五条泳道拿回首屏绝大部分高度。
+
+- **四空间分流**：① 主舞台只留顶栏/通知条/走廊/五列；② 左侧 `data-pm-nav-panel`（`☰` 触发）：工作区标签 + 顶层管道切换（语义短名+#6位ID、顶层 only、运行态呼吸点），原顶部工作区/会话两行整体迁入；③ 右侧统一抽屉 520px 按入口切换 `session / budget / config / pipe`；④ 右上 `⚙`：加权宽/等宽、动效完整/精简、筛选入口、关闭面板与二次确认的「终止归档」，与常驻 `急停` 分离防误触。
+- **紧凑顶栏**：左 `☰ 工作区 / 管道 ▾` + 目标单行编辑；中 `data-pm-budget-capsule` 一枚胶囊（金额/未定价 · 百分比 + 微型进度条，title 含完整分项，点击开预算账本）；右 health、巡航、暂停、急停、配置、⚙。原行内预算串、模型策略表单、管道选择器、任务条均移出主舞台。
+- **信息管道通知条**：`data-pm-pipe-notice` 单行显示条数/未投递徽标/最新消息截断摘要 + 一键投递 + `全部 M ▾`；点击打开 `pipe` 抽屉，不再向下挤压泳道。下方始终保留独立 28px `data-pm-bus-channel`。
 
 - **暂停/恢复**：工具栏菜单里有「暂停/恢复」项（`pause {reason:"panel"}` / `resume`）；暂停时管道头显示 `paused` 徽标（title=原因），health 变为 `blocked`，`advance` 被拒绝但状态全部保留。
 - **管道头**：目标与预算均为行内可点编辑（点击目标文字/预算 chip 即编辑，不再有独立铅笔按钮）；**预算按单位拆分**：`回合 used/max`、`tok used/max`、`calls used/max` 分别标注，进度条取三者中最高占比并分档染色（<70% 品牌色、70–90% 琥珀、≥90% 红）；**健康徽标**（`health.state`：ok / blocked[待决或预算耗尽] / attention[阶段 waiting] / terminated，reasons 作为 title）、`暂停/恢复` 与红字 `终止归档`（二次确认）直接放在健康徽标旁，不必进菜单。
@@ -144,7 +148,7 @@
 - **主次动作**：`推进` 是主按钮（固定高对比配色 `rgb(37,99,235)` + 白字，避免主题 brand 为浅色时白底白字）（`data-pm-stage-advance`，显示可推进人数 `Advance (N)`，禁用时 title 说明原因），；操作栏只保留 `推进` 与 `提供信息`，成员增删收进成员区头部（`成员 · N` + `+ 分配` / `+ 派新`，`data-pm-member-head`），空态只保留说明文案，不再重复分配按钮；TOOLS 列不再提供「提供信息」；
 - **空态可操作**：空阶段是虚线槽 + `+ 分配` 按钮；无契约的可分配阶段显示虚线 `+ 添加阶段契约`（点击直接开编辑器），有契约则常驻 1–2 行摘要；
 - **验证门禁条**：VALIDATE 列的 `data-pm-stage-gate` 固定在**列底部**（契约条→成员区→输出裁决的阅读流，和编排/执行的契约/成员区水平对齐）；Round、最近判定、暗色 toggle「打回后自动推进」、绿描边放行 / 琥珀描边打回；打回按 toggle 决定 `advance/recruit`；
-- **右侧会话本体透视抽屉**：点击任意成员卡（含根会话/活跃/退役子会话）或 `↗`，从右侧滑出 520px（≤62%）抽屉，五泳道仍完整可见并可继续刷新；抽屉打开时点其他卡原地切换 session。内容为**真实 transcript**：`user/assistant` 文本、`reasoning`（折叠）、工具调用原始入参、工具结果原文，以及顶部状态/模型/目录/分项用量。首次加载最近 40 行，顶部「加载更早」用 `before=<firstSeq>` 分页；transcript 通过独立 `session.transcript` 只读调用按需拉取，**不进入 2s 主轮询**；仅 running 会话在抽屉打开时每 4s 轻量增量合并（按 `seq:type` 去重）。活跃会话保留排队输入框与「打开完整会话」入口（`data-pm-inspector-full` → workspace.openSession）；`live:false` 退役子会话显示「只读回放」横幅、禁用输入，并从持久化 session log 读取完整历史。`Esc`/关闭按钮收起。工件与工具检视仍复用同一抽屉（`artifact`/`tool`），工具入参仍按事件桥脱敏说明。
+- **右侧统一抽屉（四模式）**：`session` 点成员卡；`budget` 点顶栏预算胶囊（完整回合/fresh/cacheRead/cacheWrite/calls/cost/legacy/pressure 分项 + 分阶段/分模型 + 上限编辑）；`config` 点顶栏配置或阶段契约条（目标、五列契约内嵌编辑、模型路由策略、VALIDATE 只读预设、剧本初始化）；`pipe` 点通知条/全部（完整消息环、仅未投递筛选、单条/批量投递、手工发送、分阶段收发统计）。各模式共用 520px 骨架，切换目标只替换 body，Esc/✕ 关闭。会话模式：内容为**真实 transcript**：`user/assistant` 文本、`reasoning`（折叠）、工具调用原始入参、工具结果原文，以及顶部状态/模型/目录/分项用量。首次加载最近 40 行，顶部「加载更早」用 `before=<firstSeq>` 分页；transcript 通过独立 `session.transcript` 只读调用按需拉取，**不进入 2s 主轮询**；仅 running 会话在抽屉打开时每 4s 轻量增量合并（按 `seq:type` 去重）。活跃会话保留排队输入框与「打开完整会话」入口（`data-pm-inspector-full` → workspace.openSession）；`live:false` 退役子会话显示「只读回放」横幅、禁用输入，并从持久化 session log 读取完整历史。`Esc`/关闭按钮收起。工件与工具检视仍复用同一抽屉（`artifact`/`tool`），工具入参仍按事件桥脱敏说明。
 - **管道剧本（Playbooks）**：目标与契约都为空时，管道头出现 `模板初始化`（`data-pm-pipeline-template`）→ 菜单三选一（功能开发 / 缺陷排查与修复 / 调研与文档，`data-pm-template`），一次写入目标、EXECUTE/VALIDATE 契约、回合预算和 VALIDATE 只读 preset。
 - **一键接力 `送去验证`**：EXECUTE 有 live 成员且 VALIDATE 无 live 成员时，EXECUTE 操作栏出现 `data-pm-stage-relay=VALIDATE`，一次完成：记录并投递 EXECUTE→VALIDATE 交接消息、必要时 recruit 只读验证体、推进 VALIDATE。
 - **末轮摘要回执**：每次 turn 结束，成员卡多一行 `data-pm-card-digest`（`N 次调用 · X tok · 时间` + 末条 assistant 文本摘要）；回执随 `meters` 持久化，重启后冷会话也能显示。
@@ -155,12 +159,12 @@
 - **面板动作寻址**：阶段作用域的动作全部发往 `pm://dsh/stage/<root>:<STAGE>`——assign/release `{sessionId}`、advance `{}`、set_contract `{input?,output?,acceptance?,clear?}`、provide `{to,text,deliver?}`（from 固定为该 stage）、VALIDATE 的 verdict `{verdict,note?,advance?}`；pipeline URI 只保留 goal/budget/terminate/pause/resume/draft_artifact 等管道级动作。
 - **线上一致性**：根会话 5 个 stage 对象与 pipeline 快照的 state/count 完全一致，pipe undelivered 与消息标记一致（2026-12 实测）；
 - **端到端离线旅程**：`tests/pm.journey.test.mjs` 只用 PM verbs 走完 goal/契约 → stage.assign → stage.advance（契约注入）→ stage.provide（投递）→ send_back+nudge → artifact draft/write/commit(humanVerified) → pass → terminate/只读归档。
-- **工具列双区**：上半区「MCP / Sandbox 服务」始终可见（含空态「未接入」），下半区「最近调用」最多 8 条；两区都是统一弱描边子容器（`data-pm-tool-zone=servers|active`）；TOOLS 列头标 `共享`（`data-pm-lane-flow=shared`），其余四列带 `›` 流转标记，避免误读为交接阶段；server 行带「探测」「重启」按钮，分别调用 `pm://dsh/mcp/<id>` 的 `probe` / `restart`；没有 id 的 server 只读。
+- **工具列按需展开**：无服务且无运行中调用时收敛为单行 `data-pm-tool-empty`/`data-pm-tool-collapsed`；一旦有接入服务或活跃调用，展开「MCP/Sandbox 服务」`data-pm-tool-zone=servers` + 「活跃调用」`active` + 「最近」`history`。TOOLS 列头标 `共享`（`data-pm-lane-flow=shared`），其余四列带 `›` 流转标记，避免误读为交接阶段；server 行带「探测」「重启」按钮，分别调用 `pm://dsh/mcp/<id>` 的 `probe` / `restart`；没有 id 的 server 只读。
 - **只读归档**：terminated 管道进入只读模式——assign/release/set_goal/set_budget/set_contract/draft_artifact/artifact write+commit+discard/pause 全部返回 `CONFLICT`（`read-only archive`），面板里契约 chip 与工件提交按钮也相应禁用；读取与 pipe 审计消息仍可用。
-- **顶部会话胶囊条**：当存在 ≥2 个活跃顶层管道时，在泳道上方显示一行 `data-pm-session-capsules`；每枚胶囊 = 语义短标题 + `#<6位短ID>`（`data-pm-session-capsule` / `data-pm-session-capsule-tail`），当前管道高亮；`flex:0 0 auto` + 最大宽 220px + 单行省略号，整行横向滚动并带两侧渐隐遮罩；管道仅从顶层会话派生，子智能体会话不会进入该条。DSH shell 顶栏的 UUID 文本也会在存在多标签时套用同一语义短名/短 ID（`window.__pmSessionCapsules`），并标记容器为横向滚动 + 遮罩，避免互相叠字。
+- **左侧导航切换器**：`data-pm-nav-toggle` 打开 `data-pm-nav-panel`；内部包含 `data-pm-nav-workspaces` 工作区标签与 `data-pm-nav-pipeline` 顶层管道列表（同时带 `data-pm-session-capsule` / `-tail` 语义短名+#6位尾号、active 高亮、健康色点、horizontal ellipsis/fade）；管道仅从顶层会话派生，子智能体会话不进入；空管道时提供剧本 `data-pm-template`。DSH shell 顶栏 UUID 在多标签时也套用同一语义短名/短 ID 与滚动遮罩。
 - **总线走廊严格几何**：信息管道与五列之间保留 28px `data-pm-bus-channel`。所有跨非相邻列的路由只经该走廊：端口→列缝竖线→走廊内水平线（track 间距 5px，Y 严格 clamp 在 corridor top/bottom 内）→目标列缝竖线→端口；空闲且无 hover/瞬态事件时 SVG 连线数为 0；X-Ray 最多点亮 lineage + 当前 running 工具 2 条；相邻列直连的控制点固定在列缝内，不再压住正文/开关。
 - **卡片标题/状态胶囊**：标题 `flex:1 1 auto + min-width:0 + ellipsis`，右侧状态为 `flex:0 0 auto` 的独立胶囊（最大 96px），避免“标题 + · idle”硬切汉字；1280–1920px 下不裁切正文。
-- **按工作区切分**：工作区标签页渲染在**工具栏中间空位**（`data-pm-workspace-tabs`），不额外占一行；有 running/waiting 管道的工作区标签带 6px 呼吸点（`data-pm-workspace-activity`）。管道选择器不再重复工作区前缀（由管道头 workspace chip 承担）。管道状态带 `workspaceId/workspaceTitle/workspacePath/workspaceOrder`（根会话的 workspace 归属；session 无归属时回退到 workspace 行的 `sessionIds`）。面板顶部有工作区标签页（`data-pm-workspace-tabs`，含「全部工作区」）：选中某工作区后，管道选择器只列该工作区的管道、泳道只显示该工作区管道、新建会话会落到该工作区；管道头显示工作区 chip（`data-pm-workspace-chip`，title 为路径）。只有全部管道属于同一工作区时不显示标签页。
+- **按工作区切分**：工作区标签页收进左侧导航（`data-pm-workspace-tabs`），主舞台不占行；有 running/waiting 管道的工作区标签带 6px 呼吸点（`data-pm-workspace-activity`）。管道选择器不再重复工作区前缀（由管道头 workspace chip 承担）。管道状态带 `workspaceId/workspaceTitle/workspacePath/workspaceOrder`（根会话的 workspace 归属；session 无归属时回退到 workspace 行的 `sessionIds`）。面板顶部有工作区标签页（`data-pm-workspace-tabs`，含「全部工作区」）：选中某工作区后，管道选择器只列该工作区的管道、泳道只显示该工作区管道、新建会话会落到该工作区；管道头显示工作区 chip（`data-pm-workspace-chip`，title 为路径）。只有全部管道属于同一工作区时不显示标签页。
 - **管道选择器分组**：多个管道时选择器按 active / archived（terminated）分组，默认优先当前屏上或第一个进行中的管道，避免落到已终止管道；「全部工作区」模式下选项文本带工作区前缀。
 - **五列泳道**（固定顺序；每列是通高轨道容器 `data-pm-lane-surface`：底色/边框/圆角/min-height；宽屏用非对称宽度 `0.9 / 1.3 / 1 / 1 / 1.2 fr`，窄面板下容器横向滚动而不是把五列压成细条）：
   - 编排：根会话卡片（或分配的编排会话），可直接在 dock 里聊天；
@@ -168,13 +172,13 @@
   - 工具：活动工具调用（session/toolName/phase/age）与 MCP server 列表；
   - 验证：验证会话卡片，显示放行/打回状态；
   - 人工：待决审批队列（复用现有决策队列）与工件列表（版本/状态）。
-- **管道条**：右侧常驻 `发送`（`data-pm-pipe-send`）打开跨阶段消息表单；`管道条`+ 每条泳道内的收发计数：最近 N 条 `from → to` 消息、未投递数；点击消息聚焦来源/目标会话。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
+- **管道条**：主舞台只有单行通知；完整 `发送`（`data-pm-pipe-send`）、逐条/批量投递、未投递筛选与各阶段 in/out 统计都在右侧 `pipe` 抽屉（`data-pm-pipe-stats`，原泳道头的 `data-pm-stage-in/out` 已迁走）。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
 - **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
 - **阶段契约编辑器**：每个可分配阶段的头部有「阶段契约」按钮（`data-pm-stage-contract`），打开 input/output/acceptance 表单（`data-pm-contract-*`）→ `set_contract`；已设置的契约在阶段头下显示一行摘要（`data-pm-stage-contract-summary`），清除后消失。
 - **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipeline.verdict{verdict:pass}`）与「打回」（单次 `pipeline.verdict{verdict:send_back, advance:true}`）；已记录的判定显示为「验证结果: 放行 / 已打回 · 第 N 轮」。
 - **契约 chip**：阶段契约摘要（output/acceptance）本身可点击/键盘打开契约编辑器，不用先找「契约」按钮。
 - **dock 阶段感知**：聚焦某阶段卡片时，dock 动作行显示该阶段的彩色 chip，title 为该阶段契约摘要。
-- **人工列容器**：待决与工件分别是 `data-pm-human-zone=pending|artifacts` 的弱描边子区块；HUMAN 列顶部有 summary（待决数、最近判定与时间、最近更新的工件 vN 与时间），一眼看出人工阶段整体状态。
+- **人工列收敛**：删除顶部重复 summary；`待决 === 0` 时只保留单行弱灰 `data-pm-human-collapsed` 条，`>0` 时展开 `data-pm-human-zone=pending` 并触发琥珀呼吸警示；工件区 `data-pm-human-zone=artifacts` 不变。
 - **工件版本历史**：点击工件行展开 `data-pm-artifact-history`（先显示内容预览 `data-pm-artifact-preview`，超长截断；再列 v1…vN 的 state/by/note/时间），再点收起；没有 history 的工件不可展开，行内按钮（编辑/提交）不会触发展开。
 - **管道条空态**：无消息时压成单行（`data-pm-pipe-empty`，36px 内），有消息时每条为带投递状态色边的胶囊；
 - **管道条展开**：默认只显示最近 5 条；消息超过 5 条时头部出现「全部 N / 最近」切换（`data-pm-pipe-expand`，展开后整环在 180px 高的滚动列表里），便于审计。
@@ -188,6 +192,7 @@
 ### 客户端 data 属性（供离线测试断言）
 
 `data-pm-pipeline`、`data-pm-pipeline-goal`、`data-pm-pipeline-budget`、`data-pm-pipeline-terminated`、`data-pm-stage`（值 = 五个阶段之一）、`data-pm-stage-state`、`data-pm-stage-count`、`data-pm-stage-card`、`data-pm-stage-assign`、`data-pm-stage-release`、`data-pm-stage-advance`、`data-pm-stage-provide`（移出阶段在共享 dock 的更多菜单里，属性 `data-pm-dock-stage-action=release`）、`data-pm-pipe`、`data-pm-pipe-message`、`data-pm-pipe-from`、`data-pm-pipe-to`、`data-pm-pipe-count`、`data-pm-pipe-undelivered`、`data-pm-human-pending`、`data-pm-human-artifact`、`data-pm-artifact-state`、`data-pm-artifact-version`、`data-pm-tool-active`、`data-pm-tool-server`、`data-pm-drawer`（次级界面覆盖层）、`data-pm-session-capsules`/`data-pm-session-capsule`/`data-pm-session-capsule-tail`、`data-pm-inspector-transcript`/`data-pm-transcript-row`/`data-pm-transcript-kind`、`data-pm-inspector-readonly`/`data-pm-inspector-readonly-banner`、`data-pm-inspector-older`、`data-pm-inspector-refresh`。
+- **紧凑 IA 数据属性**：`data-pm-topbar`、`data-pm-nav-toggle`/`data-pm-nav-panel`/`data-pm-nav-workspaces`/`data-pm-nav-pipeline`、`data-pm-budget-capsule`（`data-pm-budget-cost/-cost-incomplete/-cost-unpriced/-cache/-legacy`）、`data-pm-config-open`、`data-pm-settings-toggle`/`data-pm-settings-menu`、`data-pm-pipe-notice`/`data-pm-pipe-all`/`data-pm-pipe-filter`/`data-pm-pipe-stats`/`data-pm-pipe-stat`、抽屉 `data-pm-inspector=budget|config|pipe`、`data-pm-budget-detail`/`data-pm-budget-edit`/`data-pm-budget-save`/`data-pm-budget-stage-row`/`data-pm-budget-model-row`、`data-pm-config-goal`/`data-pm-config-goal-save`/`data-pm-config-stage`/`data-pm-config-contract`/`data-pm-config-preset`、`data-pm-human-collapsed`、`data-pm-tool-collapsed`、`data-pm-card-model`（第二行 meta，完整 route 在 title）。
 - **7 路轮询合并评估（未落地）**：现有 `loadLanes` 每 2s `Promise.all` 7 个 `list` 调用（agent/event/approval/pipeline/pipe/artifact/stage）。合并需要 Host 新增 revisioned `pm/snapshot?sinceRev` 路由（鉴权/脱敏/失败降级/SSE 语义一起改）并重写客户端降级路径，改动面跨 channel/http 与全部泳道数据源，超出本轮 A 的可控边界；保留现状，留待路线 B。
 
 ## 4. 验收（Host 侧）
@@ -256,7 +261,7 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `e67e38e716ff`（522137 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `6cc6abfe2ac3`（539869 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；

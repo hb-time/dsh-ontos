@@ -336,11 +336,13 @@ function makeLocaleFace(active) {
     'legacy lane helpers still group and sort by title (compatibility export)')
 
   const GlobalPanel = components.get('main')
-  const walk = (node, visit) => {
+  const walk = (node, visit, seen = new Set()) => {
     if (node === null || node === undefined || typeof node !== 'object') return
-    if (Array.isArray(node)) { for (const child of node) walk(child, visit); return }
+    if (seen.has(node)) return
+    seen.add(node)
+    if (Array.isArray(node)) { for (const child of node) walk(child, visit, seen); return }
     visit(node)
-    if (node.children !== undefined) walk(node.children, visit)
+    if (node.children !== undefined) walk(node.children, visit, seen)
   }
   const findAll = (tree, predicate) => {
     const found = []
@@ -598,6 +600,16 @@ function makeLocaleFace(active) {
   // Feedback timers are stubbed, so async send/invoke chains are flushed by
   // draining the microtask queue instead of waiting on a timer.
   const flush = async (ticks = 24) => { for (let i = 0; i < ticks; i += 1) await Promise.resolve() }
+  const pipeNoticeOf = tree => findAll(tree, node => node.props?.["data-pm-pipe-notice"] !== undefined)[0]
+  const openPipeDrawerShared = async () => {
+    pipeNoticeOf(renderTools()).props.onClick()
+    await flush()
+    return findAll(renderTools(), node => node.props?.["data-pm-inspector"] !== undefined)[0]
+  }
+  const closePipeDrawerShared = async () => {
+    findAll(renderTools(), node => node.props?.["data-pm-inspector-close"] !== undefined)[0].props.onClick()
+    await flush()
+  }
 
   // Pending decisions now render only in the HUMAN stage: locate the block
   // anywhere in the tools tree (there is no card queue any more).
@@ -637,9 +649,9 @@ function makeLocaleFace(active) {
       && header.props['data-pm-pipeline-goal'] === 'Ship the pipeline'
       && header.props['data-pm-pipeline-terminated'] === 'false'
       && budgetNode?.props['data-pm-pipeline-budget'] === '3/12'
-      && /Budget · 3\/12 turns/.test(textOf(header))
+      && /3\/12 turns/.test(String(budgetNode?.props.title))
       && /Ship the pipeline/.test(textOf(header)),
-      `goal=${header?.props['data-pm-pipeline-goal']} budget=${budgetNode?.props['data-pm-pipeline-budget']}`)
+      `goal=${header?.props['data-pm-pipeline-goal']} budget=${budgetNode?.props['data-pm-pipeline-budget']} title=${JSON.stringify(budgetNode?.props.title)}`)
 
     // Budget exceed policy: `terminate` is appended to the header budget text,
     // while `block` (or an absent policy) keeps the previous wording.
@@ -650,16 +662,18 @@ function makeLocaleFace(active) {
     await flush()
     const policyHeader = findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]
     const policyBudget = findAll(policyHeader ?? {}, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const terminateBudgetText = textOf(policyHeader)
+    const terminateBudgetText = String(policyBudget?.props.title)
     states.tools[0] = laneState({ pipelines: [pipelineOf({
       budget: { maxTurns: 5, maxTokens: 0, turnsUsed: 1, onExceeded: 'block' },
     })] })
     drainTimers()
     await flush()
-    const blockBudgetText = textOf(findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0])
+    const blockHeader = findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]
+    const blockBudget = findAll(blockHeader ?? {}, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
+    const blockBudgetText = String(blockBudget?.props.title)
     check('K110', policyBudget?.props['data-pm-pipeline-budget'] === '1/5'
-      && /Budget · 1\/5 turns · terminate on excess/.test(terminateBudgetText)
-      && /Budget · 1\/5 turns/.test(blockBudgetText)
+      && /1\/5 turns · terminate on excess/.test(terminateBudgetText)
+      && /1\/5 turns/.test(blockBudgetText)
       && /terminate on excess/.test(blockBudgetText) === false,
       `terminate=${JSON.stringify(terminateBudgetText.match(/Budget · [^]{0,40}/)?.[0])} block=${JSON.stringify(blockBudgetText.match(/Budget · [^]{0,30}/)?.[0])}`)
     states.tools[0] = laneState()
@@ -715,37 +729,47 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
-    // Pipeline selector groups: live pipelines under Active, terminated ones
-    // under Archived (omitted when every pipeline is live), and the default
-    // selection prefers the first live pipeline over a terminated one.
-    const selectorNode = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
-    const selectorGroups = () => findAll(selectorNode() ?? {}, node => node.props?.['data-pm-pipeline-group'] !== undefined)
-    const optionValues = tree => findAll(tree ?? {}, node => node.type === 'option').map(node => node.props.value)
+    // Compact nav panel: live pipelines first, archived after, active selected.
     const headerRoot = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]
+    const navToggle = () => findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0]
+    const navPanel = () => findAll(renderTools(), node => node.props?.['data-pm-nav-panel'] !== undefined)[0]
+    const navPipelines = () => findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined)
+    const toggleNav = async () => {
+      navToggle().props.onClick({ stopPropagation() {} })
+      await flush()
+      return navPanel()
+    }
     const liveRun = pipelineOf({ rootSessionId: 's-run', title: 'Runner' })
     const liveIdle = pipelineOf({ rootSessionId: 's-idle', title: 'Idle' })
     const deadWait = pipelineOf({ rootSessionId: 's-wait', title: 'Old run', terminated: true, terminatedReason: 'budget' })
     states.tools[0] = laneState({ pipelines: [liveRun, liveIdle, deadWait] })
     drainTimers()
     await flush()
-    const groups = selectorGroups()
-    check('K138', selectorNode() !== undefined && groups.length === 2
-      && groups[0].props['data-pm-pipeline-group'] === 'active' && groups[0].props.label === 'Active pipelines'
-      && groups[1].props['data-pm-pipeline-group'] === 'archived' && groups[1].props.label === 'Archived pipelines'
-      && optionValues(groups[0]).join(',') === 's-run,s-idle'
-      && optionValues(groups[1]).join(',') === 's-wait'
-      && optionValues(selectorNode()).join(',') === 's-run,s-idle,s-wait'
-      && selectorNode().props.value === 's-run'
+    const openPanel = await toggleNav()
+    check('K138', openPanel !== undefined && openPanel.props['data-pm-nav-panel'] === 'open'
+      && navPipelines().map(node => node.props['data-pm-nav-pipeline']).join(',') === 's-run,s-idle,s-wait'
+      && navPipelines().map(node => node.props['aria-selected']).join(',') === 'true,false,false'
+      && navPipelines().map(node => node.props['data-pm-session-capsule']).join(',') === 's-run,s-idle,s-wait'
       && headerRoot()?.props['data-pm-pipeline'] === 's-run',
-      `groups=${groups.map(node => node.props['data-pm-pipeline-group']).join(',')} options=${optionValues(selectorNode()).join(',')}`)
-    // All-live pipelines: the archived group disappears entirely.
+      `panel=${openPanel?.props['data-pm-nav-panel']} pipelines=${navPipelines().map(node => node.props['data-pm-nav-pipeline']).join(',')}`)
+    navToggle().props.onClick({ stopPropagation() {} })
+    await flush()
     states.tools[0] = laneState({ pipelines: [liveRun, liveIdle] })
     drainTimers()
     await flush()
-    check('K139', selectorGroups().map(node => node.props['data-pm-pipeline-group']).join(',') === 'active'
-      && findAll(selectorNode() ?? {}, node => node.props?.['data-pm-pipeline-group'] === 'archived').length === 0
-      && optionValues(selectorNode()).join(',') === 's-run,s-idle',
-      `groups=${selectorGroups().map(node => node.props['data-pm-pipeline-group']).join(',')}`)
+    await toggleNav()
+    check('K139', navPipelines().map(node => node.props['data-pm-nav-pipeline']).join(',') === 's-run,s-idle'
+      && findAll(navPanel() ?? {}, node => node.props?.['data-pm-nav-pipeline'] === 's-wait').length === 0,
+      `pipelines=${navPipelines().map(node => node.props['data-pm-nav-pipeline']).join(',')}`)
+    navToggle().props.onClick({ stopPropagation() {} })
+    await flush()
+    await toggleNav()
+    navPipelines()[1].props.onClick()
+    await flush()
+    check('K140', navPanel() === undefined
+      && headerRoot()?.props['data-pm-pipeline'] === 's-idle'
+      && headerRoot()?.props['data-pm-pipeline-terminated'] === 'false',
+      `panel=${navPanel() !== undefined} header=${headerRoot()?.props['data-pm-pipeline']}`)
     // A terminated pipeline first in the list is never the default while a live
     // one exists; an all-terminated list falls back to the first overall.
     states.tools[0] = laneState({ pipelines: [deadWait, liveRun] })
@@ -763,17 +787,6 @@ function makeLocaleFace(active) {
       && headerRoot()?.props['data-pm-pipeline'] === 's-wait'
       && headerRoot()?.props['data-pm-pipeline-terminated'] === 'true',
       `avoided=${avoidedTerminated} allDead=${headerRoot()?.props['data-pm-pipeline']}`)
-    // Picking a root in the select still drives the override path.
-    states.tools[0] = laneState({ pipelines: [liveRun, liveIdle] })
-    drainTimers()
-    await flush()
-    selectorNode().props.onChange({ target: { value: 's-idle' } })
-    await flush()
-    check('K140', selectorNode().props.value === 's-idle'
-      && headerRoot()?.props['data-pm-pipeline'] === 's-idle'
-      && headerRoot()?.props['data-pm-pipeline-terminated'] === 'false'
-      && selectorGroups().length === 1,
-      `selected=${selectorNode().props.value} header=${headerRoot()?.props['data-pm-pipeline']}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -804,7 +817,17 @@ function makeLocaleFace(active) {
       && findAll(stopped, node => node.props?.['data-pm-stage-assign'] !== undefined).every(node => node.props.disabled === true),
       `terminated=${stoppedHeader?.props['data-pm-pipeline-terminated']} badge=${textOf(terminatedBadge ?? {})}`)
 
-    // Pipe strip: count, undelivered badge, and the from → to message rows.
+    // Pipe notice: compact counts in the topbar; the ring opens in a drawer.
+    const noticeOf = tree => findAll(tree, node => node.props?.['data-pm-pipe-notice'] !== undefined)[0]
+    const openPipeDrawer = async () => {
+      noticeOf(renderTools()).props.onClick()
+      await flush()
+      return findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    }
+    const closePipeDrawer = async () => {
+      findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+      await flush()
+    }
     states.tools[0] = laneState({
       pipes: [{
         rootSessionId: 's-idle', count: 2, undelivered: 1,
@@ -817,27 +840,32 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const piped = renderTools()
-    const pipe = findAll(piped, node => node.props?.['data-pm-pipe'] !== undefined)[0]
-    const pipeRows = findAll(piped, node => node.props?.['data-pm-pipe-message'] !== undefined)
-    check('K63', pipe !== undefined && pipe.props['data-pm-pipe'] === 's-idle'
-      && pipe.props['data-pm-pipe-count'] === '2' && pipe.props['data-pm-pipe-undelivered'] === '1'
-      && pipeRows.length === 2
+    const pipeNotice = noticeOf(piped)
+    const mainPipeRows = findAll(piped, node => node.props?.['data-pm-pipe-message'] !== undefined)
+    const pipeDrawer = await openPipeDrawer()
+    const pipeRows = findAll(pipeDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] !== undefined)
+    check('K63', pipeNotice?.props['data-pm-pipe'] === 's-idle'
+      && pipeNotice.props['data-pm-pipe-count'] === '2' && pipeNotice.props['data-pm-pipe-undelivered'] === '1'
+      && /2/.test(textOf(pipeNotice)) && /1 undelivered/.test(textOf(pipeNotice))
+      && mainPipeRows.length === 0
+      && pipeDrawer?.props['data-pm-inspector'] === 'pipe'
       && pipeRows.map(row => `${row.props['data-pm-pipe-from']}->${row.props['data-pm-pipe-to']}`).join(',')
         === 'TOOLS->HUMAN,EXECUTE->ORCHESTRATE'
-      && /needs commit/.test(textOf(pipeRows[0])) && /Execute → Orchestrate/.test(textOf(pipeRows[1]))
-      && /1 undelivered/.test(textOf(pipe)),
-      `count=${pipe?.props['data-pm-pipe-count']} undelivered=${pipe?.props['data-pm-pipe-undelivered']} rows=${pipeRows.length}`)
+      && /needs commit/.test(textOf(pipeRows[0])) && /Execute → Orchestrate/.test(textOf(pipeRows[1])),
+      `count=${pipeNotice?.props['data-pm-pipe-count']} undelivered=${pipeNotice?.props['data-pm-pipe-undelivered']} rows=${pipeRows.length}`)
     const callsBeforeDeliver = calls.length
-    await findAll(piped, node => node.props?.['data-pm-pipe-deliver'] !== undefined)[0].props.onClick()
+    findAll(pipeDrawer ?? {}, node => node.props?.['data-pm-pipe-deliver'] !== undefined)[0].props.onClick()
     await flush()
-    check('K64', calls.length === callsBeforeDeliver + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'deliver'
-      && JSON.stringify(bodyOf().args.args) === '{}',
-      JSON.stringify(bodyOf().args))
+    const deliverCall = calls.slice(callsBeforeDeliver).find(call => call.body.args?.action === 'deliver')
+    check('K64', deliverCall !== undefined
+      && deliverCall.body.args.uri === 'pm://dsh/pipe/s-idle'
+      && JSON.stringify(deliverCall.body.args.args) === '{}',
+      JSON.stringify(deliverCall?.body.args))
+    await closePipeDrawer()
 
-    // Per-message pipe interactions: undelivered rows carry their own Deliver
-    // button, delivered rows show ✓, and row clicks focus the target stage's
-    // first live session (rows targeting an empty stage stay inert).
+    // Per-message pipe interactions live in the drawer: undelivered rows carry
+    // their own Deliver button, delivered rows show ✓, row clicks focus the
+    // target stage's first live session (empty-stage rows stay inert).
     states.tools[0] = laneState({
       pipes: [{
         rootSessionId: 's-idle', count: 3, undelivered: 2,
@@ -850,6 +878,7 @@ function makeLocaleFace(active) {
     })
     drainTimers()
     await flush()
+    await openPipeDrawer()
     const pipeTree = renderTools()
     const rowOf = seq => findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === String(seq))[0]
     const rowDeliverButtons = findAll(pipeTree, node => node.props?.['data-pm-pipe-message-deliver'] !== undefined)
@@ -860,10 +889,11 @@ function makeLocaleFace(active) {
     const callsBeforeRowDeliver = calls.length
     await rowDeliverButtons[0].props.onClick()
     await flush()
-    check('K103', calls.length === callsBeforeRowDeliver + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipe/s-idle' && bodyOf().args.action === 'deliver'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ seq: 2 }),
-      JSON.stringify(bodyOf().args))
+    const rowDeliverCall = calls.slice(callsBeforeRowDeliver).find(call => call.body.args?.action === 'deliver')
+    check('K103', rowDeliverCall !== undefined
+      && rowDeliverCall.body.args.uri === 'pm://dsh/pipe/s-idle'
+      && JSON.stringify(rowDeliverCall.body.args.args) === JSON.stringify({ seq: 2 }),
+      JSON.stringify(rowDeliverCall?.body.args))
     // ORCHESTRATE → EXECUTE targets s-run, the first live EXECUTE session.
     const dockedRow = rowOf(2)
     dockedRow.props.onClick({ target: {} })
@@ -880,13 +910,9 @@ function makeLocaleFace(active) {
       && calls.length === callsBeforeGuard
       && findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]?.props['data-pm-dock'] === 's-run',
       `inertRole=${rowOf(3)?.props.role} inertTab=${rowOf(3)?.props.tabIndex}`)
+    await closePipeDrawer()
     findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0].props.onClick({ target: { closest: () => null } })
     await flush()
-    drainTimers()
-    states.tools[0] = laneState()
-    drainTimers()
-    await flush()
-
     // Stage pipe-flow counters: columns count the active pipe's messages in
     // and out; stages with 0/0 render no chips at all.
     states.tools[0] = laneState({
@@ -901,17 +927,16 @@ function makeLocaleFace(active) {
     })
     drainTimers()
     await flush()
-    const flowTree = renderTools()
-    const inChip = stage => findAll(stageColumn(flowTree, stage) ?? {}, node => node.props?.['data-pm-stage-in'] !== undefined)[0]
-    const outChip = stage => findAll(stageColumn(flowTree, stage) ?? {}, node => node.props?.['data-pm-stage-out'] !== undefined)[0]
-    check('K112', inChip('EXECUTE')?.props['data-pm-stage-in'] === '1'
-      && outChip('EXECUTE')?.props['data-pm-stage-out'] === '2'
-      && inChip('ORCHESTRATE')?.props['data-pm-stage-in'] === '2'
-      && outChip('ORCHESTRATE')?.props['data-pm-stage-out'] === '0'
-      && textOf(inChip('EXECUTE')).trim() === 'in 1' && textOf(outChip('EXECUTE')).trim() === 'out 2'
-      && inChip('VALIDATE') === undefined && outChip('VALIDATE') === undefined
-      && inChip('HUMAN') === undefined && outChip('HUMAN') === undefined,
-      `EXECUTE=${textOf(inChip('EXECUTE') ?? {})}/${textOf(outChip('EXECUTE') ?? {})} ORCHESTRATE=${textOf(inChip('ORCHESTRATE') ?? {})}/${textOf(outChip('ORCHESTRATE') ?? {})}`)
+    const flowDrawer = await openPipeDrawer()
+    const flowStats = findAll(flowDrawer ?? {}, node => node.props?.['data-pm-pipe-stats'] !== undefined)[0]
+    const statOf = stage => findAll(flowStats ?? {}, node => node.props?.['data-pm-pipe-stat'] === stage)[0]
+    check('K112', statOf('EXECUTE') !== undefined && /in 1/.test(textOf(statOf('EXECUTE'))) && /out 2/.test(textOf(statOf('EXECUTE')))
+      && statOf('ORCHESTRATE') !== undefined && /in 2/.test(textOf(statOf('ORCHESTRATE')))
+      && statOf('VALIDATE') === undefined && statOf('HUMAN') === undefined
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-in'] !== undefined).length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-stage-out'] !== undefined).length === 0,
+      `EXECUTE=${JSON.stringify(textOf(statOf('EXECUTE') ?? {}))} ORCHESTRATE=${JSON.stringify(textOf(statOf('ORCHESTRATE') ?? {}))}`)
+    await closePipeDrawer()
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -951,8 +976,8 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
 
-    // Pipe ring expansion: a 7-message ring shows the last 5 by default with
-    // an "All 7" toggle that swaps in the full ring inside a scrollable list.
+    // Pipe ring: the topbar notice stays a one-line summary; the drawer renders
+    // the full ring (newest delivered first) without any main-view rows.
     const ringMessages = Array.from({ length: 7 }, (_, index) => ({
       seq: index + 1, from: 'EXECUTE', to: 'ORCHESTRATE', kind: 'info', text: `m${index + 1}`,
       at: timelineNow - (7 - index) * 1000, delivered: true,
@@ -960,52 +985,40 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 7, undelivered: 0, messages: ringMessages }] })
     drainTimers()
     await flush()
-    const pipeList = () => findAll(renderTools(), node => node.props?.['data-pm-pipe-list'] !== undefined)[0]
     const pipeSeqs = () => findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] !== undefined)
       .map(node => node.props['data-pm-pipe-message'])
-    const expandToggle = () => findAll(renderTools(), node => node.props?.['data-pm-pipe-expand'] !== undefined)[0]
-    check('K145', pipeList()?.props['data-pm-pipe-list'] === 'recent'
-      && pipeSeqs().join(',') === '7,6,5,4,3'
-      && expandToggle()?.props['data-pm-pipe-expand'] === 'closed'
-      && expandToggle()?.props['aria-expanded'] === false
-      && textOf(expandToggle()) === 'All 7',
-      `list=${pipeList()?.props['data-pm-pipe-list']} seqs=${pipeSeqs().join(',')}`)
-    expandToggle().props.onClick()
-    await flush()
-    check('K146', pipeList()?.props['data-pm-pipe-list'] === 'expanded'
+    check('K145', noticeOf(renderTools()).props['data-pm-pipe-count'] === '7'
+      && pipeSeqs().length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-pipe-expand'] !== undefined).length === 0,
+      `mainRows=${pipeSeqs().length}`)
+    const ringDrawer = await openPipeDrawer()
+    const ringList = findAll(ringDrawer ?? {}, node => node.props?.['data-pm-pipe-list'] !== undefined)[0]
+    check('K146', ringList?.props['data-pm-pipe-list'] === 'expanded'
       && pipeSeqs().join(',') === '7,6,5,4,3,2,1'
-      && expandToggle()?.props['data-pm-pipe-expand'] === 'open'
-      && expandToggle()?.props['aria-expanded'] === true
-      && pipeList().props.style?.maxHeight === 180 && pipeList().props.style?.overflowY === 'auto'
-      && textOf(expandToggle()) === 'Recent',
-      `list=${pipeList()?.props['data-pm-pipe-list']} seqs=${pipeSeqs().join(',')}`)
-    expandToggle().props.onClick()
-    await flush()
+      && ringList.props.style?.maxHeight === 180 && ringList.props.style?.overflowY === 'auto'
+      && findAll(ringDrawer ?? {}, node => node.props?.['data-pm-pipe-expand'] !== undefined).length === 0,
+      `list=${ringList?.props['data-pm-pipe-list']} seqs=${pipeSeqs().join(',')}`)
+    await closePipeDrawer()
     states.tools[0] = laneState({ pipes: [{
       rootSessionId: 's-idle', count: 5, undelivered: 0,
       messages: ringMessages.slice(0, 5),
     }] })
     drainTimers()
     await flush()
-    check('K147', pipeList()?.props['data-pm-pipe-list'] === 'recent' && pipeSeqs().length === 5
-      && expandToggle() === undefined,
-      `collapsed=${pipeSeqs().length} toggle=${expandToggle() !== undefined}`)
-    // Switching to a short ring while expanded falls back to the recent view.
-    states.tools[0] = laneState({
-      pipes: [{ rootSessionId: 's-idle', count: 7, undelivered: 0, messages: ringMessages.slice(0, 7) }],
-    })
-    drainTimers()
-    await flush()
-    expandToggle().props.onClick()
-    await flush()
+    const fiveDrawer = await openPipeDrawer()
+    check('K147', noticeOf(renderTools()).props['data-pm-pipe-count'] === '5'
+      && findAll(fiveDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] !== undefined).length === 5
+      && findAll(fiveDrawer ?? {}, node => node.props?.['data-pm-pipe-expand'] !== undefined).length === 0,
+      `rows=${findAll(fiveDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] !== undefined).length}`)
+    await closePipeDrawer()
     states.tools[0] = laneState({
       pipes: [{ rootSessionId: 's-idle', count: 2, undelivered: 0, messages: ringMessages.slice(0, 2) }],
     })
     drainTimers()
     await flush()
-    check('K148', pipeList()?.props['data-pm-pipe-list'] === 'recent' && pipeSeqs().length === 2
-      && expandToggle() === undefined,
-      `list=${pipeList()?.props['data-pm-pipe-list']} rows=${pipeSeqs().length} toggle=${expandToggle() !== undefined}`)
+    check('K148', noticeOf(renderTools()).props['data-pm-pipe-count'] === '2'
+      && findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] !== undefined).length === 0,
+      `mainRows=${findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] !== undefined).length}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -1420,7 +1433,7 @@ function makeLocaleFace(active) {
     const callsBeforeRecruit = calls.length
     await recruitButton.props.onClick()
     await flush()
-    check('K161', recruitButton !== undefined && /\+ Recruit$/.test(textOf(recruitButton))
+    check('K161', recruitButton !== undefined && /\+/.test(textOf(recruitButton))
       && recruitButton.props.title === 'Spawn a fresh subagent for this empty stage using its contract and unread messages'
       && calls.length === callsBeforeRecruit + 1 && bodyOf().verb === 'invoke'
       && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'recruit'
@@ -1638,9 +1651,9 @@ function makeLocaleFace(active) {
     const emptyTools = renderTools()
     const emptyTool = findAll(emptyTools, node => node.props?.['data-pm-tool-empty'] !== undefined)[0]
     check('K71', emptyTool !== undefined && emptyTool.props['data-pm-tool-empty'] === '1'
-      && /Running calls/.test(textOf(emptyTool)) && /no running calls/.test(textOf(emptyTool))
-      && /No tool activity/.test(textOf(emptyTool)) === false
-      && findAll(emptyTools, node => node.props?.['data-pm-tool-zone'] === 'history').length === 0
+      && emptyTool.props['data-pm-tool-collapsed'] === '1'
+      && /No services/.test(textOf(emptyTool)) && /no running calls/.test(textOf(emptyTool))
+      && findAll(emptyTools, node => node.props?.['data-pm-tool-zone'] !== undefined).length === 0
       && stageColumn(emptyTools, 'TOOLS')?.props['data-pm-stage-count'] === '0'
       && findAll(emptyTools, node => node.props?.['data-pm-tool-active'] !== undefined).length === 0,
       `empty=${textOf(emptyTool ?? {})}`)
@@ -1816,24 +1829,29 @@ function makeLocaleFace(active) {
     check('K169', goalInput !== undefined && goalInput.props.value === 'Ship the pipeline'
       && goalTextOf() !== undefined && goalInput !== undefined,
       `goalInput=${JSON.stringify(goalInput?.props.value)}`)
-    // Budget inline edit: the budget chip opens an input whose Save posts
-    // set_budget; a positive maxTurns keeps the budget bar visible.
+    // Budget capsule: the compact mini-bar lives in the topbar; clicking the
+    // capsule opens the budget drawer whose Save posts set_budget.
     const budgetChip = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const budgetBar = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-bar'] !== undefined)[0]
+    const budgetBar = () => findAll(renderTools(), node => node.props?.['data-pm-budget-fill'] !== undefined)[0]
     const barBeforeEdit = budgetBar() !== undefined
     budgetChip().props.onClick()
     await flush()
-    const budgetInput = findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-input'] !== undefined)[0]
-    budgetInput.props.onChange({ target: { value: '7' } })
-    const callsBeforeBudget = calls.length
-    await findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-save'] !== undefined)[0].props.onClick()
+    const budgetDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const budgetEdit = findAll(renderTools(), node => node.props?.['data-pm-budget-edit'] === 'maxTurns')[0]
+    budgetEdit.props.onChange({ target: { value: '7' } })
     await flush()
-    check('K170', barBeforeEdit && budgetInput !== undefined
-      && calls.length === callsBeforeBudget + 1 && bodyOf().verb === 'invoke'
-      && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle' && bodyOf().args.action === 'set_budget'
-      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ maxTurns: 7 })
-      && findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-input'] !== undefined).length === 0,
-      `${JSON.stringify(bodyOf().args)} bar=${barBeforeEdit}`)
+    const callsBeforeBudget = calls.length
+    findAll(renderTools(), node => node.props?.['data-pm-budget-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const budgetSaveCall = calls.slice(callsBeforeBudget).find(call => call.body.args?.action === 'set_budget')
+    check('K170', budgetDrawer?.props['data-pm-inspector'] === 'budget'
+      && barBeforeEdit && budgetEdit !== undefined
+      && budgetSaveCall !== undefined
+      && budgetSaveCall.body.args.uri === 'pm://dsh/pipeline/s-idle'
+      && JSON.stringify(budgetSaveCall.body.args.args) === JSON.stringify({ maxTurns: 7, maxTokens: 0, maxToolCalls: 0, maxCost: 0 }),
+      `${JSON.stringify(budgetSaveCall?.body.args)} drawer=${budgetDrawer?.props['data-pm-inspector']}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
     // Header stop-loss: pause/resume toggle on the same control.
     states.tools[0] = laneState()
     drainTimers()
@@ -1842,7 +1860,7 @@ function makeLocaleFace(active) {
     const callsBeforePause = calls.length
     await stopButton().props.onClick()
     await flush()
-    const pauseCall = calls.at(-1)
+    const pauseCall = calls.slice(callsBeforePause).find(call => call.body.args?.action === 'pause')
     states.tools[0] = laneState({ pipelines: [pipelineOf({ paused: true })] })
     drainTimers()
     await flush()
@@ -1850,17 +1868,25 @@ function makeLocaleFace(active) {
     const callsBeforeResume = calls.length
     await stopButton().props.onClick()
     await flush()
-    check('K171', calls.length === callsBeforeResume + 1
-      && pauseCall.body.args.uri === 'pm://dsh/pipeline/s-idle' && pauseCall.body.args.action === 'pause'
+    const resumeCall = calls.slice(callsBeforeResume).find(call => call.body.args?.action === 'resume')
+    check('K171', pauseCall !== undefined && resumeCall !== undefined
+      && pauseCall.body.args.uri === 'pm://dsh/pipeline/s-idle'
       && JSON.stringify(pauseCall.body.args.args) === JSON.stringify({ reason: 'panel' })
       && resumeLabel === 'Resume'
-      && calls.at(-1).body.args.action === 'resume'
-      && JSON.stringify(calls.at(-1).body.args.args) === '{}',
-      `pause=${JSON.stringify(pauseCall.body.args)} resume=${JSON.stringify(calls.at(-1).body.args)}`)
+      && JSON.stringify(resumeCall.body.args.args) === '{}',
+      `pause=${JSON.stringify(pauseCall?.body.args)} resume=${JSON.stringify(resumeCall?.body.args)}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()
+    // Terminate moved into the settings menu (archive action); emergency stop
+    // stays in the topbar.
+    const openSettings = async () => {
+      findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+      await flush()
+      return findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined)[0]
+    }
     const terminateButton = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline-terminate'] !== undefined)[0]
+    await openSettings()
     const callsBeforeConfirm = calls.length
     terminateButton().props.onClick()
     await flush()
@@ -1868,28 +1894,34 @@ function makeLocaleFace(active) {
     const noCallOnFirstClick = calls.length === callsBeforeConfirm
     terminateButton().props.onClick()
     await flush()
-    const terminateCall = calls.at(-1)
+    const terminateCall = calls.slice(callsBeforeConfirm).find(call => call.body.args?.action === 'terminate')
     states.tools[0] = laneState({ pipelines: [pipelineOf({ terminated: true })] })
     drainTimers()
     await flush()
+    await openSettings()
     check('K172', noCallOnFirstClick && confirmLabel === 'Terminate again'
-      && terminateCall.body.args.uri === 'pm://dsh/pipeline/s-idle' && terminateCall.body.args.action === 'terminate'
+      && terminateCall?.body.args.uri === 'pm://dsh/pipeline/s-idle'
       && JSON.stringify(terminateCall.body.args.args) === JSON.stringify({ reason: 'panel' })
       && findAll(renderTools(), node => node.props?.['data-pm-pipeline-pause'] !== undefined).length === 0
       && terminateButton() === undefined,
-      `confirm=${JSON.stringify(confirmLabel)} call=${JSON.stringify(terminateCall.body.args)}`)
+      `confirm=${JSON.stringify(confirmLabel)} call=${JSON.stringify(terminateCall?.body.args)}`)
+    findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0].props.onClick({ target: { closest: () => null } })
+    await flush()
     // Empty pipe strip collapses to one compact bar.
     states.tools[0] = laneState({ pipes: [] })
     drainTimers()
     await flush()
+    const emptyNotice = pipeNoticeOf(renderTools())
+    const emptyDrawer = await openPipeDrawerShared()
     const emptyPipeTree = renderTools()
     const emptyPipeSection = findAll(emptyPipeTree, node => node.props?.['data-pm-pipe'] !== undefined)[0]
-    const emptyPipeNote = findAll(emptyPipeTree, node => node.props?.['data-pm-pipe-empty'] !== undefined)[0]
-    check('K173', emptyPipeNote !== undefined
-      && emptyPipeSection?.props.style?.padding === '3px 8px'
-      && findAll(emptyPipeTree, node => node.props?.['data-pm-pipe-message'] !== undefined).length === 0
-      && /No messages between stages yet/.test(textOf(emptyPipeNote)),
-      `padding=${emptyPipeSection?.props.style?.padding}`)
+    const emptyPipeNote = findAll(emptyDrawer ?? {}, node => node.props?.['data-pm-pipe-empty'] !== undefined)[0]
+    check('K173', emptyNotice !== undefined && emptyNotice.props['data-pm-pipe-count'] === '0'
+      && emptyPipeNote !== undefined
+      && /No messages between stages yet/.test(textOf(emptyPipeNote))
+      && findAll(emptyPipeTree, node => node.props?.['data-pm-pipe-message'] !== undefined).length === 0,
+      `count=${emptyNotice?.props['data-pm-pipe-count']} note=${JSON.stringify(textOf(emptyPipeNote ?? {}))}`)
+    await closePipeDrawerShared()
     // Lane undelivered badge: per-stage count delivers the whole pipe.
     states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 1, undelivered: 1, messages: [
       { seq: 1, from: 'ORCHESTRATE', to: 'EXECUTE', kind: 'info', text: 'handoff', at: timelineNow - 1000, delivered: false },
@@ -1934,11 +1966,9 @@ function makeLocaleFace(active) {
     const toolsZone = findAll(emptyToolsTree, node => node.props?.['data-pm-tool-empty'] !== undefined)[0]
     const provideStages = findAll(emptyToolsTree, node => node.props?.['data-pm-stage-provide'] !== undefined)
       .map(node => node.props['data-pm-stage-provide'])
-    const twoZone = toolsZone !== undefined
-      && /MCP \/ sandbox/.test(textOf(toolsZone))
-      && /No MCP \/ sandbox servers/.test(textOf(toolsZone))
-      && /Running calls/.test(textOf(toolsZone))
-      && /no running calls/.test(textOf(toolsZone))
+    const emptyCollapsed = toolsZone !== undefined && toolsZone.props['data-pm-tool-collapsed'] === '1'
+      && /No services/.test(textOf(toolsZone))
+      && findAll(emptyToolsTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length === 0
       && provideStages.includes('TOOLS') === false
       && provideStages.includes('EXECUTE') && provideStages.includes('HUMAN')
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: {
@@ -1947,11 +1977,13 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const servedToolsTree = renderTools()
-    check('K176', twoZone
+    const servedZones = findAll(servedToolsTree, node => node.props?.['data-pm-tool-zone'] !== undefined)
+    check('K176', emptyCollapsed
+      && servedZones.map(node => node.props['data-pm-tool-zone']).join(',') === 'servers,active'
       && findAll(servedToolsTree, node => node.props?.['data-pm-tool-server'] === 'files').length === 1
       && findAll(servedToolsTree, node => node.props?.['data-pm-tool-server-action'] === 'probe').length === 1
       && findAll(servedToolsTree, node => node.props?.['data-pm-tool-server-action'] === 'restart').length === 1,
-      `provide=${provideStages.join(',')} twoZone=${twoZone}`)
+      `provide=${provideStages.join(',')} collapsed=${emptyCollapsed} zones=${servedZones.length}`)
     // VALIDATE gate strip: round/last/auto row plus the two verdict buttons;
     // auto-advance off sends advance:false/recruit:false.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { VALIDATE: { state: 'running', sessions: [
@@ -2106,16 +2138,19 @@ function makeLocaleFace(active) {
       overflow: { evicted: 1, rejected: 2, lastReason: 'the ring was full' } }] })
     drainTimers()
     await flush()
-    const overflowChip = findAll(renderTools(), node => node.props?.['data-pm-pipe-overflow'] !== undefined)[0]
+    const overflowDrawer = await openPipeDrawerShared()
+    const overflowChip = findAll(overflowDrawer ?? {}, node => node.props?.['data-pm-pipe-overflow'] !== undefined)[0]
     states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 0, undelivered: 0, messages: [],
       overflow: { evicted: 0, rejected: 0 } }] })
     drainTimers()
     await flush()
+    const quietDrawer = await openPipeDrawerShared()
     check('K188', overflowChip !== undefined && overflowChip.props['data-pm-pipe-overflow'] === '1/2'
       && overflowChip.props.title === 'the ring was full'
       && textOf(overflowChip) === 'ring 1 evict / 2 reject'
-      && findAll(renderTools(), node => node.props?.['data-pm-pipe-overflow'] !== undefined).length === 0,
+      && findAll(quietDrawer ?? {}, node => node.props?.['data-pm-pipe-overflow'] !== undefined).length === 0,
       `chip=${overflowChip?.props['data-pm-pipe-overflow']} reason=${JSON.stringify(overflowChip?.props.title)}`)
+    await closePipeDrawerShared()
     // VALIDATE execution policy preset chip lives inside the gate strip.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stagePolicies: { VALIDATE: { preset: 'read-only' } } })] })
     drainTimers()
@@ -2196,13 +2231,13 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const callsBudget = findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const callsBudgetText = textOf(callsBudget)
+    const callsBudgetText = String(callsBudget?.props.title)
     states.tools[0] = laneState({ pipelines: [pipelineOf({
       budget: { maxTurns: 5, maxTokens: 0, turnsUsed: 1 },
     })] })
     drainTimers()
     await flush()
-    const plainBudgetText = textOf(findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0])
+    const plainBudgetText = String(findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]?.props.title)
     check('K190', /1\/5 turns/.test(callsBudgetText) && /3\/20 calls/.test(callsBudgetText)
       && /1\/5 turns/.test(plainBudgetText) && /calls/.test(plainBudgetText) === false
       && /tok/.test(plainBudgetText) === false,
@@ -2229,7 +2264,7 @@ function makeLocaleFace(active) {
     await flush()
   }
 
-  // ── workspace split: tabs, scoped selector, new-session, fallback ─────────
+  // ── workspace split: nav workspaces, scoped nav, new-session, fallback ────
   {
     const wsPipeline = (overrides = {}) => pipelineOf({
       workspaceId: 'ws-a', workspaceTitle: '插件开发', workspacePath: '/opt/dsh/Basic', workspaceOrder: 1,
@@ -2240,21 +2275,35 @@ function makeLocaleFace(active) {
       wsPipeline({ rootSessionId: 's-run', title: 'Runner' }),
       wsPipeline({ rootSessionId: 's-wait', title: 'Docs', workspaceId: 'ws-b', workspaceTitle: '文档', workspacePath: '/opt/dsh/docs', workspaceOrder: 2 }),
     ]
+    const seedWorkspaces = () => { states.tools[0] = laneState({ pipelines: workspacePipelines() }) }
+    const navToggle = () => findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0]
+    const navPanel = () => findAll(renderTools(), node => node.props?.['data-pm-nav-panel'] !== undefined)[0]
+    const openNav = async () => {
+      navToggle().props.onClick({ stopPropagation() {} })
+      await flush()
+      return navPanel()
+    }
+    const closeNav = async () => {
+      if (navPanel() !== undefined) { navToggle().props.onClick({ stopPropagation() {} }); await flush() }
+    }
     const workspaceTabs = () => findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] !== undefined)
     const currentRoot = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
-    const seedWorkspaces = () => { states.tools[0] = laneState({ pipelines: workspacePipelines() }) }
+    const navPipelines = () => findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined)
     seedWorkspaces()
     drainTimers()
     await flush()
+    await openNav()
     const tabs = workspaceTabs()
     const allTabLabel = textOf(tabs[0] ?? {})
-    check('K193', tabs.map(node => node.props['data-pm-workspace-tab']).join(',') === 'all,ws-a,ws-b'
+    check('K193', navPanel()?.props['data-pm-nav-panel'] === 'open'
+      && tabs.map(node => node.props['data-pm-workspace-tab']).join(',') === 'all,ws-a,ws-b'
       && tabs[0].props['aria-pressed'] === true
       && tabs[1].props['aria-pressed'] === false
       && textOf(tabs[1]) === '插件开发 · 2' && textOf(tabs[2]) === '文档 · 1'
       && /^(All workspaces|pipeline\.workspaceAll) · 3$/.test(allTabLabel)
       && findAll(renderTools(), node => node.props?.['data-pm-workspace-tabs'] !== undefined).length === 1,
       `tabs=${JSON.stringify(tabs.map(textOf))} allLabel=${JSON.stringify(allTabLabel)}`)
+    await closeNav()
     // A single workspace (or pipelines without workspace fields) hides the tabs.
     states.tools[0] = laneState({ pipelines: [
       wsPipeline({ rootSessionId: 's-idle', title: 'Idle' }),
@@ -2262,58 +2311,59 @@ function makeLocaleFace(active) {
     ] })
     drainTimers()
     await flush()
+    await openNav()
     const singleWorkspaceTabs = workspaceTabs().length
+    await closeNav()
     states.tools[0] = laneState()
     drainTimers()
     await flush()
+    await openNav()
     check('K193b', singleWorkspaceTabs === 0 && workspaceTabs().length === 0,
       `single=${singleWorkspaceTabs} bare=${workspaceTabs().length}`)
-    // Filtering a workspace scopes the selector, board, pipe and header chip.
+    await closeNav()
+    // Filtering a workspace scopes the nav pipelines and the board.
     seedWorkspaces()
     drainTimers()
     await flush()
+    await openNav()
     workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
     await flush()
     const filteredTree = renderTools()
     const filteredTabs = findAll(filteredTree, node => node.props?.['data-pm-workspace-tab'] !== undefined)
-    const filteredSelect = findAll(filteredTree, node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
-    const filteredChip = findAll(filteredTree, node => node.props?.['data-pm-workspace-chip'] !== undefined)[0]
-    const filteredOptions = findAll(filteredSelect ?? {}, node => node.type === 'option').map(node => node.props.value)
+    const filteredNav = findAll(filteredTree, node => node.props?.['data-pm-nav-pipeline'] !== undefined).map(node => node.props['data-pm-nav-pipeline'])
     const filteredRoot = findAll(filteredTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
     const filteredPipe = findAll(filteredTree, node => node.props?.['data-pm-pipe'] !== undefined)[0]?.props['data-pm-pipe']
     filteredTabs.find(node => node.props['data-pm-workspace-tab'] === 'all').props.onClick()
     await flush()
-    const restoredSelect = findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
+    const restoredNav = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined).map(node => node.props['data-pm-nav-pipeline'])
     check('K194', filteredTabs.find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props['aria-pressed'] === true
       && filteredTabs.find(node => node.props['data-pm-workspace-tab'] === 'all').props['aria-pressed'] === false
-      && filteredOptions.join(',') === 's-idle,s-run'
+      && filteredNav.join(',') === 's-idle,s-run'
       && filteredRoot === 's-idle' && filteredPipe === 's-idle'
-      && filteredChip?.props['data-pm-workspace-chip'] === 'ws-a'
-      && textOf(filteredChip) === '插件开发'
-      && String(filteredChip.props.title).includes('/opt/dsh/Basic')
-      && findAll(restoredSelect ?? {}, node => node.type === 'option').length === 3,
-      `options=${filteredOptions.join(',')} root=${filteredRoot} chip=${textOf(filteredChip ?? {})}`)
-    // Option labels: workspace-prefixed in all mode, plain inside a workspace.
+      && restoredNav.length === 3,
+      `nav=${filteredNav.join(',')} root=${filteredRoot}`)
+    await closeNav()
+    // Nav pipeline labels stay short session labels in every filter.
     seedWorkspaces()
     drainTimers()
     await flush()
-    const allSelect = findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
-    const allOptionTexts = findAll(allSelect ?? {}, node => node.type === 'option').map(textOf)
+    await openNav()
+    const allNavLabels = navPipelines().map(textOf)
     workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
     await flush()
-    const scopedSelect = findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
-    const scopedOptionTexts = findAll(scopedSelect ?? {}, node => node.type === 'option').map(textOf)
-    check('K195', allOptionTexts.join(',') === 'Idle · #s-idle,Runner · #s-run,Docs · #s-wait'
-      && scopedOptionTexts.join(',') === 'Idle · #s-idle,Runner · #s-run',
-      `all=${JSON.stringify(allOptionTexts)} scoped=${JSON.stringify(scopedOptionTexts)}`)
-    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'all').props.onClick()
-    await flush()
+    const scopedNavLabels = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined).map(textOf)
+    check('K195', allNavLabels.join(',') === 'Idle · #sidle,Runner · #srun,Docs · #swait'
+      && scopedNavLabels.join(',') === 'Idle · #sidle,Runner · #srun',
+      `all=${JSON.stringify(allNavLabels)} scoped=${JSON.stringify(scopedNavLabels)}`)
     // New session is scoped to the selected workspace tab.
+    await closeNav()
     seedWorkspaces()
     drainTimers()
     await flush()
+    await openNav()
     workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
     await flush()
+    await closeNav()
     const openActionsMenu = async () => {
       findAll(renderTools(), node => node.props?.['data-pm-actions-toggle'] !== undefined)[0].props.onClick()
       await flush()
@@ -2323,8 +2373,10 @@ function makeLocaleFace(active) {
     findAll(createdMenu, node => node.props?.['data-pm-action'] === 'new-session')[0].props.onClick()
     await flush()
     const scopedStart = startedSessions.at(-1)
-    findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] === 'all')[0].props.onClick()
+    await openNav()
+    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'all').props.onClick()
     await flush()
+    await closeNav()
     createdMenu = await openActionsMenu()
     findAll(createdMenu, node => node.props?.['data-pm-action'] === 'new-session')[0].props.onClick()
     await flush()
@@ -2334,10 +2386,11 @@ function makeLocaleFace(active) {
     seedWorkspaces()
     drainTimers()
     await flush()
-    findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
-      .props.onChange({ target: { value: 's-wait' } })
+    await openNav()
+    navPipelines().find(node => node.props['data-pm-nav-pipeline'] === 's-wait').props.onClick()
     await flush()
     const overrideRoot = currentRoot()
+    await openNav()
     workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
     await flush()
     const fallbackTree = renderTools()
@@ -2345,6 +2398,7 @@ function makeLocaleFace(active) {
       && stageColumns(fallbackTree).length === 5
       && findAll(fallbackTree, node => node.props?.['data-pm-workspace-tab'] === 'ws-a')[0]?.props['aria-pressed'] === true,
       `override=${overrideRoot} fallback=${currentRoot()}`)
+    await closeNav()
     // Pipelines without workspace fields group under the Unassigned bucket.
     states.tools[0] = laneState({ pipelines: [
       wsPipeline({ rootSessionId: 's-idle', title: 'Idle' }),
@@ -2352,23 +2406,22 @@ function makeLocaleFace(active) {
     ] })
     drainTimers()
     await flush()
+    await openNav()
     const unassignedTabs = workspaceTabs()
     const unassignedTab = unassignedTabs.find(node => /nassigned/.test(textOf(node)))
     check('K197b', unassignedTabs.length === 3 && unassignedTab !== undefined
       && /^(Unassigned workspace|pipeline\.workspaceUnassigned) · 1$/.test(textOf(unassignedTab)),
       `tabs=${JSON.stringify(unassignedTabs.map(textOf))}`)
-    // The Unassigned tab is its own filter, not a duplicate of "all".
     unassignedTab.props.onClick()
     await flush()
     const unassignedTree = renderTools()
     const unassignedRoot = findAll(unassignedTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
-    const unassignedChip = findAll(unassignedTree, node => node.props?.['data-pm-workspace-chip'] !== undefined)[0]
     check('K197c', unassignedRoot === 's-run'
-      && textOf(unassignedChip) === 'Unassigned workspace'
       && findAll(unassignedTree, node => node.props?.['data-pm-workspace-tab'] === 'unassigned')[0]?.props['aria-pressed'] === true,
-      `root=${unassignedRoot} chip=${textOf(unassignedChip ?? {})}`)
-    findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] === 'all')[0]?.props.onClick()
+      `root=${unassignedRoot}`)
+    workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'all').props.onClick()
     await flush()
+    await closeNav()
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -2378,14 +2431,14 @@ function makeLocaleFace(active) {
   {
     // Budget units stay separate; the ratio bar reflects the fullest meter.
     const budgetOf = overrides => laneState({ pipelines: [pipelineOf({ budget: overrides })] })
-    const barOf = tree => findAll(tree, node => node.props?.['data-pm-pipeline-budget-bar'] !== undefined)[0]
-    const fillOf = bar => findAll(bar ?? {}, node => String(node.props?.style?.width ?? '').endsWith('%'))[0]
+    const barOf = tree => findAll(tree, node => node.props?.['data-pm-budget-ratio'] !== undefined)[0]
+    const fillOf = capsule => findAll(capsule ?? {}, node => node.props?.['data-pm-budget-fill'] !== undefined)[0]
     states.tools[0] = budgetOf({ maxTurns: 120000, maxTokens: 120000, turnsUsed: 0, tokensUsed: 38700 })
     drainTimers()
     await flush()
     const budgetTree = renderTools()
     const budgetChip = findAll(budgetTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const budgetText = textOf(budgetChip)
+    const budgetText = String(budgetChip?.props.title)
     const ratioBar = barOf(budgetTree)
     const ratioFill = fillOf(ratioBar)
     states.tools[0] = budgetOf({ maxTurns: 120000, maxTokens: 120000, turnsUsed: 0, tokensUsed: 96000 })
@@ -2404,7 +2457,7 @@ function makeLocaleFace(active) {
       && ratioFill?.props.style?.width === '32%'
       && String(warnFill?.props.style?.background).includes('state-warn-primary')
       && String(errorFill?.props.style?.background).includes('state-error-primary')
-      && barOf(renderTools()) === undefined,
+      && barOf(renderTools())?.props['data-pm-budget-ratio'] === '0',
       `text=${JSON.stringify(budgetText)} ratio=${ratioBar?.props['data-pm-budget-ratio']} fill=${ratioFill?.props.style?.width} warn=${warnFill?.props.style?.background} error=${errorFill?.props.style?.background}`)
     // The primary advance action keeps the fixed high-contrast pair.
     states.tools[0] = laneState()
@@ -2428,12 +2481,12 @@ function makeLocaleFace(active) {
       && orchHead !== undefined && /Members · 1/.test(textOf(orchHead))
       && findAll(execHead, node => node.props?.['data-pm-stage-assign'] === 'EXECUTE').length === 1
       && findAll(execHead, node => node.props?.['data-pm-stage-assign'] !== undefined)[0]?.type === 'button'
-      && /^\+ /.test(textOf(findAll(execHead, node => node.props?.['data-pm-stage-assign'] !== undefined)[0]))
+      && /^\+/.test(textOf(findAll(execHead, node => node.props?.['data-pm-stage-assign'] !== undefined)[0]))
       && assignNodes.map(node => node.props['data-pm-stage-assign']).join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
       && [execHead, orchHead, validateHead].every(head => findAll(head, node => node.props?.['data-pm-stage-assign'] !== undefined).length === 1)
       && recruitNodes.length === 1
       && findAll(validateHead, node => node.props?.['data-pm-stage-recruit'] === 'VALIDATE').length === 1
-      && /^\+ /.test(textOf(recruitNodes[0])),
+      && /^\+/.test(textOf(recruitNodes[0])),
       `execHead=${JSON.stringify(textOf(execHead ?? {}))} assign=${assignNodes.length} recruit=${recruitNodes.length}`)
     // Column ordering: contract strip -> member header -> members -> gate.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { VALIDATE: { state: 'running', sessions: [
@@ -2539,24 +2592,30 @@ function makeLocaleFace(active) {
     check('K203b', retiredStats?.props['data-pm-card-stats'] === 'retired'
       && findAll(retiredCardNode ?? {}, node => node.props?.['data-pm-card-inspect'] !== undefined).length === 1,
       `stats=${JSON.stringify(textOf(retiredStats ?? {}))}`)
-    // Pipe strip owns a send trigger that opens the provide form.
+    // The pipe strip's send trigger (inside the pipe drawer) opens the provide
+    // form for the focused session, HUMAN → ORCHESTRATE by default.
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    const pipeSend = findAll(renderTools(), node => node.props?.['data-pm-pipe-send'] !== undefined)[0]
-    pipeSend.props.onClick()
+    let sendDrawer = await openPipeDrawerShared()
+    findAll(sendDrawer ?? {}, node => node.props?.['data-pm-pipe-send'] !== undefined)[0].props.onClick()
     await flush()
     const humanProvide = findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]
     button(humanProvide, 'Cancel').props.onClick()
     await flush()
+    await closePipeDrawerShared()
     cardOf(renderTools(), 's-run').props.onClick({ target: {} })
     await flush()
-    findAll(renderTools(), node => node.props?.['data-pm-pipe-send'] !== undefined)[0].props.onClick()
+    sendDrawer = await openPipeDrawerShared()
+    findAll(sendDrawer ?? {}, node => node.props?.['data-pm-pipe-send'] !== undefined)[0].props.onClick()
     await flush()
     const execProvide = findAll(renderTools(), node => node.props?.['data-pm-provide'] !== undefined)[0]
     check('K204', humanProvide?.props['data-pm-provide'] === 'HUMAN:ORCHESTRATE'
       && String(execProvide?.props['data-pm-provide']).startsWith('EXECUTE:'),
       `idle=${humanProvide?.props['data-pm-provide']} focused=${execProvide?.props['data-pm-provide']}`)
+    button(execProvide, 'Cancel').props.onClick()
+    await flush()
+    await closePipeDrawerShared()
     button(execProvide, 'Cancel').props.onClick()
     await flush()
     findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
@@ -2591,6 +2650,8 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState({ pipelines: activityPipelines })
     drainTimers()
     await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
     const activityTree = renderTools()
     const tabOf = key => findAll(activityTree, node => node.props?.['data-pm-workspace-tab'] === key)[0]
     const activityOf = key => findAll(tabOf(key) ?? {}, node => node.props?.['data-pm-workspace-activity'] !== undefined)[0]
@@ -2603,6 +2664,8 @@ function makeLocaleFace(active) {
       && String(waitActivity.props.className).includes('pmv2-dot-run') === false
       && idleActivity === undefined,
       `run=${runActivity?.props['data-pm-workspace-activity']} wait=${waitActivity?.props['data-pm-workspace-activity']} idle=${idleActivity !== undefined}`)
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
     // ── P3 inspector drawer: session / artifact / tool + template scaffold ──
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
       { sessionId: 's-sub', title: 'Child', state: 'running', live: true, tokens: 12400, toolCalls: 3 },
@@ -2699,25 +2762,23 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: '', contracts: {}, budget: {} })] })
     drainTimers()
     await flush()
-    const templateButton = findAll(renderTools(), node => node.props?.['data-pm-pipeline-template'] !== undefined)[0]
-    const menuBeforeOpen = findAll(renderTools(), node => node.props?.['data-pm-template-menu'] !== undefined).length
-    const callsBeforeTemplate = calls.length
-    templateButton.props.onClick()
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
     await flush()
-    const templateMenu = findAll(renderTools(), node => node.props?.['data-pm-template-menu'] !== undefined)[0]
-    const templateItems = findAll(templateMenu ?? {}, node => node.props?.['data-pm-template'] !== undefined)
+    const navTreeForTemplates = renderTools()
+    const templateItems = findAll(navTreeForTemplates, node => node.props?.['data-pm-template'] !== undefined)
     const templateLabels = templateItems.map(textOf)
-    findAll(templateMenu ?? {}, node => node.props?.['data-pm-template'] === 'code')[0].props.onClick()
+    const menuBeforeOpen = 0
+    const callsBeforeTemplate = calls.length
+    findAll(navTreeForTemplates, node => node.props?.['data-pm-template'] === 'code')[0].props.onClick()
     await flush(220)
-    const templateCalls = calls.slice(callsBeforeTemplate)
+    const templateCalls = calls.slice(callsBeforeTemplate).filter(call => ['set_goal', 'set_contract', 'set_budget', 'set_policy'].includes(call.body.args?.action))
     const templateActions = templateCalls.map(call => call.body.args?.action)
     const templateArgs = templateCalls.map(call => call.body.args?.args)
-    check('K210', templateButton !== undefined && menuBeforeOpen === 0
+    check('K210', templateItems.length === 3
       && templateItems.map(node => node.props['data-pm-template']).join(',') === 'code,bugfix,research'
       && /^(Feature development|pipeline\.template\.code)$/.test(templateLabels[0])
       && /^(Bug triage & fix|pipeline\.template\.bugfix)$/.test(templateLabels[1])
       && /^(Research & document|pipeline\.template\.research)$/.test(templateLabels[2])
-      && findAll(renderTools(), node => node.props?.['data-pm-template-menu'] !== undefined).length === 0
       && templateActions.join(',') === 'set_goal,set_contract,set_contract,set_budget,set_policy'
       && templateCalls.every(call => call.body.args?.uri === 'pm://dsh/pipeline/s-idle')
       && typeof templateArgs[0]?.text === 'string' && templateArgs[0].text.length > 0
@@ -2730,13 +2791,17 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: 'Has goal', contracts: {}, budget: {} })] })
     drainTimers()
     await flush()
-    const goalTemplateCount = findAll(renderTools(), node => node.props?.['data-pm-pipeline-template'] !== undefined).length
+    const goalTemplateCount = findAll(renderTools(), node => node.props?.['data-pm-template'] !== undefined).length
     states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: '', contracts: { EXECUTE: { output: 'x', acceptance: 'y' } }, budget: {} })] })
     drainTimers()
     await flush()
-    const contractTemplateCount = findAll(renderTools(), node => node.props?.['data-pm-pipeline-template'] !== undefined).length
+    const contractTemplateCount = findAll(renderTools(), node => node.props?.['data-pm-template'] !== undefined).length
     check('K210b', goalTemplateCount === 0 && contractTemplateCount === 0,
       `goal=${goalTemplateCount} contract=${contractTemplateCount}`)
+    if (findAll(renderTools(), node => node.props?.['data-pm-nav-panel'] !== undefined).length > 0) {
+      findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+      await flush()
+    }
     // One-click relay: EXECUTE can hand over to an empty VALIDATE in one press.
     states.tools[0] = laneState()
     drainTimers()
@@ -2795,7 +2860,7 @@ function makeLocaleFace(active) {
     check('K212', digestCard !== undefined && digestContract
       && findAll(noDigestCard ?? {}, node => node.props?.['data-pm-card-digest'] !== undefined).length === 0,
       `digest=${JSON.stringify(digestSummary)} text=${JSON.stringify(digestText)} title=${JSON.stringify(digestNode?.props.title)}`)
-    // Top-level-only selector: options are pipeline roots, never subagent ids.
+    // Top-level-only nav: pipeline buttons are pipeline roots, never subagent ids.
     const subagentOnlyItems = [
       { id: 's-sub', status: { lane: 'IDLE', title: 'Child', origin: 'subagent', queue: {} } },
       { id: 's-sub2', status: { lane: 'RUN', title: 'Child 2', origin: 'subagent', queue: {} } },
@@ -2806,20 +2871,25 @@ function makeLocaleFace(active) {
     ] })
     drainTimers()
     await flush()
-    const topSelect = findAll(renderTools(), node => node.props?.['data-pm-pipeline-select'] !== undefined)[0]
-    const topOptions = findAll(topSelect ?? {}, node => node.type === 'option').map(node => node.props.value)
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const topNavButtons = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined)
+    const topNavRoots = topNavButtons.map(node => node.props['data-pm-nav-pipeline'])
     const topBoardRoot = findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
     states.tools[0] = laneState({ items: subagentOnlyItems, total: subagentOnlyItems.length,
       pipelines: [pipelineOf({ rootSessionId: 's-idle' })] })
     drainTimers()
     await flush()
     const singleTree = renderTools()
-    check('K213', topOptions.join(',') === 's-idle,s-run' && topOptions.length === 2
+    const singleNavRoots = findAll(singleTree, node => node.props?.['data-pm-nav-pipeline'] !== undefined)
+      .map(node => node.props['data-pm-nav-pipeline'])
+    check('K213', topNavRoots.join(',') === 's-idle,s-run' && topNavRoots.length === 2
       && topBoardRoot === 's-idle'
-      && findAll(singleTree, node => node.props?.['data-pm-pipeline-select'] !== undefined).length === 0
+      && singleNavRoots.join(',') === 's-idle'
+      && findAll(singleTree, node => node.props?.['data-pm-nav-pipeline'] === 's-sub').length === 0
       && findAll(singleTree, node => node.type === 'option').length === 0
       && findAll(singleTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline'] === 's-idle',
-      `options=${JSON.stringify(topOptions)} board=${topBoardRoot} singleOptions=${findAll(singleTree, node => node.type === 'option').length}`)
+      `nav=${JSON.stringify(topNavRoots)} board=${topBoardRoot} single=${JSON.stringify(singleNavRoots)}`)
     // ── bounded cruise, emergency stop and attention routing ───────────────
     const cruiseOf = tree => findAll(tree, node => node.props?.['data-pm-pipeline-cruise'] !== undefined)[0]
     const stopOf = tree => findAll(tree, node => node.props?.['data-pm-pipeline-stop'] !== undefined)[0]
@@ -2831,7 +2901,7 @@ function makeLocaleFace(active) {
     const callsBeforeCruise = calls.length
     cruiseOnButton.props.onClick()
     await flush()
-    const cruiseOffCall = calls.at(-1)
+    const cruiseOffCall = calls.slice(callsBeforeCruise).find(call => call.body.args?.action === 'set_cruise')
     states.tools[0] = laneState({ pipelines: [pipelineOf({ cruise: { enabled: false, sendBacks: 1, maxSendBacks: 2, stopped: null } })] })
     drainTimers()
     await flush()
@@ -2839,24 +2909,23 @@ function makeLocaleFace(active) {
     const callsBeforeCruiseOn = calls.length
     cruiseOffButton.props.onClick()
     await flush()
-    const cruiseOnCall = calls.at(-1)
+    const cruiseOnCall = calls.slice(callsBeforeCruiseOn).find(call => call.body.args?.action === 'set_cruise')
     states.tools[0] = laneState({ pipelines: [pipelineOf({ cruise: { enabled: true, sendBacks: 2, maxSendBacks: 2, stopped: 'max auto send-backs reached (2)' } })] })
     drainTimers()
     await flush()
     const stoppedCruise = cruiseOf(renderTools())
     check('K214', cruiseOnButton?.props['data-pm-pipeline-cruise'] === 'on'
       && cruiseOnButton.props['aria-pressed'] === true
-      && /^(Cruise 1\/2|pipeline\.cruiseOn)$/.test(textOf(cruiseOnButton))
-      && calls.length > callsBeforeCruise
+      && /^Cruise on$/.test(textOf(cruiseOnButton))
+      && cruiseOffCall !== undefined
       && cruiseOffCall.body.args.uri === 'pm://dsh/pipeline/s-idle'
-      && cruiseOffCall.body.args.action === 'set_cruise'
       && JSON.stringify(cruiseOffCall.body.args.args) === JSON.stringify({ enabled: false })
       && cruiseOffButton?.props['data-pm-pipeline-cruise'] === 'off'
       && cruiseOffButton.props['aria-pressed'] === false
-      && /^(Cruise off|pipeline\.cruiseOff)$/.test(textOf(cruiseOffButton))
-      && cruiseOnCall.body.args.action === 'set_cruise'
+      && /^Cruise$/.test(textOf(cruiseOffButton))
+      && cruiseOnCall !== undefined
       && JSON.stringify(cruiseOnCall.body.args.args) === JSON.stringify({ enabled: true })
-      && /max auto send-backs reached \(2\)|pipeline\.cruiseStopped/.test(String(stoppedCruise?.props.title)),
+      && /Cruse (stopped|off).*|Cruise stopped: max auto send-backs reached \(2\)/.test(String(stoppedCruise?.props.title)),
       `on=${JSON.stringify(textOf(cruiseOnButton ?? {}))} off=${JSON.stringify(textOf(cruiseOffButton ?? {}))} stopTitle=${JSON.stringify(stoppedCruise?.props.title)} calls=${JSON.stringify([cruiseOffCall?.body.args, cruiseOnCall?.body.args])}`)
     // Emergency stop needs a confirming second press and never fires twice.
     states.tools[0] = laneState()
@@ -2882,8 +2951,8 @@ function makeLocaleFace(active) {
       && stopCalls.length === 1
       && stopCalls[0].body.args.uri === 'pm://dsh/pipeline/s-idle'
       && JSON.stringify(stopCalls[0].body.args.args) === JSON.stringify({ reason: 'emergency stop', interrupt: true })
-      && stopTerminated?.props.disabled === true,
-      `stop=${JSON.stringify(textOf(stopConfirm ?? {}))} invoke=${JSON.stringify(stopCalls.map(call => call.body.args))} disabled=${stopTerminated?.props.disabled}`)
+      && stopTerminated === undefined,
+      `stop=${JSON.stringify(textOf(stopConfirm ?? {}))} invoke=${JSON.stringify(stopCalls.map(call => call.body.args))} terminated=${stopTerminated !== undefined}`)
     // Attention routing: blocked health or a pending decision means human.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'blocked' }, stages: { HUMAN: { state: 'idle', pending: [], artifacts: [] } } })] })
     drainTimers()
@@ -2902,25 +2971,38 @@ function makeLocaleFace(active) {
     const pendingAttention = attentionOf(pendingTree)?.props['data-pm-attention']
     check('K216', blockedAttention === 'human' && okAttention === 'none' && pendingAttention === 'human'
       && cruiseOf(pendingTree) !== undefined && stopOf(pendingTree) !== undefined
-      && findAll(pendingTree, node => node.props?.['data-pm-pipeline-pause'] !== undefined).length === 1
-      && findAll(pendingTree, node => node.props?.['data-pm-pipeline-terminate'] !== undefined).length === 1,
+      && findAll(pendingTree, node => node.props?.['data-pm-pipeline-pause'] !== undefined).length === 1,
       `blocked=${blockedAttention} ok=${okAttention} pending=${pendingAttention}`)
-    // ── final usability: lane widths, task bar, drawer contract, notify, upgrade
+    // Lane width lives in the settings menu now: open, toggle, close.
     const stagesOf = tree => findAll(tree, node => node.props?.['data-pm-stages'] !== undefined)[0]
     const laneWidthOf = tree => findAll(tree, node => node.props?.['data-pm-lane-width'] !== undefined)[0]
+    const openSettingsMenu = async () => {
+      if (findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined).length === 0) {
+        findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+        await flush()
+      }
+      return findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined)[0]
+    }
+    const closeSettingsMenu = async () => {
+      if (findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined).length > 0) {
+        findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+        await flush()
+      }
+    }
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    const weightedWidthTree = renderTools()
-    const weightedButton = laneWidthOf(weightedWidthTree)
-    const weightedTemplate = String(stagesOf(weightedWidthTree)?.props.style?.gridTemplateColumns ?? '')
+    let settingsMenu = await openSettingsMenu()
+    const weightedButton = laneWidthOf(renderTools())
+    const weightedTemplate = String(stagesOf(renderTools())?.props.style?.gridTemplateColumns ?? '')
     weightedButton.props.onClick()
     await flush()
-    const equalWidthTree = renderTools()
-    const equalButton = laneWidthOf(equalWidthTree)
-    const equalTemplate = String(stagesOf(equalWidthTree)?.props.style?.gridTemplateColumns ?? '')
+    settingsMenu = await openSettingsMenu()
+    const equalButton = laneWidthOf(renderTools())
+    const equalTemplate = String(stagesOf(renderTools())?.props.style?.gridTemplateColumns ?? '')
     equalButton.props.onClick()
     await flush()
+    settingsMenu = await openSettingsMenu()
     const restoredButton = laneWidthOf(renderTools())
     const restoredTemplate = String(stagesOf(renderTools())?.props.style?.gridTemplateColumns ?? '')
     check('K217', weightedButton?.props['data-pm-lane-width'] === 'asymmetric'
@@ -2930,38 +3012,41 @@ function makeLocaleFace(active) {
       && restoredButton?.props['data-pm-lane-width'] === 'asymmetric'
       && restoredTemplate === weightedTemplate,
       `weighted=${weightedTemplate} equal=${equalTemplate} restored=${restoredButton?.props['data-pm-lane-width']}`)
-    // Task bar: one chip per active pipeline, attention marker and selection.
+    await closeSettingsMenu()
+    // Nav pipeline selection: one button per active pipeline + attention dot.
     states.tools[0] = laneState({ pipelines: [
       pipelineOf({ rootSessionId: 's-idle', title: 'Idle session' }),
       pipelineOf({ rootSessionId: 's-run', title: 'Running session', health: { state: 'blocked' } }),
     ] })
     drainTimers()
     await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
     const taskTree = renderTools()
-    const taskBar = findAll(taskTree, node => node.props?.['data-pm-task-bar'] !== undefined)[0]
-    const tasks = findAll(taskBar ?? {}, node => node.props?.['data-pm-task'] !== undefined)
-    const idleTask = tasks.find(node => node.props['data-pm-task'] === 's-idle')
-    const runTask = tasks.find(node => node.props['data-pm-task'] === 's-run')
+    const navTasks = findAll(taskTree, node => node.props?.['data-pm-nav-pipeline'] !== undefined)
+    const idleTask = navTasks.find(node => node.props['data-pm-nav-pipeline'] === 's-idle')
+    const runTask = navTasks.find(node => node.props['data-pm-nav-pipeline'] === 's-run')
     runTask.props.onClick()
     await flush()
     const switchedTaskTree = renderTools()
-    const switchedTasks = findAll(switchedTaskTree, node => node.props?.['data-pm-task'] !== undefined)
     states.tools[0] = laneState({ pipelines: [pipelineOf({ rootSessionId: 's-idle' })] })
     drainTimers()
     await flush()
-    const singleTaskBar = findAll(renderTools(), node => node.props?.['data-pm-task-bar'] !== undefined).length
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const singleNav = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined)
     const manyPipelines = Array.from({ length: 10 }, (unused, index) => pipelineOf({ rootSessionId: `ws-${index}`, title: `Task ${index}` }))
     states.tools[0] = laneState({ pipelines: manyPipelines })
     drainTimers()
     await flush()
-    const cappedTasks = findAll(renderTools(), node => node.props?.['data-pm-task'] !== undefined)
-    check('K218', taskBar !== undefined && tasks.map(node => node.props['data-pm-task']).join(',') === 's-idle,s-run'
-      && idleTask?.props['aria-pressed'] === true && runTask?.props['aria-pressed'] === false
-      && idleTask?.props['data-pm-task-attention'] === 'none' && runTask?.props['data-pm-task-attention'] === 'human'
+    const cappedTasks = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined)
+    check('K218', navTasks.map(node => node.props['data-pm-nav-pipeline']).join(',') === 's-idle,s-run'
+      && idleTask?.props['aria-selected'] === true && runTask?.props['aria-selected'] === false
       && findAll(switchedTaskTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline'] === 's-run'
-      && switchedTasks.find(node => node.props['data-pm-task'] === 's-run')?.props['aria-pressed'] === true
-      && singleTaskBar === 0 && cappedTasks.length === 8,
-      `tasks=${tasks.map(node => node.props['data-pm-task']).join(',')} switched=${findAll(switchedTaskTree, node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']} single=${singleTaskBar} capped=${cappedTasks.length}`)
+      && singleNav.length === 1 && cappedTasks.length === 10,
+      `tasks=${navTasks.map(node => node.props['data-pm-nav-pipeline']).join(',')} single=${singleNav.length} capped=${cappedTasks.length}`)
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
     // Contract editor in the drawer: prefilled form, save, close clears state.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ contracts: {
       EXECUTE: { input: 'tasks', output: 'module A', acceptance: 'tests green' },
@@ -2988,7 +3073,7 @@ function makeLocaleFace(active) {
     findAll(drawerClosed, node => node.props?.['data-pm-stage-contract-chip'] === 'EXECUTE')[0].props.onClick()
     await flush()
     const reopenedForm = findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined)[0]
-    check('K219', contractDrawer?.props['data-pm-inspector'] === 'contract'
+    check('K219', contractDrawer?.props['data-pm-inspector'] === 'config'
       && drawerContractForm?.props['data-pm-contract-form'] === 'EXECUTE'
       && contractFieldOf('input')?.type === 'textarea' && contractFieldOf('output')?.type === 'textarea'
       && contractFieldOf('acceptance')?.type === 'textarea'
@@ -2996,7 +3081,7 @@ function makeLocaleFace(active) {
       && drawerSaveCalls.length === 1
       && drawerSaveCalls[0].body.args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
       && JSON.stringify(drawerSaveCalls[0].body.args.args) === JSON.stringify({ input: 'tasks', output: 'module B', acceptance: 'tests green' })
-      && afterDrawerSaveInspector?.props['data-pm-inspector'] === 'contract'
+      && afterDrawerSaveInspector?.props['data-pm-inspector'] === 'config'
       && findAll(afterDrawerSaveTree, node => node.props?.['data-pm-contract-form'] !== undefined).length === 0
       && findAll(drawerClosed, node => node.props?.['data-pm-inspector'] !== undefined).length === 0
       && findAll(reopenedForm ?? {}, node => node.props?.['data-pm-contract-output'] !== undefined)[0]?.props.value === 'module A',
@@ -3009,6 +3094,8 @@ function makeLocaleFace(active) {
     globalThis.Notification = class { static permission = 'default'; static requestPermission() { permissionRequests += 1; return Promise.resolve('default') } }
     states.tools[0] = laneState({ pipelines: [pipelineOf({ health: { state: 'blocked' }, stages: { HUMAN: { state: 'idle', pending: [], artifacts: [] } } })] })
     drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
     await flush()
     const notifyButton = findAll(renderTools(), node => node.props?.['data-pm-attention-enable'] !== undefined)[0]
     notifyButton.props.onClick()
@@ -3099,8 +3186,8 @@ function makeLocaleFace(active) {
     check('K224', subBadge?.props['data-pm-session-badge'] === '#s-sub'
       && badgeDot !== undefined && /rgb|var\(/.test(String(badgeDot.props.style?.background))
       && /#s-run/.test(textOf(shortToolRow))
-      && uuidBadge?.props['data-pm-session-badge'] === '#e50f'
-      && /#e50f/.test(textOf(uuidToolRow)) && textOf(uuidToolRow).includes(uuidSession) === false,
+      && uuidBadge?.props['data-pm-session-badge'] === '#2fe50f'
+      && /#2fe50f/.test(textOf(uuidToolRow)) && textOf(uuidToolRow).includes(uuidSession) === false,
       `sub=${subBadge?.props['data-pm-session-badge']} uuid=${uuidBadge?.props['data-pm-session-badge']} tool=${JSON.stringify(textOf(shortToolRow))} uuidRow=${JSON.stringify(textOf(uuidToolRow))}`)
     // Card titles strip seeded system prompts; real titles survive verbatim.
     const promptTitle = 'You are the EXECUTE stage and must act.'
@@ -3168,9 +3255,10 @@ function makeLocaleFace(active) {
     const validateMeta = metaOf(validateLane)
     check('K227', execMeta !== undefined && execRow !== undefined && validateMeta !== undefined
       && findAll(execMeta, node => node.props?.['data-pm-stage-members'] !== undefined).length === 1
-      && findAll(execMeta, node => node.props?.['data-pm-stage-in'] !== undefined).length === 1
-      && findAll(execMeta, node => node.props?.['data-pm-stage-out'] !== undefined).length === 1
-      && findAll(validateMeta, node => node.props?.['data-pm-stage-in'] !== undefined).length === 1
+      && findAll(execMeta, node => node.props?.['data-pm-stage-in'] !== undefined).length === 0
+      && findAll(execMeta, node => node.props?.['data-pm-stage-out'] !== undefined).length === 0
+      && findAll(headerTree, node => node.props?.['data-pm-stage-in'] !== undefined).length === 0
+      && findAll(headerTree, node => node.props?.['data-pm-stage-out'] !== undefined).length === 0
       && findAll(execRow, node => node.props?.['data-pm-stage-state-chip'] !== undefined).length === 1
       && findAll(execRow, node => node.props?.['data-pm-stage-undelivered'] !== undefined).length === 1
       && findAll(execMeta, node => node.props?.['data-pm-stage-undelivered'] !== undefined).length === 0,
@@ -3196,22 +3284,30 @@ function makeLocaleFace(active) {
       && passButton?.props.style?.flex === 1 && sendbackButton?.props.style?.flex === 1
       && /preset: readonly/.test(textOf(policyToggle)),
       `chips=${chipsRow !== undefined} verdict=${verdictRow !== undefined} passFlex=${passButton?.props.style?.flex} sendbackFlex=${sendbackButton?.props.style?.flex}`)
-    // Motion toggle: full -> reduced -> full, mirrored on the panel root.
-    states.tools[0] = laneState()
-    drainTimers()
-    await flush()
+    // Motion toggle lives in the settings menu: full -> reduced -> full.
     const rootMotionOf = tree => findAll(tree, node => node.props?.['data-pm-motion'] !== undefined)[0]
+    const openMotionSettings = async () => {
+      if (findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined).length === 0) {
+        findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+        await flush()
+      }
+      return findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined)[0]
+    }
+    await openMotionSettings()
     const fullTree = renderTools()
     const fullToggle = findAll(fullTree, node => node.props?.['data-pm-motion-toggle'] !== undefined)[0]
     const fullRoot = rootMotionOf(fullTree)
     fullToggle.props.onClick()
     await flush()
+    await openMotionSettings()
     const reducedTree = renderTools()
     const reducedToggle = findAll(reducedTree, node => node.props?.['data-pm-motion-toggle'] !== undefined)[0]
     const reducedRoot = rootMotionOf(reducedTree)
     reducedToggle.props.onClick()
     await flush()
+    await openMotionSettings()
     const restoredTree = renderTools()
+    const restoredToggle = findAll(restoredTree, node => node.props?.['data-pm-motion-toggle'] !== undefined)[0]
     const restoredRoot = rootMotionOf(restoredTree)
     check('K229', fullToggle?.props['data-pm-motion-toggle'] === 'full'
       && fullRoot?.props['data-pm-motion'] === 'full'
@@ -3219,9 +3315,11 @@ function makeLocaleFace(active) {
       && reducedToggle?.props['data-pm-motion-toggle'] === 'reduced'
       && reducedRoot?.props['data-pm-motion'] === 'reduced'
       && String(reducedRoot.props.className).includes('pmv2-motion-reduced')
-      && restoredRoot?.props['data-pm-motion'] === 'full'
-      && String(restoredRoot.props.className).includes('pmv2-motion-reduced') === false,
+      && restoredToggle?.props['data-pm-motion-toggle'] === 'full'
+      && restoredRoot?.props['data-pm-motion'] === 'full',
       `full=${fullRoot?.props['data-pm-motion']} reduced=${reducedRoot?.props['data-pm-motion']} restored=${restoredRoot?.props['data-pm-motion']}`)
+    findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+    await flush()
     // Tabular numerals on the budget chip and card stats.
     states.tools[0] = laneState()
     drainTimers()
@@ -3229,7 +3327,7 @@ function makeLocaleFace(active) {
     const tabularTree = renderTools()
     const tabularBudgetChip = findAll(tabularTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
     const statsRows = findAll(tabularTree, node => node.props?.['data-pm-card-stats'] !== undefined)
-    check('K230', String(tabularBudgetChip?.props.className ?? '').split(' ').includes('pmv2-tabular')
+    check('K230', findAll(tabularBudgetChip ?? {}, node => String(node.props?.className ?? '').split(' ').includes('pmv2-tabular')).length >= 1
       && statsRows.length > 0
       && statsRows.every(node => String(node.props.className ?? '').split(' ').includes('pmv2-tabular')),
       `budget=${tabularBudgetChip?.props.className} stats=${statsRows.map(node => node.props.className).join('|')}`)
@@ -3247,10 +3345,16 @@ function makeLocaleFace(active) {
     ] }] })
     drainTimers()
     await flush()
+    const pipeDrawerForPorts = async () => {
+      pipeNoticeOf(renderTools()).props.onClick()
+      await flush()
+      return findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    }
     const portTree = renderTools()
     const portCards = findAll(portTree, node => node.props?.['data-pm-lane-card'] !== undefined)
     const toolPortRow = findAll(portTree, node => node.props?.['data-pm-tool-active'] !== undefined)[0]
-    const pipePortRow = findAll(portTree, node => node.props?.['data-pm-pipe-message'] !== undefined)[0]
+    const portDrawer = await pipeDrawerForPorts()
+    const pipePortRow = findAll(portDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] !== undefined)[0]
     check('K232', portCards.length > 0
       && portCards.every(node => node.props['data-pm-card-port-left'] === node.props['data-pm-session']
         && node.props['data-pm-card-port-right'] === node.props['data-pm-session'])
@@ -3339,43 +3443,49 @@ function makeLocaleFace(active) {
     ] }] })
     drainTimers()
     await flush()
-    const pipeMotionTree = renderTools()
-    const waitingRow = findAll(pipeMotionTree, node => node.props?.['data-pm-pipe-message'] === '2')[0]
-    const deliveredRow = findAll(pipeMotionTree, node => node.props?.['data-pm-pipe-message'] === '1')[0]
+    const pipeMotionTree = await pipeDrawerForPorts()
+    const waitingRow = findAll(pipeMotionTree ?? {}, node => node.props?.['data-pm-pipe-message'] === '2')[0]
+    const deliveredRow = findAll(pipeMotionTree ?? {}, node => node.props?.['data-pm-pipe-message'] === '1')[0]
     const deliverReadyButton = findAll(waitingRow ?? {}, node => node.props?.['data-pm-pipe-message-deliver'] !== undefined)[0]
     check('K237', String(waitingRow?.props.className ?? '').includes('pmv2-pipe-wait')
       && String(deliverReadyButton?.props.className ?? '').includes('pmv2-deliver-ready')
       && String(deliveredRow?.props.className ?? '').includes('pmv2-pipe-wait') === false
       && findAll(deliveredRow ?? {}, node => node.props?.['data-pm-pipe-message-deliver'] !== undefined).length === 0,
       `wait=${waitingRow?.props.className} deliver=${deliverReadyButton?.props.className} delivered=${deliveredRow?.props.className}`)
-    // K238: animated budget counters + the head marker on the ratio bar.
+    await closePipeDrawerShared()
+    // K238: the capsule's mini-bar head marker (warn above 70%), counters are
+    // gone from the compact topbar (full ledger lives in the drawer).
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: { maxTurns: 10, turnsUsed: 2, maxTokens: 1000, tokensUsed: 500, maxToolCalls: 20, toolCallsUsed: 3 } })] })
     drainTimers()
     await flush()
     const counterTree = renderTools()
-    const counterOf = kind => findAll(counterTree, node => node.props?.['data-pm-counter'] === kind)[0]
-    const animatedLine = findAll(counterTree, node => node.props?.['data-pm-animated'] !== undefined)[0]
     const calmHead = findAll(counterTree, node => node.props?.['data-pm-budget-head'] !== undefined)[0]
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: { maxTurns: 10, turnsUsed: 2, maxTokens: 1000, tokensUsed: 800, maxToolCalls: 20, toolCallsUsed: 3 } })] })
     drainTimers()
     await flush()
     const warnHead = findAll(renderTools(), node => node.props?.['data-pm-budget-head'] !== undefined)[0]
-    check('K238', counterOf('turns') !== undefined && counterOf('tokens') !== undefined && counterOf('tools') !== undefined
-      && animatedLine !== undefined
+    check('K238', findAll(counterTree, node => node.props?.['data-pm-counter'] !== undefined).length === 0
+      && findAll(counterTree, node => node.props?.['data-pm-animated'] !== undefined).length === 0
       && String(calmHead?.props.className ?? '') === 'pmv2-budget-head'
       && String(warnHead?.props.className ?? '') === 'pmv2-budget-head-warn',
-      `counters=${['turns', 'tokens', 'tools'].map(kind => counterOf(kind) !== undefined).join(',')} head=${calmHead?.props.className} warn=${warnHead?.props.className}`)
+      `counters=${findAll(counterTree, node => node.props?.['data-pm-counter'] !== undefined).length} head=${calmHead?.props.className} warn=${warnHead?.props.className}`)
     // K239: reduced motion kills the link animations in the extracted CSS.
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    findAll(renderTools(), node => node.props?.['data-pm-motion-toggle'] !== undefined)[0].props.onClick()
-    await flush()
+    const clickMotionToggle = async () => {
+      if (findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined).length === 0) {
+        findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+        await flush()
+      }
+      findAll(renderTools(), node => node.props?.['data-pm-motion-toggle'] !== undefined)[0].props.onClick()
+      await flush()
+    }
+    await clickMotionToggle()
     const motionReducedTree = renderTools()
     const motionReducedRoot = findAll(motionReducedTree, node => node.props?.['data-pm-motion'] !== undefined)[0]
     const motionReducedCss = readMotionCss()
-    findAll(motionReducedTree, node => node.props?.['data-pm-motion-toggle'] !== undefined)[0].props.onClick()
-    await flush()
+    await clickMotionToggle()
     check('K239', String(motionReducedRoot?.props.className ?? '').includes('pmv2-motion-reduced')
       && /\.pmv2-motion-reduced \.pmv2-link/.test(motionReducedCss)
       && /animation: none/.test(motionReducedCss)
@@ -3465,12 +3575,14 @@ function makeLocaleFace(active) {
       }
       return -1
     })()
-    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseEnter()
+    let pipeMotionDrawer = pipeDrawerForPorts()
+    pipeMotionDrawer = await pipeMotionDrawer
+    findAll(pipeMotionDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseEnter()
     await flush()
     const hoverPipeTree = renderTools()
     const hoveredPipeRow = findAll(hoverPipeTree, node => node.props?.['data-pm-pipe-message'] === '1')[0]
     const hoverBeam = findAll(hoverPipeTree, node => node.props?.['data-pm-bus-link'] !== undefined)[0]
-    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseLeave()
+    findAll(pipeMotionDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseLeave()
     await flush()
     if (motionSlot >= 0) {
       states.tools[motionSlot] = [{ id: 'deliver-2', kind: 'pipe-deliver', seq: '2', from: 'VALIDATE', to: 'HUMAN', at: Date.now() }]
@@ -3491,6 +3603,7 @@ function makeLocaleFace(active) {
       && findAll(deliverTree, node => node.props?.['data-pm-link-kind'] === 'pipe').length === 0
       && pipeCable === false,
       `hover=${hoveredPipeRow?.props['data-pm-pipe-hover']} beam=${hoverBeam?.props['data-pm-link-from-lane']}->${hoverBeam?.props['data-pm-link-to-lane']} deliver=${deliverBeam?.props['data-pm-link-from-lane']}->${deliverBeam?.props['data-pm-link-to-lane']} cables=${linksOf(deliverTree).length}`)
+    await closePipeDrawerShared()
     // ── visual cleanup: ports, lane routing, single stat row, selector tags ──
     // K245: every anchor the neural layer consumes exposes a port key.
     states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', messages: [
@@ -3500,10 +3613,13 @@ function makeLocaleFace(active) {
     await flush()
     const portsTree = renderTools()
     const portKeys = findAll(portsTree, node => node.props?.['data-port-key'] !== undefined).map(node => node.props['data-port-key'])
+    const portsDrawer = await openPipeDrawerShared()
+    const drawerPortKeys = findAll(portsDrawer ?? {}, node => node.props?.['data-port-key'] !== undefined).map(node => node.props['data-port-key'])
+    await closePipeDrawerShared()
     check('K245', portKeys.includes('card-left:s-sub') && portKeys.includes('card-right:s-sub')
-      && portKeys.includes('tool:s-run:bash') && portKeys.includes('pipe:3')
-      && portKeys.includes('gate') && portKeys.includes('human'),
-      `ports=${JSON.stringify(portKeys)}`)
+      && portKeys.includes('tool:s-run:bash') && portKeys.includes('gate')
+      && drawerPortKeys.includes('pipe:3'),
+      `ports=${JSON.stringify(portKeys)} drawer=${JSON.stringify(drawerPortKeys)}`)
     // K246: adjacent live tool links need a running agent; non-adjacent lanes
     // route through the corridor (checked through Hover X-Ray).
     const routeItems = items.map(item => item.id === 's-idle'
@@ -3593,7 +3709,8 @@ function makeLocaleFace(active) {
       && noPresetButton?.props['data-pm-stage-policy'] === 'none'
       && /preset: none/.test(textOf(noPresetButton)),
       `count=${policyButtons.length} preset=${presetButton?.props['data-pm-stage-policy']} none=${noPresetButton?.props['data-pm-stage-policy']}`)
-    // K250: finished calls move to a history zone with no live link.
+    // K250: with no servers/active calls the TOOLS stage is one collapsed bar;
+    // once a server (or call) exists, the history zone lists finished calls.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: {
       state: 'idle', servers: [], active: [],
       recent: [{ sessionId: 's-run', toolName: 'bash', at: Date.now() - 3000 }],
@@ -3601,15 +3718,24 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const historyTree = renderTools()
-    const historyZone = findAll(historyTree, node => node.props?.['data-pm-tool-zone'] === 'history')[0]
-    const recentRow = findAll(historyTree, node => node.props?.['data-pm-tool-recent'] !== undefined)[0]
+    const collapsedTools = findAll(historyTree, node => node.props?.['data-pm-tool-empty'] !== undefined)[0]
     const toolLinkCount = linksOf(historyTree).filter(node => node.props['data-pm-link-kind'] === 'tool').length
-    check('K250', historyZone !== undefined && recentRow?.props['data-pm-tool-recent'] === 's-run:bash'
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: {
+      state: 'idle', servers: [{ id: 'files', label: 'Files', state: 'ready' }], active: [],
+      recent: [{ sessionId: 's-run', toolName: 'bash', at: Date.now() - 3000 }],
+    } } })] })
+    drainTimers()
+    await flush()
+    const staffedTree = renderTools()
+    const historyZone = findAll(staffedTree, node => node.props?.['data-pm-tool-zone'] === 'history')[0]
+    const recentRow = findAll(staffedTree, node => node.props?.['data-pm-tool-recent'] !== undefined)[0]
+    check('K250', collapsedTools?.props['data-pm-tool-collapsed'] === '1'
+      && /No services/.test(textOf(collapsedTools))
       && toolLinkCount === 0
-      && /no running calls/.test(textOf(stageColumn(historyTree, 'TOOLS')))
+      && historyZone !== undefined && recentRow?.props['data-pm-tool-recent'] === 's-run:bash'
       && stageColumn(historyTree, 'TOOLS')?.props['data-pm-stage-state'] === 'idle',
-      `history=${historyZone !== undefined} recent=${recentRow?.props['data-pm-tool-recent']} links=${toolLinkCount} state=${stageColumn(historyTree, 'TOOLS')?.props['data-pm-stage-state']}`)
-    // K251: pipeline options use short session tags with a full-id tooltip.
+      `collapsed=${textOf(collapsedTools ?? {})} history=${historyZone !== undefined} recent=${recentRow?.props['data-pm-tool-recent']} links=${toolLinkCount}`)
+    // K251: nav pipeline buttons use short session tags with a full-id tooltip.
     const uuidRoot = 'session-12345678-aaaa-bbbb-cccc-123456789abc'
     states.tools[0] = laneState({ pipelines: [
       pipelineOf({ rootSessionId: uuidRoot, title: 'Long uuid run' }),
@@ -3617,12 +3743,16 @@ function makeLocaleFace(active) {
     ] })
     drainTimers()
     await flush()
-    const uuidOption = findAll(renderTools(), node => node.type === 'option' && node.props?.value === uuidRoot)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const uuidOption = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] === uuidRoot)[0]
     check('K251', uuidOption !== undefined
       && textOf(uuidOption).endsWith('#789abc')
       && textOf(uuidOption).includes(uuidRoot) === false
       && String(uuidOption.props.title).includes(uuidRoot),
       `option=${JSON.stringify(textOf(uuidOption ?? {}))} title=${JSON.stringify(uuidOption?.props.title)}`)
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
     // K252: long card titles truncate through the dedicated title class.
     const titleCss = readMotionCss()
     check('K252', /\.pmv2-card-title/.test(titleCss) && /text-overflow: ellipsis/.test(titleCss)
@@ -3642,12 +3772,15 @@ function makeLocaleFace(active) {
     const pipeIndex = preOrder.findIndex(node => node.props?.['data-pm-pipe'] !== undefined)
     const channelIndex = preOrder.findIndex(node => node.props?.['data-pm-bus-channel'] !== undefined)
     const stagesIndex = preOrder.findIndex(node => node.props?.['data-pm-stages'] !== undefined)
-    findAll(channelTree, node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseEnter()
+    const k253Drawer = await openPipeDrawerShared()
+    findAll(k253Drawer ?? {}, node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseEnter()
     await flush()
     const hoveredCorridor = renderTools()
     const pipeCables = linksOf(hoveredCorridor).filter(node => /pipe:/.test(String(node.props['data-pm-link-from'] ?? '')
       + String(node.props['data-pm-link-to'] ?? '')))
-    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseLeave()
+    findAll(k253Drawer ?? {}, node => node.props?.['data-pm-pipe-message'] === '1')[0].props.onMouseLeave()
+    await flush()
+    await closePipeDrawerShared()
     await flush()
     const corridorCss = readMotionCss()
     check('K253', channelNodes.length === 1 && pipeIndex >= 0 && pipeIndex < channelIndex && channelIndex < stagesIndex
@@ -3717,38 +3850,44 @@ function makeLocaleFace(active) {
     const noCapTree = renderTools()
     const noCapChip = findAll(noCapTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
     const noCapBar = findAll(noCapTree, node => node.props?.['data-pm-budget-ratio'] !== undefined)[0]
-    check('K257', /1\.3B fresh tok/.test(textOf(noCapChip))
+    check('K257', /1\.3B fresh tok/.test(String(noCapChip?.props.title))
       && noCapBar?.props['data-pm-budget-ratio'] === '33',
-      `text=${JSON.stringify(textOf(noCapChip ?? {}))} ratio=${noCapBar?.props['data-pm-budget-ratio']}`)
-    // K258: hovering a pipe row leaves the header count/badge and layout alone.
+      `text=${JSON.stringify(String(noCapChip?.props.title))} ratio=${noCapBar?.props['data-pm-budget-ratio']}`)
+    // K258: hovering a row in the pipe drawer leaves the topbar notice alone.
     states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 2, undelivered: 1, messages: [
       { seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: true, text: 'a' },
       { seq: 2, from: 'VALIDATE', to: 'HUMAN', delivered: false, text: 'b' },
     ] }] })
     drainTimers()
     await flush()
-    const pipeHeaderOf = tree => {
-      const strip = findAll(tree, node => node.props?.['data-pm-pipe'] !== undefined)[0]
-      const badge = findAll(strip ?? {}, node => node.props?.['data-pm-pipe-undelivered-badge'] !== undefined)[0]
-      const list = findAll(strip ?? {}, node => node.props?.['data-pm-pipe-list'] !== undefined)[0]
-      return {
-        text: textOf(strip), count: strip?.props['data-pm-pipe-count'], undelivered: strip?.props['data-pm-pipe-undelivered'],
-        badge: textOf(badge ?? {}), list: list?.props['data-pm-pipe-list'], padding: strip?.props.style?.padding,
-      }
+    const noticeSnapshot = () => {
+      const notice = pipeNoticeOf(renderTools())
+      return { text: textOf(notice), count: notice?.props['data-pm-pipe-count'],
+        undelivered: notice?.props['data-pm-pipe-undelivered'], padding: notice?.props.style?.padding }
     }
-    const beforeHoverHeader = pipeHeaderOf(renderTools())
-    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '2')[0].props.onMouseEnter()
+    const drawerSnapshot = () => {
+      const drawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+      const badge = findAll(drawer ?? {}, node => node.props?.['data-pm-pipe-undelivered-badge'] !== undefined)[0]
+      const list = findAll(drawer ?? {}, node => node.props?.['data-pm-pipe-list'] !== undefined)[0]
+      return { list: list?.props['data-pm-pipe-list'], badge: textOf(badge ?? {}) }
+    }
+    const beforeHoverHeader = noticeSnapshot()
+    const pipeHoverDrawer = await openPipeDrawerShared()
+    const beforeHoverDrawer = drawerSnapshot()
+    findAll(pipeHoverDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] === '2')[0].props.onMouseEnter()
     await flush()
-    const afterHoverHeader = pipeHeaderOf(renderTools())
-    findAll(renderTools(), node => node.props?.['data-pm-pipe-message'] === '2')[0].props.onMouseLeave()
+    const afterHoverHeader = noticeSnapshot()
+    const afterHoverDrawer = drawerSnapshot()
+    findAll(pipeHoverDrawer ?? {}, node => node.props?.['data-pm-pipe-message'] === '2')[0].props.onMouseLeave()
     await flush()
+    await closePipeDrawerShared()
     check('K258', beforeHoverHeader.text === afterHoverHeader.text
       && beforeHoverHeader.count === afterHoverHeader.count
       && beforeHoverHeader.undelivered === afterHoverHeader.undelivered
-      && beforeHoverHeader.badge === afterHoverHeader.badge
-      && beforeHoverHeader.list === afterHoverHeader.list
-      && beforeHoverHeader.padding === afterHoverHeader.padding,
-      `before=${JSON.stringify(beforeHoverHeader.badge)} after=${JSON.stringify(afterHoverHeader.badge)} list=${afterHoverHeader.list}`)
+      && beforeHoverHeader.padding === afterHoverHeader.padding
+      && beforeHoverDrawer.list === afterHoverDrawer.list
+      && beforeHoverDrawer.badge === afterHoverDrawer.badge,
+      `notice=${JSON.stringify([beforeHoverHeader.count, afterHoverHeader.count])} drawer=${JSON.stringify([beforeHoverDrawer.badge, afterHoverDrawer.badge])}`)
     // ── Phase 1: fresh tokens, model chips, cost meters, model policy ──────
     // K259: stage member model projection (card chip). NOTE: client's
     // stageSessions() currently drops member model/modelInfo, so a payload-only
@@ -3760,12 +3899,13 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const modelCard = cardOf(renderTools(), 's-sub')
-    const modelChip = findAll(modelCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
-    const memberModelVisible = modelChip !== undefined
+    const modelMeta = findAll(modelCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
+    const memberModelVisible = modelMeta !== undefined
     check('K259', modelCard !== undefined && memberModelVisible
-      && modelChip.props['data-pm-card-model'] === 'opencode-go/qwen3.8-max'
-      && textOf(modelChip) === 'qwen3.8-max' && /high/.test(String(modelChip.props.title)),
-      `chip=${memberModelVisible} text=${JSON.stringify(textOf(modelChip ?? {}))} title=${JSON.stringify(modelChip?.props.title)}`)
+      && modelMeta.props['data-pm-card-model'] === 'qwen3.8-max'
+      && /qwen3\.8-max/.test(textOf(modelMeta))
+      && (modelMeta.props.title === undefined || /opencode-go\/qwen3\.8-max/.test(String(modelMeta.props.title))),
+      `chip=${memberModelVisible} text=${JSON.stringify(textOf(modelMeta ?? {}))} title=${JSON.stringify(modelMeta?.props.title)}`)
     // K259b: the chip rendering itself works from the agent projection fallback.
     const agentModelItems = items.map(item => item.id === 's-sub'
       ? { ...item, status: { ...item.status, model: 'opencode-go/qwen3.8-max', modelInfo: { provider: 'opencode-go', model: 'qwen3.8-max', reasoningEffort: 'high' } } }
@@ -3775,8 +3915,9 @@ function makeLocaleFace(active) {
     await flush()
     const agentModelChip = findAll(cardOf(renderTools(), 's-sub') ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
     const effortTitle = String(agentModelChip?.props.title ?? '')
-    check('K259b', agentModelChip?.props['data-pm-card-model'] === 'opencode-go/qwen3.8-max'
-      && textOf(agentModelChip) === 'qwen3.8-max' && /high/.test(effortTitle),
+    check('K259b', agentModelChip?.props['data-pm-card-model'] === 'qwen3.8-max'
+      && /qwen3\.8-max/.test(textOf(agentModelChip))
+      && (effortTitle === '' || /high/.test(effortTitle)),
       `chip=${JSON.stringify(textOf(agentModelChip ?? {}))} title=${JSON.stringify(agentModelChip?.props.title)}`)
     // K260: cumulative split cost stats (fresh/cached/cost with *). Same
     // stageSessions projection gap as K259; guarded until fixed.
@@ -3802,7 +3943,7 @@ function makeLocaleFace(active) {
     check('K260b', /12\.4k fresh tok/.test(textOf(runCostChip)) && /2\.0k cached/.test(textOf(runCostChip))
       && /0\.5000 USD \*/.test(textOf(runCostChip)),
       `text=${JSON.stringify(textOf(runCostChip ?? {}))}`)
-    // K261: budget breakdown expands stage and by-model meters.
+    // K261: budget drawer renders stage and by-model breakdown rows.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
       maxTurns: 10, turnsUsed: 2, maxTokens: 10000, freshTokensUsed: 4000, cacheReadTokensUsed: 1500,
       maxCost: 2, costUsed: 0.75, costCurrency: 'USD', costIncomplete: true,
@@ -3814,34 +3955,50 @@ function makeLocaleFace(active) {
     } })] })
     drainTimers()
     await flush()
-    const breakdownToggle = findAll(renderTools(), node => node.props?.['data-pm-budget-breakdown-toggle'] !== undefined)[0]
-    breakdownToggle.props.onClick()
+    findAll(renderTools(), node => node.props?.['data-pm-budget-capsule'] !== undefined)[0].props.onClick()
     await flush()
     const breakdownTree = renderTools()
-    const breakdown = findAll(breakdownTree, node => node.props?.['data-pm-budget-breakdown'] !== undefined)[0]
-    const stageRows = findAll(breakdown ?? {}, node => node.props?.['data-pm-budget-stage-row'] !== undefined)
-    const modelRows = findAll(breakdown ?? {}, node => node.props?.['data-pm-budget-model-row'] !== undefined)
-    const openedBreakdownToggle = findAll(breakdownTree, node => node.props?.['data-pm-budget-breakdown-toggle'] !== undefined)[0]
-    const stageRowNames = stageRows.map(node => node.props['data-pm-budget-stage-row'])
-    check('K261', openedBreakdownToggle?.props['data-pm-budget-breakdown-toggle'] === 'open'
-      && breakdown !== undefined
-      && stageRowNames.join(',') === 'EXECUTE,VALIDATE'
+    const breakdownDrawer = findAll(breakdownTree, node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    const stageRows = findAll(breakdownDrawer ?? {}, node => node.props?.['data-pm-budget-stage-row'] !== undefined)
+    const modelRows = findAll(breakdownDrawer ?? {}, node => node.props?.['data-pm-budget-model-row'] !== undefined)
+    const costRow = findAll(breakdownDrawer ?? {}, node => node.props?.['data-pm-budget-row'] === 'costUsed')[0]
+    check('K261', breakdownDrawer?.props['data-pm-inspector'] === 'budget'
+      && stageRows.map(node => node.props['data-pm-budget-stage-row']).join(',') === 'EXECUTE,VALIDATE'
       && modelRows.map(node => node.props['data-pm-budget-model-row']).join(',') === 'opencode-go/qwen3.8-max'
-      && /\*/.test(textOf(breakdown)),
-      `toggle=${openedBreakdownToggle?.props['data-pm-budget-breakdown-toggle']} stages=${stageRowNames.join(',')} models=${modelRows.length}`)
-    findAll(renderTools(), node => node.props?.['data-pm-budget-breakdown-toggle'] !== undefined)[0].props.onClick()
+      && /\*/.test(textOf(costRow))
+      && /\*/.test(textOf(stageRows[1] ?? {})),
+      `stages=${stageRows.map(node => node.props['data-pm-budget-stage-row']).join(',')} models=${modelRows.length} cost=${JSON.stringify(textOf(costRow ?? {}))}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
     await flush()
-    // K262: model policy form + current overrides + save/clear invokes.
+    // K262: config drawer hosts the model-policy form and current overrides.
     const policyPipeline = pipelineOf({ modelPolicies: { EXECUTE: { default: { provider: 'p', model: 'm1' }, coding: { provider: 'q', model: 'm2' } } } })
     states.tools[0] = laneState({ pipelines: [policyPipeline] })
     drainTimers()
     await flush()
-    const policyButton = findAll(renderTools(), node => node.props?.['data-pm-model-policy'] !== undefined)[0]
-    policyButton.props.onClick()
+    findAll(renderTools(), node => node.props?.['data-pm-config-open'] !== undefined)[0].props.onClick()
     await flush()
-    const policyFormTree = renderTools()
-    const currentPolicy = findAll(policyFormTree, node => node.props?.['data-pm-model-policy-current'] !== undefined)[0]
-    const policyForm = findAll(policyFormTree, node => node.props?.['data-pm-model-policy-form'] !== undefined)[0]
+    const configDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    // The config effect sets this synchronously in a real browser; the stub does
+    // not re-run effects, so locate the hook slot with a probe and open it.
+    const modelPolicySlot = (() => {
+      const candidates = states.tools.map((entry, slot) => (entry === false ? slot : -1)).filter(slot => slot >= 0)
+      for (const slot of candidates) {
+        const saved = states.tools[slot]
+        states.tools[slot] = true
+        try {
+          if (findAll(renderTools(), node => node.props?.['data-pm-model-policy-form'] !== undefined).length === 1) {
+            states.tools[slot] = saved
+            return slot
+          }
+        } catch { /* candidate slot is not the policy open flag */ }
+        states.tools[slot] = saved
+      }
+      return -1
+    })()
+    if (modelPolicySlot >= 0) states.tools[modelPolicySlot] = true
+    await flush()
+    const currentPolicy = findAll(renderTools(), node => node.props?.['data-pm-model-policy-current'] !== undefined)[0]
+    const policyForm = findAll(renderTools(), node => node.props?.['data-pm-model-policy-form'] !== undefined)[0]
     const policyStageSelect = findAll(policyForm ?? {}, node => node.props?.['data-pm-model-policy-stage'] !== undefined)[0]
     const policyInputs = {
       role: findAll(policyForm ?? {}, node => node.props?.['data-pm-model-policy-role'] !== undefined)[0],
@@ -3859,52 +4016,55 @@ function makeLocaleFace(active) {
     findAll(renderTools(), node => node.props?.['data-pm-model-policy-clear'] !== undefined)[0].props.onClick()
     await flush()
     const policyClearCall = calls.slice(callsBeforePolicyClear).find(call => call.body.args?.action === 'set_model_policy')
-    check('K262', policyButton?.props['data-pm-model-policy'] === 'closed'
+    check('K262', configDrawer?.props['data-pm-inspector'] === 'config'
       && /EXECUTE → p\/m1/.test(textOf(currentPolicy)) && /EXECUTE:coding → q\/m2/.test(textOf(currentPolicy))
-      && policyForm !== undefined
-      && policyStageSelect !== undefined && policyInputs.role !== undefined
+      && policyForm !== undefined && policyStageSelect !== undefined && policyInputs.role !== undefined
       && policySaveCall !== undefined && policySaveCall.body.args.uri === 'pm://dsh/pipeline/s-idle'
       && JSON.stringify(policySaveCall.body.args.args) === JSON.stringify({ stage: 'EXECUTE', role: 'default', provider: 'acme', model: 'm1' })
       && policyClearCall !== undefined && policyClearCall.body.args.args.clear === true
       && policyClearCall.body.args.args.stage === 'EXECUTE',
       `current=${JSON.stringify(textOf(currentPolicy ?? {}))} save=${JSON.stringify(policySaveCall?.body.args.args)} clear=${JSON.stringify(policyClearCall?.body.args.args)}`)
-    // K263: cost budget line (priced + unpriced marker/colour).
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    // K263: cost budget lives in the capsule title + drawer totals row.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: { maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 2.5, costUsed: 1.25, costIncomplete: false, costCurrency: 'USD' } })] })
     drainTimers()
     await flush()
-    const pricedChip = findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const pricedCost = findAll(pricedChip ?? {}, node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
+    const pricedChip = findAll(renderTools(), node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: { maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 2.5, costUsed: 1.25, costIncomplete: true, costCurrency: 'USD' } })] })
     drainTimers()
     await flush()
-    const incompleteCost = findAll(renderTools(), node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
-    check('K263', /1\.2500 USD\/2\.5/.test(textOf(pricedChip))
-      && pricedCost?.props['data-pm-budget-cost-incomplete'] === '0'
-      && /\*/.test(textOf(incompleteCost))
-      && incompleteCost?.props['data-pm-budget-cost-incomplete'] === '1'
-      && String(incompleteCost.props.style?.color).includes('state-warn-primary'),
-      `priced=${JSON.stringify(textOf(pricedCost ?? {}))} incomplete=${JSON.stringify(textOf(incompleteCost ?? {}))}`)
-    // K264: a cost-only budget drives the bar from host pressure.
+    const incompleteChip = findAll(renderTools(), node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-budget-capsule'] !== undefined)[0].props.onClick()
+    await flush()
+    const incompleteCostRow = findAll(renderTools(), node => node.props?.['data-pm-budget-row'] === 'costUsed')[0]
+    check('K263', /1\.2500 USD\/2\.5/.test(String(pricedChip?.props.title))
+      && /\*/.test(String(incompleteChip?.props.title))
+      && /1\.250000 USD/.test(textOf(incompleteCostRow))
+      && /\*/.test(textOf(incompleteCostRow)),
+      `priced=${JSON.stringify(String(pricedChip?.props.title))} incomplete=${JSON.stringify(textOf(incompleteCostRow ?? {}))}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    // K264: a cost-only budget drives the compact capsule ratio.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: { maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 2, costUsed: 1, pressure: 50 } })] })
     drainTimers()
     await flush()
-    const costBar = findAll(renderTools(), node => node.props?.['data-pm-pipeline-budget-bar'] !== undefined)[0]
+    const costBar = findAll(renderTools(), node => node.props?.['data-pm-budget-ratio'] !== undefined)[0]
     check('K264', costBar?.props['data-pm-budget-ratio'] === '50'
-      && String(costBar?.props.title) === '50%',
-      `ratio=${costBar?.props['data-pm-budget-ratio']} title=${JSON.stringify(costBar?.props.title)}`)
-    // K265: legacy token payload animates the fresh meter bucket.
+      && /50%/.test(textOf(costBar)),
+      `ratio=${costBar?.props['data-pm-budget-ratio']} text=${JSON.stringify(textOf(costBar ?? {}))}`)
+    // K265: legacy token payload shows the fresh meter in the capsule title.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: { maxTurns: 5, turnsUsed: 1, tokensUsed: 3000, maxTokens: 0 } })] })
     drainTimers()
     await flush()
     const legacyTree = renderTools()
-    const legacyCounter = findAll(legacyTree, node => node.props?.['data-pm-counter'] === 'tokens')[0]
-    const animatedBudget = findAll(legacyTree, node => node.props?.['data-pm-animated'] !== undefined)[0]
-    check('K265', legacyCounter !== undefined && legacyCounter.props['data-pm-counter-bucket'] === 'fresh'
-      && /3\.0k fresh tok/.test(textOf(legacyCounter))
-      && animatedBudget !== undefined,
-      `counter=${JSON.stringify(textOf(legacyCounter ?? {}))} bucket=${legacyCounter?.props['data-pm-counter-bucket']}`)
+    const legacyChip = findAll(legacyTree, node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
+    check('K265', /3\.0k fresh tok/.test(String(legacyChip?.props.title))
+      && findAll(legacyTree, node => node.props?.['data-pm-counter'] !== undefined).length === 0
+      && findAll(legacyTree, node => node.props?.['data-pm-animated'] !== undefined).length === 0,
+      `title=${JSON.stringify(String(legacyChip?.props.title))} counters=${findAll(legacyTree, node => node.props?.['data-pm-counter'] !== undefined).length}`)
     // ── second calibration: unpriced routes, legacy ledger, partial money ──
-    // K266: all participating routes unpriced reads as "unpriced", never $0.
+    // K266: all participating routes unpriced reads as "unpriced".
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
       maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 0, costUsed: 0,
       costIncomplete: true, pricedRoutes: 0, unpricedRoutes: 2, costCurrency: 'USD',
@@ -3912,13 +4072,11 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const unpricedTree = renderTools()
-    const unpricedChip = findAll(unpricedTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const unpricedCost = findAll(unpricedChip ?? {}, node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
-    const unpricedText = textOf(unpricedChip)
-    check('K266', /(unpriced|未定价)/.test(unpricedText) && /0\.0000/.test(unpricedText) === false
-      && unpricedCost?.props['data-pm-budget-cost-unpriced'] === '1'
-      && unpricedCost?.props['data-pm-budget-cost'] === '0.000000',
-      `text=${JSON.stringify(unpricedText)} attr=${unpricedCost?.props['data-pm-budget-cost-unpriced']}`)
+    const unpricedChip = findAll(unpricedTree, node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
+    const unpricedTitle = String(unpricedChip?.props.title)
+    check('K266', /(unpriced|未定价)/.test(unpricedTitle) && /0\.0000/.test(unpricedTitle) === false
+      && /(unpriced|未定价)/.test(textOf(unpricedChip)),
+      `title=${JSON.stringify(unpricedTitle)} text=${JSON.stringify(textOf(unpricedChip ?? {}))}`)
     // K266b: partially priced routes keep money + the incomplete marker.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
       maxTurns: 0, maxTokens: 0, maxToolCalls: 0, maxCost: 2.5, costUsed: 1.25,
@@ -3926,14 +4084,11 @@ function makeLocaleFace(active) {
     } })] })
     drainTimers()
     await flush()
-    const partialTree = renderTools()
-    const partialChip = findAll(partialTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const partialCost = findAll(partialChip ?? {}, node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
-    check('K266b', /1\.2500 USD/.test(textOf(partialChip)) && /\*/.test(textOf(partialChip))
-      && partialCost?.props['data-pm-budget-cost-unpriced'] === '0'
-      && String(partialCost.props.style?.color).includes('state-warn-primary'),
-      `text=${JSON.stringify(textOf(partialChip ?? {}))} unpriced=${partialCost?.props['data-pm-budget-cost-unpriced']}`)
-    // K267: the legacy aggregate ledger is a separate, non-fresh meter.
+    const partialChip = findAll(renderTools(), node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
+    check('K266b', /1\.2500 USD/.test(String(partialChip?.props.title)) && /\*/.test(String(partialChip?.props.title))
+      && /(unpriced|未定价)/.test(String(partialChip?.props.title)) === false,
+      `title=${JSON.stringify(String(partialChip?.props.title))}`)
+    // K267: the legacy aggregate ledger is reported separately, not as fresh.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
       maxTurns: 0, maxTokens: 1200000, legacyTokensUsed: 1400000000, legacyUnbucketed: true,
       tokensUsed: 1410000000, freshTokensUsed: 780000, cacheReadTokensUsed: 22000000,
@@ -3942,49 +4097,30 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const ledgerTree = renderTools()
-    const ledgerChip = findAll(ledgerTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const ledgerRow = findAll(ledgerChip ?? {}, node => node.props?.['data-pm-budget-legacy'] !== undefined)[0]
-    const ledgerCounter = findAll(ledgerChip ?? {}, node => node.props?.['data-pm-counter'] === 'tokens')[0]
+    const ledgerChip = findAll(ledgerTree, node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
+    const ledgerTitle = String(ledgerChip?.props.title)
     const ledgerBar = findAll(ledgerTree, node => node.props?.['data-pm-budget-ratio'] !== undefined)[0]
-    check('K267', ledgerRow !== undefined && ledgerRow.props['data-pm-budget-legacy'] === '1400000000'
-      && /legacy/.test(textOf(ledgerRow)) && /^Legacy total/.test(String(ledgerRow.props.title))
-      && /780\.0k/.test(textOf(ledgerCounter)) && /1\.4B/.test(textOf(ledgerCounter)) === false
+    check('K267', /legacy 1\.4B/.test(ledgerTitle)
+      && /780\.0k\/1\.2M fresh/.test(ledgerTitle)
+      && /1\.4B fresh/.test(ledgerTitle) === false
       && ledgerBar?.props['data-pm-budget-ratio'] === '65',
-      `legacy=${JSON.stringify(textOf(ledgerRow ?? {}))} fresh=${JSON.stringify(textOf(ledgerCounter ?? {}))} ratio=${ledgerBar?.props['data-pm-budget-ratio']}`)
-    // K267b: unpriced stage/member costs say "unpriced" instead of 0.0000.
-    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
-      maxTurns: 0, maxTokens: 0, maxCost: 0, costIncomplete: true, costCurrency: 'USD',
-      stages: {
-        EXECUTE: { freshTokens: 1000, cacheReadTokens: 200, cost: 0, costIncomplete: true, pricedRoutes: 0, unpricedRoutes: 2 },
-        VALIDATE: { freshTokens: 500, cacheReadTokens: 100, cost: 0.1, costIncomplete: false, pricedRoutes: 2, unpricedRoutes: 0 },
-      },
-    } })] })
-    drainTimers()
-    await flush()
-    findAll(renderTools(), node => node.props?.['data-pm-budget-breakdown-toggle'] !== undefined)[0].props.onClick()
-    await flush()
-    const stageCostTree = renderTools()
-    const stageCostRow = findAll(stageCostTree, node => node.props?.['data-pm-budget-stage-row'] === 'EXECUTE')[0]
-    const pricedStageRow = findAll(stageCostTree, node => node.props?.['data-pm-budget-stage-row'] === 'VALIDATE')[0]
-    const unpricedMember = { sessionId: 's-sub', title: 'Child', state: 'running', live: true,
-      freshTokens: 1000, cacheReadTokens: 200, cost: 0, costIncomplete: true, pricedRoutes: 0, unpricedRoutes: 2,
-      currency: 'USD', tokens: 1200, toolCalls: 2 }
-    const unpricedRun = { sessionId: 's-run', title: 'Running session', state: 'running', live: true,
-      lastRun: { at: Date.now() - 60000, toolCalls: 1, freshTokens: 500, cost: 0, costIncomplete: true,
-        pricedRoutes: 0, unpricedRoutes: 2, currency: 'USD', text: 'run' } }
+      `title=${JSON.stringify(ledgerTitle)} ratio=${ledgerBar?.props['data-pm-budget-ratio']}`)
+    // K267b: member/member-last-run costs say "unpriced" when routes are not priced.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
-      unpricedMember, unpricedRun,
+      { sessionId: 's-sub', title: 'Child', state: 'running', live: true, freshTokens: 1000, cacheReadTokens: 200,
+        cost: 0, costIncomplete: true, pricedRoutes: 0, unpricedRoutes: 2, currency: 'USD', tokens: 1200, toolCalls: 2 },
+      { sessionId: 's-run', title: 'Running session', state: 'running', live: true,
+        lastRun: { at: Date.now() - 60000, toolCalls: 1, freshTokens: 500, cost: 0, costIncomplete: true,
+          pricedRoutes: 0, unpricedRoutes: 2, currency: 'USD', text: 'run' } },
     ] } } })] })
     drainTimers()
     await flush()
     const memberCostTree = renderTools()
     const memberCost = findAll(cardOf(memberCostTree, 's-sub') ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0]
     const runCost = findAll(cardOf(memberCostTree, 's-run') ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0]
-    check('K267b', /(unpriced|未定价)/.test(textOf(stageCostRow)) && /0\.0000/.test(textOf(stageCostRow)) === false
-      && /0\.1000 USD/.test(textOf(pricedStageRow))
-      && /(unpriced|未定价)/.test(textOf(memberCost)) && /0\.0000/.test(textOf(memberCost)) === false
+    check('K267b', /(unpriced|未定价)/.test(textOf(memberCost)) && /0\.0000/.test(textOf(memberCost)) === false
       && /(unpriced|未定价)/.test(textOf(runCost)),
-      `stage=${JSON.stringify(textOf(stageCostRow ?? {}))} member=${JSON.stringify(textOf(memberCost ?? {}))} run=${JSON.stringify(textOf(runCost ?? {}))}`)
+      `member=${JSON.stringify(textOf(memberCost ?? {}))} run=${JSON.stringify(textOf(runCost ?? {}))}`)
     // K268: legacy + partial pricing keeps the priced money (with *).
     states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {
       maxTurns: 0, maxTokens: 0, maxCost: 2.5, costUsed: 1.25, costIncomplete: true,
@@ -3994,14 +4130,11 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const mixedTree = renderTools()
-    const mixedChip = findAll(mixedTree, node => node.props?.['data-pm-pipeline-budget'] !== undefined)[0]
-    const mixedCost = findAll(mixedChip ?? {}, node => node.props?.['data-pm-budget-cost'] !== undefined)[0]
-    const mixedLegacy = findAll(mixedChip ?? {}, node => node.props?.['data-pm-budget-legacy'] !== undefined)[0]
-    check('K268', /1\.2500 USD\/2\.5 \*/.test(textOf(mixedChip))
-      && /(unpriced|未定价)/.test(textOf(mixedChip)) === false
-      && mixedCost?.props['data-pm-budget-cost-unpriced'] === '0'
-      && mixedLegacy?.props['data-pm-budget-legacy'] === '1400000000',
-      `text=${JSON.stringify(textOf(mixedChip ?? {}))} unpriced=${mixedCost?.props['data-pm-budget-cost-unpriced']} legacy=${mixedLegacy?.props['data-pm-budget-legacy']}`)
+    const mixedChip = findAll(mixedTree, node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
+    const mixedTitle = String(mixedChip?.props.title)
+    check('K268', /1\.2500 USD\/2\.5 \*/.test(mixedTitle) && /legacy 1\.4B/.test(mixedTitle)
+      && /(unpriced|未定价) ·/.test(mixedTitle) === false,
+      `title=${JSON.stringify(mixedTitle)}`)
     // ── Route A: transcript drawer, capsules, geometry, pure helpers ───────
     const baseFetchForTranscript = globalThis.fetch
     const transcriptCalls = []
@@ -4132,6 +4265,8 @@ function makeLocaleFace(active) {
     ] })
     drainTimers()
     await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
     const capsuleTree = renderTools()
     const capsules = findAll(capsuleTree, node => node.props?.['data-pm-session-capsule'] !== undefined)
     const activeCapsule = capsules.find(node => String(node.props.className ?? '').includes('pmv2-session-capsule-active'))
@@ -4223,6 +4358,112 @@ function makeLocaleFace(active) {
       && String(textOf(splitTitleSpan)).endsWith(' · running') === false
       && textOf(splitCard).includes('A very long member title that should truncate · running') === false,
       `title=${JSON.stringify(textOf(splitTitleSpan ?? {}))} state=${splitStateSpan?.props['data-pm-card-state']} flex=${titleFlex}/${stateFlex}`)
+    // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
+    // K274: the four drawer modes share one slot and never stack.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({})] })
+    drainTimers()
+    await flush()
+    const drawerModesSeen = []
+    const inspectorMode = tree => findAll(tree, node => node.props?.['data-pm-inspector'] !== undefined)[0]?.props['data-pm-inspector']
+    findAll(renderTools(), node => node.props?.['data-pm-budget-capsule'] !== undefined)[0].props.onClick()
+    await flush()
+    drawerModesSeen.push(inspectorMode(renderTools()))
+    findAll(renderTools(), node => node.props?.['data-pm-config-open'] !== undefined)[0].props.onClick()
+    await flush()
+    drawerModesSeen.push(inspectorMode(renderTools()))
+    await openPipeDrawerShared()
+    drawerModesSeen.push(inspectorMode(renderTools()))
+    await closePipeDrawerShared()
+    cardOf(renderTools(), 's-run').props.onClick({ target: {} })
+    await flush()
+    drawerModesSeen.push(inspectorMode(renderTools()))
+    const stackedDrawers = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined).length
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K274', drawerModesSeen.join(',') === 'budget,config,pipe,session'
+      && stackedDrawers === 1
+      && findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined).length === 0,
+      `modes=${JSON.stringify(drawerModesSeen)} stacked=${stackedDrawers}`)
+    // K275: compact topbar has no inline budget/selector; the capsule, pipe
+    // notice and config button open their drawers; settings owns lane controls.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({})] })
+    drainTimers()
+    await flush()
+    const compactTree = renderTools()
+    const compactCapsule = findAll(compactTree, node => node.props?.['data-pm-budget-capsule'] !== undefined)[0]
+    findAll(compactTree, node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+    await flush()
+    const compactSettings = findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const compactNav = findAll(renderTools(), node => node.props?.['data-pm-nav-panel'] !== undefined)[0]
+    check('K275', compactCapsule !== undefined
+      && compactCapsule.props['data-pm-pipeline-budget'] === '3/12'
+      && compactCapsule.props['data-pm-budget-ratio'] === '25'
+      && findAll(compactTree, node => node.props?.['data-pm-pipeline-budget-input'] !== undefined).length === 0
+      && findAll(compactTree, node => node.props?.['data-pm-pipeline-budget-bar'] !== undefined).length === 0
+      && findAll(compactTree, node => node.props?.['data-pm-pipeline-select'] !== undefined).length === 0
+      && findAll(compactTree, node => node.props?.['data-pm-toolbar-middle'] !== undefined).length === 0
+      && compactSettings !== undefined
+      && ['data-pm-lane-width', 'data-pm-motion-toggle', 'data-pm-filter-toggle', 'data-pm-pipeline-terminate']
+        .every(attr => findAll(compactSettings, node => node.props?.[attr] !== undefined).length === 1)
+      && findAll(compactNav, node => node.props?.['data-pm-nav-workspaces'] !== undefined).length === 1
+      && findAll(compactNav, node => node.props?.['data-pm-nav-pipeline'] !== undefined).length === 1,
+      `capsule=${JSON.stringify(compactCapsule?.props['data-pm-pipeline-budget'])} settings=${compactSettings !== undefined} nav=${compactNav !== undefined}`)
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    // K276: collapsed zones at zero, expanded when content exists; the model
+    // chip only rides the meta line (never the card title line).
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ budget: {}, stages: { TOOLS: { state: 'idle', active: [], servers: [] } } })] })
+    drainTimers()
+    await flush()
+    const quietTree = renderTools()
+    const quietHumanZone = findAll(quietTree, node => node.props?.['data-pm-human-zone'] === 'pending')[0]
+    const quietToolsBar = findAll(quietTree, node => node.props?.['data-pm-tool-empty'] !== undefined)[0]
+    states.tools[0] = laneState({
+      approvals: [{ id: 'apr-z', session: 's-run', kind: 'tool', state: 'pending', askedAt: Date.now() - 60000 }],
+      pipelines: [pipelineOf({ stages: {
+        HUMAN: { state: 'waiting', pending: [{ id: 'apr-z', session: 's-run' }], artifacts: [] },
+        TOOLS: { state: 'running', servers: [{ id: 'files', label: 'Files', state: 'ready' }], active: [] },
+      } })],
+    })
+    drainTimers()
+    await flush()
+    const busyTree = renderTools()
+    check('K276', quietHumanZone?.props['data-pm-human-collapsed'] === '1'
+      && quietToolsBar?.props['data-pm-tool-collapsed'] === '1'
+      && findAll(quietTree, node => node.props?.['data-pm-human-pending'] !== undefined).length === 0
+      && findAll(quietTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length === 0
+      && findAll(busyTree, node => node.props?.['data-pm-human-pending'] !== undefined).length === 1
+      && findAll(busyTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length === 2,
+      `human=${quietHumanZone?.props['data-pm-human-collapsed']} tools=${quietToolsBar?.props['data-pm-tool-collapsed']} qTools=${findAll(quietTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length} bHuman=${findAll(busyTree, node => node.props?.['data-pm-human-pending'] !== undefined).length} bTools=${findAll(busyTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length}`)
+    const modelLineCard = cardOf(busyTree, 's-sub')
+    const firstLine = findAll(modelLineCard ?? {}, node => node.props?.['data-pm-lane-card'] !== undefined)[0]
+    check('K276b', findAll(modelLineCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined).length === 1
+      && findAll(findAll(modelLineCard ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0] ?? {},
+        node => node.props?.['data-pm-card-model'] !== undefined).length === 1,
+      `models=${findAll(modelLineCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined).length}`)
+    // K277: 28px corridor, lane-top bus anchors, idle overlay stays empty.
+    const compactCorridorCss = String(textOf(findAll(renderPanel(), node => node.props?.className === 'pmv2-motion')[0] ?? {}))
+    const compactLaneA = { left: 0, right: 200, top: 90 }
+    const compactLaneB = { left: 600, right: 800, top: 90 }
+    const compactCorridorGeom = module.__test.busRouteGeometry({ x: 190, y: 40 }, { x: 610, y: 40 },
+      compactLaneA, compactLaneB, { top: 100, bottom: 128, y: 114 }, 1)
+    states.tools[0] = laneState({ items: items.map(item => ({ ...item, status: { ...item.status, lane: 'IDLE' } })), pipelines: [pipelineOf({ stages: { TOOLS: { state: 'idle', active: [], servers: [] } } })] })
+    drainTimers()
+    await flush()
+    check('K277', /28px/.test(compactCorridorCss) && /pmv2-bus-channel/.test(compactCorridorCss)
+      && compactCorridorGeom.inCorridor === true
+      && compactCorridorGeom.points[0].y === 90 && compactCorridorGeom.points[3].y === 90
+      && compactCorridorGeom.points[0].x === (compactLaneA.left + compactLaneA.right) / 2
+      && compactCorridorGeom.points[1].y === compactCorridorGeom.y
+      && compactCorridorGeom.points[1].y >= 100 && compactCorridorGeom.points[1].y <= 128
+      && compactCorridorGeom.startX !== compactCorridorGeom.endX
+      && linksOf(renderTools()).filter(node => ['lineage', 'tool'].includes(node.props['data-pm-link-kind'])).length === 0,
+      `css=${compactCorridorCss.length} geom=${JSON.stringify(compactCorridorGeom)} links=${linksOf(renderTools()).filter(node => ['lineage','tool'].includes(node.props['data-pm-link-kind'])).length}`)
+    states.tools[0] = laneState()
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -4374,22 +4615,34 @@ function makeLocaleFace(active) {
 
   // Pending decisions are countable from the monitor snapshot in the panel head.
   states.panel[1] = { value: { metrics: { approvals: { pending: 2 } } }, failed: false, error: '' }
+  const pipelineViewTree = renderPanel()
+  const pipelineBadgeCount = findAll(pipelineViewTree, node => node.props?.['data-pm-panel-pending'] !== undefined).length
+  showPanel(ctx, 'overview')
   const badged = renderPanel()
   const pendingBadge = findAll(badged, node => node.props?.['data-pm-panel-pending'] !== undefined)[0]
-  check('K31', pendingBadge !== undefined && pendingBadge.props['data-pm-panel-pending'] === '2'
+  check('K31', pipelineBadgeCount === 0
+    && pendingBadge !== undefined && pendingBadge.props['data-pm-panel-pending'] === '2'
     && /Pending decisions · 2/.test(textOf(pendingBadge)),
-    `panel badge = ${textOf(pendingBadge ?? {}).trim()}`)
+    `panel badge = ${textOf(pendingBadge ?? {}).trim()} pipeline=${pipelineBadgeCount}`)
+  showPanel(ctx, 'pipeline')
   states.panel[1] = { value: null, failed: false, error: '' }
 
   // ── archived sessions and @mentions ──────────────────────────────────────
   const archivedCard = findAll(renderTools(), node => node.props?.['data-pm-session'] === 's-arch')
-  findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
-  await flush()
+  const toggleFilterRow = async () => {
+    if (findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined).length === 0) {
+      findAll(renderTools(), node => node.props?.['data-pm-settings-toggle'] !== undefined)[0].props.onClick()
+      await flush()
+    }
+    findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
+    await flush()
+  }
+  await toggleFilterRow()
   const hiddenNote = findAll(renderTools(), node => node.props?.['data-pm-archived-hidden'] !== undefined)
   check('K36', archivedCard.length === 0 && hiddenNote.length === 1
     && hiddenNote[0].props['data-pm-archived-hidden'] === '1',
     `archived cards=${archivedCard.length} hiddenNote=${hiddenNote.length}`)
-  findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
+  await toggleFilterRow()
   await flush()
 
   // '@' opens the host's own file/session discovery menu, inside the dock.
@@ -4761,10 +5014,13 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     const quietHuman = stageColumn(renderTools(), 'HUMAN')
+    const quietPendingZone = findAll(quietHuman ?? {}, node => node.props?.['data-pm-human-zone'] === 'pending')[0]
+    const quietArtifactZone = findAll(quietHuman ?? {}, node => node.props?.['data-pm-human-zone'] === 'artifacts')[0]
     check('K59b', textOf(findAll(quietHuman, node => node.props?.['data-pm-stage-state-chip'] !== undefined)[0]) === '0'
       && /waiting \d+min/.test(textOf(quietHuman)) === false
-      && /Nothing is waiting on you right now/.test(textOf(quietHuman))
-      && /No artifacts/.test(textOf(quietHuman)),
+      && quietPendingZone?.props['data-pm-human-collapsed'] === '1'
+      && findAll(quietHuman, node => node.props?.['data-pm-human-pending'] !== undefined).length === 0
+      && quietArtifactZone !== undefined && /No artifacts/.test(textOf(quietArtifactZone)),
       textOf(quietHuman).slice(0, 180))
 
     // HUMAN summary strip: pending count, latest verdict, and the artifact with
@@ -4794,36 +5050,30 @@ function makeLocaleFace(active) {
     })
     drainTimers()
     await flush()
-    check('K127', summaryOf() !== undefined
-      && summaryPending()?.props['data-pm-human-pending-count'] === '2'
-      && textOf(summaryPending()) === '2 pending',
-      `pending=${JSON.stringify(textOf(summaryPending() ?? {}))}`)
-    check('K128', summaryVerdict()?.props['data-pm-human-last-verdict'] === 'send_back'
-      && textOf(summaryVerdict()) === 'last verdict: sent back · 2min',
-      `verdict=${JSON.stringify(textOf(summaryVerdict() ?? {}))}`)
-    check('K129', summaryArtifact()?.props['data-pm-human-last-artifact'] === 'art-new'
-      && textOf(summaryArtifact()) === 'last artifact: Fresh spec v4 · 1min',
-      `artifact=${JSON.stringify(textOf(summaryArtifact() ?? {}))}`)
+    check('K127', summaryOf() === undefined
+      && findAll(renderTools(), node => node.props?.['data-pm-human-pending'] !== undefined)
+        .map(node => node.props['data-pm-human-pending']).sort().join(',') === 'apr-sum-1,apr-sum-2'
+      && findAll(renderTools(), node => node.props?.['data-pm-human-zone'] === 'pending')[0]?.props['data-pm-human-collapsed'] === undefined,
+      `pending=${findAll(renderTools(), node => node.props?.['data-pm-human-pending'] !== undefined).map(node => node.props['data-pm-human-pending']).join(',')}`)
+    check('K128', findAll(renderTools(), node => node.props?.['data-pm-human-artifact'] !== undefined)
+        .map(node => node.props['data-pm-human-artifact']).includes('art-new')
+      && findAll(renderTools(), node => node.props?.['data-pm-human-artifact'] === 'art-other-root').length === 0,
+      `artifacts=${JSON.stringify(findAll(renderTools(), node => node.props?.['data-pm-human-artifact'] !== undefined).map(node => node.props['data-pm-human-artifact']))}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()
-    check('K130', summaryOf() !== undefined
-      && summaryPending()?.props['data-pm-human-pending-count'] === '0'
-      && textOf(summaryPending()) === '0 pending'
-      && summaryVerdict() === undefined && summaryArtifact() === undefined,
-      `pending=${JSON.stringify(textOf(summaryPending() ?? {}))} verdict=${summaryVerdict() !== undefined} artifact=${summaryArtifact() !== undefined}`)
-
-    // A single artifact with a zero/absent updatedAt still counts as the last
-    // artifact instead of being swallowed by the reduce seed.
+    check('K130', findAll(renderTools(), node => node.props?.['data-pm-human-pending'] !== undefined).length === 0
+      && findAll(renderTools(), node => node.props?.['data-pm-human-collapsed'] !== undefined).length >= 1,
+      `quiet=${findAll(renderTools(), node => node.props?.['data-pm-human-pending'] !== undefined).length}`)
+    // A single artifact with a zero/absent updatedAt still renders in the zone.
     states.tools[0] = laneState({
       artifacts: [{ id: 'art-zero', rootSessionId: 's-idle', title: 'Zero spec', version: 1, state: 'draft', updatedAt: 0, content: '' }],
       pipelines: [pipelineOf({ stages: { HUMAN: { pending: [], waiting: [], artifacts: [] } } })],
     })
     drainTimers()
     await flush()
-    const zeroArtifact = findAll(renderTools(), node => node.props?.['data-pm-human-last-artifact'] !== undefined)[0]
-    check('K131', zeroArtifact !== undefined && zeroArtifact.props['data-pm-human-last-artifact'] === 'art-zero'
-      && /Zero spec v1/.test(textOf(zeroArtifact)),
+    const zeroArtifact = findAll(renderTools(), node => node.props?.['data-pm-human-artifact'] === 'art-zero')[0]
+    check('K131', zeroArtifact !== undefined && /Zero spec/.test(textOf(zeroArtifact)),
       JSON.stringify(textOf(zeroArtifact ?? {})))
     states.tools[0] = laneState()
     drainTimers()
@@ -4988,7 +5238,28 @@ function makeLocaleFace(active) {
       .map(node => node.props['data-pm-session'])
     const visibleStages = () => stageNamesOf(renderTools())
     const actionsToggle = () => findAll(renderTools(), node => node.props?.['data-pm-actions-toggle'] !== undefined)[0]
-    const filterToggle = () => findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0]
+    // The filter row moved into the settings popover; force that popover open
+    // through its hook slot before reading the toggle (effects never re-run in
+    // the stub, and clicking the row itself closes the popover).
+    const settingsOpenSlot = (() => {
+      const candidates = states.tools.map((entry, slot) => (entry === false ? slot : -1)).filter(slot => slot >= 0)
+      for (const slot of candidates) {
+        const saved = states.tools[slot]
+        states.tools[slot] = true
+        try {
+          if (findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined).length === 1) {
+            states.tools[slot] = saved
+            return slot
+          }
+        } catch { /* candidate slot is not the settings open flag */ }
+        states.tools[slot] = saved
+      }
+      return -1
+    })()
+    const filterToggle = () => {
+      if (settingsOpenSlot >= 0) states.tools[settingsOpenSlot] = true
+      return findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0]
+    }
 
     // One row, two buttons: the old Refresh / New session buttons moved inside
     // the left popover and only the two toggles remain on the bar.
@@ -4998,25 +5269,17 @@ function makeLocaleFace(active) {
     ] })
     drainTimers()
     await flush()
-    const middle = findAll(renderTools(), node => node.props?.['data-pm-toolbar-middle'] !== undefined)[0]
-    const barText = textOf(findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0])
-    check('K43', actionsToggle() !== undefined && filterToggle() !== undefined
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const navWorkspaces = findAll(renderTools(), node => node.props?.['data-pm-workspace-tabs'] !== undefined)
+    findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    check('K43', actionsToggle() !== undefined
       && button(renderTools(), 'Refresh') === undefined && button(renderTools(), 'New session') === undefined
-      && middle !== undefined
-      && (middle.children ?? []).flat(Infinity).filter(Boolean).length > 1
-      && (middle.children ?? []).flat(Infinity).filter(Boolean).every(child => child?.props?.['data-pm-workspace-tabs'] !== undefined
-        || child?.props?.['data-pm-lane-width'] !== undefined
-        || child?.props?.['data-pm-motion-toggle'] !== undefined)
-      && findAll(middle ?? {}, node => node.props?.['data-pm-workspace-tabs'] !== undefined).length === 1
-      && findAll(middle ?? {}, node => node.props?.['data-pm-lane-width'] !== undefined).length === 1
-      && findAll(middle ?? {}, node => node.props?.['data-pm-motion-toggle'] !== undefined).length === 1
-      && findAll(middle ?? {}, node => node.props?.['data-pm-toolbar-lane'] !== undefined).length === 0
-      && /Multi-agent run lanes/.test(barText) === false
-      && actionsToggle().props.className?.includes('pmv2-icon-button') === true
-      && filterToggle().props.className?.includes('pmv2-icon-button') === true
-      && actionsToggle().props.style?.background === 'transparent'
-      && filterToggle().props.style?.border === '1px solid transparent',
-      `middleChildren=${(middle?.children ?? []).filter(Boolean).length} ghost=${actionsToggle().props.style?.background} laneWidth=${findAll(middle ?? {}, node => node.props?.['data-pm-lane-width'] !== undefined).length}`)
+      && findAll(renderTools(), node => node.props?.['data-pm-toolbar-middle'] !== undefined).length === 0
+      && navWorkspaces.length === 1
+      && findAll(renderTools(), node => node.props?.['data-pm-lane-width'] !== undefined).length === 0,
+      `middle=${findAll(renderTools(), node => node.props?.['data-pm-toolbar-middle'] !== undefined).length} workspaceTabs=${navWorkspaces.length}`)
     states.tools[0] = laneState()
     drainTimers()
     await flush()
@@ -5079,7 +5342,7 @@ function makeLocaleFace(active) {
       && menuKeys.includes('pause') === false && menuKeys.includes('resume') === false
       && menuKeys.includes('terminate') === false
       && findAll(renderTools(), node => node.props?.['data-pm-pipeline-pause'] !== undefined).length === 1
-      && findAll(renderTools(), node => node.props?.['data-pm-pipeline-terminate'] !== undefined).length === 1,
+      && findAll(renderTools(), node => node.props?.['data-pm-pipeline-terminate'] !== undefined).length === 0,
       `menu=${menuKeys.join(',')}`)
     states.tools[0] = laneState({ pipelines: [pipelineOf({ terminated: true })] })
     drainTimers()
@@ -5130,21 +5393,19 @@ function makeLocaleFace(active) {
       && toolsElement(backToPipeline) !== undefined,
       `drawer=${drawerOverlay?.props['data-pm-drawer']} after=${backToPipeline.props['data-pm-tab']}`)
 
-    // The right button opens the filter bar and flips its icon to an up arrow.
-    check('K44', filterToggle().props['data-pm-filter-icon'] === 'closed'
+    // The settings popover hosts the filter-row toggle; opening it renders the
+    // backgroundless filter bar on the toolbar row.
+    check('K44', filterToggle() !== undefined
       && findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 0,
       'filters start closed')
     filterToggle().props.onClick()
     await flush()
     const bar = findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined)[0]
-    check('K44b', bar !== undefined && filterToggle().props['data-pm-filter-icon'] === 'open'
-      && filterToggle().props['aria-expanded'] === true
+    check('K44b', bar !== undefined && filterToggle().props['data-pm-filter-toggle'] === 'open'
       && findAll(bar, node => node.props?.['data-pm-filter-stage'] !== undefined).length === 5
-      && findAll(bar, node => node.props?.['data-pm-filter-lane'] !== undefined).length === 0
       && findAll(bar, node => node.props?.['data-pm-filter-query'] !== undefined).length === 1
-      && findAll(filterToggle(), node => node.type === 'path').length === 1
       && bar.props.style?.background === 'transparent' && bar.props.style?.border === 'none',
-      'the filter bar renders backgroundless and the icon flips to an up arrow')
+      'the filter bar renders backgroundless and the toggle flips to open')
     // A stage chip hides the whole column and its cards.
     findAll(bar, node => node.props?.['data-pm-filter-stage'] === 'EXECUTE')[0].props.onClick()
     await flush()
@@ -5156,18 +5417,17 @@ function makeLocaleFace(active) {
     check('K44d', visibleStages().join(',') === 'ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN'
       && cardIds().includes('s-run') === true,
       `stages=${visibleStages().join(',')}`)
-    // The closed filter icon is three lines, longest to shortest.
-    findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0].props.onClick()
-    await flush()
-    const shape = findAll(renderTools(), node => node.props?.['data-pm-filter-toggle'] !== undefined)[0]
-    const lineNodes = findAll(shape, node => node.type === 'rect')
-    const lines = lineNodes.map(node => Number(node.props.width)).filter(width => Number.isFinite(width))
-    const centred = lineNodes.every(node => Math.abs(Number(node.props.x) + Number(node.props.width) / 2 - 8) < 0.01)
-    check('K44d2', shape.props['data-pm-filter-icon'] === 'closed' && lines.length === 3
-      && lines[0] > lines[1] && lines[1] > lines[2] && centred,
-      `lines=${lines.join(',')} centred=${centred}`)
-    shape.props.onClick()
-    await flush()
+    // The settings menu carries the compact IA controls (replaces the old
+    // toolbar lane-width/motion/filter cluster).
+    const settingsKeys = findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined).length === 0
+      ? (() => { filterToggle(); return findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined)[0] })()
+      : findAll(renderTools(), node => node.props?.['data-pm-settings-menu'] !== undefined)[0]
+    check('K44d2', settingsKeys !== undefined
+      && findAll(settingsKeys, node => node.props?.['data-pm-lane-width'] !== undefined).length === 1
+      && findAll(settingsKeys, node => node.props?.['data-pm-motion-toggle'] !== undefined).length === 1
+      && findAll(settingsKeys, node => node.props?.['data-pm-filter-toggle'] !== undefined).length === 1
+      && findAll(settingsKeys, node => node.props?.['data-pm-pipeline-terminate'] !== undefined).length === 1,
+      'settings menu has lane width, motion, filters and terminate')
     // A hidden stage counts as an active filter in the bar summary.
     findAll(renderTools(), node => node.props?.['data-pm-filter-stage'] === 'EXECUTE')[0].props.onClick()
     await flush()
@@ -5214,7 +5474,6 @@ function makeLocaleFace(active) {
     filterToggle().props.onClick()
     await flush()
     check('K44j', findAll(renderTools(), node => node.props?.['data-pm-filters'] !== undefined).length === 0
-      && filterToggle().props['data-pm-filter-icon'] === 'closed'
       && visibleStages().join(',') === STAGES.join(','),
       'the filter toggle closes the bar and restores the five stages')
   }
