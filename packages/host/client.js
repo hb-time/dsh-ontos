@@ -304,6 +304,16 @@ window.__ModuleLoader__.load({
       'pipeline.budgetField.costUsed': 'Cost',
       'pipeline.budgetField.legacyTokensUsed': 'Legacy total',
       'pipeline.budgetField.pressure': 'Pressure',
+      'pipeline.memberBase.execute': 'Worker',
+      'pipeline.memberBase.validate': 'Read-only verifier',
+      'pipeline.memberBase.orchestrate': 'Orchestrator',
+      'pipeline.memberState.retired': 'retired',
+      'pipeline.memberState.idle': 'idle',
+      'pipeline.memberState.running': 'running',
+      'pipeline.memberState.waiting': 'waiting',
+      'pipeline.goalPlaceholder': 'Goal · type an instruction for ORCHESTRATE…',
+      'pipeline.deliverAll': 'Deliver all ({count})',
+      'pipeline.memberMenuHint': 'Add member: assign or recruit',
       'pipeline.pipe': 'Pipe',
       'pipeline.pipeEmpty': 'No messages between stages yet',
       'pipeline.undelivered': '{count} undelivered',
@@ -832,6 +842,16 @@ window.__ModuleLoader__.load({
       'pipeline.budgetField.costUsed': '金额',
       'pipeline.budgetField.legacyTokensUsed': '旧账总量',
       'pipeline.budgetField.pressure': '压力',
+      'pipeline.memberBase.execute': '执行体',
+      'pipeline.memberBase.validate': '只读验收',
+      'pipeline.memberBase.orchestrate': '编排',
+      'pipeline.memberState.retired': '已退役',
+      'pipeline.memberState.idle': '空闲',
+      'pipeline.memberState.running': '运行中',
+      'pipeline.memberState.waiting': '等待',
+      'pipeline.goalPlaceholder': '目标 · 向编排发送指令…',
+      'pipeline.deliverAll': '投递全部 ({count})',
+      'pipeline.memberMenuHint': '新增成员：分配已有会话 / 派新成员',
       'pipeline.pipe': '信息管道',
       'pipeline.pipeEmpty': '阶段之间还没有消息',
       'pipeline.undelivered': '{count} 条未投递',
@@ -2592,12 +2612,65 @@ window.__ModuleLoader__.load({
       const raw = String(rawTitle ?? '').trim()
       const stripped = raw
         .replace(/^You are (?:the )?[A-Za-z ]{0,40}(?:stage|agent)[^.]*\.?\s*/i, '')
-        .replace(/^你(?:是|负责)[^。]{0,60}。?\s*/, '')
+        .replace(/^你(?:是|负责)[^，,。:：]{0,30}(?:执行体|验证体|编排|执行|验证)[^，,。:：]{0,20}[，,。:：]\s*/i, '')
+        .replace(/^你(?:是|负责)[^，,。:：]{0,30}[，,。:：]\s*/i, '')
+        .replace(/^(?:负责|请|需要)\s*/, '')
         .trim()
       if (stripped.length > 0 && stripped !== raw) return stripped
       if (stripped.length > 0) return stripped
       return `${translate('pipeline.cardRole')} #${Number(index) + 1}`
     }
+    /** Strip the fixed recruit role template from a legacy title. */
+    function sanitizeAgentTitle(rawTitle) {
+      return String(rawTitle ?? '')
+        .replace(/^You are (?:the )?(?:EXECUTE|VALIDATE|ORCHESTRATE) stage\b[:.,\-\s]*/i, '')
+        .replace(/^You are (?:the )?[A-Za-z ]{0,40}(?:stage|agent)[^.]*\.?\s*/i, '')
+        .replace(/^你(?:是|负责)[^，,。:：]{0,30}(?:执行体|验证体|编排|执行|验证)[^，,。:：]{0,20}[，,。:：]\s*/i, '')
+        .replace(/^你(?:是|负责)[^，,。:：]{0,30}[，,。:：]\s*/i, '')
+        .replace(/^(?:负责|请|需要)\s*/, '')
+        .replace(/\s+of the pipeline rooted at\s+[0-9a-f-]+[.!]?\s*$/i, '')
+        .replace(/\s*·\s*(?:idle|running|waiting|busy|空闲|运行中|等待|忙碌)\s*$/i, '')
+        .replace(/[\s:：,，.。]+$/g, '')
+        .trim()
+    }
+
+    /** Stable semantic card title: cleaned title > memberMeta > stage #seq. */
+    function semanticMemberTitle({ rawTitle, id, index = 0, memberMeta, stage, seq, duplicate = false } = {}) {
+      const cleaned = sanitizeAgentTitle(rawTitle)
+      const fallback = sanitizeAgentTitle(memberMeta?.displayName)
+      const stageBase = translate(stage === 'VALIDATE' ? 'pipeline.memberBase.validate'
+        : stage === 'ORCHESTRATE' ? 'pipeline.memberBase.orchestrate' : 'pipeline.memberBase.execute')
+      let title = cleaned
+      if (title === '' || title === String(id ?? '')) title = fallback
+      if (title === '') title = `${stageBase} #${Math.max(1, Number(seq) || Number(index) + 1)}`
+      if (duplicate === true && Array.from(title).length > 0
+        && sanitizeAgentTitle(memberMeta?.displayName) !== title) {
+        title = `${title} · #${Math.max(1, Number(seq) || Number(index) + 1)}`
+      }
+      return title
+    }
+
+    /** Compact model chip label: `v4-pro`, `v4.1-flash`, `qwen3.8`, `M4`. */
+    function shortModelName(route) {
+      const raw = String(route ?? '').replace(/^.*\//, '').trim()
+      if (raw === '') return ''
+      let name = raw
+      if (/^deepseek-/i.test(name)) name = name.replace(/^deepseek-/i, '')
+      else if (/^MiniMax-/i.test(name)) name = name.replace(/^MiniMax-/i, '')
+      else if (/^qwen/i.test(name)) name = name.replace(/-(?:max|plus|flash)$/i, '')
+      else if (/^gemini-/i.test(name)) name = name.replace(/-(?:argon|neon)$/i, '')
+      const chars = Array.from(name)
+      return chars.length <= 14 ? name : chars.slice(0, 14).join('')
+    }
+
+    function memberStateKey(member, lane) {
+      if (member?.live === false) return 'retired'
+      const state = String(member?.state ?? '').toLowerCase()
+      if (state === 'running' || lane === 'RUN') return 'running'
+      if (state === 'waiting' || lane === 'APPROVE') return 'waiting'
+      return 'idle'
+    }
+
     /** Rounded orthogonal bus path used by the neural layer (no card crossing). */
     function roundedPolyline(points, radius = 6) {
       if (points.length < 2) return ''
@@ -4029,6 +4102,7 @@ window.__ModuleLoader__.load({
         // Compact IA (route B information architecture): nav/settings popovers,
         // drawer-side budget editor state.
         const [navOpen, setNavOpen] = ReactRef.useState(false)
+        const [memberMenuStage, setMemberMenuStage] = ReactRef.useState(null)
         const [settingsOpen, setSettingsOpen] = ReactRef.useState(false)
         const [budgetForm, setBudgetForm] = ReactRef.useState({ maxTurns: '', maxTokens: '', maxToolCalls: '', maxCost: '' })
         const [modelPolicyOpen, setModelPolicyOpen] = ReactRef.useState(false)
@@ -4874,16 +4948,25 @@ window.__ModuleLoader__.load({
          * taller for slower calls — a one-line waterfall on the card itself.
          */
         function renderActivity(rows, waitingAgeText) {
-          const running = rows.find(row => row.running === true)
-          const last = rows.length === 0 ? undefined : rows[rows.length - 1]
+          // Low-level lifecycle events (agent/status, session/turn, …) are not
+          // business actions. Hide them instead of literally translating them
+          // into `最近 · 代理状态`; only tools/approvals/pipe/subagent work show.
+          const meaningful = rows.filter(row => {
+            if (row.ok === false) return true
+            const name = String(row.name ?? '').toLowerCase()
+            if (/(^|\/)(agent|session|turn|step|message|reasoning|prompt|context|lifecycle|status)(\/|$)/.test(name)) return false
+            return /(tool|approval|pipe|subagent|artifact|execute|command|mcp|sandbox|error)/.test(name)
+          })
+          const running = meaningful.find(row => row.running === true)
+          const last = meaningful.length === 0 ? undefined : meaningful[meaningful.length - 1]
           const waiting = waitingAgeText !== undefined && waitingAgeText !== null
           if (running === undefined && last === undefined && !waiting) return null
-          const ticks = rows.slice(-8)
+          const ticks = meaningful.slice(-8)
           const elapsed = running === undefined ? 0 : Math.max(0, Date.now() - Number(running.startedAt ?? Date.now()))
           return h('div', {
             key: 'activity',
             'data-pm-card-activity': waiting ? 'waiting' : running === undefined ? 'recent' : 'running',
-            title: JSON.stringify(rows.slice(-8).map(row => row.name)),
+            title: JSON.stringify(meaningful.slice(-8).map(row => row.name)),
             style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
           }, [
             h('span', {
@@ -5450,7 +5533,7 @@ window.__ModuleLoader__.load({
                     'aria-expanded': menuOpen, title: translate('tools.actions'),
                     className: 'pmv2-icon-button', style: iconButtonStyle,
                     onClick: () => setMenuOpen(current => current === false),
-                  }, [barsIcon()]),
+                  }, '···'),
                   renderActionsMenu(),
                 ]),
                 goalEditing
@@ -5458,6 +5541,7 @@ window.__ModuleLoader__.load({
                     h('input', {
                       key: 'input', type: 'text', value: goalText, 'data-pm-pipeline-goal-input': '1',
                       'aria-label': translate('pipeline.goal'), autoFocus: true,
+                      placeholder: translate('pipeline.goalPlaceholder'),
                       onChange: event => setGoalText(event.target.value),
                       onKeyDown: event => {
                         if (event.key !== 'Enter') return
@@ -5483,6 +5567,8 @@ window.__ModuleLoader__.load({
                       flex: 1, minWidth: 80, fontSize: 12, fontWeight: 500, minHeight: 24,
                       display: 'inline-flex', alignItems: 'center',
                       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer',
+                      color: goal === undefined || goal === '' ? 'var(--dsw-alias-label-secondary)' : undefined,
+                      opacity: goal === undefined || goal === '' ? 0.7 : 1,
                     },
                     onClick: () => { setGoalText(goal ?? ''); setGoalEditing(true) },
                     onKeyDown: event => {
@@ -5491,7 +5577,7 @@ window.__ModuleLoader__.load({
                       setGoalText(goal ?? '')
                       setGoalEditing(true)
                     },
-                  }, goal ?? translate('pipeline.noGoal')),
+                  }, goal === undefined || goal === '' ? translate('pipeline.goalPlaceholder') : goal),
               ]),
               h('div', { key: 'right', style: { display: 'flex', alignItems: 'center', gap: 4, flex: 'none' } }, [
                 h('button', {
@@ -5620,9 +5706,12 @@ window.__ModuleLoader__.load({
           if (mode === 'notice') {
             // One-line notification only: it never expands the lanes. The full
             // ring lives in the right `pipe` drawer.
-            const newest = messages
+            const bySeqDesc = (left, right) => (Number(right.seq) || 0) - (Number(left.seq) || 0)
+            const newestUndelivered = messages
               .map(asRecord)
-              .sort((left, right) => (Number(right.seq) || 0) - (Number(left.seq) || 0))[0]
+              .filter(message => message.delivered !== true)
+              .sort(bySeqDesc)[0]
+            const newest = newestUndelivered ?? messages.map(asRecord).sort(bySeqDesc)[0]
             const summary = newest === undefined
               ? translate('pipeline.pipeEmpty')
               : `${stageLabel(asText(newest.from) ?? 'EXECUTE')} → ${stageLabel(asText(newest.to) ?? 'ORCHESTRATE')} · ${asText(newest.text) ?? ''}`
@@ -5659,10 +5748,10 @@ window.__ModuleLoader__.load({
               }, summary),
               undelivered > 0
                 ? h('button', {
-                  key: 'deliver', type: 'button', 'data-pm-pipe-deliver': '1', disabled: busy !== '',
+                  key: 'deliver', type: 'button', 'data-pm-pipe-deliver': '1', 'data-pm-pipe-deliver-all': String(undelivered), disabled: busy !== '',
                   style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10, flex: 'none' }, busy !== ''),
                   onClick: event => { event?.stopPropagation?.(); pipeAction('pipe-deliver', 'deliver', {}, translate('pipeline.provided')) },
-                }, translate('pipeline.deliver'))
+                }, translate('pipeline.deliverAll', { count: undelivered }))
                 : null,
               h('button', {
                 key: 'all', type: 'button', 'data-pm-pipe-all': '1',
@@ -6574,15 +6663,6 @@ window.__ModuleLoader__.load({
               onClick: relayToValidate,
             }, translate('pipeline.relayValidate')))
           }
-          if (stage === 'HUMAN') {
-            // HUMAN has no member header; keep a single compact send affordance.
-            actions.push(h('button', {
-              key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
-              title: translate('pipeline.provide'),
-              style: { ...buttonStyle, minHeight: 22, padding: '1px 6px', fontSize: 11 },
-              onClick: () => setProvide({ from: 'HUMAN', to: 'ORCHESTRATE', text: '' }),
-            }, '···'))
-          }
           // Member management lives in the member section header, not the
           // action bar: one primary advance action, one secondary provide.
           const memberHeader = ASSIGNABLE_STAGES.includes(stage)
@@ -6592,29 +6672,52 @@ window.__ModuleLoader__.load({
             }, [
               h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } },
                 `${translate('pipeline.members')} · ${entries.length}`),
-              h('span', { key: 'buttons', style: { marginLeft: 'auto', display: 'inline-flex', gap: 4, flex: 'none' } }, [
+              h('span', { key: 'buttons', style: { marginLeft: 'auto', marginRight: 1, display: 'inline-flex', gap: 3, flex: 'none', position: 'relative' } }, [
                 h('button', {
-                  key: 'assign', type: 'button', 'data-pm-stage-assign': stage,
+                  key: 'member-menu', type: 'button', 'data-pm-stage-member-menu': stage,
+                  'aria-haspopup': 'menu', 'aria-expanded': memberMenuStage === stage,
                   disabled: pipelineTerminated,
-                  title: translate('pipeline.assignHint'),
+                  title: translate('pipeline.memberMenuHint'),
                   style: withDisabled({ ...buttonStyle, minHeight: 18, width: 20, padding: 0, fontSize: 11, justifyContent: 'center' }, pipelineTerminated),
-                  onClick: () => setAssignStage(current => current === stage ? null : stage),
+                  onClick: event => {
+                    event?.stopPropagation?.()
+                    setMemberMenuStage(current => current === stage ? null : stage)
+                  },
                 }, '+'),
-                (stage === 'EXECUTE' || stage === 'VALIDATE') && hasLiveMember === false
-                  ? h('button', {
-                    key: 'recruit', type: 'button', 'data-pm-stage-recruit': stage,
-                    disabled: busy !== '' || pipelineTerminated || pipelinePaused,
-                    title: translate('pipeline.recruitHint'),
-                    style: withDisabled({ ...buttonStyle, minHeight: 18, width: 20, padding: 0, fontSize: 11, justifyContent: 'center' }, busy !== '' || pipelineTerminated || pipelinePaused),
-                    onClick: () => stageAction(`recruit-${stage}`, stage, 'recruit', {}, translate('pipeline.recruited')),
-                  }, '+')
-                  : null,
                 h('button', {
                   key: 'more', type: 'button', 'data-pm-stage-provide': stage,
                   title: translate('pipeline.provide'),
-                  style: { ...buttonStyle, minHeight: 18, width: 20, padding: 0, fontSize: 11, justifyContent: 'center' },
-                  onClick: () => setProvide({ from: stage, to: stage === 'HUMAN' ? 'ORCHESTRATE' : 'HUMAN', text: '' }),
+                  style: { ...buttonStyle, minHeight: 18, width: 18, padding: 0, fontSize: 11, justifyContent: 'center' },
+                  onClick: event => { event?.stopPropagation?.(); setProvide({ from: stage, to: 'HUMAN', text: '' }) },
                 }, '···'),
+                memberMenuStage === stage
+                  ? h('div', {
+                    key: 'member-menu-pop', 'data-pm-member-menu': stage,
+                    role: 'menu',
+                    style: {
+                      position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 62, minWidth: 148,
+                      display: 'flex', flexDirection: 'column', gap: 2, padding: 4,
+                      background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
+                      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                      boxShadow: '0 12px 30px rgba(0, 0, 0, 0.3)',
+                    },
+                  }, [
+                    h('button', {
+                      key: 'assign', type: 'button', role: 'menuitem', 'data-pm-stage-assign': stage,
+                      disabled: pipelineTerminated,
+                      style: withDisabled({ ...buttonStyle, justifyContent: 'flex-start', minHeight: 24, padding: '0 7px', fontSize: 11, width: '100%' }, pipelineTerminated),
+                      onClick: () => { setMemberMenuStage(null); setAssignStage(current => current === stage ? null : stage) },
+                    }, translate('pipeline.assign')),
+                    (stage === 'EXECUTE' || stage === 'VALIDATE') && hasLiveMember === false
+                      ? h('button', {
+                        key: 'recruit', type: 'button', role: 'menuitem', 'data-pm-stage-recruit': stage,
+                        disabled: busy !== '' || pipelineTerminated || pipelinePaused,
+                        style: withDisabled({ ...buttonStyle, justifyContent: 'flex-start', minHeight: 24, padding: '0 7px', fontSize: 11, width: '100%' }, busy !== '' || pipelineTerminated || pipelinePaused),
+                        onClick: () => { setMemberMenuStage(null); stageAction(`recruit-${stage}`, stage, 'recruit', {}, translate('pipeline.recruited')) },
+                      }, translate('pipeline.recruit'))
+                      : null,
+                  ].filter(Boolean))
+                  : null,
               ].filter(Boolean)),
             ])
             : null
@@ -6631,7 +6734,7 @@ window.__ModuleLoader__.load({
               display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, position: 'relative',
               // A full-height lane surface: the five columns read as tracks
               // instead of floating text over the page background.
-              minHeight: 320, height: '100%', padding: 6,
+              minHeight: 0, height: '100%', padding: 6,
               background: 'var(--dsw-alias-bg-layer-1, transparent)',
               border: laneAlert
                 ? '1px solid var(--dsw-alias-state-warn-primary)'
@@ -6668,6 +6771,14 @@ window.__ModuleLoader__.load({
                 key: 'right',
                 style: { marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' },
               }, [
+                stage === 'HUMAN'
+                  ? h('button', {
+                    key: 'provide', type: 'button', 'data-pm-stage-provide': stage,
+                    title: translate('pipeline.provide'),
+                    style: { ...buttonStyle, minHeight: 18, width: 20, padding: 0, fontSize: 11, flex: 'none', justifyContent: 'center' },
+                    onClick: () => setProvide({ from: 'HUMAN', to: 'ORCHESTRATE', text: '' }),
+                  }, '···')
+                  : null,
                 laneUndelivered === 0 ? null : h('button', {
                   key: 'undelivered', type: 'button', 'data-pm-stage-undelivered': String(laneUndelivered),
                   title: translate('pipeline.laneUndelivered', { count: laneUndelivered }),
@@ -6687,7 +6798,7 @@ window.__ModuleLoader__.load({
                 null,
               ].filter(Boolean)),
             ]),
-            h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
+            actions.length === 0 ? null : h('div', { key: 'actions', style: { display: 'flex', gap: 4, flexWrap: 'wrap' } }, actions),
             stage === 'EXECUTE' ? noteFor('relay-send') : null,
             stage === 'EXECUTE' ? noteFor('relay-recruit') : null,
             stage === 'EXECUTE' ? noteFor('relay-advance') : null,
@@ -7892,12 +8003,20 @@ window.__ModuleLoader__.load({
           const lane = pipelineMember?.live === false ? 'IDLE' : laneOf(agent)
           const stageAttr = stage ?? lane
           const rawTitle = asText(status.title) ?? id
-          const titleParts = rawTitle.split(' · ')
-          const titleTail = titleParts.length > 1 ? titleParts[titleParts.length - 1].trim() : ''
-          const tailIsState = /^(idle|running|waiting|busy|空闲|运行中|等待|忙碌)$/i.test(titleTail)
-          if (tailIsState) titleParts.pop()
-          const title = displayCardTitle(titleParts.join(' · '), id, index)
-          const titleState = tailIsState ? titleTail : undefined
+          const memberMeta = asRecord(pipelineMember?.memberMeta ?? {})
+          const memberSeq = Number(pipelineMember?.memberSeq ?? pipelineMember?.memberMeta?.spawnSeq) || index + 1
+          const titleStage = stage ?? stageOfSession(id) ?? stageAttr
+          const cleanRaw = sanitizeAgentTitle(rawTitle)
+          const titleSiblings = ASSIGNABLE_STAGES.includes(titleStage) ? stageSessions(titleStage) : []
+          const duplicateTitle = cleanRaw !== '' && titleSiblings.filter(entry => sanitizeAgentTitle(entry.title) === cleanRaw).length > 1
+          const title = semanticMemberTitle({
+            rawTitle, id, index, memberMeta, stage: titleStage, seq: memberSeq, duplicate: duplicateTitle,
+          })
+          const stateKey = memberStateKey(pipelineMember, lane)
+          const stateText = translate(`pipeline.memberState.${stateKey}`)
+          const modelRoute = asText(pipelineMember?.model) ?? asText(status.model)
+          const modelShort = shortModelName(modelRoute)
+          const modelEffort = asText(asRecord(pipelineMember?.modelInfo ?? status.modelInfo).reasoningEffort)
           const subagent = status.origin === 'subagent'
           const queue = asRecord(status.queue)
           // A request decided here disappears at once; the next poll would
@@ -7906,7 +8025,6 @@ window.__ModuleLoader__.load({
           // The model appears exactly once, in the compact stats line. This
           // secondary meta line keeps only low-frequency context.
           const meta = [
-            asText(status.cwd),
             Number(queue.nextTurn) > 0 ? translate('tools.queued', { count: Number(queue.nextTurn) }) : undefined,
             Number(queue.nextStep) > 0 ? translate('tools.steering', { count: Number(queue.nextStep) }) : undefined,
           ].filter(Boolean).join(' · ')
@@ -7979,28 +8097,42 @@ window.__ModuleLoader__.load({
                 style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' },
               }),
               h('span', {
+                key: 'seq', 'data-pm-card-seq': `#${memberSeq}`,
+                style: { ...captionStyle, ...TABULAR, flex: 'none', opacity: 0.65 },
+              }, `#${memberSeq}`),
+              h('span', {
                 key: 'title', title: rawTitle, className: 'pmv2-card-title',
                 style: {
                   fontSize: 13, fontWeight: 600, minWidth: 0, flex: '1 1 auto',
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 },
               }, title),
-              // State is an independent, non-shrinking capsule: the title may
-              // ellipsize but the state label can never collide with/chevron
-              // into the last CJK glyph.
+              modelShort === undefined || modelShort === ''
+                ? null
+                : h('span', {
+                  key: 'model', 'data-pm-card-model': modelShort,
+                  title: [modelRoute, modelEffort === undefined ? undefined : `effort ${modelEffort}`].filter(Boolean).join(' · '),
+                  style: {
+                    ...captionStyle, ...TABULAR, flex: '0 0 auto', maxWidth: 72,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                    padding: '0 4px', fontSize: 9, opacity: 0.85,
+                  },
+                }, modelShort),
               h('span', {
-                key: 'state', 'data-pm-card-state': titleState ?? (pipelineMember?.live === false ? 'retired' : ''),
+                key: 'state', 'data-pm-card-state': stateKey, 'data-pm-card-live': pipelineMember?.live === false ? 'false' : 'true',
+                title: subagent ? translate('tools.subagent') : translate(`pipeline.memberState.${stateKey}`),
                 style: {
                   ...captionStyle, ...TABULAR, flex: '0 0 auto', whiteSpace: 'nowrap',
-                  overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 96,
-                  ...titleState === undefined ? { opacity: 0 } : {
-                    opacity: 0.8, padding: '0 5px', borderRadius: 999,
-                    border: '1px solid var(--dsw-alias-border-l1)',
-                  },
+                  maxWidth: 76, overflow: 'hidden', textOverflow: 'ellipsis',
+                  opacity: stateKey === 'retired' ? 0.6 : 0.85,
+                  padding: '0 5px', borderRadius: 999,
+                  border: '1px solid var(--dsw-alias-border-l1)',
+                  color: stateKey === 'retired' ? 'var(--dsw-alias-label-secondary)'
+                    : stateKey === 'running' ? 'var(--dsw-alias-brand-primary)'
+                      : stateKey === 'waiting' ? 'var(--dsw-alias-state-warn-primary)' : undefined,
                 },
-              }, titleState === undefined ? '' : titleState),
-              sessionBadge(id),
-              subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
+              }, stateText),
               h('span', {
                 key: 'port-right', 'data-port-key': `card-right:${id}`, 'data-port-edge': 'right', 'aria-hidden': 'true',
                 style: { position: 'absolute', right: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-border-l1)' },
@@ -8009,17 +8141,11 @@ window.__ModuleLoader__.load({
             meta === '' ? null : h('div', { key: 'meta', style: { ...captionStyle, fontSize: 11, opacity: 0.55, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, meta),
             (() => {
               const retired = pipelineMember?.live === false
-              const stateLabel = retired
-                ? translate('pipeline.retired')
-                : stageStateText(asText(pipelineMember?.state) ?? 'idle')
               const tokens = Number(pipelineMember?.tokens) || 0
               const toolCalls = Number(pipelineMember?.toolCalls) || 0
               const lastRun = asRecord(pipelineMember?.lastRun)
               const lastRunAt = Number(lastRun.at)
               const hasLastRun = Number.isFinite(lastRunAt)
-              const modelRoute = asText(pipelineMember?.model) ?? asText(status.model)
-              const modelShort = modelRoute === undefined ? undefined : modelRoute.replace(/^.*\//, '')
-              const modelEffort = asText(asRecord(pipelineMember?.modelInfo ?? status.modelInfo).reasoningEffort)
               const memberFresh = Number(pipelineMember?.freshTokens) || 0
               const memberCache = Number(pipelineMember?.cacheReadTokens) || 0
               const memberCost = Number(pipelineMember?.cost) || 0
@@ -8028,7 +8154,6 @@ window.__ModuleLoader__.load({
               const statsSummary = hasLastRun
                 ? [
                   translate('pipeline.thisRound'),
-                  modelShort,
                   Number(lastRun.toolCalls) > 0 ? translate('pipeline.cardDigestTools', { count: Number(lastRun.toolCalls) }) : undefined,
                   Number(lastRun.freshTokens ?? lastRun.tokens) > 0
                     ? translate('pipeline.budgetFreshNoCap', { used: formatTokens(Number(lastRun.freshTokens ?? lastRun.tokens)) })
@@ -8043,8 +8168,6 @@ window.__ModuleLoader__.load({
                     : undefined,
                 ].filter(Boolean).join(' · ')
                 : [
-                  stateLabel,
-                  modelShort,
                   (memberFresh > 0 || memberCache > 0)
                     ? (memberFresh > 0 ? translate('pipeline.budgetFreshNoCap', { used: formatTokens(memberFresh) }) : undefined)
                     : tokens > 0 ? translate('pipeline.cardTokens', { tokens: formatTokens(tokens) }) : undefined,
@@ -8061,7 +8184,6 @@ window.__ModuleLoader__.load({
               const statsAge = hasLastRun ? waitingAge(lastRunAt) : ''
               return h('div', {
                 key: 'stats', 'data-pm-card-stats': retired ? 'retired' : 'live',
-                'data-pm-card-model': modelShort ?? '',
                 'data-pm-card-digest': hasLastRun ? `${statsSummary}${statsAge === '' ? '' : ` · ${statsAge}`}` : undefined,
                 // Full route + effort survive as the tooltip; the visible line
                 // keeps the compact model name exactly once.
@@ -9194,6 +9316,7 @@ window.__ModuleLoader__.load({
             const closest = selector => (target !== undefined && target !== null && typeof target.closest === 'function'
               ? target.closest(selector)
               : null)
+            if (memberMenuStage !== null && closest('[data-pm-member-menu], [data-pm-stage-member-menu]') === null) setMemberMenuStage(null)
             if (navOpen === true && closest('[data-pm-nav-panel], [data-pm-nav-toggle]') === null) setNavOpen(false)
             if (settingsOpen === true && closest('[data-pm-settings-menu], [data-pm-settings-toggle]') === null) setSettingsOpen(false)
             if (menuOpen === true && closest('[data-pm-actions-menu], [data-pm-actions-toggle]') === null) setMenuOpen(false)
@@ -9252,7 +9375,7 @@ window.__ModuleLoader__.load({
             'data-pm-stages-wrap': '1',
             // Narrow panels scroll the pipeline horizontally instead of
             // squeezing five columns into unreadable slivers.
-            style: { overflowX: 'auto', overflowY: 'visible', paddingBottom: 2 },
+            style: { overflowX: 'auto', overflowY: 'auto', paddingBottom: 2, flex: 1, minHeight: 0 },
           }, [h('div', {
             key: 'stages',
             'data-pm-stages': '1',
@@ -9264,6 +9387,8 @@ window.__ModuleLoader__.load({
                 .join(' '),
               gap: 10,
               alignItems: 'stretch',
+              height: '100%',
+              minHeight: 0,
               minWidth: activeStages.length * 200 + Math.max(0, activeStages.length - 1) * 10,
             },
           }, activeStages.map(stage => renderStage(stage)))]),
@@ -9663,6 +9788,7 @@ window.__ModuleLoader__.load({
         rankByName, alignmentScore, relativeAge, commandRowOf, slashMenuRows, skillMenuRows,
         commandCatalogOf, claimedCommandHint, referenceMenuRows, NATIVE_ICONS,
         shortSessionLabel, transcriptReadOnly, transcriptMerge, busRouteGeometry, adjacentRouteGeometry,
+        sanitizeAgentTitle, semanticMemberTitle, shortModelName, memberStateKey,
       },
     }
   },

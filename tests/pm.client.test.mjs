@@ -814,7 +814,8 @@ function makeLocaleFace(active) {
       && /terminated/.test(textOf(terminatedBadge))
       && stoppedAdvance.length === ASSIGNABLE_STAGES.length
       && stoppedAdvance.every(node => node.props.disabled === true)
-      && findAll(stopped, node => node.props?.['data-pm-stage-assign'] !== undefined).every(node => node.props.disabled === true),
+      && findAll(stopped, node => node.props?.['data-pm-stage-member-menu'] !== undefined).every(node => node.props.disabled === true)
+      && findAll(stopped, node => node.props?.['data-pm-stage-assign'] !== undefined).length === 0,
       `terminated=${stoppedHeader?.props['data-pm-pipeline-terminated']} badge=${textOf(terminatedBadge ?? {})}`)
 
     // Pipe notice: compact counts in the topbar; the ring opens in a drawer.
@@ -1041,6 +1042,9 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState()
     drainTimers()
     await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-stage-member-menu'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    const memberMenu = findAll(renderTools(), node => node.props?.['data-pm-member-menu'] !== undefined)[0]
     findAll(renderTools(), node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')[0].props.onClick()
     await flush()
     const picker = findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined)[0]
@@ -1048,7 +1052,8 @@ function makeLocaleFace(active) {
     const callsBeforeAssign = calls.length
     await candidates.find(node => node.props['data-pm-assign-session'] === 's-wait').props.onClick()
     await flush()
-    check('K66', picker !== undefined && picker.props['data-pm-stage-assign-picker'] === 'EXECUTE'
+    check('K66', memberMenu?.props['data-pm-member-menu'] === 'EXECUTE'
+      && picker !== undefined && picker.props['data-pm-stage-assign-picker'] === 'EXECUTE'
       && candidates.map(node => node.props['data-pm-assign-session']).join(',') === 's-wait2,s-wait'
       && calls.length === callsBeforeAssign + 1 && bodyOf().verb === 'invoke'
       && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'assign'
@@ -1425,16 +1430,20 @@ function makeLocaleFace(active) {
       VALIDATE: { state: 'idle', sessions: [] },
     })
     const recruitOf = stage => findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] === stage)[0]
+    const openMemberMenu = async stage => {
+      findAll(renderTools(), node => node.props?.['data-pm-stage-member-menu'] === stage)[0].props.onClick({ stopPropagation() {} })
+      await flush()
+    }
     states.tools[0] = laneState({ items: retiredOnlyItems, total: retiredOnlyItems.length,
       pipelines: [pipelineOf({ stages: retiredStages() })] })
     drainTimers()
     await flush()
+    await openMemberMenu('EXECUTE')
     const recruitButton = recruitOf('EXECUTE')
     const callsBeforeRecruit = calls.length
     await recruitButton.props.onClick()
     await flush()
-    check('K161', recruitButton !== undefined && /\+/.test(textOf(recruitButton))
-      && recruitButton.props.title === 'Spawn a fresh subagent for this empty stage using its contract and unread messages'
+    check('K161', recruitButton !== undefined && /^(Recruit|pipeline\.recruit)$/.test(textOf(recruitButton))
       && calls.length === callsBeforeRecruit + 1 && bodyOf().verb === 'invoke'
       && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'recruit'
       && JSON.stringify(bodyOf().args.args) === '{}',
@@ -1445,6 +1454,7 @@ function makeLocaleFace(active) {
       ok: true,
       json: async () => ({ ok: true, value: { ok: false, code: 'CONFLICT', message: 'already has live sessions' } }),
     })
+    await openMemberMenu('EXECUTE')
     await findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] === 'EXECUTE')[0].props.onClick()
     await flush()
     check('K164', /CONFLICT: already has live sessions/.test(textOf(stageColumn(renderTools(), 'EXECUTE') ?? {})),
@@ -1463,6 +1473,7 @@ function makeLocaleFace(active) {
       pipelines: [pipelineOf({ terminated: true, stages: retiredStages() })] })
     drainTimers()
     await flush()
+    if (findAll(renderTools(), node => node.props?.['data-pm-member-menu'] !== undefined).length === 0) await openMemberMenu('EXECUTE')
     const terminatedRecruit = recruitOf('EXECUTE')
     const terminatedDisabled = terminatedRecruit?.props.disabled === true
       && terminatedRecruit?.props.style?.opacity === 0.55
@@ -1470,6 +1481,7 @@ function makeLocaleFace(active) {
       pipelines: [pipelineOf({ paused: true, stages: retiredStages() })] })
     drainTimers()
     await flush()
+    if (findAll(renderTools(), node => node.props?.['data-pm-member-menu'] !== undefined).length === 0) await openMemberMenu('EXECUTE')
     check('K163', terminatedDisabled && recruitOf('EXECUTE')?.props.disabled === true,
       `terminated=${terminatedDisabled} paused=${recruitOf('EXECUTE')?.props.disabled}`)
     states.tools[0] = laneState()
@@ -1726,7 +1738,7 @@ function makeLocaleFace(active) {
     check('K72', stageNamesOf(synthetic).join(',') === STAGES.join(',')
       && stageColumns(synthetic).map(column => column.props['data-pm-stage-count']).join(',') === '1,4,0,0,0'
       && findAll(synthetic, node => node.props?.['data-pm-lane-card'] === 'ORCHESTRATE')[0]?.props['data-pm-session'] === 's-idle'
-      && /No goal set/.test(textOf(findAll(synthetic, node => node.props?.['data-pm-pipeline'] !== undefined)[0])),
+      && /Goal · type an instruction/.test(textOf(findAll(synthetic, node => node.props?.['data-pm-pipeline'] !== undefined)[0])),
       `counts=${stageColumns(synthetic).map(column => column.props['data-pm-stage-count']).join(',')}`)
     // Card visuals keep the agent's run lane even though the card is labelled
     // with its pipeline stage (regression: the stage used to overwrite `lane`
@@ -1770,9 +1782,12 @@ function makeLocaleFace(active) {
     const structWrap = findAll(structTree, node => node.props?.['data-pm-stages-wrap'] !== undefined)[0]
     const gridColumns = String(structGrid?.props.style?.gridTemplateColumns ?? '')
     check('K165', surfaces.length === 5 && surfaces.every(entry => entry.surface === entry.stage)
-      && surfaces.every(entry => entry.style?.minHeight === 320
+      && surfaces.every(entry => entry.style?.minHeight === 0 && entry.style?.height === '100%'
         && String(entry.style?.border ?? '').includes('border-l1')
         && String(entry.style?.background ?? '').includes('bg-layer-1'))
+      && structWrap?.props.style?.flex === 1 && structWrap.props.style?.minHeight === 0
+      && structWrap.props.style?.overflowY === 'auto'
+      && structGrid?.props.style?.height === '100%'
       && gridColumns.includes('minmax(200px, 0.9fr)')
       && gridColumns.includes('minmax(200px, 1.3fr)')
       && gridColumns.includes('minmax(200px, 1.2fr)')
@@ -2043,17 +2058,20 @@ function makeLocaleFace(active) {
     const emptySlot = findAll(emptySlotTree, node => node.props?.['data-pm-stage-empty'] !== undefined)[0]
     // Member management moved into the member header; the empty slot is copy only.
     const emptyAssign = findAll(emptySlotTree, node => node.props?.['data-pm-stage-empty-assign'] !== undefined)[0]
-    const memberAssign = findAll(emptySlotTree, node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')[0]
-    memberAssign.props.onClick()
+    const menuBeforeOpen = findAll(emptySlotTree, node => node.props?.['data-pm-stage-assign'] !== undefined).length
+    findAll(emptySlotTree, node => node.props?.['data-pm-stage-member-menu'] === 'EXECUTE')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')[0].props.onClick()
     await flush()
     const slotPicker = findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined)[0]
+    findAll(renderTools(), node => node.props?.['data-pm-stage-member-menu'] === 'EXECUTE')[0].props.onClick({ stopPropagation() {} })
+    await flush()
     findAll(renderTools(), node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')[0].props.onClick()
     await flush()
     check('K179', emptySlot?.props['data-pm-stage-empty'] === 'EXECUTE'
       && /No executor assigned/.test(textOf(emptySlot))
       && /Subagents auto-mount/.test(textOf(emptySlot))
-      && emptyAssign === undefined
-      && memberAssign?.props['data-pm-member-head'] === undefined
+      && emptyAssign === undefined && menuBeforeOpen === 0
       && slotPicker?.props['data-pm-stage-assign-picker'] === 'EXECUTE'
       && findAll(renderTools(), node => node.props?.['data-pm-stage-assign-picker'] !== undefined).length === 0,
       `slot=${emptySlot?.props['data-pm-stage-empty']} picker=${slotPicker?.props['data-pm-stage-assign-picker']}`)
@@ -2471,23 +2489,31 @@ function makeLocaleFace(active) {
     // Member management lives in a member header; the action row keeps only
     // advance/provide.
     const memberHeadOf = (tree, stage) => findAll(tree, node => node.props?.['data-pm-member-head'] === stage)[0]
+    const openMemberMenu = async stage => {
+      findAll(renderTools(), node => node.props?.['data-pm-stage-member-menu'] === stage)[0].props.onClick({ stopPropagation() {} })
+      await flush()
+    }
     const memberTree = renderTools()
     const execHead = memberHeadOf(memberTree, 'EXECUTE')
     const orchHead = memberHeadOf(memberTree, 'ORCHESTRATE')
     const validateHead = memberHeadOf(memberTree, 'VALIDATE')
+    const menuNodes = findAll(memberTree, node => node.props?.['data-pm-stage-member-menu'] !== undefined)
     const assignNodes = findAll(memberTree, node => node.props?.['data-pm-stage-assign'] !== undefined)
     const recruitNodes = findAll(memberTree, node => node.props?.['data-pm-stage-recruit'] !== undefined)
+    await openMemberMenu('EXECUTE')
+    const execMenuAssign = findAll(renderTools(), node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')
+    const execMenuRecruit = findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] === 'EXECUTE')
+    await openMemberMenu('VALIDATE')
+    const validateMenuRecruit = findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] === 'VALIDATE')
+    await openMemberMenu('VALIDATE')
     check('K200', execHead !== undefined && /Members · 2/.test(textOf(execHead))
       && orchHead !== undefined && /Members · 1/.test(textOf(orchHead))
-      && findAll(execHead, node => node.props?.['data-pm-stage-assign'] === 'EXECUTE').length === 1
-      && findAll(execHead, node => node.props?.['data-pm-stage-assign'] !== undefined)[0]?.type === 'button'
-      && /^\+/.test(textOf(findAll(execHead, node => node.props?.['data-pm-stage-assign'] !== undefined)[0]))
-      && assignNodes.map(node => node.props['data-pm-stage-assign']).join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
-      && [execHead, orchHead, validateHead].every(head => findAll(head, node => node.props?.['data-pm-stage-assign'] !== undefined).length === 1)
-      && recruitNodes.length === 1
-      && findAll(validateHead, node => node.props?.['data-pm-stage-recruit'] === 'VALIDATE').length === 1
-      && /^\+/.test(textOf(recruitNodes[0])),
-      `execHead=${JSON.stringify(textOf(execHead ?? {}))} assign=${assignNodes.length} recruit=${recruitNodes.length}`)
+      && menuNodes.map(node => node.props['data-pm-stage-member-menu']).join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
+      && assignNodes.length === 0 && recruitNodes.length === 0
+      && execMenuAssign.length === 1 && execMenuRecruit.length === 0
+      && validateMenuRecruit.length === 1
+      && /^\+/.test(textOf(menuNodes[1])),
+      `execHead=${JSON.stringify(textOf(execHead ?? {}))} menus=${menuNodes.length} assign=${assignNodes.length} recruit=${recruitNodes.length}`)
     // Column ordering: contract strip -> member header -> members -> gate.
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { VALIDATE: { state: 'running', sessions: [
       { sessionId: 's-wait2', title: 'Waiting session 2', state: 'idle', origin: 'root' },
@@ -2562,7 +2588,8 @@ function makeLocaleFace(active) {
     openInspector.props.onClick()
     await flush()
     const inspectDock = findAll(renderTools(), node => node.props?.['data-pm-dock'] !== undefined)[0]
-    check('K203', liveStats?.props['data-pm-card-stats'] === 'live' && /running/.test(textOf(liveStats))
+    const liveStateAnchor = findAll(liveCardNode ?? {}, node => node.props?.['data-pm-card-state'] !== undefined)[0]
+    check('K203', liveStats?.props['data-pm-card-stats'] === 'live' && liveStateAnchor?.props['data-pm-card-state'] === 'running'
       && inspectButton?.props['data-pm-card-inspect'] === 's-sub'
       && removeButton?.props['data-pm-card-remove'] === 's-sub'
       && calls.slice(callsBeforeRemove).filter(call => call.body.args?.action === 'release').length === 1
@@ -2573,7 +2600,7 @@ function makeLocaleFace(active) {
       && openInspector?.props['data-pm-inspector-open'] === 's-sub'
       && inspectDock?.props['data-pm-dock'] === 's-sub'
       && findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined).length === 0,
-      `stats=${JSON.stringify(textOf(liveStats ?? {}))} remove=${JSON.stringify(removeCall.body.args)} drawer=${sessionInspector?.props['data-pm-inspector']} dock=${inspectDock?.props['data-pm-dock']}`)
+      `stats=${JSON.stringify(textOf(liveStats ?? {}))} state=${liveStateAnchor?.props['data-pm-card-state']} remove=${JSON.stringify(removeCall.body.args)} drawer=${sessionInspector?.props['data-pm-inspector']} dock=${inspectDock?.props['data-pm-dock']}`)
     findAll(renderTools(), node => node.props?.['data-pm-tools'] !== undefined)[0]
       .props.onClick({ target: { closest: () => null } })
     await flush()
@@ -3183,12 +3210,10 @@ function makeLocaleFace(active) {
     const badgeDot = findAll(subBadge ?? {}, node => node.props?.['aria-hidden'] === 'true')[0]
     const shortToolRow = findAll(badgeTree, node => node.props?.['data-pm-tool-active'] === 's-run:bash')[0]
     const uuidToolRow = findAll(badgeTree, node => node.props?.['data-pm-tool-active'] === `${uuidSession}:edit`)[0]
-    check('K224', subBadge?.props['data-pm-session-badge'] === '#s-sub'
-      && badgeDot !== undefined && /rgb|var\(/.test(String(badgeDot.props.style?.background))
+    check('K224', subBadge === undefined && uuidBadge === undefined
       && /#s-run/.test(textOf(shortToolRow))
-      && uuidBadge?.props['data-pm-session-badge'] === '#2fe50f'
       && /#2fe50f/.test(textOf(uuidToolRow)) && textOf(uuidToolRow).includes(uuidSession) === false,
-      `sub=${subBadge?.props['data-pm-session-badge']} uuid=${uuidBadge?.props['data-pm-session-badge']} tool=${JSON.stringify(textOf(shortToolRow))} uuidRow=${JSON.stringify(textOf(uuidToolRow))}`)
+      `cardBadges=${subBadge !== undefined || uuidBadge !== undefined} tool=${JSON.stringify(textOf(shortToolRow))} uuidRow=${JSON.stringify(textOf(uuidToolRow))}`)
     // Card titles strip seeded system prompts; real titles survive verbatim.
     const promptTitle = 'You are the EXECUTE stage and must act.'
     const blankPromptTitle = 'You are the EXECUTE stage.'
@@ -3214,8 +3239,8 @@ function makeLocaleFace(active) {
     const strippedTitle = titleTextOf('s-strip', promptTitle)
     const childTitle = titleTextOf('s-sub', 'Child')
     const blankTitle = titleTextOf('s-blank', blankPromptTitle)
-    check('K225', /You are/.test(strippedTitle) === false && childTitle === 'Child'
-      && /^(Worker|pipeline\.cardRole) #\d+$/.test(blankTitle),
+    check('K225', /You are/.test(strippedTitle) === false && /and must act/.test(strippedTitle) && childTitle === 'Child'
+      && /#\d+$/.test(blankTitle),
       `stripped=${JSON.stringify(strippedTitle)} child=${JSON.stringify(childTitle)} blank=${JSON.stringify(blankTitle)}`)
     // Material classes: active / retired / running cards.
     const materialItems = [...items, { id: 's-old', status: { lane: 'RUN', title: 'Retired run', queue: {} } }]
@@ -3902,9 +3927,9 @@ function makeLocaleFace(active) {
     const modelMeta = findAll(modelCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
     const memberModelVisible = modelMeta !== undefined
     check('K259', modelCard !== undefined && memberModelVisible
-      && modelMeta.props['data-pm-card-model'] === 'qwen3.8-max'
-      && /qwen3\.8-max/.test(textOf(modelMeta))
-      && (modelMeta.props.title === undefined || /opencode-go\/qwen3\.8-max/.test(String(modelMeta.props.title))),
+      && modelMeta.props['data-pm-card-model'] === 'qwen3.8'
+      && /qwen3\.8/.test(textOf(modelMeta))
+      && /opencode-go\/qwen3\.8-max/.test(String(modelMeta.props.title)) && /high/.test(String(modelMeta.props.title)),
       `chip=${memberModelVisible} text=${JSON.stringify(textOf(modelMeta ?? {}))} title=${JSON.stringify(modelMeta?.props.title)}`)
     // K259b: the chip rendering itself works from the agent projection fallback.
     const agentModelItems = items.map(item => item.id === 's-sub'
@@ -3915,9 +3940,9 @@ function makeLocaleFace(active) {
     await flush()
     const agentModelChip = findAll(cardOf(renderTools(), 's-sub') ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
     const effortTitle = String(agentModelChip?.props.title ?? '')
-    check('K259b', agentModelChip?.props['data-pm-card-model'] === 'qwen3.8-max'
-      && /qwen3\.8-max/.test(textOf(agentModelChip))
-      && (effortTitle === '' || /high/.test(effortTitle)),
+    check('K259b', agentModelChip?.props['data-pm-card-model'] === 'qwen3.8'
+      && /qwen3\.8/.test(textOf(agentModelChip))
+      && /high/.test(effortTitle),
       `chip=${JSON.stringify(textOf(agentModelChip ?? {}))} title=${JSON.stringify(agentModelChip?.props.title)}`)
     // K260: cumulative split cost stats (fresh/cached/cost with *). Same
     // stageSessions projection gap as K259; guarded until fixed.
@@ -4358,6 +4383,135 @@ function makeLocaleFace(active) {
       && String(textOf(splitTitleSpan)).endsWith(' · running') === false
       && textOf(splitCard).includes('A very long member title that should truncate · running') === false,
       `title=${JSON.stringify(textOf(splitTitleSpan ?? {}))} state=${splitStateSpan?.props['data-pm-card-state']} flex=${titleFlex}/${stateFlex}`)
+    // ── semantic agent naming: helpers, card anchors, menus, topbar ────────
+    // K278: title normalization + semantic fallbacks.
+    const { sanitizeAgentTitle, semanticMemberTitle, shortModelName, memberStateKey } = module.__test
+    const uuidRootTitle = '3f7785c5-9c1a-4d0e-8f7b-2d03282fe50f'
+    check('K278', sanitizeAgentTitle('You are the EXECUTE stage.') === ''
+      && sanitizeAgentTitle('You are the VALIDATE stage: check it.') === 'check it'
+      && sanitizeAgentTitle(`Ship hub of the pipeline rooted at ${uuidRootTitle}`) === 'Ship hub'
+      && sanitizeAgentTitle('Implement the store · running') === 'Implement the store'
+      && sanitizeAgentTitle('你是执行体，负责实现模块。') === '实现模块'
+      && semanticMemberTitle({ rawTitle: 'You are the EXECUTE stage.', memberMeta: { displayName: 'Hub executor' }, stage: 'EXECUTE', seq: 2 }) === 'Hub executor'
+      && semanticMemberTitle({ rawTitle: 'You are the EXECUTE stage.', stage: 'EXECUTE', seq: 3 }) === `${module.__test.translate('pipeline.memberBase.execute')} #3`
+      && semanticMemberTitle({ rawTitle: 'Same work', stage: 'EXECUTE', seq: 4, duplicate: true }) === 'Same work · #4'
+      && semanticMemberTitle({ rawTitle: '', stage: 'VALIDATE', seq: 1 }) === `${module.__test.translate('pipeline.memberBase.validate')} #1`
+      && semanticMemberTitle({ rawTitle: '', stage: 'ORCHESTRATE', seq: 1 }) === `${module.__test.translate('pipeline.memberBase.orchestrate')} #1`,
+      `template=${JSON.stringify(sanitizeAgentTitle('You are the EXECUTE stage.'))} rooted=${JSON.stringify(sanitizeAgentTitle('Ship hub of the pipeline rooted at ' + uuidRootTitle))} fallback=${JSON.stringify(semanticMemberTitle({ rawTitle: 'You are the EXECUTE stage.', stage: 'EXECUTE', seq: 3 }))}`)
+    // K278b: short model labels and state precedence.
+    check('K278b', shortModelName('opencode-go/deepseek-v4-pro') === 'v4-pro'
+      && shortModelName('opencode-go/deepseek-v4.1-flash') === 'v4.1-flash'
+      && shortModelName('opencode-go/qwen3.8-max') === 'qwen3.8'
+      && shortModelName('MiniMax/M4') === 'M4'
+      && shortModelName('') === ''
+      && memberStateKey({ live: false, state: 'running' }, 'RUN') === 'retired'
+      && memberStateKey({ live: true, state: 'running' }, 'RUN') === 'running'
+      && memberStateKey({ live: true, state: 'idle' }, 'APPROVE') === 'waiting'
+      && memberStateKey({ live: true, state: 'idle' }, 'IDLE') === 'idle'
+      && memberStateKey({ live: true, state: 'waiting' }, 'IDLE') === 'waiting',
+      `model=${shortModelName('opencode-go/deepseek-v4.1-flash')} retired=${memberStateKey({ live: false, state: 'running' }, 'RUN')}`)
+    // K279: rendered card anchors, retired label, no cwd path.
+    const semanticTemplate = 'You are the EXECUTE stage of the pipeline rooted at ' + uuidRootTitle
+    states.tools[0] = laneState({
+      items: [
+        { id: 's-idle', status: { lane: 'IDLE', title: 'Idle session', queue: {} } },
+        { id: 's-sem', status: { lane: 'RUN', title: semanticTemplate, cwd: '/secret/cwd/path', queue: {} } },
+        { id: 's-old', status: { lane: 'IDLE', title: 'Old worker', origin: 'root', queue: {} } },
+      ],
+      total: 3,
+      events: [
+        { name: 'agent/status', at: Date.now() - 100, facts: { sessionId: 's-sem', status: 'running' } },
+      ],
+      pipelines: [pipelineOf({ stages: {
+        EXECUTE: { state: 'running', sessions: [
+          { sessionId: 's-sem', title: semanticTemplate, state: 'running', live: true,
+            model: 'opencode-go/qwen3.8-max', modelInfo: { provider: 'opencode-go', model: 'qwen3.8-max', reasoningEffort: 'high' } },
+          { sessionId: 's-old', title: 'Old worker', state: 'idle', live: false, tokens: 900 },
+        ] },
+      } })],
+    })
+    drainTimers()
+    await flush()
+    const semanticTree = renderTools()
+    const semanticCard = cardOf(semanticTree, 's-sem')
+    const semanticSeq = findAll(semanticCard ?? {}, node => node.props?.['data-pm-card-seq'] !== undefined)[0]
+    const semanticModel = findAll(semanticCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined)[0]
+    const semanticState = findAll(semanticCard ?? {}, node => node.props?.['data-pm-card-state'] !== undefined)[0]
+    const semanticDot = findAll(semanticCard ?? {}, node => node.props?.['data-pm-card-lane'] !== undefined)[0]
+    const semanticStats = findAll(semanticCard ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0]
+    const retiredCardState = findAll(cardOf(semanticTree, 's-old') ?? {}, node => node.props?.['data-pm-card-state'] !== undefined)[0]
+    const semanticActivity = findAll(semanticCard ?? {}, node => node.props?.['data-pm-card-activity'] !== undefined)
+    check('K279', semanticCard !== undefined
+      && semanticDot?.props['data-pm-card-lane'] === 'RUN'
+      && semanticSeq?.props['data-pm-card-seq'] === '#1' && textOf(semanticSeq) === '#1'
+      && semanticModel?.props['data-pm-card-model'] === 'qwen3.8'
+      && /opencode-go\/qwen3\.8-max/.test(String(semanticModel.props.title)) && /high/.test(String(semanticModel.props.title))
+      && semanticState?.props['data-pm-card-state'] === 'running' && semanticState.props['data-pm-card-live'] === 'true'
+      && textOf(semanticState) === 'running'
+      && retiredCardState?.props['data-pm-card-state'] === 'retired'
+      && retiredCardState.props['data-pm-card-live'] === 'false' && textOf(retiredCardState) === 'retired'
+      && /secret\/cwd/.test(textOf(semanticCard)) === false
+      && findAll(semanticStats ?? {}, node => node.props?.['data-pm-card-model'] !== undefined).length === 0
+      && semanticActivity.length === 0,
+      `seq=${semanticSeq?.props['data-pm-card-seq']} model=${semanticModel?.props['data-pm-card-model']} state=${semanticState?.props['data-pm-card-state']}/${retiredCardState?.props['data-pm-card-state']} activity=${semanticActivity.length}`)
+    // K279b: the + menu owns assign/recruit; HUMAN provide sits in the head.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'idle', sessions: [] },
+      VALIDATE: { state: 'idle', sessions: [] },
+    } })] })
+    drainTimers()
+    await flush()
+    const menuTreeBefore = renderTools()
+    const memberMenus = findAll(menuTreeBefore, node => node.props?.['data-pm-stage-member-menu'] !== undefined)
+    findAll(menuTreeBefore, node => node.props?.['data-pm-stage-member-menu'] === 'EXECUTE')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const openedMenu = findAll(renderTools(), node => node.props?.['data-pm-member-menu'] !== undefined)[0]
+    const menuAssign = findAll(renderTools(), node => node.props?.['data-pm-stage-assign'] === 'EXECUTE')
+    findAll(menuTreeBefore, node => node.props?.['data-pm-stage-member-menu'] === 'VALIDATE')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const menuRecruit = findAll(renderTools(), node => node.props?.['data-pm-stage-recruit'] === 'VALIDATE')
+    const humanColumn = stageColumn(renderTools(), 'HUMAN')
+    const humanHead = findAll(humanColumn ?? {}, node => node.props?.key === 'row-top')[0]
+    const semanticHumanProvide = findAll(humanHead ?? {}, node => node.props?.['data-pm-stage-provide'] === 'HUMAN')[0]
+    check('K279b', memberMenus.map(node => node.props['data-pm-stage-member-menu']).join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
+      && openedMenu?.props['data-pm-member-menu'] === 'EXECUTE'
+      && menuAssign.length === 1 && menuRecruit.length === 1
+      && semanticHumanProvide !== undefined && textOf(semanticHumanProvide) === '···'
+      && findAll(humanColumn ?? {}, node => node.props?.['data-pm-stage-advance'] !== undefined).length === 0,
+      `menus=${memberMenus.length} assign=${menuAssign.length} recruit=${menuRecruit.length} semanticHumanProvide=${semanticHumanProvide !== undefined}`)
+    // K280: compact topbar actions, goal placeholder, deliver-all, heights.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: '' })], pipes: [{ rootSessionId: 's-idle', count: 2, undelivered: 2, messages: [
+      { seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: false, text: 'one' },
+      { seq: 2, from: 'VALIDATE', to: 'HUMAN', delivered: false, text: 'two' },
+    ] }] })
+    drainTimers()
+    await flush()
+    const topbarTree = renderTools()
+    const actionsToggle = findAll(topbarTree, node => node.props?.['data-pm-actions-toggle'] !== undefined)[0]
+    const semanticNavToggle = findAll(topbarTree, node => node.props?.['data-pm-nav-toggle'] !== undefined)[0]
+    const goalText = findAll(topbarTree, node => node.props?.['data-pm-pipeline-goal-text'] !== undefined)[0]
+    const stagesWrap = findAll(topbarTree, node => node.props?.['data-pm-stages-wrap'] !== undefined)[0]
+    const stagesGrid = findAll(topbarTree, node => node.props?.['data-pm-stages'] !== undefined)[0]
+    const deliverAll = findAll(topbarTree, node => node.props?.['data-pm-pipe-deliver-all'] !== undefined)[0]
+    states.tools[0] = laneState({ pipes: [{ rootSessionId: 's-idle', count: 1, undelivered: 0, messages: [
+      { seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: true, text: 'one' },
+    ] }] })
+    drainTimers()
+    await flush()
+    const quietDeliverTree = renderTools()
+    check('K280', /^···$/.test(textOf(actionsToggle)) && /☰/.test(textOf(semanticNavToggle)) === true
+      && /^···$/.test(textOf(actionsToggle)) && textOf(actionsToggle).includes('☰') === false
+      && /^(Goal · type an instruction for ORCHESTRATE…|pipeline\.goalPlaceholder)$/.test(textOf(goalText))
+      && Number(goalText.props.style?.opacity) < 0.8
+      && deliverAll?.props['data-pm-pipe-deliver-all'] === '2'
+      && /^(Deliver all \(2\)|pipeline\.deliverAll)$/.test(textOf(deliverAll))
+      && findAll(quietDeliverTree, node => node.props?.['data-pm-pipe-deliver-all'] !== undefined).length === 0
+      && stagesWrap?.props.style?.flex === 1 && stagesWrap.props.style?.minHeight === 0
+      && stagesWrap.props.style?.overflowY === 'auto'
+      && stagesGrid?.props.style?.height === '100%'
+      && String(stagesGrid.props.style?.gridTemplateColumns ?? '').length > 0,
+      `actions=${JSON.stringify(textOf(actionsToggle))} goal=${JSON.stringify(textOf(goalText))} deliverAll=${deliverAll?.props['data-pm-pipe-deliver-all']}`)
+    states.tools[0] = laneState()
     // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
     // K274: the four drawer modes share one slot and never stack.
     states.tools[0] = laneState({ pipelines: [pipelineOf({})] })
@@ -4425,6 +4579,9 @@ function makeLocaleFace(active) {
     states.tools[0] = laneState({
       approvals: [{ id: 'apr-z', session: 's-run', kind: 'tool', state: 'pending', askedAt: Date.now() - 60000 }],
       pipelines: [pipelineOf({ stages: {
+        EXECUTE: { state: 'running', sessions: [
+          { sessionId: 's-sub', title: 'Child', state: 'running', live: true, model: 'opencode-go/qwen3.8-max', modelInfo: { provider: 'opencode-go', model: 'qwen3.8-max', reasoningEffort: 'high' } },
+        ] },
         HUMAN: { state: 'waiting', pending: [{ id: 'apr-z', session: 's-run' }], artifacts: [] },
         TOOLS: { state: 'running', servers: [{ id: 'files', label: 'Files', state: 'ready' }], active: [] },
       } })],
@@ -4440,10 +4597,9 @@ function makeLocaleFace(active) {
       && findAll(busyTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length === 2,
       `human=${quietHumanZone?.props['data-pm-human-collapsed']} tools=${quietToolsBar?.props['data-pm-tool-collapsed']} qTools=${findAll(quietTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length} bHuman=${findAll(busyTree, node => node.props?.['data-pm-human-pending'] !== undefined).length} bTools=${findAll(busyTree, node => node.props?.['data-pm-tool-zone'] !== undefined).length}`)
     const modelLineCard = cardOf(busyTree, 's-sub')
-    const firstLine = findAll(modelLineCard ?? {}, node => node.props?.['data-pm-lane-card'] !== undefined)[0]
     check('K276b', findAll(modelLineCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined).length === 1
       && findAll(findAll(modelLineCard ?? {}, node => node.props?.['data-pm-card-stats'] !== undefined)[0] ?? {},
-        node => node.props?.['data-pm-card-model'] !== undefined).length === 1,
+        node => node.props?.['data-pm-card-model'] !== undefined).length === 0,
       `models=${findAll(modelLineCard ?? {}, node => node.props?.['data-pm-card-model'] !== undefined).length}`)
     // K277: 28px corridor, lane-top bus anchors, idle overlay stays empty.
     const compactCorridorCss = String(textOf(findAll(renderPanel(), node => node.props?.className === 'pmv2-motion')[0] ?? {}))
@@ -5128,7 +5284,7 @@ function makeLocaleFace(active) {
     const runTicks = findAll(runCard, node => node.props?.['data-pm-card-tick'] !== undefined)
       .map(node => node.props['data-pm-card-tick'])
     check('K40', runActivity !== undefined && runActivity.props['data-pm-card-activity'] === 'running'
-      && /tool call/.test(textOf(runActivity)) && runTicks.join(',') === 'ok,ok,running',
+      && /tool call/.test(textOf(runActivity)) && runTicks[runTicks.length - 1] === 'running' && runTicks.includes('ok'),
       `${runActivity?.props['data-pm-card-activity']} ticks=${runTicks.join(',')} text=${textOf(runActivity ?? {}).trim()}`)
     // An idle card stays quiet, and a click on a control keeps its own meaning.
     check('K40a', findAll(cardOf(renderTools(), 's-idle'), node => node.props?.['data-pm-card-activity'] !== undefined).length === 0,

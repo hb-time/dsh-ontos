@@ -704,14 +704,16 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     && recruited.data.stage === 'EXECUTE'
     && activation.provider === 'spawn' && activation.delivery === 'caller'
     && activation.parent.id === 'root'
-    && activation.label === 'pipeline EXECUTE recruit'
+    && /^pipeline EXECUTE · /.test(activation.label)
+    && typeof recruited.data.displayName === 'string' && recruited.data.displayName.length > 0
     && Array.isArray(activation.prompt) && activation.prompt[0]?.type === 'text'
+    && /^fix module B\n/.test(activation.prompt[0].text)
     && /\[stage contract\]/.test(activation.prompt[0].text)
     && /module B fixed/.test(activation.prompt[0].text)
     && /tests green/.test(activation.prompt[0].text)
     && /\[unread stage messages\]/.test(activation.prompt[0].text)
     && /module B failed the acceptance check/.test(activation.prompt[0].text)
-    && /fix module B$/.test(activation.prompt[0].text),
+    && /\[stage role\] You are the EXECUTE stage/.test(activation.prompt[0].text),
     JSON.stringify({ data: recruited.data, prompt: activation?.prompt?.[0]?.text?.slice(0, 220) }))
   const statusAfter = scenario.pipelineProvider.get(scenario.hub, 'root').status
   check('P115c', statusAfter.stages.EXECUTE.sessions.some(member => member.sessionId === 'recruit-1')
@@ -2704,6 +2706,58 @@ const MODEL_ROUTING_FIXTURE = {
     && meters.cold1 === undefined && meters.cold3 !== undefined,
     JSON.stringify(Object.keys(meters)))
   scenario.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // Semantic member naming: instruction first in the prompt, role template
+  // last, auto/explicit displayName capped at 14 glyphs, memberMeta persisted.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-member-meta-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const subagents = fakeSubagents()
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), subagents }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  await writer.hub.sync({}, { force: true })
+  const matter = await writer.hub.get(makeUri('pipeline', 'root'))
+  const frontend = await writer.pipelineProvider.actions.recruit(writer.hub, matter.data, {
+    stage: 'EXECUTE', role: 'frontend', force: true,
+    instruction: 'Fix the frame pacing in the HUD',
+  })
+  const activation = subagents.activations[0]
+  check('P152', frontend.ok === true && typeof frontend.data.displayName === 'string'
+    && Array.from(frontend.data.displayName).length <= 14
+    && /^前端 · /.test(frontend.data.displayName)
+    && /^Fix the frame pacing in the HUD\n/.test(activation.prompt[0].text)
+    && /\[stage role\] You are the EXECUTE stage/.test(activation.prompt[0].text)
+    && /^pipeline EXECUTE · /.test(activation.label),
+    JSON.stringify({ displayName: frontend.data.displayName, label: activation.label, head: activation.prompt[0].text.slice(0, 80) }))
+  const explicit = await writer.pipelineProvider.actions.recruit(writer.hub, matter.data, {
+    stage: 'EXECUTE', force: true, displayName: '自定义名字超过十四字自动截断测试',
+  })
+  check('P152b', explicit.ok === true && Array.from(explicit.data.displayName).length <= 14
+    && explicit.data.displayName.startsWith('自定义名字'),
+    JSON.stringify(explicit.data.displayName))
+  const auto = await writer.pipelineProvider.actions.recruit(writer.hub, matter.data, {
+    stage: 'VALIDATE', force: true, role: 'default',
+  })
+  const status = writer.pipelineProvider.get(writer.hub, 'root').status
+  const members = status.stages.EXECUTE.sessions
+  const metaMember = members.find(member => member.sessionId === frontend.data.recruited)
+  check('P152c', auto.ok === true && /^只读验收 · R\d+$/.test(auto.data.displayName)
+    && metaMember?.memberMeta?.displayName === frontend.data.displayName
+    && metaMember?.memberSeq === frontend.data.spawnSeq,
+    JSON.stringify({ auto: auto.data.displayName, meta: metaMember?.memberMeta }))
+  writer.flush()
+  writer.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), mainSeeds,
+    { stateFile: statePath, modelRouting: MODEL_ROUTING_FIXTURE })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status.stages.EXECUTE.sessions
+    .find(member => member.sessionId === frontend.data.recruited)
+  check('P153', restored?.memberMeta?.displayName === frontend.data.displayName
+    && restored?.memberMeta?.role === 'frontend'
+    && restored?.memberMeta?.round >= 1 && restored?.memberMeta?.spawnSeq >= 1,
+    JSON.stringify(restored?.memberMeta ?? null))
+  reader.dispose()
   rmSync(dir, { recursive: true, force: true })
 }
 
