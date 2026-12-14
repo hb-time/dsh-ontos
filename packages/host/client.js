@@ -192,6 +192,12 @@ window.__ModuleLoader__.load({
       'pipeline.budgetEdit': 'Edit turn budget',
       'pipeline.toolServersEmpty': 'No MCP / sandbox servers',
       'pipeline.recentCalls': 'Recent calls',
+      'pipeline.thisRound': 'this round',
+      'pipeline.policyNone': 'preset: none',
+      'pipeline.lastVerdictLabel': 'last verdict',
+      'pipeline.runningCalls': 'Running calls',
+      'pipeline.noRunningCalls': 'no running calls',
+      'pipeline.recentHistory': 'Recent history',
       'pipeline.healthLabel': 'Health',
       'pipeline.health.ok': 'ok',
       'pipeline.health.blocked': 'blocked',
@@ -644,6 +650,12 @@ window.__ModuleLoader__.load({
       'pipeline.budgetEdit': '编辑回合预算',
       'pipeline.toolServersEmpty': '未接入 MCP / Sandbox 服务',
       'pipeline.recentCalls': '最近调用',
+      'pipeline.thisRound': '本轮',
+      'pipeline.policyNone': '预设：未设置',
+      'pipeline.lastVerdictLabel': '最近判定',
+      'pipeline.runningCalls': '运行中调用',
+      'pipeline.noRunningCalls': '没有运行中的调用',
+      'pipeline.recentHistory': '历史调用',
       'pipeline.healthLabel': '健康',
       'pipeline.health.ok': '正常',
       'pipeline.health.blocked': '阻塞',
@@ -2210,6 +2222,8 @@ window.__ModuleLoader__.load({
   filter: saturate(0.55);
 }
 .pmv2-tabular, .pmv2-tabular * { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+.pmv2-card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pmv2-link { transition: opacity 160ms ease; }
 .pmv2-lane-head-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pmv2-lane-head-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pmv2-session-badge { display: inline-flex; align-items: center; gap: 3px; flex: none; }
@@ -2429,6 +2443,30 @@ window.__ModuleLoader__.load({
       if (stripped.length > 0) return stripped
       return `${translate('pipeline.cardRole')} #${Number(index) + 1}`
     }
+    /** Rounded orthogonal bus path used by the neural layer (no card crossing). */
+    function roundedPolyline(points, radius = 6) {
+      if (points.length < 2) return ''
+      let path = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`
+      for (let index = 1; index < points.length; index += 1) {
+        const previous = points[index - 1]
+        const current = points[index]
+        if (index === points.length - 1) {
+          path += ` L ${current.x.toFixed(1)} ${current.y.toFixed(1)}`
+          break
+        }
+        const next = points[index + 1]
+        const inLength = Math.hypot(current.x - previous.x, current.y - previous.y)
+        const outLength = Math.hypot(next.x - current.x, next.y - current.y)
+        const r = Math.max(1, Math.min(radius, inLength / 2, outLength / 2))
+        const inX = current.x - (current.x - previous.x) / (inLength || 1) * r
+        const inY = current.y - (current.y - previous.y) / (inLength || 1) * r
+        const outX = current.x + (next.x - current.x) / (outLength || 1) * r
+        const outY = current.y + (next.y - current.y) / (outLength || 1) * r
+        path += ` L ${inX.toFixed(1)} ${inY.toFixed(1)} Q ${current.x.toFixed(1)} ${current.y.toFixed(1)} ${outX.toFixed(1)} ${outY.toFixed(1)}`
+      }
+      return path
+    }
+
     /** Eased 400ms counter animation by mutating textContent; tests render settled text. */
     const counterPrev = new WeakMap()
     function animateCounter(node, target, format) {
@@ -4947,10 +4985,14 @@ window.__ModuleLoader__.load({
                 // active list; the selected root is always present (its group).
                 const live = visiblePipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
                 const archived = visiblePipelineStatuses.filter(entry => asRecord(entry).terminated === true)
-                const optionOf = entry => h('option', {
-                  key: asText(entry.rootSessionId) ?? asText(entry.title) ?? '',
-                  value: asText(entry.rootSessionId) ?? '',
-                }, `${asText(entry.title) ?? asText(entry.rootSessionId) ?? ''} · ${asText(entry.rootSessionId) ?? ''}`)
+                const optionOf = entry => {
+                  const rootId = asText(entry.rootSessionId) ?? ''
+                  const title = asText(entry.title) ?? rootId
+                  const shortTitle = title.length > 32 ? `${title.slice(0, 32)}…` : title
+                  return h('option', {
+                    key: rootId, value: rootId, title: `${title} · ${rootId}`,
+                  }, `${shortTitle} · #${rootId.replace(/^session-/, '').slice(-6)}`)
+                }
                 const groups = []
                 if (live.length > 0) {
                   groups.push(h('optgroup', {
@@ -5256,6 +5298,12 @@ window.__ModuleLoader__.load({
           // Expansion only applies while the ring actually needs it; switching
           // to a short pipeline always renders the recent view.
           const expanded = pipeExpanded && messages.length > 5
+          const orderedMessages = [...messages].sort((left, right) => {
+            const leftDelivered = asRecord(left).delivered === true ? 1 : 0
+            const rightDelivered = asRecord(right).delivered === true ? 1 : 0
+            if (leftDelivered !== rightDelivered) return leftDelivered - rightDelivered
+            return (Number(asRecord(right).seq) || 0) - (Number(asRecord(left).seq) || 0)
+          })
           return h('section', {
             key: 'pipe',
             'data-pm-pipe': pipelineRoot,
@@ -5274,10 +5322,16 @@ window.__ModuleLoader__.load({
           }, [
             h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
               h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.pipe')),
-              h('span', { key: 'count', style: captionStyle }, `· ${messages.length}`),
+              h('span', { key: 'count', style: { ...captionStyle, ...TABULAR } }, `· ${messages.length}`),
+              h('span', { key: 'sep', style: { ...captionStyle, opacity: 0.4 } }, '·'),
               undelivered > 0
-                ? h('span', { key: 'undelivered', 'data-pm-pipe-undelivered-badge': String(undelivered), style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)' } },
-                  translate('pipeline.undelivered', { count: undelivered }))
+                ? h('span', {
+                  key: 'undelivered', 'data-pm-pipe-undelivered-badge': String(undelivered),
+                  style: {
+                    ...captionStyle, ...TABULAR, flex: 'none', color: 'var(--dsw-alias-state-warn-primary)',
+                    border: '1px solid var(--dsw-alias-state-warn-primary)', borderRadius: 999, padding: '0 6px',
+                  },
+                }, translate('pipeline.undelivered', { count: undelivered }))
                 : null,
               (() => {
                 const overflow = asRecord(pipeStatus?.overflow)
@@ -5330,7 +5384,7 @@ window.__ModuleLoader__.load({
                 style: expanded
                   ? { display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 180, overflowY: 'auto', paddingRight: 2 }
                   : { display: 'flex', flexDirection: 'column', gap: 3 },
-              }, (expanded ? messages : messages.slice(-5)).map(message => {
+              }, (expanded ? orderedMessages : orderedMessages.slice(0, 5)).map(message => {
                 const seq = asRecord(message).seq
                 const to = asText(asRecord(message).to) ?? ''
                 const target = stageSessions(to)[0]
@@ -5348,7 +5402,7 @@ window.__ModuleLoader__.load({
                   title: target === undefined ? '' : `${translate('pipeline.to')} ${target.title}`,
                   'data-pm-pipe-delivered': asRecord(message).delivered === true ? '1' : '0',
                   style: {
-                    display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0,
+                    position: 'relative', display: 'flex', alignItems: 'baseline', gap: 5, fontSize: 11, minWidth: 0,
                     cursor: target === undefined ? 'default' : 'pointer',
                     padding: '2px 6px', borderRadius: 'var(--dsw-radius-sm)',
                     border: '1px solid var(--dsw-alias-border-l1)',
@@ -5380,6 +5434,11 @@ window.__ModuleLoader__.load({
                       style: withDisabled({ ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10 }, busy !== ''),
                       onClick: () => pipeAction(`pipe-deliver-${String(seq ?? '')}`, 'deliver', { seq }, translate('pipeline.provided')),
                     }, translate('pipeline.deliver')),
+                  h('span', {
+                    key: 'port', 'data-port-key': `pipe:${String(seq ?? '')}`,
+                    'data-port-edge': 'bottom', 'aria-hidden': 'true',
+                    style: { position: 'absolute', left: '50%', bottom: -1, width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-border-l1)' },
+                  }),
                 ].filter(Boolean))
               }))
           ])
@@ -5468,9 +5527,9 @@ window.__ModuleLoader__.load({
                 background: 'var(--dsw-alias-bg-layer-2, transparent)',
               },
             }, [
-              h('div', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.recentCalls')),
+              h('div', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.runningCalls')),
               active.length === 0
-                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.8 } }, translate('pipeline.noTools'))
+                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.8 } }, translate('pipeline.noRunningCalls'))
                 : null,
               ...active.slice(0, 8).map((call, index) => h('div', {
                 key: `a-${index}`,
@@ -5489,10 +5548,15 @@ window.__ModuleLoader__.load({
                   setInspector({ kind: 'tool', call })
                 },
                 style: {
-                  display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '3px 6px', cursor: 'pointer',
+                  position: 'relative', display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, padding: '3px 6px', cursor: 'pointer',
                   border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
                 },
               }, [
+                h('span', {
+                  key: 'port', 'data-port-key': `tool:${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
+                  'data-port-edge': 'left', 'aria-hidden': 'true',
+                  style: { position: 'absolute', left: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-serial-border-l1, var(--dsw-alias-border-l1))' },
+                }),
                 h('span', {
                   key: 'tool', style: { fontWeight: 600, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
                 }, asText(asRecord(call).toolName) ?? 'tool'),
@@ -5502,6 +5566,27 @@ window.__ModuleLoader__.load({
                 }),
                 sessionBadge(asText(asRecord(call).sessionId) ?? ''),
                 h('span', { key: 'age', className: 'pmv2-tabular', style: { ...captionStyle, flex: 'none', marginLeft: 'auto' } }, waitingAge(asRecord(call).at)),
+              ])),
+            ]),
+            asArray(asRecord(meta).recent).length === 0 ? null : h('div', {
+              key: 'history', 'data-pm-tool-zone': 'history',
+              style: {
+                display: 'flex', flexDirection: 'column', gap: 2, padding: '5px 6px',
+                border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                background: 'var(--dsw-alias-bg-layer-2, transparent)',
+              },
+            }, [
+              h('div', { key: 'title', style: { ...captionStyle, fontWeight: 600, opacity: 0.75 } }, translate('pipeline.recentHistory')),
+              asArray(asRecord(meta).recent).length === 0
+                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.6 } }, translate('pipeline.noTools'))
+                : null,
+              ...asArray(asRecord(meta).recent).slice(0, 6).map((call, index) => h('div', {
+                key: `h-${index}`, 'data-pm-tool-recent': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
+                style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, opacity: 0.55, padding: '1px 2px' },
+              }, [
+                h('span', { key: 'tool', style: { flex: 'none' } }, asText(asRecord(call).toolName) ?? 'tool'),
+                sessionBadge(asText(asRecord(call).sessionId) ?? ''),
+                h('span', { key: 'age', className: 'pmv2-tabular', style: { flex: 'none', marginLeft: 'auto' } }, waitingAge(asRecord(call).at)),
               ])),
             ]),
           ])
@@ -5617,8 +5702,12 @@ window.__ModuleLoader__.load({
           }
           blocks.push(h('div', {
             key: 'pending-zone', 'data-pm-human-zone': 'pending',
-            style: ZONE_STYLE,
+            style: { ...ZONE_STYLE, position: 'relative' },
           }, [
+            h('span', {
+              key: 'port', 'data-port-key': 'human', 'data-port-edge': 'left', 'aria-hidden': 'true',
+              style: { position: 'absolute', left: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-border-l1)' },
+            }),
             h('div', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.pendingZone')),
             ...pendingZone,
           ]))
@@ -6287,19 +6376,6 @@ window.__ModuleLoader__.load({
                     style: { ...captionStyle, padding: '6px 8px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)' },
                   }, `${entry.title} · ${entry.state}`)
                   : renderCard(entry.agent, index, stage)))),
-            (() => {
-              if (stage !== 'VALIDATE') return null
-              const validation = asRecord(stageObject.verdict ?? pipeline.validation)
-              const verdict = asText(validation.verdict)
-              if (verdict === undefined) return null
-              const round = Number(validation.round) || 0
-              const label = verdict === 'pass' ? translate('pipeline.verdictPass') : translate('pipeline.verdictSendBack')
-              return h('div', {
-                key: 'verdict', 'data-pm-stage-verdict': verdict,
-                title: asText(validation.note) ?? '',
-                style: { ...captionStyle, color: verdict === 'pass' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)' },
-              }, [`${translate('pipeline.verdictLabel')}: ${label}` + (round > 0 ? ` · ${translate('pipeline.verdictRound', { count: round })}` : '')])
-            })(),
             stage === 'VALIDATE' ? noteFor('gate-pass') : null,
             stage === 'VALIDATE' ? noteFor('gate-sendback') : null,
             stage === 'VALIDATE'
@@ -6310,13 +6386,17 @@ window.__ModuleLoader__.load({
                 const verdictLabel = verdict === undefined ? translate('pipeline.gateNeedMember')
                   : verdict === 'pass' ? translate('pipeline.verdictPass') : translate('pipeline.verdictSendBack')
                 return h('div', {
-                  key: 'gate', 'data-pm-stage-gate': '1',
+                  key: 'gate', 'data-pm-stage-gate': '1', 'data-pm-stage-verdict': verdict ?? 'none',
                   style: {
-                    display: 'flex', flexDirection: 'column', gap: 5, padding: '5px 7px',
+                    position: 'relative', display: 'flex', flexDirection: 'column', gap: 5, padding: '5px 7px',
                     border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
                     background: 'var(--dsw-alias-bg-layer-2, transparent)',
                   },
                 }, [
+                  h('span', {
+                    key: 'gate-port', 'data-port-key': 'gate', 'data-port-edge': 'right', 'aria-hidden': 'true',
+                    style: { position: 'absolute', right: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-border-l1)' },
+                  }),
                   h('div', { key: 'head', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
                   h('div', { key: 'row-chips', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
                     h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.gateLabel')),
@@ -6324,25 +6404,22 @@ window.__ModuleLoader__.load({
                       translate('pipeline.verdictRound', { count: round })),
                     (() => {
                       const preset = asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset)
-                      return preset === undefined
-                        ? null
-                        : h('span', {
-                          key: 'policy',
-                          'data-pm-stage-policy': preset,
-                          title: translate('pipeline.policyHint'),
-                          style: { ...captionStyle, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
-                        }, translate('pipeline.policyPreset', { preset }))
+                      return h('button', {
+                        key: 'policy', type: 'button',
+                        'data-pm-stage-policy': preset ?? 'none',
+                        'data-pm-stage-policy-edit': '1',
+                        title: translate('pipeline.policyHint'),
+                        style: {
+                          ...buttonStyle, minHeight: 18, padding: '0 6px', fontSize: 10, flex: 'none',
+                          color: 'var(--dsw-alias-state-business-primary)',
+                          borderColor: 'var(--dsw-alias-state-business-primary)',
+                        },
+                        onClick: () => {
+                          setPolicyDraft(preset ?? '')
+                          setPolicyEditing(current => !current)
+                        },
+                      }, (preset === undefined ? translate('pipeline.policyNone') : translate('pipeline.policyPreset', { preset })) + ' ✎')
                     })(),
-                    h('button', {
-                      key: 'policy-edit', type: 'button',
-                      'data-pm-stage-policy-edit': '1',
-                      title: translate('pipeline.policyHint'),
-                      style: { ...buttonStyle, minHeight: 18, padding: '0 5px', fontSize: 10, flex: 'none' },
-                      onClick: () => {
-                        setPolicyDraft(asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset) ?? '')
-                        setPolicyEditing(current => !current)
-                      },
-                    }, translate('pipeline.policyEdit')),
                     policyEditing
                       ? h('span', { key: 'policy-editor', style: { display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none' } }, [
                         h('input', {
@@ -6396,7 +6473,7 @@ window.__ModuleLoader__.load({
                         color: verdict === undefined ? 'var(--dsw-alias-label-secondary)'
                           : verdict === 'pass' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)',
                       },
-                    }, verdictLabel),
+                    }, `${translate('pipeline.lastVerdictLabel')}: ${verdictLabel}`),
                     h('label', {
                       key: 'auto', title: translate('pipeline.gateAuto'),
                       style: { ...captionStyle, display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none', cursor: 'pointer' },
@@ -6469,6 +6546,11 @@ window.__ModuleLoader__.load({
         }
 
         const neuralDescriptors = () => {
+          const laneOfSession = sessionId => {
+            const stage = stageOfSession(sessionId)
+            if (stage !== undefined) return stage
+            return sessionId === pipelineRoot ? 'ORCHESTRATE' : 'EXECUTE'
+          }
           const list = []
           const seen = new Set()
           const push = descriptor => {
@@ -6487,6 +6569,7 @@ window.__ModuleLoader__.load({
             push({
               key: `live-tool:${sessionId}:${toolName}`, kind: 'tool', tone: 'exec-tool',
               from: `card-right:${sessionId}`, to: `tool:${sessionId}:${toolName}`, live: true,
+              fromLane: laneOfSession(sessionId), toLane: 'TOOLS',
             })
           }
           // Transient events synthesized by the 2s snapshot diff.
@@ -6495,11 +6578,11 @@ window.__ModuleLoader__.load({
             const kind = asText(record.kind)
             if (kind === 'dispatch') {
               const target = asText(record.target) ?? ''
-              push({ key: `dispatch:${record.id}`, kind: 'dispatch', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${target}` })
+              push({ key: `dispatch:${record.id}`, kind: 'dispatch', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${target}`, fromLane: 'ORCHESTRATE', toLane: laneOfSession(target) })
             } else if (kind === 'tool') {
               const sessionId = asText(record.sessionId) ?? ''
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `pulse:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${sessionId}`, to: `tool:${sessionId}:${toolName}` })
+              push({ key: `pulse:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${sessionId}`, to: `tool:${sessionId}:${toolName}`, fromLane: laneOfSession(sessionId), toLane: 'TOOLS' })
             } else if (kind === 'pipe') {
               const seq = asText(record.seq) ?? ''
               const toStage = asText(record.to) ?? ''
@@ -6514,11 +6597,13 @@ window.__ModuleLoader__.load({
                 tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate',
                 from: sourceSession === undefined ? `pipe:${seq}` : `card-right:${sourceSession}`,
                 to: `pipe:${seq}`,
+                fromLane: fromStage === '' ? 'EXECUTE' : fromStage, toLane: fromStage === '' ? 'EXECUTE' : fromStage,
               })
               push({
                 key: `pipe-out:${seq}`, kind: 'pipe',
                 tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate',
                 from: `pipe:${seq}`, to,
+                fromLane: fromStage === '' ? 'EXECUTE' : fromStage, toLane: toStage === 'HUMAN' ? 'HUMAN' : toStage,
               })
             } else if (kind === 'pipe-deliver') {
               const seq = asText(record.seq) ?? ''
@@ -6527,11 +6612,11 @@ window.__ModuleLoader__.load({
               const to = targetSession === undefined
                 ? toStage === 'HUMAN' ? 'human' : 'gate'
                 : `card-left:${targetSession}`
-              push({ key: `deliver:${seq}`, kind: 'pipe', tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate', from: `pipe:${seq}`, to })
+              push({ key: `deliver:${seq}`, kind: 'pipe', tone: toStage === 'EXECUTE' ? 'verdict-back' : toStage === 'HUMAN' ? 'validate-human' : 'exec-validate', from: `pipe:${seq}`, to, fromLane: toStage === 'HUMAN' ? 'HUMAN' : toStage, toLane: toStage === 'HUMAN' ? 'HUMAN' : toStage })
             } else if (kind === 'tool-return') {
               const sessionId = asText(record.sessionId) ?? ''
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `return:${sessionId}:${toolName}:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `tool:${sessionId}:${toolName}`, to: `card-right:${sessionId}` })
+              push({ key: `return:${sessionId}:${toolName}:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `tool:${sessionId}:${toolName}`, to: `card-right:${sessionId}`, fromLane: 'TOOLS', toLane: laneOfSession(sessionId) })
             } else if (kind === 'verdict') {
               const pass = asText(record.verdict) === 'pass'
               const targetSession = pass ? undefined : stageSessions('EXECUTE').find(entry => entry.live !== false)?.sessionId
@@ -6539,17 +6624,18 @@ window.__ModuleLoader__.load({
                 key: `verdict:${record.id}`, kind: 'verdict',
                 tone: pass ? 'validate-human' : 'verdict-back',
                 from: 'gate', to: pass ? 'human' : targetSession === undefined ? 'gate' : `card-left:${targetSession}`,
+                fromLane: 'VALIDATE', toLane: pass ? 'HUMAN' : laneOfSession(targetSession ?? ''),
               })
             }
           }
           // Hover X-Ray: lineage + every live tool + pipe row of the hovered session.
           if (xraySession !== null) {
-            push({ key: `xray-lineage:${xraySession}`, kind: 'lineage', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${xraySession}` })
+            push({ key: `xray-lineage:${xraySession}`, kind: 'lineage', tone: 'orch-exec', from: `card-right:${pipelineRoot}`, to: `card-left:${xraySession}`, fromLane: 'ORCHESTRATE', toLane: laneOfSession(xraySession) })
             for (const call of activeCalls) {
               const record = asRecord(call)
               if (asText(record.sessionId) !== xraySession) continue
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `xray-tool:${xraySession}:${toolName}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${xraySession}`, to: `tool:${xraySession}:${toolName}` })
+              push({ key: `xray-tool:${xraySession}:${toolName}`, kind: 'tool', tone: 'exec-tool', from: `card-right:${xraySession}`, to: `tool:${xraySession}:${toolName}`, fromLane: laneOfSession(xraySession), toLane: 'TOOLS' })
             }
           }
           return list
@@ -6634,38 +6720,24 @@ window.__ModuleLoader__.load({
             if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return
             const base = root.getBoundingClientRect()
             const coords = {}
-            const put = (key, node, edge) => {
-              if (node === null || node === undefined) return
+            // Ports only: every cable terminates on a dedicated edge element,
+            // so it can never start in the middle of a label or a button.
+            for (const node of root.querySelectorAll('[data-port-key]')) {
+              const key = node.getAttribute('data-port-key')
+              if (key === null) continue
               const rect = node.getBoundingClientRect()
-              coords[key] = { x: (edge === 'left' ? rect.left : rect.right) - base.left, y: rect.top - base.top + rect.height / 2 }
+              coords[key] = { x: rect.left - base.left + rect.width / 2, y: rect.top - base.top + rect.height / 2 }
             }
-            for (const node of root.querySelectorAll('[data-pm-card-port-left]')) {
-              const id = node.getAttribute('data-pm-card-port-left')
-              if (id === null) continue
-              put(`card-left:${id}`, node, 'left')
-              put(`card-right:${id}`, node, 'right')
-            }
-            for (const node of root.querySelectorAll('[data-pm-tool-active]')) {
-              const key = node.getAttribute('data-pm-tool-active') ?? ''
-              const [sessionId, toolName] = key.split(':')
-              if (sessionId === undefined) continue
-              put(`tool:${sessionId}:${toolName ?? ''}`, node, 'left')
-            }
-            for (const node of root.querySelectorAll('[data-pm-pipe-port-down]')) {
-              const seq = node.getAttribute('data-pm-pipe-port-down')
-              if (seq === null) continue
+            for (const node of root.querySelectorAll('[data-pm-lane-surface]')) {
+              const stage = node.getAttribute('data-pm-lane-surface')
+              if (stage === null) continue
               const rect = node.getBoundingClientRect()
-              coords[`pipe:${seq}`] = { x: rect.left - base.left + rect.width / 2, y: rect.bottom - base.top }
-            }
-            const gate = root.querySelector('[data-pm-stage-gate]')
-            if (gate !== null) {
-              const rect = gate.getBoundingClientRect()
-              coords.gate = { x: rect.right - base.left, y: rect.top - base.top + rect.height / 2 }
-            }
-            const human = root.querySelector('[data-pm-human-zone="artifacts"]') ?? root.querySelector('[data-pm-human-zone="pending"]')
-            if (human !== null) {
-              const rect = human.getBoundingClientRect()
-              coords.human = { x: rect.left - base.left, y: rect.top - base.top + rect.height / 2 }
+              coords[`lane:${stage}`] = {
+                left: rect.left - base.left,
+                right: rect.right - base.left,
+                top: rect.top - base.top,
+                bottom: rect.bottom - base.top,
+              }
             }
             setNeuralGeometry(coords)
           }
@@ -6673,9 +6745,19 @@ window.__ModuleLoader__.load({
           if (typeof window === 'undefined') return undefined
           window.addEventListener('resize', compute)
           window.addEventListener('scroll', compute, true)
+          const observer = typeof ResizeObserver === 'function'
+            ? new ResizeObserver(() => compute())
+            : null
+          try {
+            if (observer !== null && panelRootRef.current !== null) observer.observe(panelRootRef.current)
+            for (const node of panelRootRef.current?.querySelectorAll?.('[data-pm-lane-surface]') ?? []) {
+              observer?.observe(node)
+            }
+          } catch { /* ResizeObserver is best effort */ }
           return () => {
             window.removeEventListener('resize', compute)
             window.removeEventListener('scroll', compute, true)
+            try { observer?.disconnect() } catch { /* ignore */ }
           }
         }, [lanes.value, xraySession, motionEvents])
 
@@ -6693,8 +6775,67 @@ window.__ModuleLoader__.load({
           const from = neuralGeometry[descriptor.from]
           const to = neuralGeometry[descriptor.to]
           if (from === undefined || to === undefined) return ''
-          const dx = Math.max(28, Math.abs(to.x - from.x) * 0.45)
-          return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${(from.x + dx).toFixed(1)} ${from.y.toFixed(1)}, ${(to.x - dx).toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
+          const laneRect = stage => neuralGeometry[`lane:${stage}`]
+          const fromLane = laneRect(descriptor.fromLane)
+          const toLane = laneRect(descriptor.toLane)
+          const indexOf = stage => STAGES.indexOf(stage)
+          const fromIndex = indexOf(descriptor.fromLane ?? '')
+          const toIndex = indexOf(descriptor.toLane ?? '')
+          const direct = () => {
+            const dx = Math.max(24, Math.abs(to.x - from.x) * 0.4)
+            return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${(from.x + dx).toFixed(1)} ${from.y.toFixed(1)}, ${(to.x - dx).toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
+          }
+          // Pipe rows sit above the lanes: descend in the target column's left
+          // gutter instead of cutting across whatever card happens to be there.
+          if (descriptor.from.startsWith('pipe:') && toLane !== undefined) {
+            const corridorY = toLane.top - 6
+            const gutterX = toLane.left - 6
+            return roundedPolyline([
+              { x: from.x, y: from.y },
+              { x: from.x, y: corridorY },
+              { x: gutterX, y: corridorY },
+              { x: gutterX, y: to.y },
+              { x: to.x, y: to.y },
+            ])
+          }
+          if (descriptor.to.startsWith('pipe:') && fromLane !== undefined) {
+            const corridorY = fromLane.top - 6
+            return roundedPolyline([
+              { x: from.x, y: from.y },
+              { x: from.x, y: corridorY },
+              { x: to.x, y: corridorY },
+              { x: to.x, y: to.y },
+            ])
+          }
+          if (fromLane === undefined || toLane === undefined) return direct()
+          const rightward = toLane.left > fromLane.left
+          if (fromIndex >= 0 && toIndex >= 0 && Math.abs(fromIndex - toIndex) > 1) {
+            // Non-adjacent lanes (e.g. ORCHESTRATE -> TOOLS): a public bus below
+            // the lanes, never a straight line through the middle columns.
+            const busY = Math.max(fromLane.bottom, toLane.bottom) + 8
+            const exitX = rightward ? fromLane.right + 6 : fromLane.left - 6
+            const entryX = rightward ? toLane.left - 6 : toLane.right + 6
+            return roundedPolyline([
+              { x: from.x, y: from.y },
+              { x: exitX, y: from.y },
+              { x: exitX, y: busY },
+              { x: entryX, y: busY },
+              { x: entryX, y: to.y },
+              { x: to.x, y: to.y },
+            ])
+          }
+          const exitX = rightward ? fromLane.right + 4 : fromLane.left - 4
+          const entryX = rightward ? toLane.left - 4 : toLane.right + 4
+          const midX = (exitX + entryX) / 2
+          return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${exitX.toFixed(1)} ${from.y.toFixed(1)} C ${midX.toFixed(1)} ${from.y.toFixed(1)}, ${midX.toFixed(1)} ${to.y.toFixed(1)}, ${entryX.toFixed(1)} ${to.y.toFixed(1)} L ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
+        }
+
+        const linkRouteKind = descriptor => {
+          const fromIndex = STAGES.indexOf(descriptor.fromLane ?? '')
+          const toIndex = STAGES.indexOf(descriptor.toLane ?? '')
+          if (descriptor.from.startsWith('pipe:') || descriptor.to.startsWith('pipe:')) return 'pipe'
+          if (fromIndex >= 0 && toIndex >= 0 && Math.abs(fromIndex - toIndex) > 1) return 'bus'
+          return 'gutter'
         }
 
         /** Transparent SVG link layer above the lanes, below popovers. */
@@ -6727,6 +6868,9 @@ window.__ModuleLoader__.load({
               'data-pm-link-kind': descriptor.kind,
               'data-pm-link-from': descriptor.from,
               'data-pm-link-to': descriptor.to,
+              'data-pm-link-from-lane': descriptor.fromLane,
+              'data-pm-link-to-lane': descriptor.toLane,
+              'data-pm-link-route': linkRouteKind(descriptor),
               'data-pm-link-live': descriptor.live === true ? '1' : undefined,
               className: `pmv2-link pmv2-link-${descriptor.kind}${descriptor.live === true ? ' pmv2-link-live' : ''}${transient.has(descriptor.kind) && descriptor.live !== true ? ' pmv2-link-flash' : ''}`,
               stroke: `url(#pmv2-grad-${descriptor.tone})`,
@@ -6952,7 +7096,12 @@ window.__ModuleLoader__.load({
           const lane = pipelineMember?.live === false ? 'IDLE' : laneOf(agent)
           const stageAttr = stage ?? lane
           const rawTitle = asText(status.title) ?? id
-          const title = displayCardTitle(rawTitle, id, index)
+          const titleParts = rawTitle.split(' · ')
+          const titleTail = titleParts.length > 1 ? titleParts[titleParts.length - 1].trim() : ''
+          const tailIsState = /^(idle|running|waiting|busy|空闲|运行中|等待|忙碌)$/i.test(titleTail)
+          if (tailIsState) titleParts.pop()
+          const title = displayCardTitle(titleParts.join(' · '), id, index)
+          const titleState = tailIsState ? titleTail : undefined
           const subagent = status.origin === 'subagent'
           const queue = asRecord(status.queue)
           // A request decided here disappears at once; the next poll would
@@ -7002,6 +7151,7 @@ window.__ModuleLoader__.load({
             className: `pmv2-card ${pipelineMember?.live === false ? 'pmv2-card-retired' : 'pmv2-card-active'}${lane === 'RUN' ? ' pmv2-card-running' : ''}${focusedCard ? ' pmv2-card-focused' : ''}${arrivedCards.has(id) ? ' pmv2-card-arrive' : ''}${bouncedCards.has(id) ? ' pmv2-card-bounce' : ''}${feedback !== null && feedback.key === id && feedback.error !== true ? ' pmv2-card-flash' : ''}`,
             style: {
               ...laneCardStyle,
+              position: 'relative',
               cursor: 'pointer',
               animationDelay: `${Math.min(Number(index), 6) * 24}ms`,
               ...(pipelineMember?.live === false
@@ -7009,41 +7159,36 @@ window.__ModuleLoader__.load({
                 : {}),
             },
           }, [
-            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } }, [
+              h('span', {
+                key: 'port-left', 'data-port-key': `card-left:${id}`, 'data-port-edge': 'left', 'aria-hidden': 'true',
+                style: { position: 'absolute', left: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-border-l1)' },
+              }),
               h('span', {
                 key: 'dot',
                 'data-pm-card-lane': lane,
                 className: lane === 'RUN' ? 'pmv2-dot-run' : lane === 'APPROVE' ? 'pmv2-dot-waiting' : undefined,
                 style: { width: 8, height: 8, borderRadius: 999, background: LANE_COLORS[lane], flex: 'none' },
               }),
-              h('span', { key: 'title', title: rawTitle, style: { fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, title),
+              h('span', {
+                key: 'title', title: rawTitle, className: 'pmv2-card-title',
+                style: { fontSize: 13, fontWeight: 600, minWidth: 0, flex: 1 },
+              }, title),
+              h('span', {
+                key: 'state', 'data-pm-card-state': titleState ?? (pipelineMember?.live === false ? 'retired' : ''),
+                style: {
+                  ...captionStyle, ...TABULAR, flex: 'none', whiteSpace: 'nowrap',
+                  opacity: titleState === undefined ? 0 : 0.8,
+                },
+              }, titleState === undefined ? '' : titleState),
               sessionBadge(id),
               subagent ? h('span', { key: 'sub', style: { ...captionStyle, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)', padding: '0 4px' } }, translate('tools.subagent')) : null,
+              h('span', {
+                key: 'port-right', 'data-port-key': `card-right:${id}`, 'data-port-edge': 'right', 'aria-hidden': 'true',
+                style: { position: 'absolute', right: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-border-l1)' },
+              }),
             ].filter(Boolean)),
             meta === '' ? null : h('div', { key: 'meta', style: { ...captionStyle, fontSize: 11, opacity: 0.55, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, meta),
-            (() => {
-              const lastRun = asRecord(pipelineMember?.lastRun)
-              const at = Number(lastRun.at)
-              if (!Number.isFinite(at)) return null
-              const tools = Number(lastRun.toolCalls) || 0
-              const tokens = Number(lastRun.tokens) || 0
-              const summary = [
-                tools > 0 ? translate('pipeline.cardDigestTools', { count: tools }) : undefined,
-                tokens > 0 ? translate('pipeline.cardDigestTokens', { tokens: formatTokens(tokens) }) : undefined,
-                waitingAge(at),
-              ].filter(Boolean).join(' · ')
-              const excerpt = asText(lastRun.text)
-              return h('div', {
-                key: 'digest', 'data-pm-card-digest': summary,
-                title: excerpt ?? '',
-                style: { ...captionStyle, ...TABULAR, display: 'flex', gap: 4, minWidth: 0, opacity: 0.9 },
-              }, [
-                h('span', { key: 'summary', style: { flex: 'none' } }, summary),
-                excerpt === undefined ? null : h('span', {
-                  key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: 0.75 },
-                }, `— ${excerpt.replace(/\s+/g, ' ').slice(0, 90)}`),
-              ].filter(Boolean))
-            })(),
             (() => {
               const retired = pipelineMember?.live === false
               const stateLabel = retired
@@ -7051,13 +7196,25 @@ window.__ModuleLoader__.load({
                 : stageStateText(asText(pipelineMember?.state) ?? 'idle')
               const tokens = Number(pipelineMember?.tokens) || 0
               const toolCalls = Number(pipelineMember?.toolCalls) || 0
-              const stats = [
-                stateLabel,
-                tokens > 0 ? translate('pipeline.cardTokens', { tokens: formatTokens(tokens) }) : undefined,
-                toolCalls > 0 ? translate('pipeline.cardCalls', { count: toolCalls }) : undefined,
-              ].filter(Boolean).join(' · ')
+              const lastRun = asRecord(pipelineMember?.lastRun)
+              const lastRunAt = Number(lastRun.at)
+              const hasLastRun = Number.isFinite(lastRunAt)
+              const stats = hasLastRun
+                ? [
+                  translate('pipeline.thisRound'),
+                  Number(lastRun.toolCalls) > 0 ? translate('pipeline.cardDigestTools', { count: Number(lastRun.toolCalls) }) : undefined,
+                  Number(lastRun.tokens) > 0 ? translate('pipeline.cardDigestTokens', { tokens: formatTokens(Number(lastRun.tokens)) }) : undefined,
+                  waitingAge(lastRunAt),
+                ].filter(Boolean).join(' · ')
+                : [
+                  stateLabel,
+                  tokens > 0 ? translate('pipeline.cardTokens', { tokens: formatTokens(tokens) }) : undefined,
+                  toolCalls > 0 ? translate('pipeline.cardCalls', { count: toolCalls }) : undefined,
+                ].filter(Boolean).join(' · ')
               return h('div', {
                 key: 'stats', 'data-pm-card-stats': retired ? 'retired' : 'live',
+                'data-pm-card-digest': hasLastRun ? stats : undefined,
+                title: hasLastRun ? asText(lastRun.text) ?? '' : undefined,
                 className: 'pmv2-tabular',
                 style: { ...captionStyle, opacity: retired ? 0.8 : 1, display: 'flex', alignItems: 'center', gap: 4 },
               }, [

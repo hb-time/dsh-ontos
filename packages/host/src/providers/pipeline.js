@@ -952,28 +952,37 @@ function stageIds(runtime, rootSessionId, stage, observation) {
   return []
 }
 
-function activeTools(events, memberIds) {
-  const rows = []
+function toolCallRows(events, memberIds) {
+  const starts = new Map()
+  const completed = new Set()
   for (const matter of events) {
     const status = read(matter, 'status')
     if (!isRecord(status)) continue
-    if (status.name !== 'tools/execute' || status.phase !== 'start') continue
+    if (status.name !== 'tools/execute') continue
     const facts = isRecord(status.facts) ? status.facts : {}
     const sessionId = textOf(facts.sessionId)
-    if (sessionId === undefined || !memberIds.has(sessionId)) continue
-    rows.push({
-      seq: Number.isFinite(status.seq) ? status.seq : 0,
-      entry: clean({
-        sessionId,
-        toolName: textOf(facts.toolName) ?? null,
-        phase: 'start',
-        at: Number.isFinite(status.at) ? status.at : null,
-        callId: textOf(facts.callId) ?? null,
-      }),
-    })
+    const callId = textOf(facts.callId)
+    if (sessionId === undefined || callId === undefined || !memberIds.has(sessionId)) continue
+    if (status.phase === 'start') {
+      starts.set(callId, {
+        seq: Number.isFinite(status.seq) ? status.seq : 0,
+        entry: clean({
+          sessionId,
+          toolName: textOf(facts.toolName) ?? null,
+          phase: 'start',
+          at: Number.isFinite(status.at) ? status.at : null,
+          callId,
+        }),
+      })
+    } else if (status.phase === 'end') {
+      completed.add(callId)
+    }
   }
-  rows.sort((left, right) => left.seq - right.seq)
-  return rows.slice(-MAX_ACTIVE_TOOLS).map(row => row.entry)
+  const rows = [...starts.values()].sort((left, right) => left.seq - right.seq)
+  return {
+    running: rows.filter(row => !completed.has(row.entry.callId)),
+    completed: rows.filter(row => completed.has(row.entry.callId)),
+  }
 }
 
 function mcpServers(mcps) {
@@ -1363,10 +1372,25 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   // A tool start with no end from a retired session is history, not activity:
   // keep only calls whose session is still live (hosts without a session
   // projection keep the event-derived rows).
-  const active = activeTools(observation.events, memberIds).filter(call => {
-    const session = observation.sessions.get(call.sessionId)
-    return session === undefined || read(session, 'status.live') === true
-  })
+  const toolRows = toolCallRows(observation.events, memberIds)
+  const sessionIsRunning = sessionId => {
+    const session = observation.sessions.get(sessionId)
+    if (session === undefined) return false
+    if (read(session, 'status.live') === false) return false
+    // The session projection carries no lane; the agent projection does.
+    const lane = read(observation.agents.get(sessionId), 'status.lane') ?? read(session, 'status.lane')
+    return lane === 'RUN'
+  }
+  const active = []
+  const stale = []
+  for (const row of toolRows.running) {
+    if (sessionIsRunning(row.entry.sessionId)) active.push(row.entry)
+    else stale.push(row)
+  }
+  const recent = [...toolRows.completed, ...stale]
+    .sort((left, right) => right.seq - left.seq)
+    .slice(0, MAX_ACTIVE_TOOLS)
+    .map(row => row.entry)
   const pending = humanPending(observation.approvals, memberIds)
   const root = recordFor(observation, rootSessionId)
   const workspace = workspaceOf(observation, rootSessionId)
@@ -1377,6 +1401,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       state: terminated ? 'done' : active.length > 0 ? 'running' : 'idle',
       sessions: [],
       active,
+      recent,
       servers: mcpServers(observation.mcps),
       note: null,
     },
@@ -1392,6 +1417,13 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   // One glanceable health verdict for the pipeline header: terminated, a
   // blocking human decision, an exhausted budget, a stage waiting, or ok.
   const budgetExhausted = Number(state.budget?.maxTurns) > 0 && Number(state.turnsUsed) >= Number(state.budget.maxTurns)
+  const budgetRatios = [
+    Number(state.budget?.maxTurns) > 0 ? Number(state.turnsUsed) / Number(state.budget.maxTurns) : 0,
+    Number(state.budget?.maxTokens) > 0 ? tokenTotal(runtime, state, rootSessionId) / Number(state.budget.maxTokens) : 0,
+    Number(state.budget?.maxToolCalls) > 0 ? toolCallTotal(runtime, state) / Number(state.budget.maxToolCalls) : 0,
+  ]
+  const budgetPressure = Math.max(0, ...budgetRatios.filter(ratio => Number.isFinite(ratio)))
+  const budgetPressureLabel = `budget at ${Math.round(budgetPressure * 100)}%`
   const waitingStages = STAGES.filter(stage => stages[stage].state === 'waiting')
   const health = terminated
     ? { state: 'terminated', reasons: [state.terminatedReason ?? 'terminated'] }
@@ -1401,7 +1433,11 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       ? { state: 'blocked', reasons: [`${pending.length} pending decision(s)`] }
       : budgetExhausted
         ? { state: 'blocked', reasons: [`turn budget exhausted (${state.turnsUsed}/${state.budget.maxTurns})`] }
-        : waitingStages.length > 0
+        : budgetPressure >= 1
+          ? { state: 'blocked', reasons: [budgetPressureLabel] }
+          : budgetPressure >= 0.8
+            ? { state: 'attention', reasons: [budgetPressureLabel] }
+            : waitingStages.length > 0
           ? { state: 'attention', reasons: waitingStages.map(stage => `${stage} waiting`) }
           : { state: 'ok', reasons: [] }
   return clean({

@@ -67,7 +67,7 @@ function agentMatter(sessionId, status = {}) {
   }
 }
 
-function eventMatter(seq, sessionId, { name = 'tools/execute', phase = 'start', toolName = `tool-${seq}`, at = 1000 + seq } = {}) {
+function eventMatter(seq, sessionId, { name = 'tools/execute', phase = 'start', toolName = `tool-${seq}`, at = 1000 + seq, callId = `call-${seq}` } = {}) {
   const id = `e-${String(seq).padStart(6, '0')}`
   return {
     uri: makeUri('event', id),
@@ -77,7 +77,7 @@ function eventMatter(seq, sessionId, { name = 'tools/execute', phase = 'start', 
     tags: ['dsh', 'event', name],
     traits: ['Describable'],
     spec: {},
-    status: { name, seq, at, facts: { sessionId, toolName, callId: `call-${seq}` }, ...phase === undefined ? {} : { phase } },
+    status: { name, seq, at, facts: { sessionId, toolName, callId }, ...phase === undefined ? {} : { phase } },
     meta: meta('dsh-events', { version: 1 }),
     relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
   }
@@ -400,11 +400,12 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
   const tools = matter.data.status.stages.TOOLS
   const human = matter.data.status.stages.HUMAN
-  check('P30', tools.active.length === 8
-    && tools.active.every(entry => entry.sessionId === 'root')
-    && tools.active.every(entry => entry.phase === 'start')
-    && tools.active.map(entry => entry.toolName).join(',') === 'tool-3,tool-4,tool-5,tool-6,tool-7,tool-8,tool-9,tool-10',
-    tools.active.map(entry => entry.toolName).join(','))
+  // No agent lane is RUN, so historical starts are recent history, not activity.
+  check('P30', tools.active.length === 0 && tools.state === 'idle'
+    && tools.recent.length === 8
+    && tools.recent.every(entry => entry.sessionId === 'root')
+    && tools.recent.map(entry => entry.toolName).join(',') === 'tool-10,tool-9,tool-8,tool-7,tool-6,tool-5,tool-4,tool-3',
+    JSON.stringify({ active: tools.active.length, state: tools.state, recent: tools.recent.map(entry => entry.toolName) }))
   check('P31', tools.servers.length === 2
     && tools.servers.some(server => server.id === 'files' && server.state === 'ready')
     && tools.servers.some(server => server.id === 'db' && server.state === 'failed'),
@@ -640,9 +641,10 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
     && status.stages.EXECUTE.state === 'idle',
     JSON.stringify({ gone, execute: status.stages.EXECUTE.state }))
   const active = status.stages.TOOLS.active
-  check('P114b', active.length === 1 && active[0].sessionId === 'root'
-    && active[0].toolName === 'read',
-    JSON.stringify(active.map(call => `${call.sessionId}:${call.toolName}`)))
+  const recentCalls = status.stages.TOOLS.recent
+  check('P114b', active.length === 0
+    && recentCalls.some(call => call.sessionId === 'root' && call.toolName === 'read'),
+    JSON.stringify({ active: active.map(call => `${call.sessionId}:${call.toolName}`), recent: recentCalls.map(call => call.toolName) }))
 
   // A live session with the same stale flag keeps running (authority wins).
   const liveStatus = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), [
@@ -1849,6 +1851,65 @@ const { hub: mainHub, pipelineProvider, pipeProvider, artifactProvider } = main
   check('P135b', terminated.ok === true && terminated.data.terminated === true
     && terminated.data.interrupted === 2,
     JSON.stringify(terminated.data))
+  scenario.dispose()
+}
+
+// ── 6r. TOOLS activity lifecycle and budget/health parity ───────────────────
+
+{
+  const running = buildHub(fakeCtx({ agents: fakeAgents(['root']) }), [
+    sessionMatter('root', { title: 'Root' }),
+    agentMatter('root', { lane: 'RUN' }),
+    eventMatter(1, 'root', { toolName: 'bash' }),
+  ])
+  await running.hub.sync({}, { force: true })
+  const liveStatus = running.pipelineProvider.get(running.hub, 'root').status
+  check('P136', liveStatus.stages.TOOLS.state === 'running'
+    && liveStatus.stages.TOOLS.active.length === 1
+    && liveStatus.stages.TOOLS.active[0].toolName === 'bash'
+    && liveStatus.stages.TOOLS.recent.length === 0,
+    JSON.stringify(liveStatus.stages.TOOLS))
+  running.dispose()
+
+  const finished = buildHub(fakeCtx({ agents: fakeAgents(['root']) }), [
+    sessionMatter('root', { title: 'Root' }),
+    agentMatter('root', { lane: 'RUN' }),
+    eventMatter(1, 'root', { toolName: 'bash' }),
+    eventMatter(2, 'root', { toolName: 'bash', phase: 'end', callId: 'call-1' }),
+  ])
+  await finished.hub.sync({}, { force: true })
+  const doneStatus = finished.pipelineProvider.get(finished.hub, 'root').status
+  check('P136b', doneStatus.stages.TOOLS.state === 'idle'
+    && doneStatus.stages.TOOLS.active.length === 0
+    && doneStatus.stages.TOOLS.recent.length === 1
+    && doneStatus.stages.TOOLS.recent[0].toolName === 'bash',
+    JSON.stringify(doneStatus.stages.TOOLS))
+  finished.dispose()
+}
+
+{
+  // Health uses the same ratios as the budget bar: >=80% attention, >=100% blocked.
+  const t0 = 1797000000000
+  const sessions = fakeSessions({
+    root: [],
+    sub: [
+      { type: 'assistant/message', time: t0, data: { usage: { totalTokens: 900 } } },
+    ],
+  })
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController(), sessions }), mainSeeds)
+  await scenario.hub.sync({}, { force: true })
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { maxTokens: 1000 })
+  const attention = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P137', attention.health.state === 'attention'
+    && attention.health.reasons.some(reason => /budget at 90%/.test(reason)),
+    JSON.stringify(attention.health))
+  await scenario.pipelineProvider.actions.set_budget(scenario.hub,
+    scenario.pipelineProvider.get(scenario.hub, 'root'), { maxTokens: 500 })
+  const blocked = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P137b', blocked.health.state === 'blocked'
+    && blocked.health.reasons.some(reason => /budget at 180%/.test(reason)),
+    JSON.stringify(blocked.health))
   scenario.dispose()
 }
 

@@ -224,6 +224,9 @@
 - **神经连线层（Step 2）**：面板根内叠加 `svg[data-pm-neural-overlay]`（绝对定位、`pointer-events:none`、z-index 30），预置 `pmv2-grad-orch-exec / exec-tool / exec-validate / validate-human / verdict-back` 五条渐变与 `pmv2-glow` 高斯滤镜。连线来源：TOOLS 列当前活跃调用 → 对应卡片右侧插槽（常亮流动虚线 `pmv2-link-live`）；2s 快照差分器把轮询转成瞬态事件——新成员/`turnsUsed` 增长 → 编排→执行派发光束，新工具调用 → 执行→工具脉冲，新管道消息 → 执行卡→管道行→目标卡的两段“立交桥”，消息投递 → 管道→目标卡，工具结束 → 工具行→执行卡回弹，判定变化 → 门禁→执行（打回琥珀）/门禁→人工（放行翡翠）；瞬态光束 2.5s 后自动消失，常态只保留“正在发生”的活跃线。锚点由 `data-pm-card-port-left/right`、`data-pm-tool-port-left`、`data-pm-pipe-port-up/down` 在每次快照/resize/scroll 后重新测量（`neuralGeometry`）。
 - **Hover X-Ray**：悬停成员卡或工具行时设置 `xraySession`，叠加该会话的编排血缘线 + 全部工具线 + 相关管道线，并把无关卡/工具行压暗到 30%（`data-pm-xray="dim"`）；移出 140ms 后恢复。
 - **微动效**：新管道消息 `pmv2-pipe-new` 左滑入场；未投递行 `pmv2-pipe-wait` 2.4s 呼吸 + 投递按钮 `pmv2-deliver-ready` 琥珀描边；新工具行 `pmv2-tool-new` 紫色闪光 + 运行脉冲点 `pmv2-tool-pulse`；新执行卡 `pmv2-card-arrive`（弹性入场+扫描线）与投递到达 `pmv2-card-bounce`（1→1.015→1）；预算数字 400ms 缓动插值（`data-pm-counter`），进度条末端 `data-pm-budget-head` 发光、≥70% 转琥珀；急停触发根 `pmv2-blackout`，连线 180ms 变红熄灭；窄屏（<1024px）`data-pm-mini-rail` 五节点缩略雷达条替代跨列连线。
+- **连线层防乱规则（本轮修复）**：连线端点只取专用端口元素 `data-port-key`（卡片左右、工具行左、管道行底、门禁右、人工待决区左），几何坐标统一换算到面板局部坐标并用 `ResizeObserver` 重算；非相邻泳道（如编排→工具、验证→执行）**禁止直线穿模**，统一走泳道下方公共总线（圆角正交折线）或目标列左侧沟槽；管道消息线从上方进入目标列沟槽；常态只画 TOOLS `active`（host 仅把「start 无 end 且 agent lane=RUN」算运行中）对应的活线，历史调用进入 `recent` 且不画线，4 分钟前的旧关系只在 Hover X-Ray 亮起。
+- **状态口径对齐**：TOOLS 列只有在运行中调用时才是 `running`，结束后变 `idle` 并把调用移入历史区；管道健康度与预算条共用 `maxTurns/maxTokens/maxToolCalls` 比率——≥80% 为 `attention`，≥100% 为 `blocked`（`budget at N%`）。
+- **排版修复**：管道标题计数与「N 条未投递」用 `·` 分隔，未投递消息置顶；执行卡只保留一套统计（有 `lastRun` 显示「本轮 · 调用 · tok · 时间」，否则显示累计），标题与状态拆分并加省略号；移除门禁外重复的「验证结果」行，预设与编辑合并为一个显示当前值的按钮，最近判定加前缀；管道选择器选项压缩为 `标题… · #后6位`。
 - **连线锚点预留**：成员卡 `data-pm-card-port-left/right`、工具行 `data-pm-tool-port-left`、管道消息 `data-pm-pipe-port-up/down` 已就位，供下一步 SVG 神经连线层直接取坐标；当前未开启任何连线绘制。
 - **任务状态条**：`data-pm-task-bar` 仅在 ≥2 条活跃管道时出现，每条只显示任务名、焦点阶段与红点（待人工/阻塞），点击即切换管道。
 - **对话区一键升级**：共享 dock 的 `转入泳道`（`data-pm-dock-upgrade`）把当前会话初始化为管道（目标取会话标题、套默认契约/预算/VALIDATE 只读策略）并打开面板，不需要手抄目标。
@@ -252,7 +255,7 @@
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 229/229（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 233/233（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ## 6. 运行时状态持久化
 
