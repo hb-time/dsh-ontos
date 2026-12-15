@@ -27,7 +27,7 @@ programmatter/
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 19 个离线套件（1344 项检查，含 pm.pipeline.test.mjs 278 项、pm.journey.test.mjs 端到端 10 项）
+├─ tests/                    # 19 个离线套件（1348 项检查，含 pm.pipeline.test.mjs 278 项、pm.journey.test.mjs 端到端 10 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -376,7 +376,7 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 447/447 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
+| `pm.client.test.mjs` | 451/451 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |

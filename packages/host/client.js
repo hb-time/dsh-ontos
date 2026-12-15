@@ -91,6 +91,12 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTerminate': 'terminate on excess',
       'pipeline.workspaceAll': 'All workspaces',
       'pipeline.workspaceUnassigned': 'Unassigned workspace',
+      'pipeline.untitledSession': 'Untitled session',
+      'pipeline.navSearchPlaceholder': 'Search title, short ID, workspace…',
+      'pipeline.navActiveGroup': 'Active & pending',
+      'pipeline.navIdleGroup': 'Idle sessions',
+      'pipeline.navNoMatch': 'No matching pipelines',
+      'pipeline.navSearchClear': 'Clear search',
       'pipeline.templateInit': 'Scaffold',
       'pipeline.templateHint': 'Fill the goal, EXECUTE/VALIDATE contracts and a 20-turn budget for an empty pipeline',
       'pipeline.templateBusy': 'Scaffolding…',
@@ -667,6 +673,12 @@ window.__ModuleLoader__.load({
       'pipeline.budgetTerminate': '超限终止',
       'pipeline.workspaceAll': '全部工作区',
       'pipeline.workspaceUnassigned': '未归属工作区',
+      'pipeline.untitledSession': '未命名会话',
+      'pipeline.navSearchPlaceholder': '搜索标题、短 ID、工作区…',
+      'pipeline.navActiveGroup': '活跃与待处理',
+      'pipeline.navIdleGroup': '空闲会话',
+      'pipeline.navNoMatch': '没有匹配的管道',
+      'pipeline.navSearchClear': '清除搜索',
       'pipeline.templateInit': '模板初始化',
       'pipeline.templateHint': '为空管道填入目标、EXECUTE/VALIDATE 契约与 20 回合预算',
       'pipeline.templateBusy': '初始化中…',
@@ -2463,7 +2475,14 @@ window.__ModuleLoader__.load({
 .pmv2-session-capsule { flex: 0 0 auto; max-width: 220px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; line-height: 18px; min-height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .pmv2-session-capsule:hover { background: var(--dsw-alias-bg-layer-1, transparent); }
 .pmv2-session-capsule-active { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); font-weight: 600; }
-.pmv2-link { transition: opacity 160ms ease; }
+.pmv2-nav-row { transition: background 120ms ease; }
+.pmv2-nav-row:hover { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.08))); }
+.pmv2-nav-row:focus-visible { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px; }
+.pmv2-nav-row-active { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.08))); }
+.pmv2-nav-row-cursor:not(.pmv2-nav-row-active) { background: var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.06)); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1); }
+.pmv2-nav-indicator { pointer-events: none; }
+.pmv2-nav-list { scrollbar-width: thin; }
+..pmv2-link { transition: opacity 160ms ease; }
 .pmv2-lane-head-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pmv2-lane-head-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pmv2-session-badge { display: inline-flex; align-items: center; gap: 3px; flex: none; }
@@ -3652,6 +3671,55 @@ window.__ModuleLoader__.load({
       return { label: `${name} · #${tail}`, title: `${String(title ?? sid).trim() || sid} · ${sid}`, tail }
     }
 
+    /** A title that only repeats a UUID / session id is not a human title. */
+    function isBareSessionTitle(title, id, tail = '') {
+      const raw = String(title ?? '').trim()
+      if (raw === '') return true
+      const sid = String(id ?? '')
+      const short = String(tail ?? '')
+      if (raw === sid || raw === `session-${sid.replace(/^session-/, '')}`) return true
+      if (short !== '' && (raw === short || raw === `#${short}`)) return true
+      return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw)
+        || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){0,4}$/i.test(raw)
+        || /^session-[0-9a-f-]{8,}$/i.test(raw)
+    }
+
+    /** Command-switcher row title: never print a bare truncated UUID beside its own id. */
+    function navSessionTitle(title, id, tail = '') {
+      const raw = String(title ?? '').trim()
+      if (isBareSessionTitle(raw, id, tail)) return translate('pipeline.untitledSession')
+      return raw
+    }
+
+    /** Command-switcher status light: running > waiting > paused > idle. */
+    function navPipelineState(entry) {
+      const status = asRecord(entry)
+      if (status.terminated === true) return 'paused'
+      if (status.paused === true) return 'paused'
+      const stages = asRecord(status.stages)
+      let running = false
+      let waiting = false
+      for (const stage of STAGES) {
+        const state = asText(asRecord(stages[stage]).state)
+        if (state === 'running') running = true
+        else if (state === 'waiting') waiting = true
+      }
+      if (running) return 'running'
+      if (waiting) return 'waiting'
+      if (asText(asRecord(status.health).state) === 'blocked') return 'waiting'
+      return 'idle'
+    }
+
+    /** Undelivered pipe messages belonging to one pipeline. */
+    function navPipelineUndelivered(entry, pipes) {
+      const root = asText(asRecord(entry).rootSessionId) ?? ''
+      const pipe = asArray(pipes).find(item => asText(asRecord(item).rootSessionId) === root)
+      if (pipe === undefined) return 0
+      const count = Number(asRecord(pipe).undelivered)
+      if (Number.isFinite(count)) return Math.max(0, count)
+      return asArray(asRecord(pipe).messages).filter(message => asRecord(message).delivered !== true).length
+    }
+
     /** True when the drawer must render a read-only replay (retired child). */
     function transcriptReadOnly({ live, readOnly, memberLive } = {}) {
       if (memberLive === false) return true
@@ -4215,6 +4283,9 @@ window.__ModuleLoader__.load({
         // Compact IA (route B information architecture): nav/settings popovers,
         // drawer-side budget editor state.
         const [navOpen, setNavOpen] = ReactRef.useState(false)
+        const [navQuery, setNavQuery] = ReactRef.useState('')
+        const [navCursor, setNavCursor] = ReactRef.useState(0)
+        const navSearchRef = ReactRef.useRef(null)
         const [memberMenuStage, setMemberMenuStage] = ReactRef.useState(null)
         const [launchMode, setLaunchMode] = ReactRef.useState('orchestrate')
         const [launchTemplate, setLaunchTemplate] = ReactRef.useState('coding')
@@ -4245,6 +4316,13 @@ window.__ModuleLoader__.load({
         const cardNodes = ReactRef.useRef(new Map())
         const cardRects = ReactRef.useRef(new Map())
         const workspace = serviceOf(ctx, 'uiWorkspace')
+        ReactRef.useEffect(() => {
+          if (navOpen !== true) return
+          const input = navSearchRef.current
+          if (input !== null && input !== undefined && typeof input.focus === 'function') {
+            try { input.focus() } catch { /* autofocus is best effort */ }
+          }
+        }, [navOpen])
         useFlip(cardNodes, cardRects)
         // An optimistically hidden request is forgotten once the bus stops
         // reporting it, so the map cannot grow for the life of the panel.
@@ -5401,59 +5479,223 @@ window.__ModuleLoader__.load({
             setTemplateBusy(false)
           }
         }
-        /** Dropdown navigation: workspaces + top-level pipeline/session switcher. */
+        /** Command Switcher: workspace tabs, autofocus search and grouped pipeline rows. */
         function renderNavPanel() {
-          const live = visiblePipelineStatuses.filter(entry => asRecord(entry).terminated !== true)
-          const archived = visiblePipelineStatuses.filter(entry => asRecord(entry).terminated === true)
-          const pipelineButton = entry => {
+          const query = navQuery.trim().toLowerCase()
+          const pipes = asArray(asRecord(lanes.value).pipes)
+          const shortOf = entry => {
             const id = asText(asRecord(entry).rootSessionId) ?? ''
-            const title = asText(asRecord(entry).title) ?? id
-            const short = shortSessionLabel(title, id, 22)
-            const active = id === pipelineRoot
-            const healthState = asText(asRecord(asRecord(entry).health).state)
+            const line = shortSessionLabel(asText(asRecord(entry).title) ?? id, id, 22)
+            return { id, short: line, title: navSessionTitle(asRecord(entry).title, id, line.tail) }
+          }
+          const workspaceOf = entry => workspaceTitleOf(entry) || translate('pipeline.workspaceUnassigned')
+          const matches = entry => {
+            if (query === '') return true
+            const info = shortOf(entry)
+            const haystack = [
+              info.title, asText(asRecord(entry).title) ?? '', info.id, info.short.tail, `#${info.short.tail}`,
+              workspaceOf(entry), asText(asRecord(entry).workspacePath) ?? '',
+            ].join(' ').toLowerCase()
+            return haystack.includes(query)
+          }
+          const stateOf = entry => navPipelineState(entry)
+          const undeliveredOf = entry => navPipelineUndelivered(entry, pipes)
+          const isActive = entry => {
+            if (asRecord(entry).terminated === true) return false
+            return stateOf(entry) !== 'idle' || undeliveredOf(entry) > 0
+          }
+          const activeRank = entry => {
+            const state = stateOf(entry)
+            if (state === 'running') return 0
+            if (state === 'waiting') return 1
+            if (state === 'paused') return 2
+            return undeliveredOf(entry) > 0 ? 2.5 : 3
+          }
+          const scoped = visiblePipelineStatuses.filter(matches)
+          const archived = scoped.filter(entry => asRecord(entry).terminated === true)
+          const live = scoped.filter(entry => asRecord(entry).terminated !== true)
+          const active = live.filter(isActive).sort((left, right) => activeRank(left) - activeRank(right))
+          const idle = live.filter(entry => !isActive(entry))
+          const selectable = [...active, ...idle, ...archived]
+          const cursorIndex = selectable.length === 0 ? -1 : Math.min(Math.max(0, navCursor), selectable.length - 1)
+          const cursorId = cursorIndex < 0 ? undefined : asText(asRecord(selectable[cursorIndex]).rootSessionId)
+          const choose = id => {
+            setRootOverride(id)
+            setNavOpen(false)
+            setNavQuery('')
+            setNavCursor(0)
+          }
+          const onSearchKeyDown = event => {
+            const key = event?.key
+            if (key === 'Escape') {
+              if (typeof event.preventDefault === 'function') event.preventDefault()
+              setNavOpen(false); setNavQuery(''); setNavCursor(0)
+              return
+            }
+            if (key === 'ArrowDown' || key === 'ArrowUp') {
+              if (typeof event.preventDefault === 'function') event.preventDefault()
+              if (selectable.length === 0) return
+              setNavCursor(current => {
+                const base = Math.min(Math.max(0, current), selectable.length - 1)
+                return key === 'ArrowDown' ? Math.min(selectable.length - 1, base + 1) : Math.max(0, base - 1)
+              })
+              return
+            }
+            if (key === 'Enter') {
+              if (typeof event.preventDefault === 'function') event.preventDefault()
+              if (cursorIndex >= 0) choose(asText(asRecord(selectable[cursorIndex]).rootSessionId) ?? '')
+            }
+          }
+          const pipelineRow = entry => {
+            const info = shortOf(entry)
+            const state = stateOf(entry)
+            const undelivered = undeliveredOf(entry)
+            const active = info.id === pipelineRoot
+            const cursor = info.id === cursorId
+            const workspace = workspaceOf(entry)
+            const dotClass = state === 'running' ? 'pmv2-dot-run' : state === 'waiting' ? 'pmv2-dot-waiting' : undefined
+            const dotStyle = {
+              width: 7, height: 7, borderRadius: 999, flex: 'none', boxSizing: 'border-box',
+              background: state === 'running' ? 'var(--dsw-alias-brand-primary)'
+                : state === 'waiting' ? 'var(--dsw-alias-state-warn-primary)'
+                  : state === 'paused' ? 'var(--dsw-alias-label-secondary)' : 'transparent',
+              border: state === 'idle' ? '1px solid var(--dsw-alias-label-secondary)' : '0',
+            }
             return h('button', {
-              key: id, type: 'button', role: 'tab',
-              'data-pm-nav-pipeline': id, 'data-pm-session-capsule': id, 'data-pm-session-capsule-tail': short.tail,
+              key: info.id, type: 'button', role: 'tab',
+              'data-pm-nav-pipeline': info.id, 'data-pm-session-capsule': info.id, 'data-pm-session-capsule-tail': info.short.tail,
+              'data-pm-nav-row': '1', 'data-pm-nav-state': state,
+              'data-pm-nav-title': info.title, 'data-pm-nav-short-id': info.short.tail,
+              'data-pm-nav-cursor': cursor ? '1' : undefined,
+              'data-pm-nav-undelivered': undelivered > 0 ? String(undelivered) : undefined,
+              'data-pm-nav-workspace-badge': workspaceFilter === '' ? workspace : undefined,
               'aria-selected': active,
-              className: active ? 'pmv2-session-capsule pmv2-session-capsule-active' : 'pmv2-session-capsule',
-              title: short.title,
+              className: `pmv2-nav-row${active ? ' pmv2-nav-row-active' : ''}${cursor ? ' pmv2-nav-row-cursor' : ''}`,
+              title: `${info.title} · ${info.id}${workspaceFilter === '' ? ` · ${workspace}` : ''}`,
               style: {
-                flex: '1 1 auto', maxWidth: '100%', minWidth: 0, justifyContent: 'flex-start',
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                position: 'relative', display: 'flex', alignItems: 'center', gap: 8,
+                width: '100%', height: 36, minHeight: 36, padding: '0 10px', boxSizing: 'border-box',
+                border: '0', borderRadius: 'var(--dsw-radius-lg, 10px)',
+                ...(active ? { background: 'var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.08)))' } : {}),
+                color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', textAlign: 'left',
               },
-              onClick: () => { setRootOverride(id); setNavOpen(false) },
+              onClick: () => choose(info.id),
             }, [
-              h('span', {
-                key: 'dot', 'aria-hidden': 'true',
-                className: healthState === 'blocked' ? 'pmv2-dot-waiting' : healthState === 'attention' ? 'pmv2-dot-run' : undefined,
-                style: {
-                  width: 6, height: 6, borderRadius: 999, flex: 'none', marginRight: 5,
-                  background: healthState === undefined ? 'var(--dsw-alias-border-l1)'
-                    : healthState === 'ok' ? 'var(--dsw-alias-state-success-primary)'
-                      : healthState === 'attention' ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-state-warn-primary)',
-                },
-              }),
-              short.label,
+              active
+                ? h('span', {
+                  key: 'indicator', 'aria-hidden': 'true', 'data-pm-nav-indicator': '1', className: 'pmv2-nav-indicator',
+                  style: {
+                    position: 'absolute', left: 0, top: 8, bottom: 8, width: 3,
+                    borderRadius: 999, background: 'var(--dsw-alias-brand-primary)',
+                  },
+                })
+                : null,
+              h('span', { key: 'left', style: { display: 'flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0 } }, [
+                h('span', {
+                  key: 'dot', 'aria-hidden': 'true', 'data-pm-nav-dot': state, className: dotClass,
+                  style: dotStyle,
+                }),
+                h('span', {
+                  key: 'title', 'data-pm-nav-title-text': info.title,
+                  style: {
+                    flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    textAlign: 'left', fontSize: 12, fontWeight: active ? 600 : 500,
+                  },
+                }, info.title),
+              ]),
+              h('span', { key: 'right', style: { display: 'flex', alignItems: 'center', gap: 6, flex: 'none', minWidth: 0 } }, [
+                workspaceFilter === ''
+                  ? h('span', {
+                    key: 'workspace', 'data-pm-nav-workspace-micro': workspace,
+                    title: workspace,
+                    style: {
+                      flex: 'none', maxWidth: 84, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      padding: '1px 5px', borderRadius: 5, fontSize: 9, lineHeight: '14px',
+                      background: 'var(--dsw-alias-bg-layer-2, transparent)',
+                      color: 'var(--dsw-alias-label-secondary)', opacity: 0.82,
+                    },
+                  }, workspace)
+                  : null,
+                h('span', {
+                  key: 'short-id', 'data-pm-nav-short-id-text': info.short.tail,
+                  style: {
+                    flex: 'none', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                    fontSize: 10, color: 'var(--dsw-alias-label-secondary)', opacity: 0.7,
+                  },
+                }, `#${info.short.tail}`),
+              ]),
             ])
           }
+          const group = (key, label, entries) => entries.length === 0 ? null : h('div', {
+            key: `group-${key}`, 'data-pm-nav-group': key,
+            style: { display: 'flex', flexDirection: 'column', gap: 2 },
+          }, [
+            h('span', {
+              key: 'label', 'data-pm-nav-group-title': key,
+              style: { ...captionStyle, fontWeight: 600, fontSize: 10, padding: '2px 8px', display: 'block' },
+            }, label),
+            ...entries.map(pipelineRow),
+          ])
           return h('div', {
             key: 'nav-panel', 'data-pm-nav-panel': navOpen ? 'open' : 'closed',
             role: 'dialog', 'aria-label': translate('pipeline.navHint'),
             style: {
               position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 65,
-              width: 340, maxWidth: '90vw', maxHeight: '62vh', overflow: 'auto',
+              width: 380, maxWidth: '92vw', maxHeight: 'min(84vh, 620px)', overflow: 'auto',
               display: 'flex', flexDirection: 'column', gap: 7, padding: 8,
               background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, white))',
               color: 'var(--dsw-alias-label-primary)',
-              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-lg, 12px)',
               boxShadow: '0 18px 44px rgba(0, 0, 0, 0.32)',
             },
           }, [
+            h('div', {
+              key: 'search', 'data-pm-nav-search-wrap': '1',
+              style: {
+                display: 'flex', alignItems: 'center', gap: 6, height: 34, flex: 'none',
+                padding: '0 9px', borderRadius: 'var(--dsw-radius-md)',
+                border: '1px solid var(--dsw-alias-border-l1)',
+                background: 'var(--dsw-alias-bg-layer-1, transparent)',
+              },
+            }, [
+              h('span', { key: 'icon', 'aria-hidden': 'true', style: { flex: 'none', color: 'var(--dsw-alias-label-secondary)', fontSize: 13 } }, '⌕'),
+              h('input', {
+                key: 'input', type: 'search', ref: navSearchRef, autoFocus: true,
+                'data-pm-nav-search': '1',
+                value: navQuery,
+                placeholder: translate('pipeline.navSearchPlaceholder'),
+                'aria-label': translate('pipeline.navSearchPlaceholder'),
+                onChange: event => { setNavQuery(String(event?.target?.value ?? '')); setNavCursor(0) },
+                onKeyDown: onSearchKeyDown,
+                style: {
+                  flex: 1, minWidth: 0, height: 28, border: 0, outline: 'none', background: 'transparent',
+                  color: 'inherit', fontSize: 12,
+                },
+              }),
+              navQuery === ''
+                ? null
+                : h('button', {
+                  key: 'clear', type: 'button', 'data-pm-nav-search-clear': '1',
+                  'aria-label': translate('pipeline.navSearchClear'),
+                  style: { ...iconButtonStyle, flex: 'none', minHeight: 20, padding: '0 4px', fontSize: 11 },
+                  onClick: () => { setNavQuery(''); setNavCursor(0) },
+                }, '×'),
+            ]),
             h('div', { key: 'workspaces', 'data-pm-nav-workspaces': '1' }, [renderWorkspaceTabs()]),
-            h('span', { key: 'live-title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.activePipelines')),
-            h('div', { key: 'live', style: { display: 'flex', flexDirection: 'column', gap: 3 } }, live.map(pipelineButton)),
-            archived.length === 0 ? null : h('span', { key: 'archived-title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.archivedPipelines')),
-            archived.length === 0 ? null : h('div', { key: 'archived', style: { display: 'flex', flexDirection: 'column', gap: 3 } }, archived.map(pipelineButton)),
+            h('div', {
+              key: 'list', 'data-pm-nav-list': '1',
+              style: {
+                display: 'flex', flexDirection: 'column', gap: 6,
+                maxHeight: 360, overflowY: 'auto', overflowX: 'hidden', minHeight: 0, paddingRight: 2,
+              },
+            }, [
+              group('active', translate('pipeline.navActiveGroup'), active),
+              group('idle', translate('pipeline.navIdleGroup'), idle),
+              group('archived', translate('pipeline.archivedPipelines'), archived),
+              selectable.length === 0
+                ? h('span', { key: 'empty', 'data-pm-nav-empty': '1', style: { ...captionStyle, padding: '12px 8px' } }, translate('pipeline.navNoMatch'))
+                : null,
+            ]),
             (asText(pipeline.goal) === undefined || asText(pipeline.goal) === '') && Object.keys(asRecord(pipeline.contracts)).length === 0
               ? h('div', { key: 'template', 'data-pm-nav-template': '1', style: { display: 'flex', flexWrap: 'wrap', gap: 4, paddingTop: 5, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, [
                 h('span', { key: 'label', style: { ...captionStyle, flex: '1 0 100%' } }, translate('pipeline.templateHint')),
@@ -5679,9 +5921,10 @@ window.__ModuleLoader__.load({
             : budgetRatio >= 0.7 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-brand-primary)'
           const headingTitle = asText(pipeline.title) ?? pipelineRoot
           const headingWorkspace = asText(pipelineWorkspace?.title)
-          const navCompact = headingWorkspace === undefined
-            ? shortSessionLabel(headingTitle, pipelineRoot, 18).label
-            : `${headingWorkspace} / ${shortSessionLabel(headingTitle, pipelineRoot, 14).label}`
+          const headingTail = shortSessionLabel(headingTitle, pipelineRoot, 18).tail
+          const headingClean = navSessionTitle(headingTitle, pipelineRoot, headingTail)
+          const headingChars = Array.from(headingClean)
+          const triggerTitle = headingChars.length > 18 ? `${headingChars.slice(0, 18).join('')}…` : headingClean
           const compactCost = allUnpriced
             ? translate('pipeline.costUnpriced')
             : `${costCurrency === 'USD' ? '$' : ''}${costUsed.toFixed(2)}${costIncomplete ? '*' : ''}`
@@ -5722,10 +5965,50 @@ window.__ModuleLoader__.load({
                   title: translate('pipeline.navHint'),
                   style: {
                     ...buttonStyle, minHeight: 24, padding: '0 7px', fontSize: 11, flex: 'none',
-                    maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    display: 'inline-flex', alignItems: 'center',
+                    maxWidth: 286, overflow: 'hidden', whiteSpace: 'nowrap',
                   },
-                  onClick: event => { event?.stopPropagation?.(); setNavOpen(current => !current); setSettingsOpen(false) },
-                }, `☰ ${navCompact} ▾`),
+                  onClick: event => {
+                    event?.stopPropagation?.()
+                    setSettingsOpen(false)
+                    if (navOpen) { setNavOpen(false); return }
+                    setNavQuery(''); setNavCursor(0); setNavOpen(true)
+                  },
+                }, [
+                  h('span', {
+                    key: 'main',
+                    style: { display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden' },
+                  }, [
+                  h('span', { key: 'icon', 'aria-hidden': 'true', style: { flex: 'none', color: 'var(--dsw-alias-label-secondary)' } }, '☰'),
+                  headingWorkspace === undefined
+                    ? null
+                    : h('span', {
+                      key: 'workspace', 'data-pm-nav-trigger-workspace': headingWorkspace,
+                      style: {
+                        flex: 'none', maxWidth: 92, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        color: 'var(--dsw-alias-label-secondary)', fontWeight: 400, fontSize: 10, opacity: 0.82,
+                      },
+                    }, `${headingWorkspace} /`),
+                  h('span', {
+                    key: 'title', 'data-pm-nav-trigger-title': triggerTitle,
+                    style: {
+                      minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      color: 'var(--dsw-alias-label-primary)', fontWeight: 700, fontSize: 12,
+                    },
+                  }, triggerTitle),
+                  h('span', {
+                    key: 'id', 'data-pm-nav-trigger-id': headingTail,
+                    style: {
+                      flex: 'none', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                      color: 'var(--dsw-alias-label-secondary)', fontWeight: 400, fontSize: 10, opacity: 0.7,
+                    },
+                  }, `#${headingTail}`),
+                  ]),
+                  h('span', {
+                    key: 'arrow', 'aria-hidden': 'true', 'data-pm-nav-trigger-arrow': '1',
+                    style: { flex: 'none', marginLeft: 8, color: 'var(--dsw-alias-label-secondary)', fontSize: 10 },
+                  }, '▾'),
+                ]),
                 h('div', { key: 'actions', style: { position: 'relative', flex: 'none' } }, [
                   h('button', {
                     key: 'actions-toggle', type: 'button',
@@ -9205,10 +9488,13 @@ window.__ModuleLoader__.load({
               'aria-pressed': active,
               title: label,
               style: {
-                ...buttonStyle, minHeight: 22, padding: '1px 9px', fontSize: 11,
-                color: active ? 'var(--dsw-alias-brand-primary)' : undefined,
-                border: active ? '1px solid var(--dsw-alias-brand-primary)' : '1px solid var(--dsw-alias-border-l1)',
-                background: 'transparent',
+                ...buttonStyle, minHeight: 24, padding: '2px 7px', fontSize: 11,
+                display: 'inline-flex', alignItems: 'center', gap: 4,
+                color: active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
+                fontWeight: active ? 600 : 400,
+                border: '1px solid transparent',
+                borderRadius: 'var(--dsw-radius-md)',
+                background: active ? 'var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.08)))' : 'transparent',
               },
               onClick: () => {
                 setWorkspaceFilter(filterValue)
@@ -9224,11 +9510,12 @@ window.__ModuleLoader__.load({
                 ? h('span', {
                   key: 'activity',
                   'data-pm-workspace-activity': `${activity.running}/${activity.waiting}`,
+                  'data-pm-workspace-dot-size': '5',
                   title: translate('pipeline.workspaceActivity', { running: activity.running, waiting: activity.waiting }),
                   'aria-hidden': 'true',
-                  className: activity.running > 0 ? 'pmv2-ws-dot pmv2-dot-run' : 'pmv2-ws-dot',
+                  className: activity.running > 0 ? 'pmv2-ws-dot pmv2-dot-run' : 'pmv2-ws-dot pmv2-dot-waiting',
                   style: {
-                    display: 'inline-block', width: 6, height: 6, marginLeft: 5, borderRadius: 999, flex: 'none',
+                    display: 'inline-block', width: 5, height: 5, marginLeft: 2, borderRadius: 999, flex: 'none',
                     background: activity.running > 0
                       ? 'var(--dsw-alias-brand-primary)'
                       : 'var(--dsw-alias-state-warn-primary)',
@@ -10185,7 +10472,7 @@ window.__ModuleLoader__.load({
         mentionSegments, renderRefChip, svgIcon, mentionToken, fileMention, triggerBoundaryOk,
         rankByName, alignmentScore, relativeAge, commandRowOf, slashMenuRows, skillMenuRows,
         commandCatalogOf, claimedCommandHint, referenceMenuRows, NATIVE_ICONS,
-        shortSessionLabel, transcriptReadOnly, transcriptMerge, busRouteGeometry, adjacentRouteGeometry,
+        shortSessionLabel, transcriptReadOnly, transcriptMerge, busRouteGeometry, adjacentRouteGeometry, navSessionTitle, isBareSessionTitle, navPipelineState, navPipelineUndelivered,
         sanitizeAgentTitle, semanticMemberTitle, shortModelName, memberStateKey,
       },
     }

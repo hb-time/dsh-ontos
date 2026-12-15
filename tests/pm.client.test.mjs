@@ -2375,12 +2375,13 @@ function makeLocaleFace(active) {
     drainTimers()
     await flush()
     await openNav()
-    const allNavLabels = navPipelines().map(textOf)
+    const navLabelOf = node => [node.props['data-pm-nav-title'], node.props['data-pm-nav-short-id'], node.props['data-pm-nav-workspace-badge'] ?? ''].join('|')
+    const allNavLabels = navPipelines().map(navLabelOf)
     workspaceTabs().find(node => node.props['data-pm-workspace-tab'] === 'ws-a').props.onClick()
     await flush()
-    const scopedNavLabels = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined).map(textOf)
-    check('K195', allNavLabels.join(',') === 'Idle · #sidle,Runner · #srun,Docs · #swait'
-      && scopedNavLabels.join(',') === 'Idle · #sidle,Runner · #srun',
+    const scopedNavLabels = findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined).map(navLabelOf)
+    check('K195', allNavLabels.join(',') === 'Idle|sidle|插件开发,Runner|srun|插件开发,Docs|swait|文档'
+      && scopedNavLabels.join(',') === 'Idle|sidle|,Runner|srun|',
       `all=${JSON.stringify(allNavLabels)} scoped=${JSON.stringify(scopedNavLabels)}`)
     // New session is scoped to the selected workspace tab.
     await closeNav()
@@ -4307,14 +4308,16 @@ function makeLocaleFace(active) {
     await flush()
     const capsuleTree = renderTools()
     const capsules = findAll(capsuleTree, node => node.props?.['data-pm-session-capsule'] !== undefined)
-    const activeCapsule = capsules.find(node => String(node.props.className ?? '').includes('pmv2-session-capsule-active'))
+    const activeCapsule = capsules.find(node => String(node.props.className ?? '').includes('pmv2-nav-row-active'))
     capsules[1].props.onClick()
     await flush()
     const switchedCapsuleRoot = findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
     check('K270', capsules.length === 2
       && capsules.map(node => node.props['data-pm-session-capsule']).join(',') === `s-idle,${capsuleRoot}`
       && capsules[1].props['data-pm-session-capsule-tail'] === '567890'
-      && /Brand new run · #567890/.test(textOf(capsules[1]))
+      && capsules[1].props['data-pm-nav-title'] === 'Brand new run'
+      && capsules[1].props['data-pm-nav-short-id'] === '567890'
+      && /Brand new run/.test(textOf(capsules[1])) && /#567890/.test(textOf(capsules[1]))
       && activeCapsule?.props['data-pm-session-capsule'] === 's-idle'
       && switchedCapsuleRoot === capsuleRoot
       && capsules.every(node => node.props['data-pm-session-capsule'] !== 's-sub'),
@@ -4782,7 +4785,199 @@ function makeLocaleFace(active) {
       && memberMore?.props.style?.width === 20
       && memberMore?.props.style?.overflow === 'visible',
       `head=${JSON.stringify(textOf(memberHead ?? {}))} actions=${JSON.stringify(memberActions?.props.style ?? null)} more=${JSON.stringify(memberMore?.props.style ?? null)}`)
-    states.tools[0] = laneState()
+    // ── K284: Command Switcher — search, grouping, keyboard, dots, trigger ──
+    {
+      const navStages = state => ({
+        ORCHESTRATE: { state: 'idle', sessions: [] },
+        EXECUTE: { state, sessions: [] },
+        TOOLS: { state: 'idle', active: [], servers: [] },
+        VALIDATE: { state: 'idle', sessions: [] },
+        HUMAN: { state: 'idle', pending: [], artifacts: [] },
+      })
+      const navPipelines = [
+        pipelineOf({ rootSessionId: 's-idle', title: 'Idle pipeline', workspaceId: 'ws-a', workspaceTitle: '插件开发', stages: navStages('idle') }),
+        pipelineOf({ rootSessionId: 's-run', title: 'Run pipeline', workspaceId: 'ws-a', workspaceTitle: '插件开发', stages: navStages('running') }),
+        pipelineOf({ rootSessionId: 's-wait', title: 'Wait pipeline', workspaceId: 'ws-b', workspaceTitle: '文档', stages: navStages('waiting') }),
+        pipelineOf({ rootSessionId: 's-pause', title: 'Paused pipeline', workspaceId: 'ws-b', workspaceTitle: '文档', paused: true, stages: navStages('idle') }),
+        pipelineOf({ rootSessionId: 's-undel', title: 'Undelivered pipeline', workspaceId: 'ws-a', workspaceTitle: '插件开发', stages: navStages('idle') }),
+        pipelineOf({ rootSessionId: 's-arch', title: 'Archived pipeline', workspaceId: 'ws-b', workspaceTitle: '文档', terminated: true, stages: navStages('idle') }),
+        pipelineOf({ rootSessionId: 'session-7c69dcf2-1111-2222-3333-444455556666', title: '7c69dcf2', workspaceId: 'ws-a', workspaceTitle: '插件开发', stages: navStages('idle') }),
+      ]
+      const navPipes = [{
+        rootSessionId: 's-undel', count: 1, undelivered: 1,
+        messages: [{ seq: 1, from: 'EXECUTE', to: 'VALIDATE', delivered: false, text: 'pending' }],
+      }]
+      states.tools[0] = laneState({ pipelines: navPipelines, pipes: navPipes })
+      drainTimers()
+      await flush()
+      const navToggleOf = () => findAll(renderTools(), node => node.props?.['data-pm-nav-toggle'] !== undefined)[0]
+      const navPanelOf = () => findAll(renderTools(), node => node.props?.['data-pm-nav-panel'] !== undefined)[0]
+      const navRowsOf = () => findAll(renderTools(), node => node.props?.['data-pm-nav-pipeline'] !== undefined)
+      const rowIds = () => navRowsOf().map(node => node.props['data-pm-nav-pipeline'])
+      const navSearchOf = () => findAll(renderTools(), node => node.props?.['data-pm-nav-search'] !== undefined)[0]
+      const headerRoot = () => findAll(renderTools(), node => node.props?.['data-pm-pipeline'] !== undefined)[0]?.props['data-pm-pipeline']
+      navToggleOf().props.onClick({ stopPropagation() {} })
+      await flush()
+      const navTree = renderTools()
+      const navPanel = findAll(navTree, node => node.props?.['data-pm-nav-panel'] !== undefined)[0]
+      const navSearch = findAll(navTree, node => node.props?.['data-pm-nav-search'] !== undefined)[0]
+      const navList = findAll(navTree, node => node.props?.['data-pm-nav-list'] !== undefined)[0]
+      const rows = navRowsOf()
+      const rowOf = id => rows.find(node => node.props['data-pm-nav-pipeline'] === id)
+      const groups = findAll(navTree, node => node.props?.['data-pm-nav-group'] !== undefined)
+      const groupTitles = findAll(navTree, node => node.props?.['data-pm-nav-group-title'] !== undefined).map(node => node.props['data-pm-nav-group-title'])
+      const dotOf = id => findAll(rowOf(id) ?? {}, node => node.props?.['data-pm-nav-dot'] !== undefined)[0]
+      const selectedRow = rowOf('s-idle')
+      const indicatorOf = node => findAll(node ?? {}, child => child.props?.['data-pm-nav-indicator'] !== undefined)
+      const trigger = navToggleOf()
+      const triggerChildren = findAll(trigger, node => node.type === 'span')
+      const triggerBy = attr => triggerChildren.find(node => node.props?.[attr] !== undefined)
+      const triggerWorkspace = triggerBy('data-pm-nav-trigger-workspace')
+      const triggerTitle = triggerBy('data-pm-nav-trigger-title')
+      const triggerId = triggerBy('data-pm-nav-trigger-id')
+      const triggerArrow = triggerBy('data-pm-nav-trigger-arrow')
+      const uuidRow = rowOf('session-7c69dcf2-1111-2222-3333-444455556666')
+      const uuidTitle = findAll(uuidRow ?? {}, node => node.props?.['data-pm-nav-title-text'] !== undefined)[0]
+      check('K284', navPanel !== undefined
+        && rowIds().join(',') === 's-run,s-wait,s-pause,s-undel,s-idle,session-7c69dcf2-1111-2222-3333-444455556666,s-arch'
+        && groups.map(node => node.props['data-pm-nav-group']).join(',') === 'active,idle,archived'
+        && groupTitles.join(',') === 'active,idle,archived'
+        && rowOf('s-undel').props['data-pm-nav-undelivered'] === '1'
+        && rowOf('s-idle').props['aria-selected'] === true
+        && selectedRow?.props['data-pm-nav-row'] === '1'
+        && selectedRow?.props.style?.height === 36
+        && String(selectedRow?.props.style?.borderRadius ?? '').includes('radius-lg')
+        && selectedRow?.props.style?.border === '0'
+        && selectedRow?.props.style?.textAlign === 'left'
+        && selectedRow?.props.style?.padding === '0 10px'
+        && indicatorOf(selectedRow).length === 1
+        && indicatorOf(selectedRow)[0].props.style?.width === 3
+        && indicatorOf(selectedRow)[0].props.style?.left === 0
+        && indicatorOf(rowOf('s-run')).length === 0
+        && rowOf('s-run').props.style?.background === undefined
+        && /\.pmv2-nav-row:hover\s*\{[^}]*background/.test(source)
+        && dotOf('s-run').props.style?.width === 7 && String(dotOf('s-run').props.className).includes('pmv2-dot-run')
+        && dotOf('s-wait').props.style?.width === 7 && String(dotOf('s-wait').props.className).includes('pmv2-dot-waiting')
+        && dotOf('s-pause').props.style?.background === 'var(--dsw-alias-label-secondary)'
+        && dotOf('s-idle').props.style?.background === 'transparent'
+        && String(dotOf('s-idle').props.style?.border ?? '').includes('1px solid')
+        && rowOf('s-run').props['data-pm-nav-workspace-badge'] === '插件开发'
+        && uuidRow !== undefined && uuidRow.props['data-pm-nav-title'] === 'Untitled session'
+        && textOf(uuidTitle ?? {}) === 'Untitled session'
+        && /7c69dcf2/.test(textOf(uuidRow)) === false
+        && uuidRow.props['data-pm-nav-short-id'] === '556666'
+        && navSearch?.props.autoFocus === true
+        && navList?.props.style?.maxHeight === 360
+        && navList?.props.style?.overflowY === 'auto'
+        && trigger?.props['data-pm-nav-toggle'] === 'open'
+        && triggerWorkspace?.props['data-pm-nav-trigger-workspace'] === '插件开发'
+        && triggerTitle?.props['data-pm-nav-trigger-title'] === 'Idle pipeline'
+        && triggerTitle?.props.style?.fontWeight === 700
+        && triggerTitle?.props.style?.fontSize === 12
+        && triggerWorkspace?.props.style?.fontWeight === 400
+        && triggerWorkspace?.props.style?.fontSize === 10
+        && triggerId?.props['data-pm-nav-trigger-id'] === 'sidle'
+        && triggerId?.props.style?.fontFamily?.includes('monospace')
+        && triggerArrow?.props.style?.marginLeft === 8,
+        `ids=${rowIds().join(',')} groups=${groups.map(node => node.props['data-pm-nav-group']).join(',')} title=${JSON.stringify(triggerTitle?.props?.['data-pm-nav-trigger-title'])} uuid=${JSON.stringify(textOf(uuidRow ?? {}))} list=${JSON.stringify(navList?.props.style ?? null)}`)
+      // Search filters title, short ID and workspace in real time; workspace
+      // micro-badges disappear when a workspace tab scopes the list.
+      navSearch.props.onChange({ target: { value: 'Wait' } })
+      await flush()
+      const waitIds = rowIds()
+      navSearchOf().props.onChange({ target: { value: '556666' } })
+      await flush()
+      const tailIds = rowIds()
+      navSearchOf().props.onChange({ target: { value: 'sidle' } })
+      await flush()
+      const shortIds = rowIds()
+      navSearchOf().props.onChange({ target: { value: '文档' } })
+      await flush()
+      const workspaceIds = rowIds()
+      navSearchOf().props.onChange({ target: { value: 'zzz' } })
+      await flush()
+      const emptyTree = renderTools()
+      const emptyState = findAll(emptyTree, node => node.props?.['data-pm-nav-empty'] !== undefined)[0]
+      const emptyRows = findAll(emptyTree, node => node.props?.['data-pm-nav-pipeline'] !== undefined).length
+      navSearchOf().props.onChange({ target: { value: '' } })
+      await flush()
+      const tabs = findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] !== undefined)
+      findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] === 'ws-a')[0].props.onClick()
+      await flush()
+      const scopedRows = navRowsOf()
+      const scopedRun = scopedRows.find(node => node.props['data-pm-nav-pipeline'] === 's-run')
+      const tabsAfter = findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] !== undefined)
+      const wsRunTab = tabsAfter.find(node => node.props['data-pm-workspace-tab'] === 'ws-a')
+      const wsWaitTab = tabsAfter.find(node => node.props['data-pm-workspace-tab'] === 'ws-b')
+      const wsRunDot = findAll(wsRunTab ?? {}, node => node.props?.['data-pm-workspace-activity'] !== undefined)[0]
+      const wsWaitDot = findAll(wsWaitTab ?? {}, node => node.props?.['data-pm-workspace-activity'] !== undefined)[0]
+      check('K284b', waitIds.join(',') === 's-wait'
+        && tailIds.join(',') === 'session-7c69dcf2-1111-2222-3333-444455556666'
+        && shortIds.join(',') === 's-idle'
+        && workspaceIds.join(',') === 's-wait,s-pause,s-arch'
+        && emptyState?.props['data-pm-nav-empty'] === '1' && emptyRows === 0
+        && scopedRows.map(node => node.props['data-pm-nav-pipeline']).join(',') === 's-run,s-undel,s-idle,session-7c69dcf2-1111-2222-3333-444455556666'
+        && scopedRun?.props['data-pm-nav-workspace-badge'] === undefined
+        && wsRunTab?.props['aria-pressed'] === true
+        && wsRunTab?.props.style?.border === '1px solid transparent'
+        && String(wsRunTab?.props.style?.borderRadius ?? '').includes('radius-md')
+        && String(wsRunTab?.props.style?.background ?? '').includes('bg-layer-3')
+        && wsWaitTab?.props.style?.background === 'transparent'
+        && wsRunDot?.props.style?.width === 5 && wsRunDot?.props.style?.height === 5
+        && String(wsRunDot?.props.className).includes('pmv2-dot-run')
+        && wsWaitDot?.props['data-pm-workspace-activity'] === '0/1'
+        && String(wsWaitDot?.props.className).includes('pmv2-dot-waiting')
+        && String(wsWaitDot?.props.className).includes('pmv2-dot-run') === false,
+        `wait=${waitIds.join(',')} tail=${tailIds.join(',')} short=${shortIds.join(',')} ws=${workspaceIds.join(',')} empty=${emptyRows} scoped=${scopedRows.map(node => node.props['data-pm-nav-pipeline']).join(',')} badge=${scopedRun?.props['data-pm-nav-workspace-badge']} wsRun=${JSON.stringify(wsRunTab?.props.style ?? null)}`)
+      findAll(renderTools(), node => node.props?.['data-pm-workspace-tab'] === 'all')[0].props.onClick()
+      await flush()
+      // Keyboard: ↓/↑ move the cursor, Enter switches, Esc closes and resets.
+      const searchForKeys = navSearchOf()
+      searchForKeys.props.onKeyDown({ key: 'ArrowDown', preventDefault() {} })
+      await flush()
+      const downOne = navRowsOf().find(node => node.props['data-pm-nav-cursor'] === '1')?.props['data-pm-nav-pipeline']
+      navSearchOf().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} })
+      await flush()
+      const downTwo = navRowsOf().find(node => node.props['data-pm-nav-cursor'] === '1')?.props['data-pm-nav-pipeline']
+      navSearchOf().props.onKeyDown({ key: 'ArrowUp', preventDefault() {} })
+      await flush()
+      const upOne = navRowsOf().find(node => node.props['data-pm-nav-cursor'] === '1')?.props['data-pm-nav-pipeline']
+      navSearchOf().props.onKeyDown({ key: 'Enter', preventDefault() {} })
+      await flush()
+      const switchedRoot = headerRoot()
+      const panelClosed = navPanelOf() === undefined
+      navToggleOf().props.onClick({ stopPropagation() {} })
+      await flush()
+      navSearchOf().props.onKeyDown({ key: 'Escape', preventDefault() {} })
+      await flush()
+      const escapedClosed = navPanelOf() === undefined
+      navToggleOf().props.onClick({ stopPropagation() {} })
+      await flush()
+      const resetSearch = navSearchOf()
+      const resetCursor = navRowsOf().find(node => node.props['data-pm-nav-cursor'] === '1')?.props['data-pm-nav-pipeline']
+      check('K284c', downOne === 's-wait' && downTwo === 's-pause' && upOne === 's-wait'
+        && switchedRoot === 's-wait' && panelClosed
+        && escapedClosed && resetSearch?.props.value === '' && resetCursor === 's-run',
+        `down=${downOne}/${downTwo} up=${upOne} root=${switchedRoot} closed=${panelClosed} esc=${escapedClosed} query=${JSON.stringify(resetSearch?.props.value)} cursor=${resetCursor}`)
+      navToggleOf().props.onClick({ stopPropagation() {} })
+      await flush()
+      // Pure helper checks: UUID-title detection, state precedence, undelivered count.
+      const pure = module.__test
+      check('K284d', pure.isBareSessionTitle('7c69dcf2', 'session-7c69dcf2-1111-2222-3333-444455556666', '556666') === true
+        && pure.isBareSessionTitle('7c69dcf2-1111-2222-3333-444455556666', 's-uuid', '556666') === true
+        && pure.isBareSessionTitle('Real title', 's-run', 'srun') === false
+        && pure.navSessionTitle('7c69dcf2', 'session-7c69dcf2-1111-2222-3333-444455556666', '556666') === 'Untitled session'
+        && pure.navPipelineState(navPipelines[1]) === 'running'
+        && pure.navPipelineState(navPipelines[2]) === 'waiting'
+        && pure.navPipelineState(navPipelines[3]) === 'paused'
+        && pure.navPipelineState(navPipelines[0]) === 'idle'
+        && pure.navPipelineUndelivered(navPipelines[4], navPipes) === 1
+        && pure.navPipelineUndelivered(navPipelines[0], navPipes) === 0,
+        `title=${pure.navSessionTitle('7c69dcf2', 'session-7c69dcf2-1111-2222-3333-444455556666', '556666')} states=${[1, 2, 3, 0].map(index => pure.navPipelineState(navPipelines[index])).join(',')}`)
+      states.tools[0] = laneState()
+      drainTimers()
+      await flush()
+    }
     // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
     // K274: the four drawer modes share one slot and never stack.
     states.tools[0] = laneState({ pipelines: [pipelineOf({})] })
