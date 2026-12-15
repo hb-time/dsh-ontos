@@ -1,0 +1,131 @@
+/* ──────────────────────────────────────────────────────────────────────────
+   ProgramMatter — S03 / Dark Precision Engineering
+   Design token contract. This file is the single source of truth for the
+   public site. DESIGN.md documents the rules; site/styles.css consumes only
+   these variables for color, type, layout, radius, motion, and focus.
+   ────────────────────────────────────────────────────────────────────────── */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces — flat, layered, never pure black */
+  --bg-canvas: #08090A;
+  --bg-l1: #0F1012;
+  --bg-l2: #16181C;
+  --bg-l3: #1E2128;
+
+  /* Ink — contrast checked against every surface above (see DESIGN.md) */
+  --ink-primary: #F4F5F6;
+  --ink-secondary: #9A9FA8;
+  --ink-muted: #858B94;
+
+  /* Action — one primary conversion color, one accent */
+  --cta-white-bg: #F4F5F6;
+  --cta-white-hover: #E7E9EB;
+  --cta-white-active: #DDE0E3;
+  --cta-white-ink: #08090A;
+  --accent-bg: #4F5BD5;
+  --accent-ink: #FFFFFF;
+  --accent-link: #7C88F5;
+
+  /* Lines and material */
+  --border-hairline: #23262B;
+  --border-hover: rgba(255, 255, 255, 0.16);
+  --specular-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+  --scrim-header: rgba(8, 9, 10, 0.82);
+
+  /* Functional status accents — muted, never neon, never the brand color */
+  --stage-orchestrate: #7C88F5;
+  --stage-execute: #5FA8C7;
+  --stage-tools: #9A8BC7;
+  --stage-validate: #6FAE8B;
+  --stage-human: #C7A56A;
+  --state-idle: #6B717A;
+  --state-good: #6FAE8B;
+  --state-warn: #C7A56A;
+  --state-error: #D98A8A;
+
+  /* Typography — display/body stack and mono stack */
+  --font-sans: "Geist", "Inter Tight", "Noto Sans SC", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, monospace;
+
+  --hero-size: clamp(2.375rem, 1.979rem + 1.69vw, 3.5rem);
+  --h2-size: clamp(1.875rem, 1.35rem + 1.7vw, 2.5rem);
+  --h3-size: 1rem;
+  --text-body: 1rem;
+  --text-small: 0.875rem;
+  --text-micro: 0.75rem;
+  --leading-hero: 1.08;
+  --leading-heading: 1.12;
+  --leading-body: 1.68;
+  --tracking-tight: -0.035em;
+  --tracking-heading: -0.025em;
+  --tracking-label: 0.08em;
+
+  /* Layout */
+  --container-max: 1200px;
+  --container-pad: 24px;
+  --nav-height: 64px;
+  --section-space: 112px;
+  --grid-gap: 64px;
+
+  /* Spacing — 4px base scale (optical 1–2px corrections live in CSS) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-14: 56px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+  --space-28: 112px;
+  --space-30: 120px;
+
+  /* Radii — outer 12, nested inner 8, small controls 6 */
+  --radius-outer: 12px;
+  --radius-inner: 8px;
+  --radius-small: 6px;
+  --radius-pill: 999px;
+
+  /* Motion — state changes only */
+  --motion-instant: 0ms;
+  --motion-micro: 120ms;
+  --motion-transition: 180ms;
+  --motion-enter: 240ms;
+  --motion-exit: 150ms;
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  /* Focus, selection, scrollbars */
+  --focus-ring-color: #7C88F5;
+  --focus-ring: 2px solid var(--focus-ring-color);
+  --focus-offset: 3px;
+  --selection-bg: var(--accent-bg);
+  --selection-ink: #F4F5F6;
+  --scrollbar-thumb: #2A2E35;
+  --scrollbar-thumb-hover: #3A3F48;
+
+  /* Elevation — hairline first, shadow second */
+  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 24px 64px rgba(0, 0, 0, 0.42);
+}
+
+@media (max-width: 1024px) {
+  :root {
+    --section-space: 96px;
+    --grid-gap: 48px;
+  }
+}
+
+@media (max-width: 600px) {
+  :root {
+    --container-pad: 20px;
+    --nav-height: 56px;
+    --section-space: 96px;
+  }
+}

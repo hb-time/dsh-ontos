@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08090A">
+  <title>ProgramMatter — Precision control for every system</title>
+  <meta name="description" content="ProgramMatter projects APIs, interfaces, and physical devices onto one Matter Bus: addressable, observable, and policy-bound. One grammar for humans, AI, and automation.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="top">
+    <div class="container nav">
+      <a class="brand" href="#top" aria-label="ProgramMatter home">
+        <svg class="brand-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true" focusable="false">
+          <rect x="1" y="1" width="24" height="24" rx="7" style="fill:var(--bg-l1);stroke:var(--border-hairline)"/>
+          <path d="M6 13h14" style="stroke:var(--ink-primary)" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.5 9.5v7M14 9.5v7M18.5 9.5v7" style="stroke:var(--ink-secondary)" stroke-width="1.1" stroke-linecap="round" opacity=".65"/>
+          <circle cx="6" cy="13" r="1.7" style="fill:var(--accent-link)"/>
+          <circle cx="20" cy="13" r="1.7" style="fill:var(--ink-primary)"/>
+        </svg>
+        <span>ProgramMatter</span>
+        <span class="brand-version">v2.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#architecture">Model</a>
+        <a href="#protocol">Protocol</a>
+        <a href="#evidence">Evidence</a>
+        <a href="../README.md">Docs</a>
+      </nav>
+
+      <button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu">
+        <span aria-hidden="true"></span>
+        <span aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <div class="mobile-menu" id="mobile-menu" hidden>
+      <nav aria-label="Mobile">
+        <a href="#architecture">Model</a>
+        <a href="#protocol">Protocol</a>
+        <a href="#evidence">Evidence</a>
+        <a href="../README.md">Docs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ── Hero ─────────────────────────────────────────────────────────── -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Matter Bus · v2.0</p>
+          <h1 id="hero-title">Precision control for every system.</h1>
+          <p class="hero-lede">ProgramMatter projects APIs, interfaces, and physical devices onto one Matter Bus — addressable, observable, and policy-bound. One grammar for humans, AI, and automation.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#protocol">
+              Explore the protocol
+              <svg viewBox="0 0 14 14" fill="none" aria-hidden="true" focusable="false">
+                <path d="M2.5 7h8M7.25 3.75 10.5 7l-3.25 3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+            <a class="text-link" href="#architecture">
+              Read the model
+              <svg viewBox="0 0 14 14" fill="none" aria-hidden="true" focusable="false">
+                <path d="M7 2.5v8M3.75 7.25 7 10.5l3.25-3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+          </div>
+          <p class="hero-note">
+            <span>Open object model</span><span aria-hidden="true">·</span>
+            <span>R0–R4 policy</span><span aria-hidden="true">·</span>
+            <span>One bus for software &amp; hardware</span>
+          </p>
+        </div>
+
+        <div class="hero-visual">
+          <div class="console frame" role="group" aria-label="Matter Bus preview console">
+            <div class="frame-inner">
+              <div class="console-bar">
+                <div class="console-id">
+                  <svg viewBox="0 0 26 26" fill="none" aria-hidden="true" focusable="false">
+                    <rect x="1" y="1" width="24" height="24" rx="7" style="fill:var(--bg-l1);stroke:var(--border-hairline)"/>
+                    <path d="M6 13h14" style="stroke:var(--ink-primary)" stroke-width="1.4" stroke-linecap="round"/>
+                    <path d="M9.5 9.5v7M14 9.5v7M18.5 9.5v7" style="stroke:var(--ink-secondary)" stroke-width="1.1" stroke-linecap="round" opacity=".65"/>
+                    <circle cx="6" cy="13" r="1.7" style="fill:var(--accent-link)"/>
+                    <circle cx="20" cy="13" r="1.7" style="fill:var(--ink-primary)"/>
+                  </svg>
+                  <span class="console-name">Matter Bus</span>
+                  <span class="console-session">/ session-e2da4f</span>
+                </div>
+                <div class="console-live">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  <span class="console-mode" id="bus-mode">Preview</span>
+                  <button type="button" class="console-toggle" id="bus-toggle" aria-controls="bus-detail" aria-label="Pause preview rotation">Pause</button>
+                </div>
+              </div>
+
+              <div class="console-goal">
+                <span class="console-goal-label">Goal</span>
+                <span class="console-goal-text" title="Ship the precision control plane">Ship the precision control plane</span>
+                <span class="console-badge">R2 · gate</span>
+              </div>
+
+              <div class="lanes" role="tablist" aria-label="Pipeline stages">
+                <button type="button" class="lane lane--orchestrate" id="lane-orchestrate" role="tab" aria-selected="true" aria-controls="bus-detail" tabindex="0" data-stage="orchestrate">
+                  <span class="lane-name"><span class="lane-long">Orchestrate</span><span class="lane-short">Plan</span></span>
+                  <span class="lane-agent">Planner</span>
+                  <span class="lane-task">Goal → three stage contracts</span>
+                  <span class="lane-foot"><span>plan</span><span>01</span></span>
+                </button>
+                <button type="button" class="lane lane--execute" id="lane-execute" role="tab" aria-selected="false" aria-controls="bus-detail" tabindex="-1" data-stage="execute">
+                  <span class="lane-name"><span class="lane-long">Execute</span><span class="lane-short">Build</span></span>
+                  <span class="lane-agent">Builder</span>
+                  <span class="lane-task">Patch session store + retry path</span>
+                  <span class="lane-foot"><span>build</span><span>02</span></span>
+                </button>
+                <button type="button" class="lane lane--tools" id="lane-tools" role="tab" aria-selected="false" aria-controls="bus-detail" tabindex="-1" data-stage="tools">
+                  <span class="lane-name"><span class="lane-long">Tools</span><span class="lane-short">Tools</span></span>
+                  <span class="lane-agent">Matter tools</span>
+                  <span class="lane-task">fs.read · shell.run · http</span>
+                  <span class="lane-foot"><span>tools</span><span>03</span></span>
+                </button>
+                <button type="button" class="lane lane--validate" id="lane-validate" role="tab" aria-selected="false" aria-controls="bus-detail" tabindex="-1" data-stage="validate">
+                  <span class="lane-name"><span class="lane-long">Validate</span><span class="lane-short">Check</span></span>
+                  <span class="lane-agent">Reviewer</span>
+                  <span class="lane-task">Output + acceptance contract</span>
+                  <span class="lane-foot"><span>check</span><span>04</span></span>
+                </button>
+                <button type="button" class="lane lane--human" id="lane-human" role="tab" aria-selected="false" aria-controls="bus-detail" tabindex="-1" data-stage="human">
+                  <span class="lane-name"><span class="lane-long">Human</span><span class="lane-short">Gate</span></span>
+                  <span class="lane-agent">Release gate</span>
+                  <span class="lane-task">R2 approval for production change</span>
+                  <span class="lane-foot"><span>gate</span><span>05</span></span>
+                </button>
+              </div>
+
+              <div class="bus-detail" id="bus-detail" role="tabpanel" aria-labelledby="lane-orchestrate" tabindex="0">
+                <div class="bus-detail-head">
+                  <span class="bus-uri" id="bus-uri">pm://pipeline/stage/orchestrate</span>
+                  <span class="bus-kind" id="bus-kind">pipeline.stage</span>
+                </div>
+                <dl class="bus-spec">
+                  <div>
+                    <dt>Contract</dt>
+                    <dd id="bus-contract">Goal → three stage contracts</dd>
+                  </div>
+                  <div>
+                    <dt>Mode</dt>
+                    <dd id="bus-stage-mode">Decompose</dd>
+                  </div>
+                  <div>
+                    <dt>Operator</dt>
+                    <dd id="bus-operator">Planner / v4-pro</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="bus-log">
+                <div class="bus-log-head"><span>Preview feed</span><span>session.events</span></div>
+                <ol class="bus-events" id="bus-events" aria-label="Preview event feed">
+                  <li><span class="log-time">+0.4s</span><span class="log-actor">plan.advance</span><span class="log-text">goal → 3 stage contracts</span><span class="log-dur">4ms</span></li>
+                  <li><span class="log-time">+0.6s</span><span class="log-actor">tool.call</span><span class="log-text">fs.read · contract schema</span><span class="log-dur">18ms</span></li>
+                  <li><span class="log-time">+1.2s</span><span class="log-actor">execute.patch</span><span class="log-text">session store · retry path</span><span class="log-dur">212ms</span></li>
+                  <li><span class="log-time">+2.0s</span><span class="log-actor">validate.start</span><span class="log-text">contract · acceptance</span><span class="log-dur">31ms</span></li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Stats ────────────────────────────────────────────────────────── -->
+    <div class="stats" aria-label="ProgramMatter at a glance">
+      <div class="container stats-grid">
+        <div class="stat"><span class="stat-value">31</span><span class="stat-label">Object kinds</span></div>
+        <div class="stat"><span class="stat-value">13</span><span class="stat-label">Verbs, one grammar</span></div>
+        <div class="stat"><span class="stat-value">R0–R4</span><span class="stat-label">Policy gates</span></div>
+        <div class="stat"><span class="stat-value">1,419</span><span class="stat-label">Offline checks</span></div>
+      </div>
+    </div>
+
+    <!-- ── Capabilities ─────────────────────────────────────────────────── -->
+    <section class="section" id="capabilities" aria-labelledby="capabilities-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">01 / The bus</p>
+          <h2 id="capabilities-title">The bus is the product.</h2>
+          <p class="section-lede">Most integrations add another endpoint, another client, another exception. ProgramMatter removes the exception: every controllable thing has one address, one set of verbs, and one policy model.</p>
+        </div>
+
+        <div class="pillars">
+          <article class="pillar">
+            <div class="pillar-top">
+              <span class="pillar-index">01</span>
+              <svg class="pillar-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+                <circle cx="10" cy="10" r="6.25" stroke="currentColor" stroke-width="1.3"/>
+                <circle cx="10" cy="10" r="1.6" stroke="currentColor" stroke-width="1.3"/>
+                <path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <h3>Addressable by design</h3>
+            <p>Every controllable object gets one stable address: <span class="mono">pm://&lt;pack&gt;/&lt;kind&gt;/&lt;id&gt;</span>. A sensor, a robot arm, a stage, and a file all obey the same path grammar.</p>
+            <code class="pillar-code">pm://plant/robot/arm-01 → kind: robot</code>
+          </article>
+
+          <article class="pillar">
+            <div class="pillar-top">
+              <span class="pillar-index">02</span>
+              <svg class="pillar-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+                <path d="M2 10s3-5.25 8-5.25S18 10 18 10s-3 5.25-8 5.25S2 10 2 10Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+                <circle cx="10" cy="10" r="2.25" stroke="currentColor" stroke-width="1.3"/>
+              </svg>
+            </div>
+            <h3>Observable at the boundary</h3>
+            <p>Spec, status, meta, and health stay structured and live. Query, watch, or subscribe from the bus — not from logs or side channels.</p>
+            <code class="pillar-code">watch pm://pipeline/run/184 → status.active</code>
+          </article>
+
+          <article class="pillar">
+            <div class="pillar-top">
+              <span class="pillar-index">03</span>
+              <svg class="pillar-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+                <path d="M10 2.25 16 4.9v4.55c0 3.62-2.46 6.33-6 7.9-3.54-1.57-6-4.28-6-7.9V4.9L10 2.25Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+                <path d="m7.1 9.7 1.95 1.95 3.85-4.05" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <h3>Operable under policy</h3>
+            <p>Actions are verbs, never bespoke RPCs. Every write carries actor, risk, lease, and approval; policy decides whether to run, ask, or refuse.</p>
+            <code class="pillar-code">invoke arm-01 { action: "pick" } → R2 · ask</code>
+          </article>
+        </div>
+
+        <div class="surfaces" aria-label="Projection surfaces">
+          <span class="surfaces-label">One bus, four surfaces</span>
+          <span>pm tool</span>
+          <span>MCP · 12 tools</span>
+          <span>pmctl CLI</span>
+          <span>HTTP · SSE</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Architecture ─────────────────────────────────────────────────── -->
+    <section class="section" id="architecture" aria-labelledby="architecture-title">
+      <div class="container split">
+        <div class="split-copy">
+          <p class="eyebrow">02 / Architecture</p>
+          <h2 id="architecture-title">One grammar. Every system.</h2>
+          <p class="section-lede">ProgramMatter doesn’t wrap each integration in another SDK. It projects every controllable thing onto the same object bus, then opens that bus to any operator that can speak the verbs.</p>
+
+          <ol class="grammar">
+            <li>
+              <span class="grammar-index">01</span>
+              <div>
+                <h3>Address</h3>
+                <p>URI + kind + spec + status: stable enough to bookmark, structured enough to query.</p>
+              </div>
+            </li>
+            <li>
+              <span class="grammar-index">02</span>
+              <div>
+                <h3>Vocabulary</h3>
+                <p>Thirteen verbs cover read, write, watch, lease, batch, plan, and exec — no bespoke endpoints.</p>
+              </div>
+            </li>
+            <li>
+              <span class="grammar-index">03</span>
+              <div>
+                <h3>Relations</h3>
+                <p>Traits and typed relationships describe what an object can do and what it belongs to.</p>
+              </div>
+            </li>
+            <li>
+              <span class="grammar-index">04</span>
+              <div>
+                <h3>Contracts</h3>
+                <p>Input, output, acceptance, and tool permissions are declared per pipeline stage — not hidden in prompts.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="code-panel frame">
+          <div class="frame-inner code-inner">
+            <div class="code-tabs-bar">
+              <div class="code-tabs" role="tablist" aria-label="Matter Bus examples">
+                <button type="button" class="code-tab" id="tab-object" role="tab" aria-selected="true" aria-controls="code-object" tabindex="0" data-code-tab="object">Object</button>
+                <button type="button" class="code-tab" id="tab-invoke" role="tab" aria-selected="false" aria-controls="code-invoke" tabindex="-1" data-code-tab="invoke">Invoke</button>
+                <button type="button" class="code-tab" id="tab-watch" role="tab" aria-selected="false" aria-controls="code-watch" tabindex="-1" data-code-tab="watch">Watch</button>
+              </div>
+              <button type="button" class="copy-button" id="copy-code" aria-label="Copy example">Copy</button>
+              <span class="visually-hidden" id="copy-status" role="status" aria-live="polite"></span>
+            </div>
+
+            <div class="code-body">
+              <div class="code-pane" id="code-object" role="tabpanel" aria-labelledby="tab-object" tabindex="0">
+<pre><code><span class="t-pun">{</span>
+  <span class="t-pun">"</span><span class="t-key">uri</span><span class="t-pun">":</span> <span class="t-uri">"pm://plant/robot/arm-01"</span><span class="t-pun">,</span>
+  <span class="t-pun">"</span><span class="t-key">kind</span><span class="t-pun">":</span> <span class="t-str">"robot"</span><span class="t-pun">,</span>
+  <span class="t-pun">"</span><span class="t-key">spec</span><span class="t-pun">": {</span>
+    <span class="t-pun">"</span><span class="t-key">axes</span><span class="t-pun">":</span> <span class="t-num">6</span><span class="t-pun">,</span>
+    <span class="t-pun">"</span><span class="t-key">payloadKg</span><span class="t-pun">":</span> <span class="t-num">12</span><span class="t-pun">,</span>
+    <span class="t-pun">"</span><span class="t-key">envelope</span><span class="t-pun">":</span> <span class="t-str">"1.2m"</span>
+  <span class="t-pun">},</span>
+  <span class="t-pun">"</span><span class="t-key">status</span><span class="t-pun">": {</span>
+    <span class="t-pun">"</span><span class="t-key">state</span><span class="t-pun">":</span> <span class="t-str">"ready"</span><span class="t-pun">,</span>
+    <span class="t-pun">"</span><span class="t-key">mode</span><span class="t-pun">":</span> <span class="t-str">"auto"</span><span class="t-pun">,</span>
+    <span class="t-pun">"</span><span class="t-key">health</span><span class="t-pun">":</span> <span class="t-str">"ok"</span>
+  <span class="t-pun">},</span>
+  <span class="t-pun">"</span><span class="t-key">meta</span><span class="t-pun">": {</span>
+    <span class="t-pun">"</span><span class="t-key">pack</span><span class="t-pun">":</span> <span class="t-str">"plant"</span><span class="t-pun">,</span>
+    <span class="t-pun">"</span><span class="t-key">version</span><span class="t-pun">":</span> <span class="t-str">"2.0"</span>
+  <span class="t-pun">}</span>
+<span class="t-pun">}</span></code></pre>
+              </div>
+
+              <div class="code-pane" id="code-invoke" role="tabpanel" aria-labelledby="tab-invoke" tabindex="0" hidden>
+<pre><code><span class="t-comment"># request</span>
+<span class="t-keyword">invoke</span> <span class="t-uri">pm://plant/robot/arm-01</span>
+  action: pick
+  args:   { <span class="t-str">"target"</span>: <span class="t-str">"tray-04"</span> }
+  actor:  agent/builder
+  risk:   <span class="t-num">R2</span>
+
+<span class="t-comment"># bus decision</span>
+policy  → approval required
+lease   → 30s · scope arm-01
+audit   → event recorded</code></pre>
+              </div>
+
+              <div class="code-pane" id="code-watch" role="tabpanel" aria-labelledby="tab-watch" tabindex="0" hidden>
+<pre><code><span class="t-keyword">watch</span> <span class="t-uri">pm://pipeline/run/184</span>
+  types: status, event
+
+→ status.active   { <span class="t-str">"stage"</span>: <span class="t-str">"execute"</span>, <span class="t-str">"turn"</span>: <span class="t-num">2</span> }
+→ event           { <span class="t-str">"kind"</span>: <span class="t-str">"tool.call"</span>, <span class="t-str">"name"</span>: <span class="t-str">"shell.run"</span> }
+→ status.blocked  { <span class="t-str">"gate"</span>: <span class="t-str">"R2 approval"</span> }</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Policy ───────────────────────────────────────────────────────── -->
+    <section class="section" id="protocol" aria-labelledby="protocol-title">
+      <div class="container split split--policy">
+        <div class="split-copy">
+          <p class="eyebrow">03 / Policy</p>
+          <h2 id="protocol-title">Safety is a first-class interface.</h2>
+          <p class="section-lede">Risk is data, not a paragraph in a runbook. Every write declares its tier; the host checks the actor × risk matrix before anything moves.</p>
+
+          <ul class="policy-points">
+            <li>Human-only actions cannot be delegated to an agent.</li>
+            <li>Dry-run predicts the plan before a write is committed.</li>
+            <li>Budgets cap spend, turns, and time — then block or terminate.</li>
+            <li>Leases expire; interlocks and emergency stop outrank queued work.</li>
+          </ul>
+
+          <p class="policy-note">The same matrix governs the pm tool, MCP, CLI, and HTTP. R4 is never delegated. Every write carries its actor and risk.</p>
+        </div>
+
+        <div class="risk-panel frame">
+          <div class="frame-inner">
+            <table class="risk-table">
+              <caption class="visually-hidden">Risk policy matrix by actor</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Risk</th>
+                  <th scope="col">Level</th>
+                  <th scope="col">Human</th>
+                  <th scope="col">AI</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">R0</th>
+                  <td><span class="risk-level"><span class="risk-name">Observe</span><span class="risk-desc">Read, query, describe, watch, lease</span></span></td>
+                  <td><span class="risk-decision risk-decision--allow">Allow</span></td>
+                  <td><span class="risk-decision risk-decision--allow">Allow</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">R1</th>
+                  <td><span class="risk-level"><span class="risk-name">Reversible</span><span class="risk-desc">Create and update; draft, dry-run</span></span></td>
+                  <td><span class="risk-decision risk-decision--allow">Allow</span></td>
+                  <td><span class="risk-decision risk-decision--allow">Allow</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">R2</th>
+                  <td><span class="risk-level"><span class="risk-name">Scoped write</span><span class="risk-desc">Delete a resource; change configuration</span></span></td>
+                  <td><span class="risk-decision risk-decision--allow">Allow</span></td>
+                  <td><span class="risk-decision risk-decision--ask">Ask</span></td>
+                </tr>
+                <tr class="risk-row--high">
+                  <th scope="row">R3</th>
+                  <td><span class="risk-level"><span class="risk-name">High impact</span><span class="risk-desc">Production change; sensitive action</span></span></td>
+                  <td><span class="risk-decision risk-decision--allow">Allow</span></td>
+                  <td><span class="risk-decision risk-decision--ask">Ask</span></td>
+                </tr>
+                <tr class="risk-row--high">
+                  <th scope="row">R4</th>
+                  <td><span class="risk-level"><span class="risk-name">Irreversible</span><span class="risk-desc">Terminate, erase, physical process stop</span></span></td>
+                  <td><span class="risk-decision risk-decision--ask">Ask</span></td>
+                  <td><span class="risk-decision risk-decision--deny">Deny</span></td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="risk-foot">
+              <span>Human: allow R0–R3 · confirm R4</span>
+              <span>AI: allow R0–R1 · ask on R2–R3 · deny R4</span>
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Evidence ─────────────────────────────────────────────────────── -->
+    <section class="section" id="evidence" aria-labelledby="evidence-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">04 / Evidence</p>
+          <h2 id="evidence-title">Evidence, not adjectives.</h2>
+          <p class="section-lede">The protocol is backed by an offline verification ledger. Twenty suites cover conformance, policy, the five-lane pipeline, pack manifests, the browser client, and this site — no network, no hand-waving.</p>
+        </div>
+
+        <div class="evidence-grid">
+          <div class="evidence-lead">
+            <span class="evidence-number">1,419</span>
+            <span class="evidence-label">Automated checks</span>
+            <p>Every check runs offline, from the object model and policy matrix to the five-lane pipeline, host tools, and Web client. The ledger is the release gate.</p>
+            <div class="evidence-meta">
+              <span>Offline by default</span>
+              <span>node scripts/run-tests.mjs</span>
+            </div>
+          </div>
+
+          <dl class="ledger" aria-label="Verification ledger">
+            <div class="ledger-row">
+              <dt>Pipeline &amp; lanes <span>pipeline · lanes</span></dt>
+              <dd>342</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Client &amp; controls <span>client · controls</span></dt>
+              <dd>548</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Protocol conformance <span>conformance</span></dt>
+              <dd>78</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Pack manifest <span>pack</span></dt>
+              <dd>65</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Observe &amp; telemetry <span>observe · telemetry</span></dt>
+              <dd>63</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Console <span>console</span></dt>
+              <dd>57</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Other suites <span>9 suites</span></dt>
+              <dd>266</dd>
+            </div>
+            <div class="ledger-row ledger-row--total">
+              <dt>20 offline suites</dt>
+              <dd>1,419</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Closing ──────────────────────────────────────────────────────── -->
+    <section class="section closing" aria-labelledby="closing-title">
+      <div class="container">
+        <div class="closing-panel">
+          <div class="closing-copy">
+            <p class="eyebrow">05 / Start</p>
+            <h2 id="closing-title">Put your system on the bus.</h2>
+            <p class="section-lede">Start with one object. Add policy where it matters. Every operator — human, agent, or automation — gets the same address, the same verbs, and the same proof.</p>
+          </div>
+          <div class="closing-actions">
+            <a class="btn btn-primary" href="#protocol">
+              Explore the protocol
+              <svg viewBox="0 0 14 14" fill="none" aria-hidden="true" focusable="false">
+                <path d="M2.5 7h8M7.25 3.75 10.5 7l-3.25 3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+            <p class="closing-meta">v2.0 · Matter Bus<br>DeepSeek Harness host</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="ProgramMatter home">
+          <svg class="brand-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true" focusable="false">
+            <rect x="1" y="1" width="24" height="24" rx="7" style="fill:var(--bg-l1);stroke:var(--border-hairline)"/>
+            <path d="M6 13h14" style="stroke:var(--ink-primary)" stroke-width="1.4" stroke-linecap="round"/>
+            <path d="M9.5 9.5v7M14 9.5v7M18.5 9.5v7" style="stroke:var(--ink-secondary)" stroke-width="1.1" stroke-linecap="round" opacity=".65"/>
+            <circle cx="6" cy="13" r="1.7" style="fill:var(--accent-link)"/>
+            <circle cx="20" cy="13" r="1.7" style="fill:var(--ink-primary)"/>
+          </svg>
+          <span>ProgramMatter</span>
+        </a>
+        <p class="footer-tagline">Precision control for every system. One bus for software, hardware, and the agents between.</p>
+        <span class="footer-status">Matter Bus v2.0 · Operational model</span>
+      </div>
+
+      <div class="footer-col">
+        <h3>System</h3>
+        <a href="#architecture">Architecture</a>
+        <a href="#protocol">Policy</a>
+        <a href="#evidence">Evidence</a>
+      </div>
+
+      <div class="footer-col">
+        <h3>Repository</h3>
+        <a href="../README.md">README</a>
+        <a href="../docs/pipeline-delivery.md">Pipeline delivery</a>
+        <a href="../docs/pipeline-lanes.md">Lane reference</a>
+      </div>
+
+      <div class="footer-col">
+        <h3>Design</h3>
+        <a href="../DESIGN.md">DESIGN.md</a>
+        <a href="tokens.css">Token contract</a>
+      </div>
+    </div>
+
+    <div class="container footer-base">
+      <span>© 2026 ProgramMatter</span>
+      <span>Dark Precision Engineering · S03</span>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

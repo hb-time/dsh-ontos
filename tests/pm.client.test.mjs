@@ -27,8 +27,16 @@ const packageJson = JSON.parse(readFileSync(new URL('package.json', bundle), 'ut
   check('K02', requires.length === 1 && requires[0] === 'react', `requires=${requires.join(',')}`)
   check('K03', !/react-dom|document\.body|querySelector\('#root'\)/.test(source), 'no react-dom, no app-root replacement')
   check('K04', /typeof EventSource/.test(source) && /EventSource\(EVENTS_ROUTE\)/.test(source), 'EventSource is feature-guarded')
-  const literals = [...source.matchAll(/#[0-9a-f]{6}\b/gi)].length
-  check('K05', /var\(--dsw-alias-/.test(source) && literals <= 4, `theme tokens used; literal colors=${literals}`)
+  // S03 owns its palette in two explicit token tables (theme registration and
+  // the global base sheet); component code must still draw from theme tokens.
+  const s03Start = source.indexOf('const S03_FONT_SANS')
+  const s03End = source.indexOf('function installS03Theme', s03Start)
+  const outsideS03 = s03Start > 0 && s03End > s03Start
+    ? source.slice(0, s03Start) + source.slice(s03End)
+    : source
+  const literals = [...outsideS03.matchAll(/#[0-9a-f]{6}\b/gi)].length
+  check('K05', /var\(--dsw-alias-/.test(source) && /S03_THEME_TOKENS/.test(source) && literals <= 4,
+    `theme tokens used; literal colors outside S03=${literals}`)
   check('K06', source.includes('/pm-rpc') && source.includes('control/report'), 'writes go through the authenticated channel')
 }
 
@@ -143,6 +151,70 @@ function makeLocaleFace(active) {
   // `remote` is the one direct read, and it sits inside try/catch on purpose.
   const directReads = [...source.matchAll(/ctx\.([a-zA-Z]+)/g)].map(match => match[1]).filter(name => !['get', 'slots', 'effect', 'on', 'remote', 'inject'].includes(name))
   check('K11c', directReads.length === 0, `direct ctx service reads=${[...new Set(directReads)].join(',') || 'none'}`)
+
+  // S03 · Dark Precision Engineering: one registered theme carries the
+  // charcoal ladder, the lavender accent and the 2px focus ring contract.
+  {
+    const theme = {
+      preference: 'light', registered: [], setCalls: [], layers: new Map(),
+      getTheme() { return { preference: this.preference } },
+      register(definition) {
+        this.registered.push(definition)
+        return () => { this.registered = this.registered.filter(entry => entry !== definition) }
+      },
+      setTheme(id) { this.preference = id; this.setCalls.push(id) },
+      overrideTokens(source, tokens) {
+        this.layers.set(source, tokens)
+        return () => { this.layers.delete(source) }
+      },
+    }
+    let disposeS03
+    const themeCtx = {
+      get(name) { return name === 'theme' ? theme : undefined },
+      inject(services, callback) {
+        const scope = { get: name => (name === 'theme' && services.includes('theme') ? theme : undefined) }
+        const dispose = callback(scope)
+        if (services.length === 1 && services[0] === 'theme') disposeS03 = dispose
+        return dispose
+      },
+      slots: { inject() {}, register() {} },
+    }
+    module.apply(themeCtx)
+    const def = theme.registered[0]
+    const tokens = def?.tokens ?? {}
+    const layer = theme.layers.get('s03-dark-precision') ?? {}
+    const t = module.__test
+    check('K287', def?.id === t.S03_THEME_ID && def?.colorScheme === 'dark'
+      && theme.preference === 'dark' && theme.setCalls.includes('dark')
+      && layer['--bg-canvas']?.dark === '#08090A' && layer['--accent-link']?.light === '#7C88F5'
+      && Object.keys(layer).length === Object.keys(tokens).length
+      && tokens['--bg-canvas'] === '#08090A' && tokens['--bg-l1'] === '#0F1012'
+      && tokens['--bg-l2'] === '#16181C' && tokens['--bg-l3'] === '#1E2128'
+      && tokens['--ink-primary'] === '#F4F5F6' && tokens['--ink-secondary'] === '#9A9FA8'
+      && tokens['--ink-muted'] === '#858B94' && tokens['--cta-white-bg'] === '#F4F5F6'
+      && tokens['--cta-white-ink'] === '#08090A' && tokens['--accent-bg'] === '#4F5BD5'
+      && tokens['--accent-link'] === '#7C88F5' && tokens['--border-hairline'] === '#23262B'
+      && tokens['--border-hover'] === 'rgba(255,255,255,0.16)'
+      && tokens['--specular-top'] === 'inset 0 1px 0 0 rgba(255,255,255,0.06)'
+      && tokens['--dsw-focus-ring-color'] === '#7C88F5'
+      && tokens['--dsw-alias-bg-base'] === '#08090A' && tokens['--dsw-alias-button-primary-fill'] === '#F4F5F6'
+      && tokens['--dsw-alias-label-primary-foreground'] === '#08090A'
+      && tokens['--dsw-alias-border-l1'] === '#23262B' && tokens['--dsw-alias-link'] === '#7C88F5'
+      && tokens['--dsw-alias-state-warn-primary'] === '#D6A45C'
+      && t.S03_FONT_SANS.startsWith("'Geist'") && t.S03_FONT_MONO.startsWith("'Geist Mono'")
+      && tokens['--dsw-font-family'] === t.S03_FONT_SANS && tokens['--ds-font-family-code'] === t.S03_FONT_MONO,
+      `id=${def?.id} pref=${theme.preference} tokens=${Object.keys(tokens).length} layer=${Object.keys(layer).length}`)
+    check('K287b', /body :focus-visible/.test(t.S03_GLOBAL_CSS) && /outline: 2px solid var\(--accent-link/.test(t.S03_GLOBAL_CSS)
+      && /outline-offset: 2px/.test(t.S03_GLOBAL_CSS) && /--dsh-content-font-size: 15px/.test(t.S03_GLOBAL_CSS)
+      && /font-variant-numeric: tabular-nums/.test(t.S03_GLOBAL_CSS) && /text-autospace: normal/.test(t.S03_GLOBAL_CSS)
+      && /--dsw-menu-backdrop-filter: blur\(12px\)/.test(t.S03_GLOBAL_CSS)
+      && /--dsw-elevation-stroke-color: var\(--border-hairline/.test(t.S03_GLOBAL_CSS)
+      && /::selection \{ background: rgba\(79, 91, 213/.test(t.S03_GLOBAL_CSS),
+      'S03 global sheet carries the focus ring, 15px content scale and hairline elevation')
+    try { disposeS03?.() } catch {}
+    check('K287c', theme.preference === 'light' && theme.registered.length === 0 && theme.layers.size === 0,
+      `dispose restored preference=${theme.preference} themes=${theme.registered.length} layers=${theme.layers.size}`)
+  }
 }
 
 // ── component degradation ──────────────────────────────────────────────────
@@ -3206,9 +3278,9 @@ function makeLocaleFace(active) {
     const laneSurfaces = findAll(accentTree, node => node.props?.['data-pm-lane-surface'] !== undefined)
     const accentOf = stage => laneSurfaces.find(node => node.props['data-pm-lane-surface'] === stage)?.props['data-pm-lane-accent']
     check('K223', laneSurfaces.length === 5
-      && accentOf('ORCHESTRATE') === 'rgb(59, 130, 246)' && accentOf('EXECUTE') === 'rgb(6, 182, 212)'
-      && accentOf('TOOLS') === 'rgb(168, 85, 247)' && accentOf('VALIDATE') === 'rgb(16, 185, 129)'
-      && accentOf('HUMAN') === 'rgb(245, 158, 11)'
+      && accentOf('ORCHESTRATE') === 'rgb(124, 136, 245)' && accentOf('EXECUTE') === 'rgb(111, 168, 201)'
+      && accentOf('TOOLS') === 'rgb(156, 143, 224)' && accentOf('VALIDATE') === 'rgb(111, 191, 154)'
+      && accentOf('HUMAN') === 'rgb(214, 164, 92)'
       && laneSurfaces.every(node => String(node.props.className ?? '').split(' ').includes('pmv2-lane')),
       `accents=${JSON.stringify(laneSurfaces.map(node => [node.props['data-pm-lane-surface'], node.props['data-pm-lane-accent']]))}`)
     // Session badges: short tags, coloured dots and last-4 UUID tags.
@@ -3590,8 +3662,8 @@ function makeLocaleFace(active) {
     const flashCss = readMotionCss()
     check('K244', /\.pmv2-card-arrive/.test(flashCss) && /\.pmv2-card-bounce/.test(flashCss)
       && /\.pmv2-tool-new/.test(flashCss) && /\.pmv2-link-flash/.test(flashCss)
-      && /@keyframes pmv2-arrive/.test(flashCss) && /@keyframes pmv2-bounce/.test(flashCss)
-      && /@keyframes pmv2-tool-flash/.test(flashCss)
+      && /@keyframes pmv2-s03-arrive/.test(flashCss) && /@keyframes pmv2-beam/.test(flashCss)
+      && !/drop-shadow/.test(flashCss) && !/pmv2-tool-flash/.test(flashCss)
       && !/#[0-9a-f]{3,6}\b/i.test(flashCss),
       `css=${flashCss.length}`)
     // K236: pipe rows are a vertical text list — hovering paints a corridor
@@ -3830,8 +3902,8 @@ function makeLocaleFace(active) {
     await flush()
     const corridorCss = readMotionCss()
     check('K253', channelNodes.length === 1 && pipeIndex >= 0 && pipeIndex < channelIndex && channelIndex < stagesIndex
-      && /\.pmv2-bus-channel/.test(corridorCss) && /repeating-linear-gradient/.test(corridorCss) && /28px/.test(corridorCss)
-      && pipeCables.length === 0,
+      && /\.pmv2-bus-channel/.test(corridorCss) && /background-size: 1px 100%/.test(corridorCss)
+      && !/repeating-linear-gradient/.test(corridorCss) && pipeCables.length === 0,
       `channels=${channelNodes.length} order=${pipeIndex}<${channelIndex}<${stagesIndex} cables=${pipeCables.length}`)
     // K254: a stale active call for an idle agent paints no cable (double gate).
     const idleItems = items.map(item => item.id === 's-run'
