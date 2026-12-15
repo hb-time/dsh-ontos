@@ -3437,7 +3437,7 @@ function makeLocaleFace(active) {
     const liveToolLink = linksOf(toolLinkTree).find(node => node.props['data-pm-link-kind'] === 'tool')
     check('K234', liveToolLink !== undefined
       && liveToolLink.props['data-pm-link-from'] === 'card-right:s-run'
-      && liveToolLink.props['data-pm-link-to'] === 'tool:s-run:bash'
+      && liveToolLink.props['data-pm-link-to'] === 'tool-left:s-run:bash'
       && String(liveToolLink.props.className).includes('pmv2-link-live')
       && liveToolLink.props['data-pm-link-live'] === '1',
       `link=${JSON.stringify(liveToolLink?.props)}`)
@@ -3448,7 +3448,7 @@ function makeLocaleFace(active) {
     await flush()
     const xrayTree = renderTools()
     const lineageLink = linksOf(xrayTree).find(node => node.props['data-pm-link-kind'] === 'lineage')
-    const xrayToolLink = linkWith(xrayTree, 'card-right:s-run', 'tool:s-run:bash')
+    const xrayToolLink = linkWith(xrayTree, 'card-right:s-run', 'tool-left:s-run:bash')
     const xrayRoot = findAll(xrayTree, node => node.props?.['data-pm-tools'] !== undefined)[0]
     const dimmedCard = cardOf(xrayTree, 's-sub')
     // A running card already owns its live tool cable(s): hover must not pile a
@@ -3655,7 +3655,7 @@ function makeLocaleFace(active) {
     const drawerPortKeys = findAll(portsDrawer ?? {}, node => node.props?.['data-port-key'] !== undefined).map(node => node.props['data-port-key'])
     await closePipeDrawerShared()
     check('K245', portKeys.includes('card-left:s-sub') && portKeys.includes('card-right:s-sub')
-      && portKeys.includes('tool:s-run:bash') && portKeys.includes('gate')
+      && portKeys.includes('tool-left:s-run:bash') && portKeys.includes('gate')
       && drawerPortKeys.includes('pipe:3'),
       `ports=${JSON.stringify(portKeys)} drawer=${JSON.stringify(drawerPortKeys)}`)
     // K246: adjacent live tool links need a running agent; non-adjacent lanes
@@ -4329,7 +4329,12 @@ function makeLocaleFace(active) {
     const laneB = { right: 800, left: 600, top: 20 }
     const busRoute = busRouteGeometry({ x: 190, y: 40 }, { x: 610, y: 40 }, laneA, laneB, corridor, 2)
     const busHorizontal = busRoute.points.filter(point => point.y === busRoute.y)
-    const adjacentRoute = adjacentRouteGeometry({ x: 490, y: 40 }, { x: 610, y: 80 }, { left: 300, right: 500 }, laneB)
+    const laneF = { left: 300, right: 500, top: 20 }
+    const adjacentRoute = adjacentRouteGeometry({ x: 490, y: 40 }, { x: 610, y: 80 }, laneF, laneB)
+    // Reverse: VALIDATE (right of TOOLS) uses caller.left ↔ tool.right.
+    const toolLane = { left: 200, right: 400, top: 20 }
+    const validateLaneK271 = { left: 600, right: 800, top: 20 }
+    const reverseRoute = adjacentRouteGeometry({ x: 600, y: 60 }, { x: 400, y: 80 }, validateLaneK271, toolLane)
     states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { TOOLS: { state: 'idle', active: [], servers: [] } } })] })
     drainTimers()
     await flush()
@@ -4354,11 +4359,19 @@ function makeLocaleFace(active) {
       && busRoute.points[0].x === 100 && busRoute.points[0].y === 20
       && busRoute.points.at(-1).x === 700 && busRoute.points.at(-1).y === 20
       && adjacentRoute?.inGutter === true
-      && adjacentRoute.exitX > 500 && adjacentRoute.entryX < laneB.left
+      && adjacentRoute.minEdge === 500 && adjacentRoute.maxEdge === 600
+      && adjacentRoute.dx === 60
+      && adjacentRoute.controlA > 500 && adjacentRoute.controlA < 600
+      && adjacentRoute.controlB > 500 && adjacentRoute.controlB < 600
+      && reverseRoute?.inGutter === true
+      && reverseRoute.minEdge === 400 && reverseRoute.maxEdge === 600
+      && reverseRoute.dx === 100
+      && reverseRoute.controlA >= 400 && reverseRoute.controlA <= 600
+      && reverseRoute.controlB >= 400 && reverseRoute.controlB <= 600
       && idleLinkCount === 0
       && xrayLineage.length === 0 && xrayTools.length >= 1 && xrayTools.length <= 2
       && xrayTools.every(node => node.props['data-pm-link-from'] === 'card-right:s-run'),
-      `bus=${JSON.stringify(busRoute?.points ?? null)} adj=${JSON.stringify(adjacentRoute ? { exitX: adjacentRoute.exitX, entryX: adjacentRoute.entryX, inGutter: adjacentRoute.inGutter } : null)} idle=${idleLinkCount} xray=${xrayLinkNodes.length}`)
+      `bus=${JSON.stringify(busRoute?.points ?? null)} adj=${JSON.stringify(adjacentRoute ? { minEdge: adjacentRoute.minEdge, maxEdge: adjacentRoute.maxEdge, controlA: adjacentRoute.controlA, controlB: adjacentRoute.controlB } : null)} idle=${idleLinkCount} xray=${xrayLinkNodes.length}`)
     // K272: exported pure helpers (labels, merge, read-only).
     const { shortSessionLabel, transcriptMerge, transcriptReadOnly } = module.__test
     const longLabel = shortSessionLabel('A long session title that should be truncated', capsuleRoot, 12)
@@ -4684,6 +4697,91 @@ function makeLocaleFace(active) {
     check('K282d', coldRelay?.props['data-pm-stage-relay'] === 'VALIDATE'
       && /validate|验证/.test(textOf(coldRelay)),
       `relay=${coldRelay?.props['data-pm-stage-relay']}`)
+    // K283: reverse adjacent cable VALIDATE→TOOLS uses the caller's left edge
+    // and the TOOLS row's right edge; the curve controls stay in the gutter.
+    const verifyItems = [...items,
+      { id: 's-val', status: { lane: 'RUN', title: 'Verifier', origin: 'subagent', queue: {} } },
+      { id: 's-vold', status: { lane: 'IDLE', title: 'You are the VALIDATE stage', origin: 'subagent', queue: {} } }]
+    states.tools[0] = laneState({ items: verifyItems, total: verifyItems.length, pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'idle', sessions: [] },
+      VALIDATE: { state: 'running', sessions: [
+        { sessionId: 's-val', title: 'Verifier', state: 'running', live: true },
+        { sessionId: 's-vold', title: 'You are the VALIDATE stage', state: 'idle', live: false },
+      ] },
+      TOOLS: { state: 'running', servers: [], active: [
+        { sessionId: 's-val', toolName: 'bash', at: timelineNow - 1000, callId: 'c-val' },
+      ] },
+    } })] })
+    drainTimers()
+    await flush()
+    const reverseTree = renderTools()
+    const reverseLinks = linksOf(reverseTree)
+    const reverseToolLink = reverseLinks.find(node => node.props['data-pm-link-kind'] === 'tool'
+      && node.props['data-pm-link-from-lane'] === 'VALIDATE')
+    const reverseToolPort = findAll(reverseTree, node => node.props?.['data-port-key'] === 'tool-right:s-val:bash')[0]
+    const reverseWrongPort = findAll(reverseTree, node => node.props?.['data-port-key'] === 'tool-left:s-val:bash').length
+    const { adjacentRouteGeometry: adjacentRouteGeometryK283 } = module.__test
+    const toolLaneForTest = { left: 400, right: 600, top: 20 }
+    const validateLaneForTest = { left: 800, right: 1000, top: 20 }
+    const reverseGeometry = adjacentRouteGeometryK283(
+      { x: 800, y: 60 }, { x: 600, y: 80 }, validateLaneForTest, toolLaneForTest)
+    check('K283', reverseToolLink !== undefined
+      && reverseToolLink.props['data-pm-link-from'] === 'card-left:s-val'
+      && reverseToolLink.props['data-pm-link-to'] === 'tool-right:s-val:bash'
+      && reverseToolLink.props['data-pm-link-route'] === 'gutter'
+      && reverseToolPort?.props['data-port-edge'] === 'right'
+      && reverseWrongPort === 0
+      && reverseGeometry?.inGutter === true
+      && reverseGeometry.dx === 100
+      && reverseGeometry.minEdge === 600 && reverseGeometry.maxEdge === 800
+      && reverseGeometry.controlA >= 600 && reverseGeometry.controlA <= 800
+      && reverseGeometry.controlB >= 600 && reverseGeometry.controlB <= 800,
+      `link=${JSON.stringify(reverseToolLink?.props ?? null)} port=${reverseToolPort?.props?.['data-port-key']} wrong=${reverseWrongPort} geom=${JSON.stringify(reverseGeometry ? { dx: reverseGeometry.dx, min: reverseGeometry.minEdge, max: reverseGeometry.maxEdge, a: reverseGeometry.controlA, b: reverseGeometry.controlB } : null)}`)
+    // K283b: an old VALIDATE card's template header is cleaned and retirement
+    // is explicit (dark/dashed retired state, not idle).
+    const oldValidateCard = cardOf(reverseTree, 's-vold')
+    const oldValidateState = findAll(oldValidateCard ?? {}, node => node.props?.['data-pm-card-state'] !== undefined)[0]
+    check('K283b', oldValidateCard !== undefined
+      && /Read-only verifier|只读验收/.test(textOf(oldValidateCard))
+      && /You are the VALIDATE stage/.test(textOf(oldValidateCard)) === false
+      && oldValidateCard.props['data-pm-card-retired'] === '1'
+      && oldValidateState?.props['data-pm-card-state'] === 'retired'
+      && oldValidateState?.props['data-pm-card-live'] === 'false',
+      `title=${JSON.stringify(textOf(oldValidateCard ?? {}))} state=${oldValidateState?.props['data-pm-card-state']} retired=${oldValidateCard?.props['data-pm-card-retired']}`)
+    // K283c: zero/incomplete active cost is compact and its own platform, so
+    // the ellipsis on the summary can never turn it into `0.00…`.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'running', sessions: [
+      { sessionId: 's-run', title: 'Active', state: 'running', live: true, cost: 0, costIncomplete: true,
+        pricedRoutes: 1, unpricedRoutes: 0, currency: 'USD', freshTokens: 120, toolCalls: 2 },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    const costCard = cardOf(renderTools(), 's-run')
+    const costNode = findAll(costCard ?? {}, node => node.props?.['data-pm-card-cost'] !== undefined)[0]
+    check('K283c', costNode !== undefined
+      && /^0 USD \*$/.test(textOf(costNode))
+      && /0\.0000/.test(textOf(costNode)) === false
+      && /…/.test(textOf(costNode)) === false
+      && costNode.props.style?.flex === 'none',
+      `cost=${JSON.stringify(textOf(costNode ?? {}))}`)
+    // K283d: the member section's `···` owns a right gutter and a 20px hit box
+    // instead of sitting flush against the column clip.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ stages: { EXECUTE: { state: 'idle', sessions: [
+      { sessionId: 's-a', title: 'A', state: 'idle', live: true },
+      { sessionId: 's-b', title: 'B', state: 'idle', live: true },
+      { sessionId: 's-c', title: 'C', state: 'idle', live: true },
+    ] } } })] })
+    drainTimers()
+    await flush()
+    const memberHead = findAll(renderTools(), node => node.props?.['data-pm-member-head'] === 'EXECUTE')[0]
+    const memberActions = findAll(memberHead ?? {}, node => node.props?.['data-pm-member-actions'] === 'EXECUTE')[0]
+    const memberMore = findAll(memberHead ?? {}, node => node.props?.['data-pm-stage-provide'] === 'EXECUTE')[0]
+    check('K283d', /Members · 3|成员 · 3/.test(textOf(memberHead ?? {}))
+      && memberActions?.props.style?.marginRight === 4
+      && /\b5px\b/.test(String(memberHead?.props.style?.padding ?? ''))
+      && memberMore?.props.style?.width === 20
+      && memberMore?.props.style?.overflow === 'visible',
+      `head=${JSON.stringify(textOf(memberHead ?? {}))} actions=${JSON.stringify(memberActions?.props.style ?? null)} more=${JSON.stringify(memberMore?.props.style ?? null)}`)
     states.tools[0] = laneState()
     // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
     // K274: the four drawer modes share one slot and never stack.

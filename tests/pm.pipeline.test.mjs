@@ -3021,7 +3021,7 @@ const MODEL_ROUTING_FIXTURE = {
     && recruited.data.title === recruited.data.displayName
     && recruited.data.lineage === 'child'
     && activation.label === recruited.data.displayName
-    && activation.name === 'pm-execute-1'
+    && /^pm-execute-[a-z0-9]+-1$/.test(activation.name)
     && renamed.length === 1 && renamed[0].id === recruited.data.recruited
     && renamed[0].title === recruited.data.displayName
     && member?.memberMeta?.lineage === 'child'

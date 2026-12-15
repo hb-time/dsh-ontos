@@ -2743,6 +2743,15 @@ window.__ModuleLoader__.load({
       return chars.length <= 14 ? name : chars.slice(0, 14).join('')
     }
 
+    /** Compact card cost label: zero never renders the clipped `0.00…` form. */
+    function cardCostLabel(value, currency, incomplete, allUnpriced) {
+      if (allUnpriced === true) return translate('pipeline.costUnpriced')
+      const amount = Number(value) || 0
+      const unit = asText(currency) ?? 'USD'
+      const text = amount === 0 ? `0 ${unit}` : `${amount.toFixed(4)} ${unit}`
+      return `${text}${incomplete === true ? ' *' : ''}`
+    }
+
     function memberStateKey(member, lane) {
       if (member?.live === false) return 'retired'
       const state = String(member?.state ?? '').toLowerCase()
@@ -3705,27 +3714,51 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Adjacent-lane S curve whose control points live in the column gutter. */
+    /**
+     * Adjacent-lane S curve whose control points live in the column gutter.
+     *
+     * The two anchors are chosen by the caller (caller.right ↔ tool.left for a
+     * left-hand caller, caller.left ↔ tool.right for a right-hand caller). The
+     * horizontal control offset is exactly half the anchor distance and is then
+     * clamped inside [minEdge, maxEdge] — the two card-facing edges of the
+     * gutter — so neither the controls nor the cubic curve can enter a card.
+     */
     function adjacentRouteGeometry(from, to, fromLane, toLane) {
       if (from === undefined || to === undefined || fromLane === undefined || toLane === undefined) return null
-      const rightward = toLane.left > fromLane.left
-      const exitX = rightward ? fromLane.right + 3 : fromLane.left - 3
-      const entryX = rightward ? toLane.left - 3 : toLane.right + 3
-      const midX = (exitX + entryX) / 2
-      const low = Math.min(exitX, entryX)
-      const high = Math.max(exitX, entryX)
+      const rightward = Number(toLane.left) >= Number(fromLane.left)
+      const gapLeft = rightward ? Number(fromLane.right) : Number(toLane.right)
+      const gapRight = rightward ? Number(toLane.left) : Number(fromLane.left)
+      const minEdge = Math.min(gapLeft, gapRight)
+      const maxEdge = Math.max(gapLeft, gapRight)
+      const x1 = Number(from.x)
+      const x2 = Number(to.x)
+      const dx = Math.abs(x2 - x1) * 0.5
+      const direction = rightward ? 1 : -1
+      const rawControlA = x1 + direction * dx
+      const rawControlB = x2 - direction * dx
+      // Strictly inside the gutter: never touch a card border. A degenerate
+      // zero-width gutter collapses to its midpoint rather than drawing inward.
+      const inset = maxEdge - minEdge > 1 ? 0.5 : 0
+      const low = minEdge + inset
+      const high = maxEdge - inset
+      const clampControl = value => high <= low ? (minEdge + maxEdge) / 2 : Math.min(high, Math.max(low, value))
+      const controlA = clampControl(rawControlA)
+      const controlB = clampControl(rawControlB)
       return {
         start: from,
         end: to,
         controls: [
-          { x: midX, y: from.y },
-          { x: midX, y: to.y },
+          { x: controlA, y: from.y },
+          { x: controlB, y: to.y },
         ],
-        exitX,
-        entryX,
-        midX,
-        inGutter: midX >= low && midX <= high,
-        path: `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${midX.toFixed(1)} ${from.y.toFixed(1)}, ${midX.toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`,
+        dx,
+        minEdge,
+        maxEdge,
+        controlA,
+        controlB,
+        inGutter: controlA >= minEdge && controlA <= maxEdge
+          && controlB >= minEdge && controlB <= maxEdge,
+        path: `M ${x1.toFixed(1)} ${Number(from.y).toFixed(1)} C ${controlA.toFixed(1)} ${Number(from.y).toFixed(1)}, ${controlB.toFixed(1)} ${Number(to.y).toFixed(1)}, ${x2.toFixed(1)} ${Number(to.y).toFixed(1)}`,
       }
     }
 
@@ -6109,6 +6142,23 @@ window.__ModuleLoader__.load({
         /** Shared framed sub-container used by the derived TOOLS/HUMAN lanes. */
         const ZONE_STYLE = { display: 'flex', flexDirection: 'column', gap: 3, padding: '5px 6px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)', background: 'var(--dsw-alias-bg-layer-2, transparent)' }
 
+        /**
+         * Which side of the TOOLS row faces a caller. Callers left of TOOLS
+         * (ORCHESTRATE/EXECUTE) use the row's left edge; callers right of it
+         * (VALIDATE) use the row's right edge. Dynamic so a VALIDATE→TOOLS
+         * cable never starts on the wrong side and cuts back through the gate.
+         */
+        function toolPortSideFor(sessionId) {
+          const stages = ['ORCHESTRATE', 'EXECUTE', 'TOOLS', 'VALIDATE', 'HUMAN']
+          let stage = undefined
+          for (const candidate of ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']) {
+            if (stageSessions(candidate).some(entry => entry.sessionId === sessionId)) { stage = candidate; break }
+          }
+          const fromIndex = stages.indexOf(stage)
+          const toolsIndex = stages.indexOf('TOOLS')
+          return fromIndex >= 0 && fromIndex > toolsIndex ? 'right' : 'left'
+        }
+
         /** TOOLS stage: MCP/sandbox services first, then recent tool calls. */
         function renderToolsStage(meta) {
           const active = asArray(asRecord(meta).active)
@@ -6207,6 +6257,7 @@ window.__ModuleLoader__.load({
                 key: `a-${index}`,
                 'data-pm-tool-active': `${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
                 'data-pm-tool-port-left': asText(asRecord(call).sessionId) ?? '',
+                'data-pm-tool-port-right': asText(asRecord(call).sessionId) ?? '',
                 'data-pm-xray': xraySession !== null && xraySession !== (asText(asRecord(call).sessionId) ?? '') ? 'dim' : undefined,
                 className: newToolKeys.has(`${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`) ? 'pmv2-tool-new' : undefined,
                 onMouseEnter: () => enterXray(asText(asRecord(call).sessionId) ?? ''),
@@ -6224,11 +6275,20 @@ window.__ModuleLoader__.load({
                   border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
                 },
               }, [
-                h('span', {
-                  key: 'port', 'data-port-key': `tool:${asText(asRecord(call).sessionId) ?? ''}:${asText(asRecord(call).toolName) ?? ''}`,
-                  'data-port-edge': 'left', 'aria-hidden': 'true',
-                  style: { position: 'absolute', left: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-serial-border-l1, var(--dsw-alias-border-l1))' },
-                }),
+                (() => {
+                  const sessionId = asText(asRecord(call).sessionId) ?? ''
+                  const toolName = asText(asRecord(call).toolName) ?? ''
+                  const side = toolPortSideFor(sessionId)
+                  return h('span', {
+                    key: 'port', 'data-port-key': `tool-${side}:${sessionId}:${toolName}`,
+                    'data-port-edge': side, 'aria-hidden': 'true',
+                    style: {
+                      position: 'absolute', top: '50%', width: 2, height: 2, borderRadius: 999,
+                      background: 'var(--dsw-alias-serial-border-l1, var(--dsw-alias-border-l1))',
+                      [side]: -1,
+                    },
+                  })
+                })(),
                 h('span', {
                   key: 'tool', style: { fontWeight: 600, flex: 'none', color: 'var(--dsw-alias-state-business-primary)' },
                 }, asText(asRecord(call).toolName) ?? 'tool'),
@@ -6871,11 +6931,11 @@ window.__ModuleLoader__.load({
           const memberHeader = ASSIGNABLE_STAGES.includes(stage)
             ? h('div', {
               key: 'member-head', 'data-pm-member-head': stage,
-              style: { display: 'flex', alignItems: 'center', gap: 5, padding: '2px 1px' },
+              style: { display: 'flex', alignItems: 'center', gap: 5, padding: '2px 5px 2px 1px', minWidth: 0 },
             }, [
               h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } },
                 `${translate('pipeline.members')} · ${entries.length}`),
-              h('span', { key: 'buttons', style: { marginLeft: 'auto', marginRight: 1, display: 'inline-flex', gap: 3, flex: 'none', position: 'relative' } }, [
+              h('span', { key: 'buttons', 'data-pm-member-actions': stage, style: { marginLeft: 'auto', marginRight: 4, display: 'inline-flex', gap: 3, flex: 'none', position: 'relative', overflow: 'visible' } }, [
                 h('button', {
                   key: 'member-menu', type: 'button', 'data-pm-stage-member-menu': stage,
                   'aria-haspopup': 'menu', 'aria-expanded': memberMenuStage === stage,
@@ -6890,7 +6950,7 @@ window.__ModuleLoader__.load({
                 h('button', {
                   key: 'more', type: 'button', 'data-pm-stage-provide': stage,
                   title: translate('pipeline.provide'),
-                  style: { ...buttonStyle, minHeight: 18, width: 18, padding: 0, fontSize: 11, justifyContent: 'center' },
+                  style: { ...buttonStyle, minHeight: 18, width: 20, minWidth: 20, padding: 0, fontSize: 11, lineHeight: '18px', justifyContent: 'center', overflow: 'visible' },
                   onClick: event => { event?.stopPropagation?.(); setProvide({ from: stage, to: 'HUMAN', text: '' }) },
                 }, '···'),
                 memberMenuStage === stage
@@ -7307,6 +7367,12 @@ window.__ModuleLoader__.load({
             return toIndex >= fromIndex ? `card-right:${sessionId}` : `card-left:${sessionId}`
           }
           const cardPortFacingTools = sessionId => cardPortFacing(sessionId, 'TOOLS')
+          const toolPortSide = sessionId => {
+            const fromIndex = STAGES.indexOf(laneOfSession(sessionId))
+            const toolsIndex = STAGES.indexOf('TOOLS')
+            return fromIndex >= 0 && fromIndex > toolsIndex ? 'right' : 'left'
+          }
+          const toolPortKey = (sessionId, toolName) => `tool-${toolPortSide(sessionId)}:${sessionId}:${toolName}`
           const list = []
           const seen = new Set()
           const push = descriptor => {
@@ -7335,7 +7401,7 @@ window.__ModuleLoader__.load({
             if (sessionId === undefined || toolName === undefined) continue
             push({
               key: `live-tool:${sessionId}:${toolName}`, kind: 'tool', tone: 'exec-tool',
-              from: cardPortFacingTools(sessionId), to: `tool:${sessionId}:${toolName}`, live: true,
+              from: cardPortFacingTools(sessionId), to: toolPortKey(sessionId, toolName), live: true,
               fromLane: laneOfSession(sessionId), toLane: 'TOOLS',
             })
           }
@@ -7349,7 +7415,7 @@ window.__ModuleLoader__.load({
             } else if (kind === 'tool') {
               const sessionId = asText(record.sessionId) ?? ''
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `pulse:${record.id}`, kind: 'tool', tone: 'exec-tool', from: cardPortFacingTools(sessionId), to: `tool:${sessionId}:${toolName}`, fromLane: laneOfSession(sessionId), toLane: 'TOOLS' })
+              push({ key: `pulse:${record.id}`, kind: 'tool', tone: 'exec-tool', from: cardPortFacingTools(sessionId), to: toolPortKey(sessionId, toolName), fromLane: laneOfSession(sessionId), toLane: 'TOOLS' })
             } else if (kind === 'pipe') {
               const seq = asText(record.seq) ?? ''
               const toStage = asText(record.to) ?? ''
@@ -7365,7 +7431,7 @@ window.__ModuleLoader__.load({
             } else if (kind === 'tool-return') {
               const sessionId = asText(record.sessionId) ?? ''
               const toolName = asText(record.toolName) ?? ''
-              push({ key: `return:${sessionId}:${toolName}:${record.id}`, kind: 'tool', tone: 'exec-tool', from: `tool:${sessionId}:${toolName}`, to: cardPortFacingTools(sessionId), fromLane: 'TOOLS', toLane: laneOfSession(sessionId) })
+              push({ key: `return:${sessionId}:${toolName}:${record.id}`, kind: 'tool', tone: 'exec-tool', from: toolPortKey(sessionId, toolName), to: cardPortFacingTools(sessionId), fromLane: 'TOOLS', toLane: laneOfSession(sessionId) })
             } else if (kind === 'verdict') {
               const pass = asText(record.verdict) === 'pass'
               const targetSession = pass ? undefined : stageSessions('EXECUTE').find(entry => entry.live !== false)?.sessionId
@@ -8426,7 +8492,19 @@ window.__ModuleLoader__.load({
               const memberCost = Number(pipelineMember?.cost) || 0
               const memberCostIncomplete = pipelineMember?.costIncomplete === true
               const memberAllUnpriced = memberCostIncomplete && Number(pipelineMember?.pricedRoutes) === 0 && Number(pipelineMember?.unpricedRoutes) > 0
-              const statsSummary = hasLastRun
+              const statsCost = hasLastRun
+                ? (Number(lastRun.cost) > 0 || lastRun.costIncomplete === true
+                  ? cardCostLabel(
+                    lastRun.cost,
+                    lastRun.currency,
+                    lastRun.costIncomplete === true,
+                    lastRun.costIncomplete === true && Number(lastRun.pricedRoutes) === 0 && Number(lastRun.unpricedRoutes) > 0,
+                  )
+                  : undefined)
+                : (memberCost > 0 || memberCostIncomplete
+                  ? cardCostLabel(memberCost, pipelineMember?.currency, memberCostIncomplete, memberAllUnpriced)
+                  : undefined)
+              const statsParts = hasLastRun
                 ? [
                   translate('pipeline.thisRound'),
                   Number(lastRun.toolCalls) > 0 ? translate('pipeline.cardDigestTools', { count: Number(lastRun.toolCalls) }) : undefined,
@@ -8436,12 +8514,7 @@ window.__ModuleLoader__.load({
                   Number(lastRun.cacheReadTokens) > 0
                     ? translate('pipeline.budgetCacheRead', { tokens: formatTokens(Number(lastRun.cacheReadTokens)) })
                     : undefined,
-                  Number(lastRun.cost) > 0 || lastRun.costIncomplete === true
-                    ? (lastRun.costIncomplete === true && Number(lastRun.pricedRoutes) === 0 && Number(lastRun.unpricedRoutes) > 0
-                      ? translate('pipeline.costUnpriced')
-                      : `${Number(lastRun.cost || 0).toFixed(4)} ${asText(lastRun.currency) ?? 'USD'}${lastRun.costIncomplete === true ? ' *' : ''}`)
-                    : undefined,
-                ].filter(Boolean).join(' · ')
+                ].filter(Boolean)
                 : [
                   (memberFresh > 0 || memberCache > 0)
                     ? (memberFresh > 0 ? translate('pipeline.budgetFreshNoCap', { used: formatTokens(memberFresh) }) : undefined)
@@ -8449,13 +8522,10 @@ window.__ModuleLoader__.load({
                   memberFresh > 0 && memberCache > 0
                     ? translate('pipeline.budgetCacheRead', { tokens: formatTokens(memberCache) })
                     : undefined,
-                  memberCost > 0 || memberCostIncomplete
-                    ? (memberAllUnpriced
-                      ? translate('pipeline.costUnpriced')
-                      : `${memberCost.toFixed(4)} ${asText(pipelineMember?.currency) ?? 'USD'}${memberCostIncomplete ? ' *' : ''}`)
-                    : undefined,
                   toolCalls > 0 ? translate('pipeline.cardCalls', { count: toolCalls }) : undefined,
-                ].filter(Boolean).join(' · ')
+                ].filter(Boolean)
+              const statsSummary = [...statsParts, statsCost].filter(Boolean).join(' · ')
+              const statsText = statsParts.join(' · ')
               const statsAge = hasLastRun ? waitingAge(lastRunAt) : ''
               return h('div', {
                 key: 'stats', 'data-pm-card-stats': retired ? 'retired' : 'live',
@@ -8466,7 +8536,13 @@ window.__ModuleLoader__.load({
                 className: 'pmv2-tabular',
                 style: { ...captionStyle, opacity: retired ? 0.8 : 1, display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden' },
               }, [
-                h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, statsSummary),
+                h('span', { key: 'text', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, statsText),
+                statsCost === undefined ? null : h('span', {
+                  key: 'cost', 'data-pm-card-cost': statsCost,
+                  title: statsCost,
+                  className: 'pmv2-tabular',
+                  style: { flex: 'none', whiteSpace: 'nowrap', overflow: 'visible', opacity: 0.9, paddingLeft: 2 },
+                }, statsCost),
                 statsAge === '' ? null : h('span', {
                   key: 'age', 'data-pm-card-age': statsAge,
                   style: { flex: 'none', whiteSpace: 'nowrap', opacity: 0.7, paddingLeft: 2 },

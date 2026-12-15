@@ -1975,6 +1975,10 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
     explicit: requestedTitle, stage, role: options.role, instruction, round, spawnSeq, continuation,
   })
   const displayName = uniqueDisplayName(state, baseName, spawnSeq)
+  // Host activation names must stay unique across pipelines that share the
+  // same subagent registry; include a short root fingerprint so two pipelines
+  // can both spawn pm-execute-1 / pm-validate-1 without colliding.
+  const rootKey = String(rootSessionId).replace(/[^a-zA-Z0-9]/g, '').slice(-6) || 'root'
   const prompt = recruitPromptText(runtime, rootSessionId, stage, instruction)
   // Snapshot exactly the unread messages that made it into this prompt; a
   // message arriving during activation must stay unread for the next turn.
@@ -1995,7 +1999,7 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
       provider: typeof options.provider === 'string' && options.provider.trim() !== '' ? options.provider : 'spawn',
       // `name` is the model-facing slug; `label` is the durable short label.
       // `title`/displayName is additionally applied through sessionTitle.rename.
-      name: `pm-${stage.toLowerCase()}-${spawnSeq}`,
+      name: `pm-${stage.toLowerCase()}-${rootKey}-${spawnSeq}`,
       label: displayName,
       // startActivation takes ContentBlock[], exactly like a model message.
       prompt: [{ type: 'text', text: prompt }],
