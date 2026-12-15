@@ -3399,6 +3399,97 @@ const CAPABILITY_ROUTING = {
   check('P163', mapped.every(item => item.ok), JSON.stringify(mapped))
 }
 
+// ── 6u. contract tool permissions + freeze badge ─────────────────────────────
+
+{
+  const controller = fakeController()
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-contract-tools-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const scenario = buildHub(fakeCtx({
+    agents: fakeAgents(['root', 'sub']),
+    sessionController: controller,
+  }), [
+    sessionMatter('root', { title: 'Contract tools' }),
+    agentMatter('root'),
+    sessionMatter('sub', { title: 'Sub task', origin: 'subagent', parentSession: 'root' }),
+    agentMatter('sub', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+  ], { stateFile: statePath })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+
+  const set = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data, {
+    stage: 'EXECUTE',
+    input: 'read the spec',
+    readTools: 'read, search, read',
+    writeTools: ['edit', 'bash'],
+    acceptance: 'tests green',
+  })
+  const contract = scenario.pipelineProvider.get(scenario.hub, 'root').status.contracts.EXECUTE
+  check('P164', set.ok === true
+    && JSON.stringify(contract?.readTools) === JSON.stringify(['read', 'search'])
+    && JSON.stringify(contract?.writeTools) === JSON.stringify(['edit', 'bash'])
+    && contract?.input === 'read the spec' && contract?.acceptance === 'tests green',
+    JSON.stringify({ contract, error: set.ok ? null : set }))
+
+  const badType = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', readTools: 42 })
+  const badLong = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', readTools: ['x'.repeat(65)] })
+  const badCount = await scenario.pipelineProvider.actions.set_contract(scenario.hub, matter.data,
+    { stage: 'EXECUTE', writeTools: Array.from({ length: 25 }, (_, index) => `tool-${index}`) })
+  check('P164a', badType.ok === false && badType.code === 'INVALID_ARGUMENT'
+    && badLong.ok === false && badLong.code === 'OUT_OF_RANGE'
+    && badCount.ok === false && badCount.code === 'OUT_OF_RANGE',
+    JSON.stringify({ badType: badType.code, badLong: badLong.code, badCount: badCount.code }))
+
+  await scenario.pipelineProvider.actions.advance(scenario.hub, matter.data,
+    { stage: 'EXECUTE', text: 'Continue with tool permissions.' })
+  const prompt = controller.calls[0]?.content[0]?.text ?? ''
+  check('P164b', prompt.includes('[stage contract]')
+    && prompt.includes('readTools: read, search')
+    && prompt.includes('writeTools: edit, bash')
+    && prompt.includes('input: read the spec'),
+    prompt.slice(0, 260))
+
+  scenario.flush()
+  scenario.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root', 'sub']), sessionController: fakeController() }), [
+    sessionMatter('root', { title: 'Contract tools' }),
+    agentMatter('root'),
+    sessionMatter('sub', { title: 'Sub task', origin: 'subagent', parentSession: 'root' }),
+    agentMatter('sub', { lane: 'RUN', origin: 'subagent', parentSession: 'root' }),
+  ], { stateFile: statePath })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status
+  check('P164c', JSON.stringify(restored.contracts.EXECUTE?.readTools) === JSON.stringify(['read', 'search'])
+    && JSON.stringify(restored.contracts.EXECUTE?.writeTools) === JSON.stringify(['edit', 'bash']),
+    JSON.stringify(restored.contracts))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  const scenario = buildHub(fakeCtx({
+    agents: fakeAgents(['root']),
+    sessionController: fakeController(),
+    subagents: fakeSubagents(),
+  }), [sessionMatter('root', { title: 'Freeze root' }), agentMatter('root')])
+  await scenario.hub.sync({}, { force: true })
+  const before = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const launched = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, {
+    goal: 'Freeze the launch config', template: 'coding', mode: 'orchestrate',
+  })
+  const frozen = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  await scenario.pipelineProvider.actions.terminate(scenario.hub, matter.data, { reason: 'done' })
+  const locked = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P165', before.freeze?.state === 'unfrozen' && before.freeze?.at === null
+    && launched.ok === true
+    && frozen.freeze?.state === 'launch-frozen' && Number.isFinite(frozen.freeze?.at)
+    && locked.freeze?.state === 'locked' && Number.isFinite(locked.freeze?.lockedAt),
+    JSON.stringify({ before: before.freeze, launched: launched.ok, frozen: frozen.freeze, locked: locked.freeze }))
+  scenario.dispose()
+}
+
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length
 assert.equal(passed, results.length, `${results.length - passed} pipeline checks failed`)

@@ -1129,7 +1129,14 @@ function makeLocaleFace(active) {
     const callsBeforeClear = calls.length
     await findAll(contractFormOf(), node => node.props?.['data-pm-contract-clear'] !== undefined)[0].props.onClick()
     await flush()
-    check('K91', calls.length === callsBeforeClear + 1 && bodyOf().verb === 'invoke'
+    const clearPending = contractFormOf()
+    check('K91', calls.length === callsBeforeClear
+      && findAll(clearPending ?? {}, node => node.props?.['data-pm-contract-clear-confirm'] !== undefined).length === 1
+      && findAll(clearPending ?? {}, node => node.props?.['data-pm-contract-clear-cancel'] !== undefined).length === 1,
+      'first clear click only arms confirmation')
+    await findAll(clearPending, node => node.props?.['data-pm-contract-clear-confirm'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K91b', calls.length === callsBeforeClear + 1 && bodyOf().verb === 'invoke'
       && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE' && bodyOf().args.action === 'set_contract'
       && JSON.stringify(bodyOf().args.args) === JSON.stringify({ clear: true })
       && contractFormOf() === undefined,
@@ -4054,15 +4061,31 @@ function makeLocaleFace(active) {
     const callsBeforePolicyClear = calls.length
     findAll(renderTools(), node => node.props?.['data-pm-model-policy-clear'] !== undefined)[0].props.onClick()
     await flush()
-    const policyClearCall = calls.slice(callsBeforePolicyClear).find(call => call.body.args?.action === 'set_model_policy')
+    const pendingClearTree = renderTools()
     check('K262', configDrawer?.props['data-pm-inspector'] === 'config'
       && /EXECUTE → p\/m1/.test(textOf(currentPolicy)) && /EXECUTE:coding → q\/m2/.test(textOf(currentPolicy))
       && policyForm !== undefined && policyStageSelect !== undefined && policyInputs.role !== undefined
       && policySaveCall !== undefined && policySaveCall.body.args.uri === 'pm://dsh/pipeline/s-idle'
       && JSON.stringify(policySaveCall.body.args.args) === JSON.stringify({ stage: 'EXECUTE', role: 'default', provider: 'acme', model: 'm1' })
-      && policyClearCall !== undefined && policyClearCall.body.args.args.clear === true
-      && policyClearCall.body.args.args.stage === 'EXECUTE',
-      `current=${JSON.stringify(textOf(currentPolicy ?? {}))} save=${JSON.stringify(policySaveCall?.body.args.args)} clear=${JSON.stringify(policyClearCall?.body.args.args)}`)
+      && calls.length === callsBeforePolicyClear
+      && findAll(pendingClearTree, node => node.props?.['data-pm-model-policy-clear-confirm'] !== undefined).length === 1,
+      `current=${JSON.stringify(textOf(currentPolicy ?? {}))} save=${JSON.stringify(policySaveCall?.body.args.args)}`)
+    findAll(pendingClearTree, node => node.props?.['data-pm-model-policy-clear-confirm'] !== undefined)[0].props.onClick()
+    await flush()
+    const clearedTree = renderTools()
+    const policyClearCall = calls.slice(callsBeforePolicyClear).find(call => call.body.args?.action === 'set_model_policy')
+    const undoStrip = findAll(clearedTree, node => node.props?.['data-pm-undo-strip'] !== undefined)[0]
+    check('K262b', policyClearCall?.body.args.action === 'set_model_policy'
+      && JSON.stringify(policyClearCall?.body.args.args) === JSON.stringify({ stage: 'EXECUTE', role: 'default', clear: true })
+      && undoStrip?.props['data-pm-undo-strip'] === 'model-policy'
+      && /Model override cleared/.test(textOf(undoStrip ?? {})),
+      `clear=${JSON.stringify(policyClearCall?.body.args.args)} undo=${undoStrip?.props['data-pm-undo-strip']}`)
+    const callsBeforeUndo = calls.length
+    await findAll(clearedTree, node => node.props?.['data-pm-undo'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K262c', calls.length === callsBeforeUndo + 1 && bodyOf().args.action === 'set_model_policy'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'EXECUTE', role: 'default', provider: 'p', model: 'm1' }),
+      JSON.stringify(bodyOf().args.args))
     findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
     await flush()
     // K263: cost budget lives in the capsule title + drawer totals row.
@@ -5153,6 +5176,304 @@ function makeLocaleFace(active) {
       && reqNoneRow?.props['data-pm-card-model-role'] === 'default'
       && textOf(reqNoneRow ?? {}) === 'Req no minimums → inherit',
       `card=${reqCard !== undefined} cardText=${JSON.stringify(textOf(reqCard ?? {}).slice(0, 240))} req=${JSON.stringify(textOf(reqCardRow ?? {}))} source=${reqCardRow?.props['data-pm-card-model-source']} role=${reqCardRow?.props['data-pm-card-model-role']} none=${JSON.stringify(textOf(reqNoneRow ?? {}))}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+    // K286: the config drawer is one stage-tabbed panel (no duplicated wide
+    // contract rows), with an effective summary + freeze badge, tool-aware
+    // contract editing and undoable clears for contracts and the preset.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      goal: 'Refactor config modal',
+      template: 'coding',
+      contracts: {
+        ORCHESTRATE: { input: 'brief', output: 'plan', acceptance: 'scope agreed', readTools: ['search'], writeTools: ['artifact_write'] },
+        EXECUTE: { input: 'tasks', output: 'module A', acceptance: 'tests green', readTools: ['read', 'search'], writeTools: ['edit', 'bash'] },
+      },
+      stagePolicies: { VALIDATE: { preset: 'read-only' } },
+      modelPolicies: { EXECUTE: { default: { provider: 'acme', model: 'coder-1' } } },
+      modelRequirements: {
+        at: timelineNow, template: 'coding', mode: 'direct', templateDefaultsApplied: true,
+        base: { multimodal: false, modalities: {}, grades: { coding: 4 } },
+        agents: {
+          EXECUTE: { role: 'coding', requirements: { multimodal: false, modalities: {}, grades: { coding: 4, reasoning: 4 } }, requirementsText: 'coding>=4, reasoning>=4', route: { provider: 'acme', model: 'coder-1' }, source: 'profile' },
+          VALIDATE: { role: 'default', requirements: { multimodal: false, modalities: {}, grades: { reasoning: 4 } }, requirementsText: 'reasoning>=4', source: 'inherit' },
+        },
+        assignments: {},
+      },
+      budget: { maxTurns: 20, turnsUsed: 2, maxTokens: 0 },
+    })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-config-open'] !== undefined)[0].props.onClick()
+    await flush()
+    const cfgTree = renderTools()
+    const cfgSummary = findAll(cfgTree, node => node.props?.['data-pm-config-summary'] !== undefined)[0]
+    const cfgBadge = findAll(cfgTree, node => node.props?.['data-pm-freeze-badge'] !== undefined)[0]
+    const cfgGoalSummary = findAll(cfgTree, node => node.props?.['data-pm-config-summary-goal'] !== undefined)[0]
+    const cfgTemplateSummary = findAll(cfgTree, node => node.props?.['data-pm-config-summary-template'] !== undefined)[0]
+    const cfgPresetSummary = findAll(cfgTree, node => node.props?.['data-pm-config-summary-preset'] !== undefined)[0]
+    const cfgModelsSummary = findAll(cfgTree, node => node.props?.['data-pm-config-summary-models'] !== undefined)[0]
+    const cfgContractsSummary = findAll(cfgTree, node => node.props?.['data-pm-config-summary-contracts'] !== undefined)[0]
+    const cfgStageTabs = findAll(cfgTree, node => node.props?.['data-pm-config-stage'] !== undefined)
+    const cfgPanel = findAll(cfgTree, node => node.props?.['data-pm-config-contract-panel'] !== undefined)[0]
+    check('K286', cfgSummary !== undefined
+      && cfgBadge?.props['data-pm-freeze-badge'] === 'launch-frozen'
+      && textOf(cfgBadge ?? {}) === 'Frozen at launch'
+      && textOf(cfgGoalSummary ?? {}) === 'Refactor config modal'
+      && textOf(cfgTemplateSummary ?? {}) === 'Coding'
+      && textOf(cfgPresetSummary ?? {}) === 'read-only'
+      && textOf(cfgModelsSummary ?? {}) === 'EXECUTE: coding ≥4 · reasoning ≥4 · VALIDATE: reasoning ≥4'
+      && textOf(cfgContractsSummary ?? {}) === '2 set'
+      && cfgStageTabs.map(node => node.props['data-pm-config-stage']).join(',') === 'ORCHESTRATE,EXECUTE,VALIDATE'
+      && cfgStageTabs.filter(node => node.props['data-pm-config-stage-state'] === 'active').map(node => node.props['data-pm-config-stage']).join(',') === 'EXECUTE'
+      && cfgPanel?.props['data-pm-config-contract-panel'] === 'EXECUTE'
+      && findAll(cfgTree, node => node.props?.['data-pm-config-contract'] !== undefined).length === 0,
+      `badge=${cfgBadge?.props['data-pm-freeze-badge']} summary=${JSON.stringify([textOf(cfgGoalSummary ?? {}), textOf(cfgTemplateSummary ?? {}), textOf(cfgPresetSummary ?? {}), textOf(cfgModelsSummary ?? {}), textOf(cfgContractsSummary ?? {})])} tabs=${cfgStageTabs.map(node => node.props['data-pm-config-stage'])}`)
+    const cfgOutputSummary = findAll(cfgTree, node => node.props?.['data-pm-config-contract-output'] !== undefined)[0]
+    const cfgToolsSummary = findAll(cfgTree, node => node.props?.['data-pm-config-contract-tools'] !== undefined)[0]
+    const cfgValidateTab = findAll(cfgTree, node => node.props?.['data-pm-config-stage'] === 'VALIDATE')[0]
+    cfgValidateTab.props.onClick()
+    await flush()
+    const validatePanelTree = renderTools()
+    const validatePanel = findAll(validatePanelTree, node => node.props?.['data-pm-config-contract-panel'] !== undefined)[0]
+    const validateEmpty = findAll(validatePanelTree, node => node.props?.['data-pm-config-contract-empty'] !== undefined)[0]
+    check('K286a', textOf(cfgOutputSummary ?? {}) === 'module A'
+      && textOf(cfgToolsSummary ?? {}) === 'Read tools: read, search · Write tools: edit, bash'
+      && validatePanel?.props['data-pm-config-contract-panel'] === 'VALIDATE'
+      && validateEmpty?.props['data-pm-config-contract-empty'] === 'VALIDATE',
+      `panel=${validatePanel?.props['data-pm-config-contract-panel']} tools=${JSON.stringify(textOf(cfgToolsSummary ?? {}))}`)
+    findAll(validatePanelTree, node => node.props?.['data-pm-config-stage'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-config-contract-edit'] !== undefined)[0].props.onClick()
+    await flush()
+    const cfgEditTree = renderTools()
+    const cfgContractForm = findAll(cfgEditTree, node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    const cfgReadField = findAll(cfgContractForm ?? {}, node => node.props?.['data-pm-contract-readTools'] !== undefined)[0]
+    const cfgWriteField = findAll(cfgContractForm ?? {}, node => node.props?.['data-pm-contract-writeTools'] !== undefined)[0]
+    check('K286b', cfgContractForm?.props['data-pm-contract-form'] === 'EXECUTE'
+      && cfgReadField?.props.value === 'read, search'
+      && cfgWriteField?.props.value === 'edit, bash'
+      && findAll(cfgEditTree, node => node.props?.['data-pm-contract-edit'] !== undefined).length === 0,
+      `form=${cfgContractForm?.props['data-pm-contract-form']} read=${JSON.stringify(cfgReadField?.props.value)} write=${JSON.stringify(cfgWriteField?.props.value)}`)
+    findAll(cfgContractForm, node => node.props?.['data-pm-contract-output'] !== undefined)[0].props.onChange({ target: { value: 'module B' } })
+    cfgReadField.props.onChange({ target: { value: 'read, search, fetch' } })
+    await flush()
+    const cfgEditedForm = findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    const callsBeforeCfgContractSave = calls.length
+    await findAll(cfgEditedForm, node => node.props?.['data-pm-contract-save'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K286c', calls.length === callsBeforeCfgContractSave + 1 && bodyOf().args.action === 'set_contract'
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ input: 'tasks', output: 'module B', acceptance: 'tests green', readTools: ['read', 'search', 'fetch'], writeTools: ['edit', 'bash'] })
+      && findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined).length === 0,
+      JSON.stringify(bodyOf().args.args))
+    findAll(renderTools(), node => node.props?.['data-pm-config-contract-edit'] !== undefined)[0].props.onClick()
+    await flush()
+    const clearContractForm = findAll(renderTools(), node => node.props?.['data-pm-contract-form'] !== undefined)[0]
+    findAll(clearContractForm, node => node.props?.['data-pm-contract-clear'] !== undefined)[0].props.onClick()
+    await flush()
+    const armedTree = renderTools()
+    check('K286d', findAll(armedTree, node => node.props?.['data-pm-contract-clear-confirm'] !== undefined).length === 1,
+      `confirm=${findAll(armedTree, node => node.props?.['data-pm-contract-clear-confirm'] !== undefined).length} forms=${findAll(armedTree, node => node.props?.['data-pm-contract-form'] !== undefined).length} clear=${findAll(armedTree, node => node.props?.['data-pm-contract-clear'] !== undefined).length}`)
+    findAll(renderTools(), node => node.props?.['data-pm-contract-clear-confirm'] !== undefined)[0].props.onClick()
+    await flush()
+    const contractUndoTree = renderTools()
+    const contractUndoStrip = findAll(contractUndoTree, node => node.props?.['data-pm-undo-strip'] !== undefined)[0]
+    check('K286e', bodyOf().args.action === 'set_contract' && JSON.stringify(bodyOf().args.args) === JSON.stringify({ clear: true })
+      && contractUndoStrip?.props['data-pm-undo-strip'] === 'contract'
+      && /Contract cleared/.test(textOf(contractUndoStrip ?? {})),
+      `undo=${contractUndoStrip?.props['data-pm-undo-strip']} args=${JSON.stringify(bodyOf().args.args)}`)
+    await findAll(contractUndoTree, node => node.props?.['data-pm-undo'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K286f', bodyOf().args.action === 'set_contract'
+      && bodyOf().args.uri === 'pm://dsh/stage/s-idle%3AEXECUTE'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ input: 'tasks', output: 'module A', acceptance: 'tests green', readTools: ['read', 'search'], writeTools: ['edit', 'bash'] }),
+      JSON.stringify(bodyOf().args.args))
+    const callsBeforePresetClear = calls.length
+    findAll(renderTools(), node => node.props?.['data-pm-config-preset-clear'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K286g', calls.length === callsBeforePresetClear
+      && findAll(renderTools(), node => node.props?.['data-pm-config-preset-clear-confirm'] !== undefined).length === 1,
+      'preset clear is armed before it posts')
+    findAll(renderTools(), node => node.props?.['data-pm-config-preset-clear-confirm'] !== undefined)[0].props.onClick()
+    await flush()
+    const presetUndoTree = renderTools()
+    const presetUndoStrip = findAll(presetUndoTree, node => node.props?.['data-pm-undo-strip'] !== undefined)[0]
+    check('K286h', bodyOf().args.action === 'set_policy' && bodyOf().args.uri === 'pm://dsh/pipeline/s-idle'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'VALIDATE', clear: true })
+      && presetUndoStrip?.props['data-pm-undo-strip'] === 'preset',
+      JSON.stringify(bodyOf().args.args))
+    await findAll(presetUndoTree, node => node.props?.['data-pm-undo'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K286i', bodyOf().args.action === 'set_policy'
+      && JSON.stringify(bodyOf().args.args) === JSON.stringify({ stage: 'VALIDATE', preset: 'read-only' }),
+      JSON.stringify(bodyOf().args.args))
+    findAll(renderTools(), node => node.props?.['data-pm-config-stage'] === 'EXECUTE')[0].props.onClick()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+
+    // K286j: templates are preview-only until applied; hover/click shows the
+    // goal, both contracts, budget, preset and tool-permission note.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: '', contracts: {}, budget: { maxTurns: 0 }, stagePolicies: {} })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-config-open'] !== undefined)[0].props.onClick()
+    await flush()
+    const tplTree = renderTools()
+    const tplButtons = findAll(tplTree, node => node.props?.['data-pm-template-preset'] !== undefined)
+    const tplBugfix = findAll(tplTree, node => node.props?.['data-pm-template-preset'] === 'bugfix')[0]
+    tplBugfix.props.onMouseEnter()
+    await flush()
+    const hoverPreview = findAll(renderTools(), node => node.props?.['data-pm-template-preview'] !== undefined)[0]
+    const previewStages = findAll(hoverPreview ?? {}, node => node.props?.['data-pm-template-preview-contract'] !== undefined)
+    const previewBudget = findAll(hoverPreview ?? {}, node => node.props?.['data-pm-template-preview-budget'] !== undefined)[0]
+    const previewPreset = findAll(hoverPreview ?? {}, node => node.props?.['data-pm-template-preview-preset'] !== undefined)[0]
+    const previewTools = findAll(hoverPreview ?? {}, node => node.props?.['data-pm-template-preview-tools'] !== undefined)[0]
+    check('K286j', tplButtons.map(node => node.props['data-pm-template-preset']).join(',') === 'code,bugfix,research'
+      && hoverPreview?.props['data-pm-template-preview'] === 'bugfix'
+      && previewStages.map(node => node.props['data-pm-template-preview-contract']).join(',') === 'EXECUTE,VALIDATE'
+      && /Output:/.test(textOf(hoverPreview ?? {}))
+      && /Turn budget: 15 turns/.test(textOf(previewBudget ?? {}))
+      && /Validate preset: readonly/.test(textOf(previewPreset ?? {}))
+      && /Tool permissions: Existing tool permissions stay unchanged/.test(textOf(previewTools ?? {})),
+      `buttons=${tplButtons.map(node => node.props['data-pm-template-preset'])} preview=${hoverPreview?.props['data-pm-template-preview']} budget=${JSON.stringify(textOf(previewBudget ?? {}))}`)
+    tplBugfix.props.onMouseLeave()
+    await flush()
+    check('K286k', findAll(renderTools(), node => node.props?.['data-pm-template-preview'] !== undefined).length === 0,
+      'leaving a preset hides its hover preview')
+    tplBugfix.props.onClick()
+    await flush()
+    const pickedPreviewTree = renderTools()
+    const pickedPreview = findAll(pickedPreviewTree, node => node.props?.['data-pm-template-preview'] !== undefined)[0]
+    const pickedTemplate = findAll(pickedPreviewTree, node => node.props?.['data-pm-template-preset'] === 'bugfix')[0]
+    check('K286l', pickedPreview?.props['data-pm-template-preview'] === 'bugfix'
+      && pickedTemplate?.props['data-pm-template-picked'] === '1'
+      && pickedTemplate?.props['aria-pressed'] === 'true',
+      `preview=${pickedPreview?.props['data-pm-template-preview']} picked=${pickedTemplate?.props['data-pm-template-picked']}`)
+    findAll(pickedPreviewTree, node => node.props?.['data-pm-template-preview-dismiss'] !== undefined)[0].props.onClick()
+    await flush()
+    const dismissedTree = renderTools()
+    const dismissedBugfix = findAll(dismissedTree, node => node.props?.['data-pm-template-preset'] === 'bugfix')[0]
+    check('K286m', findAll(dismissedTree, node => node.props?.['data-pm-template-preview'] !== undefined).length === 0
+      && dismissedBugfix?.props['data-pm-template-picked'] === undefined,
+      'dismissing the preview also clears its selection')
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+
+    // K286n: explicit edit state, catalog fill feedback, aligned columns,
+    // non-wrapping overrides row, and save disabled without goal/model.
+    const cfgModelCatalog = {
+      currency: 'USD',
+      models: [
+        { routeKey: 'acme/coder-1', provider: 'acme', model: 'coder-1', multimodal: false, modalities: {}, grades: { coding: 5, reasoning: 4 }, priced: true },
+        { routeKey: 'acme/general-1', provider: 'acme', model: 'general-1', multimodal: true, modalities: { image: true }, grades: { coding: 2, reasoning: 3 }, priced: true },
+      ],
+    }
+    const cfgFrozen = {
+      at: timelineNow, template: 'coding', mode: 'direct', templateDefaultsApplied: true,
+      base: { multimodal: false, modalities: {}, grades: { coding: 4 } },
+      agents: {
+        EXECUTE: { role: 'coding', requirements: { multimodal: false, modalities: {}, grades: { coding: 4 } }, requirementsText: 'coding>=4', route: { provider: 'acme', model: 'coder-1' }, source: 'profile' },
+        VALIDATE: { role: 'default', requirements: { multimodal: false, modalities: {}, grades: { coding: 4 } }, requirementsText: 'coding>=4', source: 'cite' },
+      },
+      assignments: {},
+    }
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: '', modelRequirements: cfgFrozen, modelCatalog: cfgModelCatalog, modelPolicies: {} })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-config-open'] !== undefined)[0].props.onClick()
+    await flush()
+    let cfgPolicyTree = renderTools()
+    let cfgPolicyForm = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-form'] !== undefined)[0]
+    if (cfgPolicyForm === undefined) {
+      const candidates = states.tools.map((entry, slot) => (entry === false ? slot : -1)).filter(slot => slot >= 0)
+      for (const slot of candidates) {
+        const saved = states.tools[slot]
+        states.tools[slot] = true
+        try {
+          if (findAll(renderTools(), node => node.props?.['data-pm-model-policy-form'] !== undefined).length === 1) {
+            states.tools[slot] = saved
+            states.tools[slot] = true
+            break
+          }
+        } catch { /* not the policy flag */ }
+        states.tools[slot] = saved
+      }
+      await flush()
+      cfgPolicyTree = renderTools()
+      cfgPolicyForm = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-form'] !== undefined)[0]
+    }
+    findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-stage'] !== undefined)[0].props.onChange({ target: { value: 'EXECUTE' } })
+    await flush()
+    cfgPolicyTree = renderTools()
+    const cfgEditing = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-editing'] !== undefined)[0]
+    const cfgColumns = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-catalog-columns'] !== undefined)[0]
+    const cfgCatalogRows = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-catalog-row'] !== undefined)
+    const cfgPolicySave = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-save'] !== undefined)[0]
+    const cfgCurrentRow = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-current-row'] !== undefined)[0]
+    const cfgProviderInput = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-provider'] !== undefined)[0]
+    const cfgModelInput = findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-model'] !== undefined)[0]
+    check('K286n', cfgPolicyForm !== undefined && cfgEditing?.props['data-pm-model-policy-editing'] === 'EXECUTE'
+      && /Editing: Execute \(EXECUTE\)/.test(textOf(cfgEditing ?? {}))
+      && cfgColumns?.props['data-pm-model-catalog-columns'] === 'minmax(0, 1.35fr) minmax(0, 1.1fr) max-content'
+      && cfgCatalogRows.length === 2
+      && cfgCatalogRows.every(node => node.props.style?.gridTemplateColumns === cfgColumns.props['data-pm-model-catalog-columns'])
+      && cfgCurrentRow?.props.style?.whiteSpace === 'nowrap' && cfgCurrentRow?.props.style?.overflowX === 'auto'
+      && cfgPolicySave?.props.disabled === true
+      && findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-goal-required'] !== undefined).length === 1,
+      `editing=${JSON.stringify(textOf(cfgEditing ?? {}))} columns=${cfgColumns?.props['data-pm-model-catalog-columns']} rows=${cfgCatalogRows.map(node => node.props.style?.gridTemplateColumns)} saveDisabled=${cfgPolicySave?.props.disabled}`)
+    cfgProviderInput.props.onChange({ target: { value: '' } })
+    cfgModelInput.props.onChange({ target: { value: '' } })
+    await flush()
+    const clearedInputsTree = renderTools()
+    const clearedSave = findAll(clearedInputsTree, node => node.props?.['data-pm-model-policy-save'] !== undefined)[0]
+    check('K286o', clearedSave?.props.disabled === true
+      && findAll(clearedInputsTree, node => node.props?.['data-pm-model-policy-goal-required'] !== undefined).length === 1,
+      'empty model and empty goal both disable save')
+    findAll(clearedInputsTree, node => node.props?.['data-pm-model-catalog-row'] === 'acme/general-1')[0].props.onClick()
+    await flush()
+    const filledTree = renderTools()
+    const filledProvider = findAll(filledTree, node => node.props?.['data-pm-model-policy-provider'] !== undefined)[0]
+    const filledModel = findAll(filledTree, node => node.props?.['data-pm-model-policy-model'] !== undefined)[0]
+    const filledPicked = findAll(filledTree, node => node.props?.['data-pm-model-policy-picked'] !== undefined)[0]
+    const filledRow = findAll(filledTree, node => node.props?.['data-pm-model-catalog-row'] === 'acme/general-1')[0]
+    check('K286p', filledProvider?.props.value === 'acme' && filledModel?.props.value === 'general-1'
+      && filledPicked?.props['data-pm-model-policy-picked'] === 'acme/general-1'
+      && /Filled, pending save: acme\/general-1/.test(textOf(filledPicked ?? {}))
+      && filledRow?.props['data-pm-model-catalog-picked'] === '1'
+      && filledRow?.props['data-pm-model-catalog-selected'] === '1',
+      `provider=${filledProvider?.props.value} model=${filledModel?.props.value} picked=${JSON.stringify(textOf(filledPicked ?? {}))}`)
+    findAll(renderTools(), node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+    states.tools[0] = laneState({ pipelines: [pipelineOf({ goal: 'Goal set', modelRequirements: cfgFrozen, modelCatalog: cfgModelCatalog, modelPolicies: {} })] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-config-open'] !== undefined)[0].props.onClick()
+    await flush()
+    let goalSetTree = renderTools()
+    if (findAll(goalSetTree, node => node.props?.['data-pm-model-policy-model'] !== undefined).length === 0) {
+      const candidates = states.tools.map((entry, slot) => (entry === false ? slot : -1)).filter(slot => slot >= 0)
+      for (const slot of candidates) {
+        const saved = states.tools[slot]
+        states.tools[slot] = true
+        try {
+          if (findAll(renderTools(), node => node.props?.['data-pm-model-policy-model'] !== undefined).length === 1) break
+        } catch { /* not the policy flag */ }
+        states.tools[slot] = saved
+      }
+      await flush()
+      goalSetTree = renderTools()
+    }
+    findAll(goalSetTree, node => node.props?.['data-pm-model-policy-model'] !== undefined)[0].props.onChange({ target: { value: '' } })
+    await flush()
+    const goalSetTree2 = renderTools()
+    const goalSetSave = findAll(goalSetTree2, node => node.props?.['data-pm-model-policy-save'] !== undefined)[0]
+    check('K286q', goalSetSave?.props.disabled === true
+      && findAll(goalSetTree2, node => node.props?.['data-pm-model-policy-goal-required'] !== undefined).length === 0,
+      `saveDisabled=${goalSetSave?.props.disabled} missingModelGoalSet`)
+    findAll(goalSetTree2, node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
     states.tools[0] = laneState()
     drainTimers()
     await flush()

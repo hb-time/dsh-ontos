@@ -208,6 +208,9 @@ window.__ModuleLoader__.load({
       'pipeline.modelPolicyFrozenNone': 'Not frozen yet; written at launch',
       'pipeline.modelCatalog': 'Model capability catalog',
       'pipeline.modelCatalogHint': 'Multimodal · image/voice/audio/video · grades 0–5. Click a row to fill the policy.',
+      'pipeline.modelCatalogColRoute': 'Model',
+      'pipeline.modelCatalogColCaps': 'Capabilities',
+      'pipeline.modelCatalogColEligibility': 'Eligibility',
       'pipeline.modelCatalogEmpty': 'No model capability routes configured in this profile',
       'pipeline.modelPolicyEligibility': 'Eligibility',
       'pipeline.modelPolicyEligible': 'Meets {stage} frozen needs',
@@ -326,6 +329,57 @@ window.__ModuleLoader__.load({
       'pipeline.budgetClickHint': 'Open the full budget ledger',
       'pipeline.budgetTitle': 'Budget ledger',
       'pipeline.configTitle': 'Pipeline configuration',
+      'pipeline.configSummary': 'Effective configuration',
+      'pipeline.configSummaryGoal': 'Goal',
+      'pipeline.configSummaryGoalNone': 'No goal yet',
+      'pipeline.configSummaryTemplate': 'Template',
+      'pipeline.configSummaryTemplateNone': 'none',
+      'pipeline.configSummaryModels': 'Frozen model needs',
+      'pipeline.configSummaryModelsNone': 'not frozen yet',
+      'pipeline.configSummaryContracts': 'Stage contracts',
+      'pipeline.configSummaryContractsCount': '{count} set',
+      'pipeline.configSummaryPreset': 'VALIDATE preset',
+      'pipeline.configSummaryPresetNone': 'none',
+      'pipeline.freezeUnfrozen': 'Unfrozen',
+      'pipeline.freezeLaunch': 'Frozen at launch',
+      'pipeline.freezeLocked': 'Locked',
+      'pipeline.freezeBadgeTitle': 'Model requirement snapshot: {state}',
+      'pipeline.configTabs': 'Stage contracts',
+      'pipeline.configContractPanel': 'Contract details',
+      'pipeline.configContractEdit': 'Edit contract',
+      'pipeline.configContractEmpty': 'No contract set for this stage yet.',
+      'pipeline.configContractToolsNone': 'no explicit tool limits',
+      'pipeline.configUndoContract': 'Contract cleared.',
+      'pipeline.configUndoPreset': 'VALIDATE preset cleared.',
+      'pipeline.configUndoPolicy': 'Model override cleared.',
+      'pipeline.contractReadTools': 'Read tools',
+      'pipeline.contractWriteTools': 'Write tools',
+      'pipeline.contractToolsHint': 'Comma-separated tool names; leave empty for no explicit limit.',
+      'pipeline.contractReadToolsPlaceholder': 'read, search',
+      'pipeline.contractWriteToolsPlaceholder': 'edit, bash',
+      'pipeline.clearConfirm': 'Confirm clear',
+      'pipeline.clearCancel': 'Cancel',
+      'pipeline.clearConfirmHint': 'This removes the saved value. You can undo right after.',
+      'pipeline.undo': 'Undo',
+      'pipeline.undoDismiss': 'Dismiss',
+      'pipeline.undoRestored': 'Restored',
+      'pipeline.modelPolicyEditing': 'Editing: {stage}',
+      'pipeline.modelPolicyPicked': 'Filled, pending save: {route}',
+      'pipeline.modelPolicyApplyAll': 'Apply to all stages',
+      'pipeline.modelPolicyGoalRequired': 'Set a pipeline goal before saving a model policy.',
+      'pipeline.modelPolicyCurrent': 'Current overrides',
+      'pipeline.templatePreview': 'Change preview',
+      'pipeline.templatePreviewGoal': 'Goal',
+      'pipeline.templatePreviewContracts': 'Stage contracts',
+      'pipeline.templatePreviewBudget': 'Turn budget',
+      'pipeline.templatePreviewPreset': 'Validate preset',
+      'pipeline.templatePreviewTools': 'Tool permissions',
+      'pipeline.templatePreviewToolsKeep': 'Existing tool permissions stay unchanged',
+      'pipeline.templatePreviewApply': 'Apply preset',
+      'pipeline.templatePreviewDismiss': 'Dismiss',
+      'pipeline.templatePreviewTurns': '{count} turns',
+      'pipeline.templatePreviewKept': 'kept',
+      'pipeline.templatePreviewContractsHint': 'Applies to EXECUTE and VALIDATE contracts; existing tool permissions are kept.',
       'pipeline.pipeTitle': 'Message bus',
       'pipeline.config': 'Config',
       'pipeline.laneWidth': 'Lane width',
@@ -847,6 +901,9 @@ window.__ModuleLoader__.load({
       'pipeline.modelPolicyFrozenNone': '尚未冻结；启动时写入',
       'pipeline.modelCatalog': '模型能力目录',
       'pipeline.modelCatalogHint': '多模态 · 图片/语音/音频/视频 · 等级 0–5；点选填入策略',
+      'pipeline.modelCatalogColRoute': '模型',
+      'pipeline.modelCatalogColCaps': '能力',
+      'pipeline.modelCatalogColEligibility': '资格',
       'pipeline.modelCatalogEmpty': '当前 profile 未配置模型能力路由',
       'pipeline.modelPolicyEligibility': '资格检查',
       'pipeline.modelPolicyEligible': '满足 {stage} 冻结要求',
@@ -965,6 +1022,57 @@ window.__ModuleLoader__.load({
       'pipeline.budgetClickHint': '打开完整预算账本',
       'pipeline.budgetTitle': '预算账本',
       'pipeline.configTitle': '管道配置',
+      'pipeline.configSummary': '当前生效配置',
+      'pipeline.configSummaryGoal': '目标',
+      'pipeline.configSummaryGoalNone': '尚未设定目标',
+      'pipeline.configSummaryTemplate': '模板',
+      'pipeline.configSummaryTemplateNone': '未指定',
+      'pipeline.configSummaryModels': '冻结模型要求',
+      'pipeline.configSummaryModelsNone': '尚未冻结',
+      'pipeline.configSummaryContracts': '阶段契约',
+      'pipeline.configSummaryContractsCount': '已设 {count} 个',
+      'pipeline.configSummaryPreset': 'VALIDATE 预设',
+      'pipeline.configSummaryPresetNone': '未指定',
+      'pipeline.freezeUnfrozen': '未冻结',
+      'pipeline.freezeLaunch': '启动冻结',
+      'pipeline.freezeLocked': '已锁定',
+      'pipeline.freezeBadgeTitle': '模型要求快照状态：{state}',
+      'pipeline.configTabs': '阶段契约',
+      'pipeline.configContractPanel': '契约详情',
+      'pipeline.configContractEdit': '编辑契约',
+      'pipeline.configContractEmpty': '该阶段尚未设置契约。',
+      'pipeline.configContractToolsNone': '未显式限制工具',
+      'pipeline.configUndoContract': '契约已清除。',
+      'pipeline.configUndoPreset': 'VALIDATE 预设已清除。',
+      'pipeline.configUndoPolicy': '模型覆盖已清除。',
+      'pipeline.contractReadTools': '读工具',
+      'pipeline.contractWriteTools': '写工具',
+      'pipeline.contractToolsHint': '用逗号分隔工具名；留空表示不额外限制。',
+      'pipeline.contractReadToolsPlaceholder': 'read, search',
+      'pipeline.contractWriteToolsPlaceholder': 'edit, bash',
+      'pipeline.clearConfirm': '确认清除',
+      'pipeline.clearCancel': '取消',
+      'pipeline.clearConfirmHint': '将移除已保存的值，清除后仍可立即撤销。',
+      'pipeline.undo': '撤销',
+      'pipeline.undoDismiss': '忽略',
+      'pipeline.undoRestored': '已恢复',
+      'pipeline.modelPolicyEditing': '当前编辑：{stage}',
+      'pipeline.modelPolicyPicked': '已填入待保存：{route}',
+      'pipeline.modelPolicyApplyAll': '应用到全部阶段',
+      'pipeline.modelPolicyGoalRequired': '请先设置管道目标，再保存模型策略。',
+      'pipeline.modelPolicyCurrent': '当前覆盖',
+      'pipeline.templatePreview': '变更预览',
+      'pipeline.templatePreviewGoal': '目标',
+      'pipeline.templatePreviewContracts': '阶段契约',
+      'pipeline.templatePreviewBudget': '轮次预算',
+      'pipeline.templatePreviewPreset': '验证预设',
+      'pipeline.templatePreviewTools': '工具权限',
+      'pipeline.templatePreviewToolsKeep': '保持现有工具权限不变',
+      'pipeline.templatePreviewApply': '应用预设',
+      'pipeline.templatePreviewDismiss': '收起',
+      'pipeline.templatePreviewTurns': '{count} 轮',
+      'pipeline.templatePreviewKept': '保持不变',
+      'pipeline.templatePreviewContractsHint': '将写入 EXECUTE 与 VALIDATE 契约；现有工具权限保持不动。',
       'pipeline.pipeTitle': '消息总线',
       'pipeline.config': '配置',
       'pipeline.laneWidth': '泳道宽度',
@@ -4492,6 +4600,14 @@ window.__ModuleLoader__.load({
         const [modelPolicyDraft, setModelPolicyDraft] = ReactRef.useState({ stage: 'EXECUTE', role: 'default', provider: '', model: '' })
         const [launchRequirementsOpen, setLaunchRequirementsOpen] = ReactRef.useState(false)
         const [launchRequirementDraft, setLaunchRequirementDraft] = ReactRef.useState({ multimodal: false, modalities: {}, grades: {} })
+        // Pipeline configuration drawer: single stage-focused panel with frozen
+        // summary, explicit edit states, preview-before-apply and undoable clears.
+        const [configStage, setConfigStage] = ReactRef.useState('EXECUTE')
+        const [pendingClear, setPendingClear] = ReactRef.useState(null)
+        const [clearUndo, setClearUndo] = ReactRef.useState(null)
+        const [templatePreview, setTemplatePreview] = ReactRef.useState(null)
+        const [templatePicked, setTemplatePicked] = ReactRef.useState(null)
+        const [modelPolicyPicked, setModelPolicyPicked] = ReactRef.useState(null)
         const [neuralGeometry, setNeuralGeometry] = ReactRef.useState({})
         const [motionEvents, setMotionEvents] = ReactRef.useState([])
         const [blackout, setBlackout] = ReactRef.useState(false)
@@ -7195,10 +7311,45 @@ window.__ModuleLoader__.load({
           ])
         }
 
-        /** Contract form overlay: input/output/acceptance per assignable stage. */
+        /** Contract form overlay: input/output/tools/acceptance per assignable stage. */
+        function contractDraftFor(stage, override) {
+          const contract = asRecord(override ?? asRecord(pipeline.contracts)[stage])
+          return {
+            stage,
+            input: asText(contract.input) ?? '',
+            output: asText(contract.output) ?? '',
+            acceptance: asText(contract.acceptance) ?? '',
+            readTools: asArray(contract.readTools).map(item => String(item)).join(', '),
+            writeTools: asArray(contract.writeTools).map(item => String(item)).join(', '),
+          }
+        }
+        function contractToolList(value) {
+          const seen = new Set()
+          const tools = []
+          for (const part of String(value ?? '').split(',')) {
+            const name = part.trim()
+            if (name === '' || seen.has(name)) continue
+            seen.add(name)
+            tools.push(name)
+          }
+          return tools
+        }
+        function contractRestoreArgs(stage) {
+          const contract = asRecord(asRecord(pipeline.contracts)[stage])
+          const args = { stage }
+          for (const key of ['input', 'output', 'acceptance']) {
+            const value = asText(contract[key])
+            if (value !== undefined && value !== '') args[key] = value
+          }
+          for (const key of ['readTools', 'writeTools']) {
+            const tools = asArray(contract[key]).map(item => String(item))
+            if (tools.length > 0) args[key] = tools
+          }
+          return args
+        }
         function renderContractForm(embedded = false) {
           if (contractForm === null) return null
-          if (embedded !== true && inspector?.kind === 'contract') return null
+          if (embedded !== true && (inspector?.kind === 'contract' || inspector?.kind === 'config')) return null
           const form = contractForm
           const stage = asText(form.stage) ?? 'EXECUTE'
           const field = (key, labelKey, rows) => h('textarea', {
@@ -7207,6 +7358,14 @@ window.__ModuleLoader__.load({
             onChange: event => setContractForm(current => current === null ? current : ({ ...current, [key]: event.target.value })),
             style: { ...inputStyle, resize: 'vertical', minHeight: rows <= 2 ? 44 : 64, fontFamily: 'inherit' },
           })
+          const lineField = (key, labelKey, placeholderKey) => h('input', {
+            key, type: 'text', value: String(form[key] ?? ''),
+            ['data-pm-contract-' + key]: '1',
+            'aria-label': translate(labelKey), placeholder: translate(placeholderKey),
+            onChange: event => setContractForm(current => current === null ? current : ({ ...current, [key]: event.target.value })),
+            style: { ...inputStyle, fontSize: 11, padding: '2px 5px' },
+          })
+          const confirming = pendingClear === `contract-${stage}`
           return h('div', {
             key: 'contract-form',
             'data-pm-contract-form': stage,
@@ -7215,6 +7374,7 @@ window.__ModuleLoader__.load({
             onKeyDown: event => {
               if (event?.key !== 'Escape') return
               if (typeof event.stopPropagation === 'function') event.stopPropagation()
+              setPendingClear(null)
               setContractForm(null)
             },
             style: embedded === true
@@ -7240,34 +7400,75 @@ window.__ModuleLoader__.load({
             h('div', { key: 'hint', style: captionStyle }, translate('pipeline.contractHint')),
             field('input', 'pipeline.contractInput', 2),
             field('output', 'pipeline.contractOutput', 2),
+            h('div', { key: 'tools', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 } }, [
+              h('label', { key: 'read', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } }, [
+                h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.contractReadTools')),
+                lineField('readTools', 'pipeline.contractReadTools', 'pipeline.contractReadToolsPlaceholder'),
+              ]),
+              h('label', { key: 'write', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } }, [
+                h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.contractWriteTools')),
+                lineField('writeTools', 'pipeline.contractWriteTools', 'pipeline.contractWriteToolsPlaceholder'),
+              ]),
+            ]),
+            h('div', { key: 'tools-hint', style: captionStyle }, translate('pipeline.contractToolsHint')),
             field('acceptance', 'pipeline.contractAcceptance', 2),
             noteFor(`contract-${stage}`),
-            h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-              h('button', {
-                key: 'clear', type: 'button', 'data-pm-contract-clear': '1', disabled: busy !== '',
-                style: withDisabled({ ...buttonStyle, color: 'var(--dsw-alias-state-warn-primary)' }, busy !== ''),
-                onClick: async () => {
-                  const ok = await stageAction(`contract-${stage}`, stage, 'set_contract', { clear: true }, translate('pipeline.contractSaved'))
-                  if (ok) setContractForm(null)
-                },
-              }, translate('pipeline.contractClear')),
-              h('div', { key: 'spacer', style: { flex: 1 } }),
-              h('button', { key: 'cancel', type: 'button', style: buttonStyle, onClick: () => setContractForm(null) },
-                translate('tools.cancel')),
-              h('button', {
-                key: 'save', type: 'button', 'data-pm-contract-save': '1', disabled: busy !== '',
-                style: withDisabled(primaryButtonStyle, busy !== ''),
-                onClick: async () => {
-                  const ok = await stageAction(`contract-${stage}`, stage, 'set_contract', {
-                    input: String(form.input ?? ''),
-                    output: String(form.output ?? ''),
-                    acceptance: String(form.acceptance ?? ''),
-                  }, translate('pipeline.contractSaved'))
-                  if (ok) setContractForm(null)
-                },
-              }, translate('pipeline.save')),
-            ]),
-          ])]) 
+            confirming
+              ? h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
+                h('span', { key: 'confirm-hint', style: { ...captionStyle, flex: '1 1 180px', minWidth: 0 } }, translate('pipeline.clearConfirmHint')),
+                h('button', {
+                  key: 'cancel-clear', type: 'button', 'data-pm-contract-clear-cancel': '1',
+                  style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10 },
+                  onClick: () => setPendingClear(null),
+                }, translate('pipeline.clearCancel')),
+                h('button', {
+                  key: 'confirm-clear', type: 'button', 'data-pm-contract-clear-confirm': '1', disabled: busy !== '',
+                  style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10, color: 'var(--dsw-alias-state-warn-primary)' }, busy !== ''),
+                  onClick: async () => {
+                    const restore = contractRestoreArgs(stage)
+                    const ok = await stageAction(`contract-${stage}`, stage, 'set_contract', { clear: true }, translate('pipeline.contractSaved'))
+                    if (!ok) return
+                    setPendingClear(null)
+                    setContractForm(null)
+                    if (Object.keys(restore).length > 1) {
+                      setClearUndo({ kind: 'contract', stage, label: translate('pipeline.configUndoContract'), args: restore })
+                    }
+                  },
+                }, translate('pipeline.clearConfirm')),
+              ])
+              : h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+                h('button', {
+                  key: 'clear', type: 'button', 'data-pm-contract-clear': '1', disabled: busy !== '',
+                  style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10, color: 'var(--dsw-alias-state-warn-primary)', background: 'transparent', border: '1px solid transparent', opacity: 0.8 }, busy !== ''),
+                  onClick: () => setPendingClear(`contract-${stage}`),
+                }, translate('pipeline.contractClear')),
+                h('div', { key: 'spacer', style: { flex: 1 } }),
+                h('button', { key: 'cancel', type: 'button', style: buttonStyle, onClick: () => { setPendingClear(null); setContractForm(null) } },
+                  translate('tools.cancel')),
+                h('button', {
+                  key: 'save', type: 'button', 'data-pm-contract-save': '1', disabled: busy !== '',
+                  style: withDisabled(primaryButtonStyle, busy !== ''),
+                  onClick: async () => {
+                    const stageId = stage
+                    const persisted = asRecord(asRecord(pipeline.contracts)[stageId])
+                    const readTools = contractToolList(form.readTools)
+                    const writeTools = contractToolList(form.writeTools)
+                    const patch = {
+                      input: String(form.input ?? ''),
+                      output: String(form.output ?? ''),
+                      acceptance: String(form.acceptance ?? ''),
+                    }
+                    if (readTools.length > 0 || asArray(persisted.readTools).length > 0) patch.readTools = readTools
+                    if (writeTools.length > 0 || asArray(persisted.writeTools).length > 0) patch.writeTools = writeTools
+                    const ok = await stageAction(`contract-${stageId}`, stageId, 'set_contract', patch, translate('pipeline.contractSaved'))
+                    if (ok) {
+                      setPendingClear(null)
+                      setContractForm(null)
+                    }
+                  },
+                }, translate('pipeline.save')),
+              ]),
+          ])])
         }
 
         /** Artifact form overlay: create a draft or edit one. */
@@ -7694,13 +7895,7 @@ window.__ModuleLoader__.load({
                 asText(contract.acceptance) === undefined ? undefined : `${translate('pipeline.contractAcceptance')}: ${asText(contract.acceptance)}`,
               ].filter(Boolean)
               const editContract = () => {
-                const current = asRecord(asRecord(stageObjectOf(stage)?.contract ?? asRecord(pipeline.contracts)[stage]))
-                setContractForm({
-                  stage,
-                  input: asText(current.input) ?? '',
-                  output: asText(current.output) ?? '',
-                  acceptance: asText(current.acceptance) ?? '',
-                })
+                setContractForm(contractDraftFor(stage, stageObjectOf(stage)?.contract ?? asRecord(pipeline.contracts)[stage]))
                 setInspector({ kind: 'config', stage })
               }
               const readOnly = pipelineTerminated
@@ -8359,12 +8554,17 @@ window.__ModuleLoader__.load({
           ])
         }
 
-        /** Minimal stage/role model override editor (console/RPC is the same action). */
+        /** Stage/role model override editor with frozen needs and catalog. */
         function renderModelPolicyForm() {
           if (modelPolicyOpen !== true) return null
           const draft = asRecord(modelPolicyDraft)
           const policies = asRecord(pipeline.modelPolicies)
           const stage = asText(draft.stage) ?? 'EXECUTE'
+          const role = String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim()
+          const provider = asText(draft.provider) ?? ''
+          const model = asText(draft.model) ?? ''
+          const goalMissing = asText(pipeline.goal) === undefined || String(pipeline.goal).trim() === ''
+          const pickedRoute = asText(modelPolicyPicked)
           const plan = asRecord(pipeline.modelRequirements)
           const frozenAgent = asRecord(asRecord(plan.agents)[stage])
           const hasFrozen = stage !== 'ORCHESTRATE' && Object.keys(frozenAgent).length > 0
@@ -8382,8 +8582,6 @@ window.__ModuleLoader__.load({
           else if (frozenSource !== undefined) frozenParts.push(routeSourceLabel(frozenSource))
           const catalog = asRecord(pipeline.modelCatalog)
           const models = asArray(catalog.models).map(asRecord).filter(entry => asText(entry.provider) !== undefined && asText(entry.model) !== undefined)
-          const provider = asText(draft.provider) ?? ''
-          const model = asText(draft.model) ?? ''
           const selectedModel = models.find(entry => asText(entry.provider) === provider && asText(entry.model) === model)
           const selectedMissing = selectedModel === undefined ? [] : modelMissingRequirements(selectedModel, frozenRequirements)
           const eligibleState = selectedModel === undefined ? 'unclassified' : selectedMissing.length === 0 ? 'eligible' : 'missing'
@@ -8399,18 +8597,27 @@ window.__ModuleLoader__.load({
           const eligibilityTone = hasFrozen && selectedModel !== undefined
             ? (selectedMissing.length === 0 ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-state-warn-primary)')
             : 'var(--dsw-alias-label-secondary)'
-          const field = (key, labelKey, valueKey, placeholder) => h('input', {
+          const saveDisabled = provider.trim() === '' || model.trim() === '' || goalMissing || busy !== ''
+          const field = (key, labelKey, valueKey, placeholder, extra = {}) => h('input', {
             key, type: 'text', value: String(draft[valueKey] ?? ''),
             [valueKey === 'role' ? 'data-pm-model-policy-role' : `data-pm-model-policy-${valueKey}`]: '1',
             placeholder: translate(placeholder),
-            onChange: event => setModelPolicyDraft(current => ({ ...current, [valueKey]: event.target.value })),
-            style: { ...inputStyle, minWidth: 96, padding: '1px 5px', fontSize: 11, flex: 'none' },
+            onChange: event => {
+              setModelPolicyDraft(current => ({ ...current, [valueKey]: event.target.value }))
+              setModelPolicyPicked(null)
+              setPendingClear(null)
+            },
+            style: { ...inputStyle, minWidth: 64, padding: '1px 5px', fontSize: 11, flex: '1 1 88px', ...extra },
           })
+          const catalogColumns = hasFrozen
+            ? 'minmax(0, 1.35fr) minmax(0, 1.1fr) max-content'
+            : 'minmax(0, 1.35fr) minmax(0, 1.1fr)'
           const catalogRow = entry => {
             const routeKey = asText(entry.routeKey) ?? `${asText(entry.provider)}/${asText(entry.model)}`
             const missing = hasFrozen ? modelMissingRequirements(entry, frozenRequirements) : []
             const rowEligible = hasFrozen ? missing.length === 0 : undefined
             const selected = asText(entry.provider) === provider && asText(entry.model) === model
+            const picked = selected && pickedRoute !== undefined && pickedRoute === routeKey
             const capabilityText = modelCapabilityTokens(entry, true).join(' · ')
             const rowTitle = [
               routeKey,
@@ -8426,91 +8633,171 @@ window.__ModuleLoader__.load({
               'data-pm-model-catalog-row': routeKey,
               'data-pm-model-catalog-eligible': rowEligible === undefined ? undefined : rowEligible ? '1' : '0',
               'data-pm-model-catalog-selected': selected ? '1' : undefined,
+              'data-pm-model-catalog-picked': picked ? '1' : undefined,
               'aria-pressed': selected ? 'true' : 'false',
               title: rowTitle,
               style: {
-                display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 6px', width: '100%', minWidth: 0,
-                padding: '2px 5px', fontSize: 10, textAlign: 'left', cursor: 'pointer',
+                display: 'grid', gridTemplateColumns: catalogColumns, alignItems: 'center', columnGap: 6,
+                width: '100%', minWidth: 0, boxSizing: 'border-box',
+                padding: '3px 5px', fontSize: 10, textAlign: 'left', cursor: 'pointer',
                 border: `1px solid ${selected ? 'var(--dsw-alias-brand-primary)' : 'transparent'}`,
                 borderRadius: 'var(--dsw-radius-sm)',
-                background: selected ? 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, transparent))' : 'transparent',
+                background: picked
+                  ? 'var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, transparent))'
+                  : selected ? 'var(--dsw-alias-bg-layer-2, transparent)' : 'transparent',
                 color: 'var(--dsw-alias-label-primary)', fontFamily: 'inherit',
               },
-              onClick: () => setModelPolicyDraft(current => ({
-                ...asRecord(current),
-                provider: asText(entry.provider) ?? '',
-                model: asText(entry.model) ?? '',
-              })),
+              onClick: () => {
+                setModelPolicyDraft(current => ({
+                  ...asRecord(current),
+                  provider: asText(entry.provider) ?? '',
+                  model: asText(entry.model) ?? '',
+                }))
+                setModelPolicyPicked(routeKey)
+                setPendingClear(null)
+              },
             }, [
               h('span', {
                 key: 'route', className: 'pmv2-tabular',
-                style: { flex: '1 1 110px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 },
+                style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: selected ? 600 : 500 },
               }, routeKey),
               h('span', {
                 key: 'caps', className: 'pmv2-tabular',
-                style: { flex: '2 1 170px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: 0.75 },
+                style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: 0.72 },
               }, capabilityText),
               hasFrozen
                 ? h('span', {
                   key: 'elig', 'data-pm-model-catalog-missing': rowEligible === true ? undefined : missing.join(' · '),
-                  style: { flex: 'none', whiteSpace: 'nowrap', fontSize: 9, color: rowEligible === true ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-state-warn-primary)' },
+                  style: {
+                    justifySelf: 'end', whiteSpace: 'nowrap', fontSize: 9,
+                    color: rowEligible === true ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-state-warn-primary)',
+                  },
                 }, rowEligible === true
                   ? `✓ ${translate('pipeline.modelPolicyEligibleShort')}`
                   : `✕ ${missing.join(' · ')}`)
                 : null,
             ].filter(Boolean))
           }
+          const currentOverrides = Object.entries(policies)
+            .map(([policyStage, byRole]) => Object.entries(asRecord(byRole))
+              .map(([policyRole, route]) => `${policyStage}${policyRole === 'default' ? '' : `:${policyRole}`} → ${asText(asRecord(route).provider)}/${asText(asRecord(route).model)}`)
+              .join(' · '))
+            .join(' · ')
           return h('section', {
             key: 'model-policy-form', 'data-pm-model-policy-form': '1',
             style: {
-              display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '5px 8px',
+              display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 5, padding: '5px 8px',
               border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
               background: 'var(--dsw-alias-bg-layer-1, transparent)', fontSize: 11, minWidth: 0,
             },
           }, [
-            h('div', { key: 'row', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, minWidth: 0 } }, [
+            h('div', { key: 'row-edit', style: { display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' } }, [
               h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.modelPolicy')),
+              h('span', {
+                key: 'editing', 'data-pm-model-policy-editing': stage,
+                style: { ...captionStyle, fontWeight: 600, color: 'var(--dsw-alias-brand-primary)', flex: 'none', whiteSpace: 'nowrap' },
+              }, translate('pipeline.modelPolicyEditing', { stage: `${stageLabel(stage)} (${stage})` })),
               h('select', {
                 key: 'stage', value: String(draft.stage ?? 'EXECUTE'),
                 'data-pm-model-policy-stage': '1',
-                onChange: event => setModelPolicyDraft(current => ({ ...current, stage: event.target.value })),
+                onChange: event => {
+                  setModelPolicyDraft(current => ({ ...current, stage: event.target.value }))
+                  setModelPolicyPicked(null)
+                  setPendingClear(null)
+                },
                 style: { ...inputStyle, padding: '1px 4px', fontSize: 11, flex: 'none' },
               }, ASSIGNABLE_STAGES.map(name => h('option', { key: name, value: name }, stageLabel(name)))),
-              field('role', 'pipeline.modelRole', 'role', 'pipeline.modelRoleHint'),
+              field('role', 'pipeline.modelRole', 'role', 'pipeline.modelRoleHint', { flex: '0 1 72px' }),
+              h('span', { key: 'spacer', style: { flex: 1 } }),
+            ]),
+            h('div', { key: 'row-fields', style: { display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'nowrap' } }, [
               field('provider', 'pipeline.modelProvider', 'provider', 'pipeline.modelProviderHint'),
               field('model', 'pipeline.modelName', 'model', 'pipeline.modelNameHint'),
               h('button', {
                 key: 'save', type: 'button', 'data-pm-model-policy-save': '1',
-                disabled: String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === '',
-                style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
-                  String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === ''),
-                onClick: () => {
-                  pipelineAction('model-policy', 'set_model_policy', {
+                disabled: saveDisabled,
+                style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' }, saveDisabled),
+                onClick: async () => {
+                  const ok = await pipelineAction('model-policy', 'set_model_policy', {
                     stage: String(draft.stage ?? 'EXECUTE'),
                     role: String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim(),
                     provider: String(draft.provider ?? '').trim(),
                     model: String(draft.model ?? '').trim(),
                   }, translate('pipeline.modelPolicySaved'))
+                  if (ok) setModelPolicyPicked(null)
                 },
               }, translate('pipeline.save')),
+              pendingClear === 'model-policy'
+                ? h('span', { key: 'clear-confirm', style: { display: 'flex', alignItems: 'center', gap: 3, flex: 'none' } }, [
+                  h('button', {
+                    key: 'cancel', type: 'button', 'data-pm-model-policy-clear-cancel': '1',
+                    style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10, flex: 'none' },
+                    onClick: () => setPendingClear(null),
+                  }, translate('pipeline.clearCancel')),
+                  h('button', {
+                    key: 'confirm', type: 'button', 'data-pm-model-policy-clear-confirm': '1', disabled: busy !== '',
+                    style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10, flex: 'none', color: 'var(--dsw-alias-state-warn-primary)' }, busy !== ''),
+                    onClick: async () => {
+                      const previous = asRecord(asRecord(policies[stage])[role])
+                      const args = { stage, role, clear: true }
+                      const ok = await pipelineAction('model-policy-clear', 'set_model_policy', args, translate('pipeline.modelPolicyCleared'))
+                      if (!ok) return
+                      setPendingClear(null)
+                      if (asText(previous.provider) !== undefined && asText(previous.model) !== undefined) {
+                        const restore = { stage, role, provider: asText(previous.provider), model: asText(previous.model) }
+                        if (asText(previous.reasoningEffort) !== undefined) restore.reasoningEffort = asText(previous.reasoningEffort)
+                        if (asArray(previous.fallback).length > 0) restore.fallback = previous.fallback
+                        setClearUndo({ kind: 'model-policy', label: translate('pipeline.configUndoPolicy'), args: restore })
+                      }
+                    },
+                  }, translate('pipeline.clearConfirm')),
+                ])
+                : h('button', {
+                  key: 'clear', type: 'button', 'data-pm-model-policy-clear': '1',
+                  style: { ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none', background: 'transparent', border: '1px solid transparent', opacity: 0.78 },
+                  onClick: () => setPendingClear('model-policy'),
+                }, translate('pipeline.clear')),
               h('button', {
-                key: 'clear', type: 'button', 'data-pm-model-policy-clear': '1',
-                style: { ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
-                onClick: () => pipelineAction('model-policy-clear', 'set_model_policy', {
-                  stage: String(draft.stage ?? 'EXECUTE'),
-                  role: String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim(),
-                  clear: true,
-                }, translate('pipeline.modelPolicyCleared')),
-              }, translate('pipeline.clear')),
+                key: 'apply-all', type: 'button', 'data-pm-model-policy-apply-all': '1',
+                disabled: saveDisabled,
+                title: translate('pipeline.modelPolicyApplyAll'),
+                style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' }, saveDisabled),
+                onClick: async () => {
+                  let allOk = true
+                  for (const name of ASSIGNABLE_STAGES) {
+                    const ok = await pipelineAction(`model-policy-${name.toLowerCase()}`, 'set_model_policy', {
+                      stage: name, role, provider: String(draft.provider ?? '').trim(), model: String(draft.model ?? '').trim(),
+                    }, translate('pipeline.modelPolicySaved'))
+                    if (!ok) allOk = false
+                  }
+                  if (allOk) setModelPolicyPicked(null)
+                },
+              }, translate('pipeline.modelPolicyApplyAll')),
+            ]),
+            h('div', { key: 'notes', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 6px', minWidth: 0 } }, [
+              pickedRoute === undefined
+                ? null
+                : h('span', {
+                  key: 'picked', 'data-pm-model-policy-picked': pickedRoute,
+                  style: { fontSize: 10, fontWeight: 600, color: 'var(--dsw-alias-brand-primary)', whiteSpace: 'nowrap' },
+                }, translate('pipeline.modelPolicyPicked', { route: pickedRoute })),
+              goalMissing
+                ? h('span', {
+                  key: 'goal-required', 'data-pm-model-policy-goal-required': '1',
+                  style: { ...captionStyle, color: 'var(--dsw-alias-state-warn-primary)', whiteSpace: 'normal' },
+                }, translate('pipeline.modelPolicyGoalRequired'))
+                : null,
               noteFor('model-policy'),
               noteFor('model-policy-clear'),
-              h('span', { key: 'spacer', style: { flex: 1 } }),
+          ].filter(Boolean)),
+            h('div', {
+              key: 'current-row', 'data-pm-model-policy-current-row': '1',
+              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflowX: 'auto', whiteSpace: 'nowrap', paddingBottom: 1 },
+            }, [
+              h('span', { key: 'label', style: { ...captionStyle, flex: 'none', fontWeight: 600 } }, translate('pipeline.modelPolicyCurrent')),
               Object.entries(policies).length === 0
-                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.7 } }, translate('pipeline.modelPolicyNone'))
-                : h('span', { key: 'current', 'data-pm-model-policy-current': '1', style: { ...captionStyle, opacity: 0.8 } },
-                  Object.entries(policies).map(([policyStage, byRole]) => Object.entries(asRecord(byRole))
-                    .map(([role, route]) => `${policyStage}${role === 'default' ? '' : `:${role}`} → ${asText(asRecord(route).provider)}/${asText(asRecord(route).model)}`)
-                    .join(' · ')).join(' · ')),
+                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.7, flex: 'none' } }, translate('pipeline.modelPolicyNone'))
+                : h('span', { key: 'current', 'data-pm-model-policy-current': '1', style: { ...captionStyle, opacity: 0.8, flex: 'none', whiteSpace: 'nowrap' } }, currentOverrides),
             ]),
             h('div', {
               key: 'frozen', 'data-pm-model-policy-frozen': stage,
@@ -8535,7 +8822,7 @@ window.__ModuleLoader__.load({
             h('div', {
               key: 'catalog', 'data-pm-model-catalog': '1',
               style: {
-                display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 4, minWidth: 0,
+                display: 'flex', flexDirection: 'column', gap: 2, paddingTop: 4, minWidth: 0,
                 borderTop: '1px solid var(--dsw-alias-border-l1)',
               },
             }, [
@@ -8545,7 +8832,19 @@ window.__ModuleLoader__.load({
               ]),
               models.length === 0
                 ? h('span', { key: 'empty', 'data-pm-model-catalog-empty': '1', style: { ...captionStyle, opacity: 0.7 } }, translate('pipeline.modelCatalogEmpty'))
-                : h('div', { key: 'rows', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } }, models.map(catalogRow)),
+                : [
+                  h('div', {
+                    key: 'columns', 'data-pm-model-catalog-columns': catalogColumns,
+                    style: { display: 'grid', gridTemplateColumns: catalogColumns, columnGap: 6, alignItems: 'center', padding: '0 5px', ...captionStyle, fontSize: 9, opacity: 0.65 },
+                  }, [
+                    h('span', { key: 'route', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, translate('pipeline.modelCatalogColRoute')),
+                    h('span', { key: 'caps', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, translate('pipeline.modelCatalogColCaps')),
+                    hasFrozen
+                      ? h('span', { key: 'elig', style: { justifySelf: 'end', whiteSpace: 'nowrap' } }, translate('pipeline.modelCatalogColEligibility'))
+                      : null,
+                  ].filter(Boolean)),
+                  h('div', { key: 'rows', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } }, models.map(catalogRow)),
+                ],
             ]),
           ])
         }
@@ -8713,31 +9012,314 @@ window.__ModuleLoader__.load({
           ])
         }
 
-        /** Pipeline configuration: goal, stage contracts, model policy, preset. */
+        /** Undo strip after a confirmed clear, pinned in the configuration drawer. */
+        function renderUndoStrip() {
+          if (clearUndo === null) return null
+          const undo = asRecord(clearUndo)
+          const kind = asText(undo.kind) ?? 'contract'
+          const label = asText(undo.label) ?? translate('pipeline.undoRestored')
+          const restore = async () => {
+            const args = asRecord(undo.args)
+            let ok = false
+            if (kind === 'contract') {
+              const stage = asText(undo.stage) ?? asText(args.stage) ?? 'EXECUTE'
+              const patch = { ...args }
+              delete patch.stage
+              ok = await stageAction(`undo-contract-${stage}`, stage, 'set_contract', patch, translate('pipeline.undoRestored'))
+            } else if (kind === 'preset') {
+              ok = await pipelineAction('undo-preset', 'set_policy', { stage: 'VALIDATE', preset: asText(args.preset) ?? 'readonly' }, translate('pipeline.undoRestored'))
+            } else {
+              ok = await pipelineAction('undo-policy', 'set_model_policy', args, translate('pipeline.undoRestored'))
+            }
+            if (ok) setClearUndo(null)
+          }
+          return h('div', {
+            key: 'undo-strip', 'data-pm-undo-strip': kind,
+            style: {
+              display: 'flex', alignItems: 'center', gap: 5, flex: 'none', minWidth: 0,
+              padding: '3px 6px', border: '1px dashed var(--dsw-alias-border-l1)',
+              borderRadius: 'var(--dsw-radius-sm)', background: 'var(--dsw-alias-bg-layer-1, transparent)',
+            },
+          }, [
+            h('span', { key: 'label', 'data-pm-undo-label': '1', style: { ...captionStyle, flex: 1, minWidth: 0, fontSize: 10 } }, label),
+            h('button', {
+              key: 'undo', type: 'button', 'data-pm-undo': '1', disabled: busy !== '',
+              style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none', border: '1px solid var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-brand-primary)' }, busy !== ''),
+              onClick: restore,
+            }, translate('pipeline.undo')),
+            h('button', {
+              key: 'dismiss', type: 'button', 'data-pm-undo-dismiss': '1',
+              style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10, flex: 'none', background: 'transparent', border: '1px solid transparent', opacity: 0.75 },
+              onClick: () => setClearUndo(null),
+            }, translate('pipeline.undoDismiss')),
+          ])
+        }
+
+        /** Pipeline configuration: effective summary, stage tabs, contract editor, policy, preset. */
         function renderConfigDetail() {
           const contracts = asRecord(pipeline.contracts)
           const preset = asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset)
-          const stageButton = stage => h('button', {
-            key: stage, type: 'button', 'data-pm-config-stage': stage,
+          const plan = asRecord(pipeline.modelRequirements)
+          const agents = asRecord(plan.agents)
+          const assignments = asRecord(plan.assignments)
+          const freeze = asRecord(pipeline.freeze)
+          const launchedAt = Number(pipeline.goalDispatchedAt)
+          const freezeRaw = asText(freeze.state)
+          const freezeState = ['unfrozen', 'launch-frozen', 'locked'].includes(freezeRaw)
+            ? freezeRaw
+            : pipeline.terminated === true ? 'locked'
+              : (Number.isFinite(launchedAt) && launchedAt > 0) || Object.keys(agents).length > 0 || Object.keys(assignments).length > 0
+                ? 'launch-frozen' : 'unfrozen'
+          const freezeInfo = freezeState === 'locked'
+            ? { label: translate('pipeline.freezeLocked'), color: 'var(--dsw-alias-state-warn-primary)' }
+            : freezeState === 'launch-frozen'
+              ? { label: translate('pipeline.freezeLaunch'), color: 'var(--dsw-alias-brand-primary)' }
+              : { label: translate('pipeline.freezeUnfrozen'), color: 'var(--dsw-alias-label-secondary)' }
+          const goalValue = asText(pipeline.goal)
+          const goalEmpty = goalValue === undefined || goalValue.trim() === ''
+          const templateKey = asText(pipeline.template)
+          const templateLabel = templateKey === undefined
+            ? translate('pipeline.configSummaryTemplateNone')
+            : ['coding', 'frontend', 'research'].includes(templateKey)
+              ? translate(`pipeline.launchTemplate.${templateKey}`)
+              : templateKey
+          const contractHasValue = contract => ['input', 'output', 'acceptance'].some(key => {
+            const value = asText(contract[key])
+            return value !== undefined && value !== ''
+          }) || asArray(contract.readTools).length > 0 || asArray(contract.writeTools).length > 0
+          const contractCount = ASSIGNABLE_STAGES.filter(stage => contractHasValue(asRecord(contracts[stage]))).length
+          const agentKeys = ['EXECUTE', 'VALIDATE'].filter(stage => Object.keys(asRecord(agents[stage])).length > 0)
+          const modelSummary = agentKeys.length === 0
+            ? translate('pipeline.configSummaryModelsNone')
+            : agentKeys.map(stage => `${stage}: ${requirementSummaryText(asRecord(asRecord(agents[stage]).requirements)) || translate('pipeline.modelPolicyFrozenEmpty')}`).join(' · ')
+          const summaryItem = (key, labelKey, value, attr, extra = {}) => h('div', {
+            key, style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, ...extra },
+          }, [
+            h('span', { key: 'label', style: { ...captionStyle, fontSize: 9, opacity: 0.65 } }, translate(labelKey)),
+            h('span', {
+              key: 'value', [attr]: '1', title: value,
+              style: { fontSize: 10.5, lineHeight: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+            }, value),
+          ])
+          const summary = h('div', {
+            key: 'summary', 'data-pm-config-summary': '1',
             style: {
-              ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10, flex: 'none',
-              color: asRecord(contracts[stage]).output !== undefined ? 'var(--dsw-alias-brand-primary)' : undefined,
+              display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px', flex: 'none', minWidth: 0,
+              border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+              background: 'var(--dsw-alias-bg-layer-1, transparent)',
             },
-            onClick: () => {
-              const contract = asRecord(contracts[stage])
-              setContractForm({
-                stage,
-                input: asText(contract.input) ?? '',
-                output: asText(contract.output) ?? '',
-                acceptance: asText(contract.acceptance) ?? '',
-              })
-            },
-          }, stageLabel(stage))
+          }, [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } }, [
+              h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600, flex: 1, minWidth: 0 } }, translate('pipeline.configSummary')),
+              h('span', {
+                key: 'badge', 'data-pm-freeze-badge': freezeState,
+                title: translate('pipeline.freezeBadgeTitle', { state: freezeInfo.label }),
+                style: {
+                  ...captionStyle, fontSize: 9, fontWeight: 600, color: freezeInfo.color,
+                  padding: '1px 6px', border: `1px solid ${freezeInfo.color}`, borderRadius: 999,
+                  flex: 'none', whiteSpace: 'nowrap',
+                },
+              }, freezeInfo.label),
+            ]),
+            h('div', { key: 'grid', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '4px 10px', minWidth: 0 } }, [
+              summaryItem('goal', 'pipeline.configSummaryGoal', goalEmpty ? translate('pipeline.configSummaryGoalNone') : goalValue, 'data-pm-config-summary-goal', { gridColumn: '1 / -1' }),
+              summaryItem('template', 'pipeline.configSummaryTemplate', templateLabel, 'data-pm-config-summary-template'),
+              summaryItem('preset', 'pipeline.configSummaryPreset', preset === undefined ? translate('pipeline.configSummaryPresetNone') : preset, 'data-pm-config-summary-preset'),
+              summaryItem('models', 'pipeline.configSummaryModels', modelSummary, 'data-pm-config-summary-models', { gridColumn: '1 / -1' }),
+              summaryItem('contracts', 'pipeline.configSummaryContracts', translate('pipeline.configSummaryContractsCount', { count: contractCount }), 'data-pm-config-summary-contracts'),
+            ]),
+          ])
+          const templatesAvailable = goalEmpty && contractCount === 0
+          const previewId = templatePreview ?? templatePicked
+          const previewTemplate = templatesAvailable ? PIPELINE_TEMPLATES.find(template => template.id === previewId) : undefined
+          const existingMaxTurns = Number(asRecord(pipeline.budget).maxTurns) || 0
+          const templates = templatesAvailable
+            ? h('div', { key: 'templates', 'data-pm-template-presets': '1', style: { display: 'flex', flexDirection: 'column', gap: 4, flex: 'none' } }, [
+              h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.templateInit')),
+              h('div', { key: 'row', style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, PIPELINE_TEMPLATES.map(template => {
+                const picked = templatePicked === template.id
+                const disabled = templateBusy === true || busy !== ''
+                return h('button', {
+                  key: template.id, type: 'button',
+                  'data-pm-template-preset': template.id,
+                  'data-pm-template-picked': picked ? '1' : undefined,
+                  'aria-pressed': picked ? 'true' : 'false',
+                  title: translate('pipeline.templateHint'),
+                  disabled,
+                  style: withDisabled({
+                    ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10, flex: 'none',
+                    border: `1px solid ${picked ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)'}`,
+                    background: picked ? 'var(--dsw-alias-bg-layer-2, transparent)' : 'transparent',
+                    color: picked ? 'var(--dsw-alias-brand-primary)' : undefined,
+                  }, disabled),
+                  onMouseEnter: () => setTemplatePreview(template.id),
+                  onMouseLeave: () => setTemplatePreview(current => current === template.id ? null : current),
+                  onFocus: () => setTemplatePreview(template.id),
+                  onBlur: () => setTemplatePreview(current => current === template.id ? null : current),
+                  onClick: () => {
+                    setTemplatePicked(template.id)
+                    setTemplatePreview(template.id)
+                  },
+                }, translate(template.labelKey))
+              })),
+              previewTemplate === undefined
+                ? null
+                : h('div', {
+                  key: 'preview', 'data-pm-template-preview': previewTemplate.id,
+                  style: {
+                    display: 'flex', flexDirection: 'column', gap: 3, padding: '5px 7px', minWidth: 0,
+                    border: '1px dashed var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-sm)',
+                    background: 'var(--dsw-alias-bg-layer-1, transparent)', fontSize: 10, lineHeight: 1.4,
+                  },
+                }, [
+                  h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 } }, [
+                    h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600, flex: 1, minWidth: 0 } }, `${translate('pipeline.templatePreview')} · ${translate(previewTemplate.labelKey)}`),
+                    h('button', {
+                      key: 'dismiss', type: 'button', 'data-pm-template-preview-dismiss': '1',
+                      style: { ...buttonStyle, minHeight: 18, padding: '0 6px', fontSize: 9, flex: 'none', background: 'transparent', border: '1px solid transparent', opacity: 0.75 },
+                      onClick: () => {
+                        setTemplatePicked(null)
+                        setTemplatePreview(null)
+                      },
+                    }, translate('pipeline.templatePreviewDismiss')),
+                  ]),
+                  h('div', { key: 'goal', 'data-pm-template-preview-goal': '1', style: { minWidth: 0, overflowWrap: 'anywhere' } },
+                    `${translate('pipeline.templatePreviewGoal')}: ${previewTemplate.goal}`),
+                  h('div', { key: 'contracts', 'data-pm-template-preview-contracts': '1', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } }, [
+                    h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.templatePreviewContracts')),
+                    ...Object.entries(previewTemplate.contracts).map(([stage, contract]) => h('div', {
+                      key: `preview-contract-${stage}`, 'data-pm-template-preview-contract': stage,
+                      style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, lineHeight: 1.35 },
+                    }, [
+                      h('span', { key: 'stage', style: { fontWeight: 600 } }, stageLabel(stage)),
+                      ...['input', 'output', 'acceptance'].map(field => {
+                        const value = asText(contract[field])
+                        if (value === undefined || value === '') return null
+                        return h('span', { key: field, style: { minWidth: 0, overflowWrap: 'anywhere' } },
+                          `${translate(`pipeline.contract${field.charAt(0).toUpperCase()}${field.slice(1)}`)}: ${value}`)
+                      }).filter(Boolean),
+                    ])),
+                  ]),
+                  h('div', { key: 'budget', 'data-pm-template-preview-budget': '1', style: { ...captionStyle, fontSize: 10, lineHeight: 1.35 } },
+                    `${translate('pipeline.templatePreviewBudget')}: ${translate('pipeline.templatePreviewTurns', { count: previewTemplate.maxTurns })}${existingMaxTurns > 0 ? ` · ${translate('pipeline.templatePreviewKept')} (${existingMaxTurns})` : ''}`),
+                  h('div', { key: 'preset', 'data-pm-template-preview-preset': '1', style: { ...captionStyle, fontSize: 10, lineHeight: 1.35 } },
+                    `${translate('pipeline.templatePreviewPreset')}: ${previewTemplate.readonly === true ? 'readonly' : translate('pipeline.configSummaryPresetNone')}${preset !== undefined && preset !== 'readonly' ? ` · ${preset}` : ''}`),
+                  h('div', { key: 'tools', 'data-pm-template-preview-tools': '1', style: { ...captionStyle, fontSize: 10, lineHeight: 1.35 } },
+                    `${translate('pipeline.templatePreviewTools')}: ${translate('pipeline.templatePreviewToolsKeep')}`),
+                  h('div', { key: 'actions', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 } }, [
+                    h('button', {
+                      key: 'apply', type: 'button', 'data-pm-template-preview-apply': previewTemplate.id,
+                      disabled: templateBusy === true || busy !== '',
+                      style: withDisabled({ ...primaryButtonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' }, templateBusy === true || busy !== ''),
+                      onClick: async () => {
+                        await applyPipelineTemplate(previewTemplate)
+                        setTemplatePicked(null)
+                        setTemplatePreview(null)
+                      },
+                    }, translate('pipeline.templatePreviewApply')),
+                    h('span', { key: 'hint', style: { ...captionStyle, fontSize: 9, opacity: 0.7, minWidth: 0, flex: '1 1 140px' } }, translate('pipeline.templatePreviewContractsHint')),
+                  ]),
+                ]),
+            ])
+            : null
+          const formStage = contractForm !== null && ASSIGNABLE_STAGES.includes(asText(contractForm.stage))
+            ? asText(contractForm.stage) : undefined
+          const stageTabs = h('div', {
+            key: 'stage-tabs', role: 'tablist', 'aria-label': translate('pipeline.configTabs'),
+            style: { display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap', flex: 'none' },
+          }, ASSIGNABLE_STAGES.map(stage => {
+            const active = (formStage ?? configStage) === stage
+            const hasValue = contractHasValue(asRecord(contracts[stage]))
+            return h('button', {
+              key: stage, type: 'button', role: 'tab',
+              'data-pm-config-stage': stage,
+              'data-pm-config-stage-state': active ? 'active' : 'inactive',
+              'aria-selected': active ? 'true' : 'false',
+              style: {
+                ...buttonStyle, minHeight: 22, padding: '0 8px', fontSize: 10, flex: 'none',
+                display: 'inline-flex', alignItems: 'center', gap: 4,
+                border: `1px solid ${active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)'}`,
+                background: active ? 'var(--dsw-alias-bg-layer-2, transparent)' : 'transparent',
+                color: active ? 'var(--dsw-alias-brand-primary)' : undefined,
+                opacity: active ? 1 : 0.85,
+              },
+              onClick: () => {
+                setConfigStage(stage)
+                setPendingClear(null)
+                setTemplatePreview(null)
+                setTemplatePicked(null)
+                setContractForm(null)
+              },
+            }, [
+              h('span', { key: 'label' }, stageLabel(stage)),
+              hasValue ? h('span', {
+                key: 'dot', 'data-pm-config-stage-dot': '1',
+                style: { width: 5, height: 5, borderRadius: '50%', flex: 'none', background: active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)' },
+              }) : null,
+            ].filter(Boolean))
+          }))
+          const selectedStage = formStage ?? (ASSIGNABLE_STAGES.includes(configStage) ? configStage : 'EXECUTE')
+          const selectedContract = asRecord(contracts[selectedStage])
+          const selectedHasValue = contractHasValue(selectedContract)
+          const editing = contractForm !== null && asText(contractForm.stage) === selectedStage
+          const readTools = asArray(selectedContract.readTools).map(item => String(item))
+          const writeTools = asArray(selectedContract.writeTools).map(item => String(item))
+          const toolsSummary = readTools.length === 0 && writeTools.length === 0
+            ? translate('pipeline.configContractToolsNone')
+            : [
+              readTools.length === 0 ? null : `${translate('pipeline.contractReadTools')}: ${readTools.join(', ')}`,
+              writeTools.length === 0 ? null : `${translate('pipeline.contractWriteTools')}: ${writeTools.join(', ')}`,
+            ].filter(Boolean).join(' · ')
+          const contractValueRow = (key, labelKey) => {
+            const value = asText(selectedContract[key])
+            if (value === undefined || value === '') return null
+            return h('div', { key: `value-${key}`, style: { display: 'flex', gap: 4, minWidth: 0, lineHeight: 1.4 } }, [
+              h('span', { key: 'label', style: { ...captionStyle, flex: 'none', fontWeight: 600 } }, translate(labelKey)),
+              h('span', { key: 'value', [`data-pm-config-contract-${key}`]: '1', style: { minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' } }, value),
+            ])
+          }
+          // The form renders only while editing; switching tabs drops stale input.
+          const contractPanelChildren = [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 } }, [
+              h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                `${stageLabel(selectedStage)} · ${translate('pipeline.configContractPanel')}`),
+              editing
+                ? h('span', { key: 'editing', style: { ...captionStyle, fontSize: 9, color: 'var(--dsw-alias-brand-primary)', flex: 'none', whiteSpace: 'nowrap' } }, translate('pipeline.configContractEdit'))
+                : h('button', {
+                  key: 'edit', type: 'button', 'data-pm-config-contract-edit': selectedStage,
+                  disabled: pipelineTerminated === true,
+                  style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' }, pipelineTerminated === true),
+                  onClick: () => {
+                    setPendingClear(null)
+                    setContractForm(contractDraftFor(selectedStage))
+                  },
+                }, translate('pipeline.configContractEdit')),
+            ]),
+            ...(editing
+              ? [renderContractForm(true)]
+              : selectedHasValue
+                ? [h('div', {
+                  key: 'summary', 'data-pm-config-contract-summary': selectedStage,
+                  style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, fontSize: 10.5 },
+                }, [
+                  contractValueRow('input', 'pipeline.contractInput'),
+                  contractValueRow('output', 'pipeline.contractOutput'),
+                  contractValueRow('acceptance', 'pipeline.contractAcceptance'),
+                  h('div', { key: 'tools-row', style: { display: 'flex', gap: 4, minWidth: 0, lineHeight: 1.4 } }, [
+                    h('span', { key: 'label', style: { ...captionStyle, flex: 'none', fontWeight: 600 } }, translate('pipeline.templatePreviewTools')),
+                    h('span', { key: 'value', 'data-pm-config-contract-tools': '1', style: { minWidth: 0, overflowWrap: 'anywhere' } }, toolsSummary),
+                  ]),
+                ])]
+                : [h('span', { key: 'empty', 'data-pm-config-contract-empty': selectedStage, style: { ...captionStyle, opacity: 0.75 } }, translate('pipeline.configContractEmpty'))]),
+          ]
+          const presetConfirming = pendingClear === 'preset'
           return h('div', {
             key: 'config-detail', 'data-pm-config-detail': '1',
             style: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11 },
           }, [
-            h('div', { key: 'goal-section', style: { display: 'flex', flexDirection: 'column', gap: 3 } }, [
+            renderUndoStrip(),
+            summary,
+            h('div', { key: 'goal-section', style: { display: 'flex', flexDirection: 'column', gap: 3, flex: 'none' } }, [
               h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.goal')),
               h('div', { key: 'row', style: { display: 'flex', gap: 4 } }, [
                 h('input', {
@@ -8754,44 +9336,28 @@ window.__ModuleLoader__.load({
                 }, translate('pipeline.save')),
               ]),
             ]),
-            (asText(pipeline.goal) === undefined || asText(pipeline.goal) === '') && Object.keys(contracts).length === 0
-              ? h('div', { key: 'templates', style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, PIPELINE_TEMPLATES.map(template => h('button', {
-                key: template.id, type: 'button', 'data-pm-template': template.id,
-                disabled: templateBusy === true || busy !== '',
-                style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10 }, templateBusy === true || busy !== ''),
-                onClick: () => applyPipelineTemplate(template),
-              }, translate(template.labelKey))))
-              : null,
-            h('div', { key: 'contracts', style: { display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 4, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, [
+            templates,
+            h('div', { key: 'contracts', style: { display: 'flex', flexDirection: 'column', gap: 5, paddingTop: 4, borderTop: '1px solid var(--dsw-alias-border-l1)', flex: 'none', minWidth: 0 } }, [
               h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.contract')),
-              h('div', { key: 'stages', style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, ASSIGNABLE_STAGES.map(stageButton)),
-              ...ASSIGNABLE_STAGES.map(stage => {
-                const contract = asRecord(contracts[stage])
-                const parts = [asText(contract.output), asText(contract.acceptance)].filter(Boolean)
-                return h('button', {
-                  key: `summary-${stage}`, type: 'button', 'data-pm-config-contract': stage,
-                  title: parts.join(' · ') || translate('pipeline.contractEmpty'),
-                  style: {
-                    ...buttonStyle, justifyContent: 'flex-start', minHeight: 22, padding: '0 7px', fontSize: 10,
-                    width: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    opacity: parts.length === 0 ? 0.7 : 1,
-                  },
-                  onClick: () => {
-                    setContractForm({ stage, input: asText(contract.input) ?? '', output: asText(contract.output) ?? '', acceptance: asText(contract.acceptance) ?? '' })
-                  },
-                }, `${stageLabel(stage)} · ${parts.length === 0 ? translate('pipeline.contractEmpty') : parts[0]}`)
-              }),
-              contractForm === null ? null : renderContractForm(true),
+              stageTabs,
+              h('div', {
+                key: 'contract-panel', 'data-pm-config-contract-panel': selectedStage,
+                style: {
+                  display: 'flex', flexDirection: 'column', gap: 4, padding: '5px 7px', minWidth: 0,
+                  border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                  background: 'var(--dsw-alias-bg-layer-1, transparent)',
+                },
+              }, contractPanelChildren),
             ]),
-            h('div', { key: 'model-policy', style: { paddingTop: 4, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, [renderModelPolicyForm()]),
-            h('div', { key: 'preset', style: { display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 4, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, [
+            h('div', { key: 'model-policy', style: { paddingTop: 4, borderTop: '1px solid var(--dsw-alias-border-l1)', flex: 'none' } }, [renderModelPolicyForm()]),
+            h('div', { key: 'preset', style: { display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 4, borderTop: '1px solid var(--dsw-alias-border-l1)', flex: 'none' } }, [
               h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.validatePreset')),
-              h('div', { key: 'row', style: { display: 'flex', gap: 4, alignItems: 'center' } }, [
+              h('div', { key: 'row', style: { display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' } }, [
                 h('input', {
                   key: 'input', type: 'text', value: policyDraft, 'data-pm-config-preset': '1',
                   placeholder: preset ?? 'readonly',
                   onChange: event => setPolicyDraft(event.target.value),
-                  style: { ...inputStyle, flex: 1, minWidth: 0, fontSize: 11 },
+                  style: { ...inputStyle, flex: '1 1 100px', minWidth: 0, fontSize: 11 },
                 }),
                 h('button', {
                   key: 'save', type: 'button', 'data-pm-config-preset-save': '1',
@@ -8799,12 +9365,35 @@ window.__ModuleLoader__.load({
                   style: withDisabled(buttonStyle, policyDraft.trim() === '' || busy !== ''),
                   onClick: () => pipelineAction('config-preset', 'set_policy', { stage: 'VALIDATE', preset: policyDraft.trim() }, translate('pipeline.policySaved')),
                 }, translate('pipeline.save')),
-                h('button', {
-                  key: 'clear', type: 'button', 'data-pm-config-preset-clear': '1',
-                  style: buttonStyle,
-                  onClick: () => pipelineAction('config-preset-clear', 'set_policy', { stage: 'VALIDATE', clear: true }, translate('pipeline.policyCleared')),
-                }, translate('pipeline.clear')),
+                presetConfirming
+                  ? h('span', { key: 'clear-confirm', style: { display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none' } }, [
+                    h('button', {
+                      key: 'clear-cancel', type: 'button', 'data-pm-config-preset-clear-cancel': '1',
+                      style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10 },
+                      onClick: () => setPendingClear(null),
+                    }, translate('pipeline.clearCancel')),
+                    h('button', {
+                      key: 'clear-confirm', type: 'button', 'data-pm-config-preset-clear-confirm': '1', disabled: busy !== '',
+                      style: withDisabled({ ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10, color: 'var(--dsw-alias-state-warn-primary)' }, busy !== ''),
+                      onClick: async () => {
+                        const previous = asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset)
+                        const ok = await pipelineAction('config-preset-clear', 'set_policy', { stage: 'VALIDATE', clear: true }, translate('pipeline.policyCleared'))
+                        if (!ok) return
+                        setPendingClear(null)
+                        setPolicyDraft('')
+                        if (previous !== undefined && previous !== '') {
+                          setClearUndo({ kind: 'preset', label: translate('pipeline.configUndoPreset'), args: { stage: 'VALIDATE', preset: previous } })
+                        }
+                      },
+                    }, translate('pipeline.clearConfirm')),
+                  ])
+                  : h('button', {
+                    key: 'clear', type: 'button', 'data-pm-config-preset-clear': '1',
+                    style: { ...buttonStyle, minHeight: 22, padding: '0 7px', fontSize: 10, flex: 'none', background: 'transparent', border: '1px solid transparent', opacity: 0.78 },
+                    onClick: () => setPendingClear('preset'),
+                  }, translate('pipeline.clear')),
               ]),
+              presetConfirming ? h('span', { key: 'clear-hint', 'data-pm-config-preset-clear-hint': '1', style: { ...captionStyle, fontSize: 10, color: 'var(--dsw-alias-state-warn-primary)' } }, translate('pipeline.clearConfirmHint')) : null,
             ]),
           ])
         }
@@ -8837,6 +9426,7 @@ window.__ModuleLoader__.load({
             }, [renderPipeStrip('detail')]))
           } else if (inspector.kind === 'contract') {
             body.push(header(`${translate('pipeline.contract')} · ${stageLabel(asText(inspector.stage) ?? 'EXECUTE')}`))
+            body.push(renderUndoStrip())
             body.push(h('div', { key: 'form', style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } },
               contractForm === null ? [h('span', { key: 'hint', style: captionStyle }, translate('pipeline.contractHint'))] : [renderContractForm(true)]))
             return h('aside', {
@@ -9546,6 +10136,13 @@ window.__ModuleLoader__.load({
           setLaunchRequirementDraft({ multimodal: false, modalities: {}, grades: {} })
           setLaunchTemplate(typeof pipeline.template === 'string' && ['coding', 'frontend', 'research'].includes(pipeline.template)
             ? pipeline.template : 'coding')
+          setConfigStage('EXECUTE')
+          setPendingClear(null)
+          setClearUndo(null)
+          setTemplatePreview(null)
+          setTemplatePicked(null)
+          setModelPolicyPicked(null)
+          setContractForm(null)
         }, [pipelineRoot])
 
         ReactRef.useEffect(() => {
@@ -9554,6 +10151,14 @@ window.__ModuleLoader__.load({
           const preset = asText(asRecord(asRecord(pipeline.stagePolicies).VALIDATE).preset) ?? ''
           setPolicyDraft(preset)
           setGoalText(asText(pipeline.goal) ?? '')
+          const requested = asText(inspector.stage)
+          const stage = ASSIGNABLE_STAGES.includes(requested) ? requested : 'EXECUTE'
+          setConfigStage(stage)
+          setPendingClear(null)
+          setTemplatePreview(null)
+          setTemplatePicked(null)
+          setModelPolicyPicked(null)
+          setContractForm(requested === undefined ? null : contractDraftFor(stage))
         }, [inspector])
 
         ReactRef.useEffect(() => {

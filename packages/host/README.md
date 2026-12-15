@@ -19,7 +19,7 @@
 | `pm://dsh/agent/<id>` | Agent；`inject`（不唤醒）/ `cancel`；`status.lane` = `IDLE`/`RUN`/`APPROVE`，带标题、模型、队列与待决决定 | 是 |
 | `pm://dsh/approval/<id>` | 待决的人机决定（工具审批或 `ask_user_question`）；`approve` / `reject` / `answer` 仅人类可调用 | 是（仅人类） |
 | `pm://dsh/pipeline/<rootSession>` | 五阶段管道：`status.stages.{ORCHESTRATE,EXECUTE,TOOLS,VALIDATE,HUMAN}` 派生快照；`assign` / `release` / `advance` / `provide` / `set_goal` / `set_budget` / `terminate` / `draft_artifact` / `verdict` / `pause` / `resume` | 是 |
-| `pm://dsh/stage/<rootSession>:<STAGE>` | 单阶段对象：`status.{state,count,sessions,contract,verdict,assignable}`；`assign` / `release` / `advance` / `set_contract`（委托所属管道） | 是 |
+| `pm://dsh/stage/<rootSession>:<STAGE>` | 单阶段对象：`status.{state,count,sessions,contract,verdict,assignable}`；`assign` / `release` / `advance` / `set_contract`（委托所属管道，支持 input/output/readTools/writeTools/acceptance） | 是 |
 | `pm://dsh/pipe/<rootSession>` | 阶段间信息管道：有界消息环 + `send` / `deliver`（投递到目标阶段会话，`agent.inject` 不唤醒） | 是 |
 | `pm://dsh/artifact/<root>:<art>` | 版本化工件：`write`（draft+1）/ `commit`（humanOnly R2）/ `discard` | 是（commit 仅人类） |
 | `pm://dsh/fs/<path>` | 工作区文件；`read` / `write` / `edit`（后两者走 write/edit 工具） | 是 |
@@ -174,7 +174,7 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 ### 客户端面板
 
-`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板以 **五阶段信息管道为唯一主界面**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
+`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板以 **五阶段信息管道为唯一主界面**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
 
 ### Pack 注册表与签名
 
@@ -262,11 +262,12 @@ profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见
   `fresh = input + cacheWrite + output`，预算 `maxTokens` 用 fresh，缓存读单独展示。
 - 面板：成员卡模型 chip/分项金额/要求→来源行，预算行 fresh/缓存读/金额与可展开的分阶段、分模型明细；
   启动条要求面板（通用多模态 + 细分模态 + 六等级下限）与模板默认提示；`data-pm-model-policy` 打开策略编辑器，
-  展示冻结要求、能力目录与逐模型资格（✓/Missing），启动条提交始终携带 `requirements`。
+  展示冻结要求、能力目录与逐模型资格（✓/Missing），启动条提交始终携带 `requirements`；`data-pm-model-policy-editing` 显示当前编辑阶段，`data-pm-model-policy-apply-all` 一次写入全部阶段，`data-pm-model-policy-clear-confirm` 二次确认，`data-pm-undo-strip` 恢复被清除的契约/预设/策略。
+- 契约工具权限：`set_contract`/`stage.set_contract` 新增 `readTools`/`writeTools`（去重工具名数组或逗号字符串，≤24 个、单项 ≤64 字符），随 `[stage contract]` 注入 `advance`/`recruit`/`launch` prompt 并持久化；`pipelineStatus.freeze{state,at,lockedAt}` 返回 `unfrozen|launch-frozen|locked` 供面板徽章使用。
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1352 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1386 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 19 套全跑，逐套打印一行摘要
@@ -276,14 +277,14 @@ node tests/pm.conformance.mjs         # 单套
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
 | `pm.conformance.mjs` | 78/78 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
-| `pm.client.test.mjs` | 454/454 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
+| `pm.client.test.mjs` | 475/475 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/模板预览、模型策略编辑徽章与目录对齐/一键填入/应用到全部、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析（含引号参数与 `k:=<urlencoded-json>` 结构化 payload）、块命令、计划预检、回环端点与令牌鉴权 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（含 prepend 回归）、humanOnly 策略、provider 生命周期 |
 | `pm.journey.test.mjs` | 10/10 | 端到端（纯 PM verbs）：目标/契约、stage 分配/推进/提供信息、send_back nudge、工件 draft/write/commit(humanVerified)、pass、terminate 与只读归档 |
-| `pm.pipeline.test.mjs` | 287/287 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
+| `pm.pipeline.test.mjs` | 292/292 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、契约工具权限（P164–P165 的 `readTools`/`writeTools` 规范化/prompt/持久化/越界拒绝与 `freeze` 三态）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、探针/指标端点、approvals 指标 |

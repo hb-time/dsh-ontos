@@ -33,8 +33,15 @@ export const DEFAULT_PIPE_CAPACITY = 100
 export const MAX_PIPE_TEXT = 8000
 
 const MAX_ACTIVE_TOOLS = 8
-/** Maximum accepted length of one contract field (input/output/acceptance). */
+/** Maximum accepted length of one contract text field (input/output/acceptance). */
 const MAX_CONTRACT_FIELD = 2000
+/** Contract fields that carry tool read/write permissions as string arrays. */
+const CONTRACT_TEXT_FIELDS = Object.freeze(['input', 'output', 'acceptance'])
+const CONTRACT_TOOL_FIELDS = Object.freeze(['readTools', 'writeTools'])
+const CONTRACT_FIELDS = Object.freeze([...CONTRACT_TEXT_FIELDS, ...CONTRACT_TOOL_FIELDS])
+/** A contract lists tools by name, not a policy document. */
+const MAX_CONTRACT_TOOLS = 24
+const MAX_TOOL_NAME = 64
 /** A stage policy preset id is short by construction; cap the accepted string. */
 const MAX_PRESET_CHARS = 120
 /** Meter/known-session caches stay bounded so a long-lived pipeline cannot grow forever. */
@@ -452,10 +459,15 @@ function loadRuntimeState(runtime) {
         const raw = entry.contracts[stage]
         if (raw === null || typeof raw !== 'object') continue
         const contract = {}
-        for (const field of ['input', 'output', 'acceptance']) {
+        for (const field of CONTRACT_TEXT_FIELDS) {
           if (typeof raw[field] === 'string' && raw[field].trim().length > 0) {
             contract[field] = raw[field].trim().slice(0, MAX_CONTRACT_FIELD)
           }
+        }
+        for (const field of CONTRACT_TOOL_FIELDS) {
+          if (raw[field] === undefined) continue
+          const tools = normalizeContractTools(raw[field])
+          if (tools.ok) contract[field] = tools.value
         }
         if (Object.keys(contract).length === 0) continue
         contract.updatedAt = intOf(raw.updatedAt, at)
@@ -1692,13 +1704,55 @@ function artifactSummaries(runtime, rootSessionId) {
 
 // ── pipeline snapshot ───────────────────────────────────────────────────────
 
+/**
+ * Normalize one tool-permission field. Accepts an array of names (or one
+ * comma-separated string, which the UI sends for convenience); returns
+ * `{ ok: true, value: string[] }` or `{ ok: false, message }`.
+ */
+function normalizeContractTools(value) {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === 'string' ? [value] : undefined
+  if (raw === undefined) return { ok: false, message: 'must be an array of tool names or a comma-separated string' }
+  const names = []
+  for (const entry of raw) {
+    if (typeof entry !== 'string') {
+      return { ok: false, message: 'tool entries must be strings' }
+    }
+    for (const piece of entry.split(',')) {
+      const name = piece.trim()
+      if (name.length === 0) continue
+      if (name.length > MAX_TOOL_NAME) {
+        return { ok: false, message: `tool name exceeds ${MAX_TOOL_NAME} characters`, field: 'tool', maxLength: MAX_TOOL_NAME }
+      }
+      if (names.includes(name)) continue
+      if (names.length >= MAX_CONTRACT_TOOLS) {
+        return { ok: false, message: `more than ${MAX_CONTRACT_TOOLS} tools are not accepted`, field: 'tools', maxLength: MAX_CONTRACT_TOOLS }
+      }
+      names.push(name)
+    }
+  }
+  return { ok: true, value: names }
+}
+
+/** One contract field rendered for prompts: text fields trim, tool fields join. */
+function contractFieldText(contract, field) {
+  if (contract === null || typeof contract !== 'object') return ''
+  if (CONTRACT_TOOL_FIELDS.includes(field)) {
+    const tools = Array.isArray(contract[field]) ? contract[field].filter(entry => typeof entry === 'string' && entry.trim() !== '') : []
+    return tools.length === 0 ? '' : tools.join(', ')
+  }
+  const value = contract[field]
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 /** Render a stage contract as the prompt suffix `advance` appends. */
 function formatContractText(contract) {
   if (contract === null || typeof contract !== 'object') return ''
   const lines = []
-  for (const field of ['input', 'output', 'acceptance']) {
-    const value = contract[field]
-    if (typeof value === 'string' && value.trim().length > 0) lines.push(`${field}: ${value.trim()}`)
+  for (const field of CONTRACT_FIELDS) {
+    const value = contractFieldText(contract, field)
+    if (value !== '') lines.push(`${field}: ${value}`)
   }
   return lines.length === 0 ? '' : `[stage contract]\n${lines.join('\n')}`
 }
@@ -2740,10 +2794,16 @@ function applyLaunchTemplate(state, templateKey, at) {
     const current = state.contracts?.[stage] ?? {}
     const next = { ...current }
     let touched = false
-    for (const field of ['input', 'output', 'acceptance']) {
+    for (const field of CONTRACT_TEXT_FIELDS) {
       if (typeof next[field] === 'string' && next[field].trim() !== '') continue
       if (typeof defaults[field] !== 'string' || defaults[field].trim() === '') continue
       next[field] = defaults[field]
+      touched = true
+    }
+    for (const field of CONTRACT_TOOL_FIELDS) {
+      if (Array.isArray(next[field]) && next[field].length > 0) continue
+      if (!Array.isArray(defaults[field]) || defaults[field].length === 0) continue
+      next[field] = [...defaults[field]]
       touched = true
     }
     if (touched) {
@@ -2770,8 +2830,10 @@ function launchPromptText(state, goal, templateKey, contractsFilled, instruction
   if (Object.keys(contracts).length > 0) {
     lines.push('', '[stage contracts]')
     for (const [stage, contract] of Object.entries(contracts)) {
-      const parts = ['input', 'output', 'acceptance'].filter(field => textOf(contract?.[field]) !== undefined)
-        .map(field => `${field}: ${contract[field]}`)
+      const parts = CONTRACT_FIELDS
+        .map(field => ({ field, value: contractFieldText(contract, field) }))
+        .filter(entry => entry.value !== '')
+        .map(entry => `${entry.field}: ${entry.value}`)
       lines.push(`- ${stage}: ${parts.join(' | ')}`)
     }
   }
@@ -3087,6 +3149,14 @@ function pipelineStatus(runtime, rootSessionId, observation) {
             : waitingStages.length > 0
           ? { state: 'attention', reasons: waitingStages.map(stage => `${stage} waiting`) }
           : { state: 'ok', reasons: [] }
+  const launchFrozenAt = Number(state.modelRequirements?.at) > 0
+    ? Number(state.modelRequirements.at)
+    : Number.isFinite(state.goalDispatchedAt) ? state.goalDispatchedAt : null
+  const freeze = {
+    state: terminated ? 'locked' : launchFrozenAt !== null ? 'launch-frozen' : 'unfrozen',
+    at: launchFrozenAt,
+    lockedAt: terminated ? (Number.isFinite(state.terminatedAt) ? state.terminatedAt : state.updatedAt) : null,
+  }
   return clean({
     rootSessionId,
     title: root.title ?? rootSessionId,
@@ -3143,6 +3213,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     modelRequirements: state.modelRequirements ?? null,
     modelCatalog: modelCatalogOf(runtime),
     launchTemplates: launchTemplatesCatalog(),
+    freeze,
     terminated,
     terminatedReason: state.terminatedReason ?? null,
     paused: state.paused === true,
@@ -3746,10 +3817,12 @@ function pipelineProvider(env) {
               stage: { type: 'string', enum: [...ASSIGNABLE_STAGES], required: true },
               input: { type: 'string' },
               output: { type: 'string' },
+              readTools: { type: 'array', items: { type: 'string' }, description: 'Tool names this stage may read/inspect; comma-separated string also accepted.' },
+              writeTools: { type: 'array', items: { type: 'string' }, description: 'Tool names this stage may write/mutate; comma-separated string also accepted.' },
               acceptance: { type: 'string' },
               clear: { type: 'bool' },
             },
-            description: 'Set (or clear) the stage contract; advance appends it to the prompt as [stage contract].',
+            description: 'Set (or clear) the stage contract: input/output artifacts, read/write tool permissions and acceptance criteria; advance appends it to the prompt as [stage contract].',
           },
           set_budget: {
             ...PIPELINE_ACTION_SPECS.set_budget,
@@ -4052,7 +4125,7 @@ function pipelineProvider(env) {
           return ok({ stage, contract: null }, { uri: m.uri })
         }
         const patch = {}
-        for (const field of ['input', 'output', 'acceptance']) {
+        for (const field of CONTRACT_TEXT_FIELDS) {
           if (args?.[field] === undefined) continue
           if (typeof args[field] !== 'string') return fail('INVALID_ARGUMENT', `${field} must be a string`, { details: { field } })
           const value = args[field].trim()
@@ -4061,8 +4134,16 @@ function pipelineProvider(env) {
           }
           patch[field] = value
         }
+        for (const field of CONTRACT_TOOL_FIELDS) {
+          if (args?.[field] === undefined) continue
+          const tools = normalizeContractTools(args[field])
+          if (!tools.ok) {
+            return fail(tools.field === 'tool' || tools.field === 'tools' ? 'OUT_OF_RANGE' : 'INVALID_ARGUMENT', `${field} ${tools.message}`, { details: { field, ...(tools.maxLength === undefined ? {} : { maxLength: tools.maxLength }) } })
+          }
+          patch[field] = tools.value
+        }
         if (Object.keys(patch).length === 0) {
-          return fail('INVALID_ARGUMENT', 'set_contract requires input, output, acceptance and/or clear')
+          return fail('INVALID_ARGUMENT', 'set_contract requires input, output, acceptance, readTools, writeTools and/or clear')
         }
         state.contracts[stage] = clean({ ...state.contracts[stage] ?? {}, ...patch, updatedAt: runtime.now() })
         touchPipeline(runtime, state)
@@ -4938,8 +5019,8 @@ function stageProvider(env, pipeline, pipe) {
           },
           set_contract: {
             ...STAGE_ACTION_SPECS.set_contract,
-            args: { input: { type: 'string' }, output: { type: 'string' }, acceptance: { type: 'string' }, clear: { type: 'bool' } },
-            description: 'Set or clear this stage contract; the stage is implied by the object.',
+            args: { input: { type: 'string' }, output: { type: 'string' }, readTools: { type: 'array', items: { type: 'string' } }, writeTools: { type: 'array', items: { type: 'string' } }, acceptance: { type: 'string' }, clear: { type: 'bool' } },
+            description: 'Set or clear this stage contract (input/output artifacts, read/write tool permissions, acceptance); the stage is implied by the object.',
           },
           provide: {
             ...STAGE_ACTION_SPECS.provide,

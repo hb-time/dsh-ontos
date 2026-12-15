@@ -67,7 +67,7 @@
 | `advance` | R2 | `{ stage, text? }`：推进该阶段的工作——对阶段内每个 live 会话用 Host session controller `prompt`（`mode: 'queue'`）发一条文本；无文本时发默认推进语。返回 `{ advanced: [sessionId…] }`；阶段无会话 → `INVALID_ARGUMENT`；管道已终止 → `CONFLICT` |
 | `provide` | R1 | `{ from?, to, text }`：等价的管道消息入口（内部调用 pipe provider 的 `send`），便于「提供信息」单独授权；返回 `{ message }` |
 | `set_goal` | R1 | `{ text }`：设置全局目标文本 |
-| `set_contract` | R1 | `{ stage, input?, output?, acceptance?, clear? }`：设置/清除阶段契约；非空字段会以 `[stage contract]` 追加到该阶段每次 `advance` 的 prompt |
+| `set_contract` | R1 | `{ stage, input?, output?, readTools?, writeTools?, acceptance?, clear? }`：设置/清除阶段契约；非空字段会以 `[stage contract]` 追加到该阶段每次 `advance` 的 prompt。`readTools`/`writeTools` 是工具读写权限（去重工具名数组，也接受逗号分隔字符串；每个最多 24 个、单项 ≤64 字符） |
 | `verdict` | R1 | `{ verdict: 'pass' \| 'send_back', note?, advance? }`：验证门判定。要求 VALIDATE 阶段有会话；pass 发 `VALIDATE→HUMAN` 管道消息并记录 `status.validation`（round 不变），send_back 发 `VALIDATE→EXECUTE` 并把 round+1；`advance:true` 时 send_back 在同一次调用内尽力推进 EXECUTE（预算闸门拒绝则降级为 warning，判定仍留痕）；终止后 `CONFLICT` |
 | `set_budget` | R1 | `{ maxTurns?, maxTokens?, onExceeded? }`：设置预算（≥0 整数）与超限策略：`block`（默认，拒绝 advance）或 `terminate`（第一次超限即终止管道，原因记为 `turn budget exhausted` / `token budget exhausted`） |
 | `terminate` | R1 | `{ reason? }`：置 `terminated=true`，之后 `advance`/`provide` 返回 `CONFLICT`；幂等 |
@@ -120,12 +120,12 @@
 ```json
 { "rootSessionId": "session-…", "stage": "EXECUTE", "state": "running|idle|waiting|cold|done",
   "count": 1, "sessions": [ { "sessionId": "…", "title": "…", "state": "running", "live": true } ],
-  "assignable": true, "contract": { "output": "模块A", "acceptance": "测试全绿" },
+  "assignable": true, "contract": { "output": "模块A", "readTools": ["read", "search"], "writeTools": ["edit"], "acceptance": "测试全绿" },
   "verdict": null, "hint": null, "pipelineHealth": "ok", "pipelineTerminated": false }
 ```
 
 - `list` 返回所有管道的 5×N 个阶段；`get` 按 `<root>:<STAGE>` 取；`TOOLS`/`HUMAN` 的 `assignable:false`，`contract:null`；`VALIDATE` 的 `verdict` 是最近判定。
-- 动作：`assign` R1 `{ sessionId }`、`release` R1 `{ sessionId }`、`advance` R2 `{}`、`set_contract` R1 `{ input?, output?, acceptance?, clear? }`（委托 pipeline，阶段由对象固定）；`provide` R1 `{ to, text, deliver? }`（委托 pipe.send，**from 固定为本对象阶段**，deliver:true 立即注入目标阶段）；`verdict` R1 `{ verdict, note?, advance? }` 仅 VALIDATE 对象可用，其余阶段返回 `INVALID_ARGUMENT`。只读归档/暂停/预算等规则与 pipeline 动作一致。
+- 动作：`assign` R1 `{ sessionId }`、`release` R1 `{ sessionId }`、`advance` R2 `{}`、`set_contract` R1 `{ input?, output?, readTools?, writeTools?, acceptance?, clear? }`（委托 pipeline，阶段由对象固定）；`provide` R1 `{ to, text, deliver? }`（委托 pipe.send，**from 固定为本对象阶段**，deliver:true 立即注入目标阶段）；`verdict` R1 `{ verdict, note?, advance? }` 仅 VALIDATE 对象可用，其余阶段返回 `INVALID_ARGUMENT`。只读归档/暂停/预算等规则与 pipeline 动作一致。
 - 三件事的 stage 映射：推进工作 = `advance`；向其他阶段提供信息 = `provide`（pipe 消息）；回答外部提问 = `dsh/approval`（humanOnly），因此「智能体只能做三件事」在对象层面闭合。
 - URI 中的冒号在 console/HTTP 下按需 URL 编码，与 artifact 的 `<root>:<id>` 约定一致。
 
@@ -148,7 +148,7 @@
 - **主次动作**：`推进` 是主按钮（固定高对比配色 `rgb(37,99,235)` + 白字，避免主题 brand 为浅色时白底白字）（`data-pm-stage-advance`，显示可推进人数 `Advance (N)`，禁用时 title 说明原因），；操作栏只保留 `推进` 与 `提供信息`，成员增删收进成员区头部（`成员 · N` + `+ 分配` / `+ 派新`，`data-pm-member-head`），空态只保留说明文案，不再重复分配按钮；TOOLS 列不再提供「提供信息」；
 - **空态可操作**：空阶段是虚线槽 + `+ 分配` 按钮；无契约的可分配阶段显示虚线 `+ 添加阶段契约`（点击直接开编辑器），有契约则常驻 1–2 行摘要；
 - **验证门禁条**：VALIDATE 列的 `data-pm-stage-gate` 固定在**列底部**（契约条→成员区→输出裁决的阅读流，和编排/执行的契约/成员区水平对齐）；Round、最近判定、暗色 toggle「打回后自动推进」、绿描边放行 / 琥珀描边打回；打回按 toggle 决定 `advance/recruit`；
-- **右侧统一抽屉（四模式）**：`session` 点成员卡；`budget` 点顶栏预算胶囊（完整回合/fresh/cacheRead/cacheWrite/calls/cost/legacy/pressure 分项 + 分阶段/分模型 + 上限编辑）；`config` 点顶栏配置或阶段契约条（目标、五列契约内嵌编辑、模型路由策略、VALIDATE 只读预设、剧本初始化）；`pipe` 点通知条/全部（完整消息环、仅未投递筛选、单条/批量投递、手工发送、分阶段收发统计）。各模式共用 520px 骨架，切换目标只替换 body，Esc/✕ 关闭。会话模式：内容为**真实 transcript**：`user/assistant` 文本、`reasoning`（折叠）、工具调用原始入参、工具结果原文，以及顶部状态/模型/目录/分项用量。首次加载最近 40 行，顶部「加载更早」用 `before=<firstSeq>` 分页；transcript 通过独立 `session.transcript` 只读调用按需拉取，**不进入 2s 主轮询**；仅 running 会话在抽屉打开时每 4s 轻量增量合并（按 `seq:type` 去重）。活跃会话保留排队输入框与「打开完整会话」入口（`data-pm-inspector-full` → workspace.openSession）；`live:false` 退役子会话显示「只读回放」横幅、禁用输入，并从持久化 session log 读取完整历史。`Esc`/关闭按钮收起。工件与工具检视仍复用同一抽屉（`artifact`/`tool`），工具入参仍按事件桥脱敏说明。
+- **右侧统一抽屉（四模式）**：`session` 点成员卡；`budget` 点顶栏预算胶囊（完整回合/fresh/cacheRead/cacheWrite/calls/cost/legacy/pressure 分项 + 分阶段/分模型 + 上限编辑）；`config` 点顶栏配置或阶段契约条（顶部当前生效配置摘要与冻结徽章「未冻结/启动冻结/已锁定」；目标；ORCHESTRATE/EXECUTE/VALIDATE 三个阶段 Tab 的单面板契约编辑与摘要；模型路由策略；VALIDATE 只读预设；剧本预设悬停/点选预览）；`pipe` 点通知条/全部（完整消息环、仅未投递筛选、单条/批量投递、手工发送、分阶段收发统计）。各模式共用 520px 骨架，切换目标只替换 body，Esc/✕ 关闭。会话模式：内容为**真实 transcript**：`user/assistant` 文本、`reasoning`（折叠）、工具调用原始入参、工具结果原文，以及顶部状态/模型/目录/分项用量。首次加载最近 40 行，顶部「加载更早」用 `before=<firstSeq>` 分页；transcript 通过独立 `session.transcript` 只读调用按需拉取，**不进入 2s 主轮询**；仅 running 会话在抽屉打开时每 4s 轻量增量合并（按 `seq:type` 去重）。活跃会话保留排队输入框与「打开完整会话」入口（`data-pm-inspector-full` → workspace.openSession）；`live:false` 退役子会话显示「只读回放」横幅、禁用输入，并从持久化 session log 读取完整历史。`Esc`/关闭按钮收起。工件与工具检视仍复用同一抽屉（`artifact`/`tool`），工具入参仍按事件桥脱敏说明。
 - **管道剧本（Playbooks）**：目标与契约都为空时，管道头出现 `模板初始化`（`data-pm-pipeline-template`）→ 菜单三选一（功能开发 / 缺陷排查与修复 / 调研与文档，`data-pm-template`），一次写入目标、EXECUTE/VALIDATE 契约、回合预算和 VALIDATE 只读 preset。
 - **一键接力 `送去验证`**：EXECUTE 有 live 成员且 VALIDATE 无 live 成员时，EXECUTE 操作栏出现 `data-pm-stage-relay=VALIDATE`，一次完成：记录并投递 EXECUTE→VALIDATE 交接消息、必要时 recruit 只读验证体、推进 VALIDATE。
 - **末轮摘要回执**：每次 turn 结束，成员卡多一行 `data-pm-card-digest`（`N 次调用 · X tok · 时间` + 末条 assistant 文本摘要）；回执随 `meters` 持久化，重启后冷会话也能显示。
@@ -156,7 +156,7 @@
 - **成员卡可观测化**：卡头状态灯 + 标题 + hover 操作（`data-pm-card-inspect` 在 dock 打开、`data-pm-card-remove` 移出阶段），第二行显示 `状态 · tokens · calls`（`data-pm-card-stats=live|retired`），退役成员整卡压暗并标 `已结束`；卡片状态：live 成员为实线卡，退役成员（`live:false`）为虚线暗卡（`data-pm-card-retired`），明确不可推进；
 - **编排活动**：ORCHESTRATE 列显示 `last advance {age}`（来自 `status.lastAdvancedAt`，null 不显示）；
 - **Spawn-on-Advance（闭环续推）**：`stage.recruit` 或 `verdict{send_back, advance:true, recruit:true}` 在 EXECUTE 没有 live 成员时派生接替执行体（契约+未读打回消息自动进 prompt）；派新成功计入 `turnsUsed`，新成员自动 assign 到该阶段；空阶段列会显示「派新成员」按钮。
-- **面板动作寻址**：阶段作用域的动作全部发往 `pm://dsh/stage/<root>:<STAGE>`——assign/release `{sessionId}`、advance `{}`、set_contract `{input?,output?,acceptance?,clear?}`、provide `{to,text,deliver?}`（from 固定为该 stage）、VALIDATE 的 verdict `{verdict,note?,advance?}`；pipeline URI 只保留 goal/budget/terminate/pause/resume/draft_artifact 等管道级动作。
+- **面板动作寻址**：阶段作用域的动作全部发往 `pm://dsh/stage/<root>:<STAGE>`——assign/release `{sessionId}`、advance `{}`、set_contract `{input?,output?,readTools?,writeTools?,acceptance?,clear?}`、provide `{to,text,deliver?}`（from 固定为该 stage）、VALIDATE 的 verdict `{verdict,note?,advance?}`；pipeline URI 只保留 goal/budget/terminate/pause/resume/draft_artifact 等管道级动作。
 - **线上一致性**：根会话 5 个 stage 对象与 pipeline 快照的 state/count 完全一致，pipe undelivered 与消息标记一致（2026-12 实测）；
 - **端到端离线旅程**：`tests/pm.journey.test.mjs` 只用 PM verbs 走完 goal/契约 → stage.assign → stage.advance（契约注入）→ stage.provide（投递）→ send_back+nudge → artifact draft/write/commit(humanVerified) → pass → terminate/只读归档。
 - **工具列按需展开**：无服务且无运行中调用时收敛为单行 `data-pm-tool-empty`/`data-pm-tool-collapsed`；一旦有接入服务或活跃调用，展开「MCP/Sandbox 服务」`data-pm-tool-zone=servers` + 「活跃调用」`active` + 「最近」`history`。TOOLS 列头标 `共享`（`data-pm-lane-flow=shared`），其余四列带 `›` 流转标记，避免误读为交接阶段；server 行带「探测」「重启」按钮，分别调用 `pm://dsh/mcp/<id>` 的 `probe` / `restart`；没有 id 的 server 只读。
@@ -174,7 +174,8 @@
   - 人工：待决审批队列（复用现有决策队列）与工件列表（版本/状态）。
 - **管道条**：主舞台只有单行通知；完整 `发送`（`data-pm-pipe-send`）、逐条/批量投递、未投递筛选与各阶段 in/out 统计都在右侧 `pipe` 抽屉（`data-pm-pipe-stats`，原泳道头的 `data-pm-stage-in/out` 已迁走）。每列卡片只允许三种动作：推进工作（`advance`）、提供信息（`send`）、回答外部提问（审批/提问）。
 - **共享 dock 保留**：聚焦任意会话卡片后浮出聊天栏，输入仍然是消息/命令 + mention；dock 的更多菜单新增「推进」「提供信息」「移出阶段」；`提供信息` 打开目标阶段选择 + 文本 +「立即投递」勾选（默认勾选：单次 `send{deliver:true}` 完成记录+注入；取消勾选只记录）。
-- **阶段契约编辑器**：每个可分配阶段的头部有「阶段契约」按钮（`data-pm-stage-contract`），打开 input/output/acceptance 表单（`data-pm-contract-*`）→ `set_contract`；已设置的契约在阶段头下显示一行摘要（`data-pm-stage-contract-summary`），清除后消失。
+- **阶段契约编辑器**：每个可分配阶段头下有常驻契约摘要（`data-pm-stage-contract-summary`），点击进入配置抽屉的对应阶段 Tab；`renderContractForm` 支持 input/output/readTools/writeTools/acceptance（`data-pm-contract-input|output|readTools|writeTools|acceptance`），保存走 `set_contract`，工具权限仅非空或原值非空时提交为数组；清除为两步确认（`data-pm-contract-clear` → `-clear-confirm`），确认后可在撤销条恢复。
+- **配置弹窗层级与交互**：抽屉顶部 `data-pm-config-summary` 汇总目标/模板/模型冻结要求/契约数/VALIDATE 预设，并显示 `data-pm-freeze-badge=unfrozen|launch-frozen|locked`（未冻结/启动冻结/已锁定）；阶段 Tab `data-pm-config-stage=ORCHESTRATE|EXECUTE|VALIDATE`（`data-pm-config-stage-state=active|inactive`）合并原阶段胶囊与三条宽幅「+ 添加阶段契约」行，当前 Tab 的 `data-pm-config-contract-panel` 内显示摘要或编辑；模型策略表单显示 `data-pm-model-policy-editing`「当前编辑：阶段 (STAGE)」、目录三列 `route/caps/eligibility` 对齐、行点击回填 provider/model 并显示「已填入待保存」、`data-pm-model-policy-apply-all` 应用到全部阶段；目标为空或 model_id 缺失时禁用保存/应用全部；清除按钮弱化并二次确认（`data-pm-contract-clear-confirm`/`data-pm-config-preset-clear-confirm`/`data-pm-model-policy-clear-confirm`），确认后可经 `data-pm-undo` 恢复；模板预设按钮 `data-pm-template-preset` 悬停/点选先出 `data-pm-template-preview` 字段预览再应用。
 - **验证闸门**：VALIDATE 阶段有会话时显示「放行」（`pipeline.verdict{verdict:pass}`）与「打回」（单次 `pipeline.verdict{verdict:send_back, advance:true}`）；已记录的判定显示为「验证结果: 放行 / 已打回 · 第 N 轮」。
 - **契约 chip**：阶段契约摘要（output/acceptance）本身可点击/键盘打开契约编辑器，不用先找「契约」按钮。
 - **dock 阶段感知**：聚焦某阶段卡片时，dock 动作行显示该阶段的彩色 chip，title 为该阶段契约摘要。
@@ -195,7 +196,7 @@
 - **Host 契约核查（0.2.2-rc.5）**：`ctx.subagents.startActivation` 支持 `name`（parent 下唯一的模型可见 slug，≤32）与 `label`（会话持久短标签），但没有任意 `title/sessionTitle` 启动参数；会话标题由 `SessionTitleService` 从 `user/message` 自动生成/回退，subagent-origin 不参与 LLM 首提示词生成，但 fallback 与显式 `rename(session,title)` 可用。因此 PM recruit 同时传 `name=pm-<stage>-<root6>-<seq>`、`label=displayName`，并在 spawn 成功后调用 `SessionTitleService.rename(childSession, displayName)` 锁定标题；`memberMeta` 始终是权威兜底。`delivery:'caller'` 不把完整子会话结果注入父模型，但返回 `activation.result: Promise<{output,stopReason}>`，子会话仍由 sessionPersistence 落盘可冷读；PM 在 result resolve 后持久化 `memberMeta.deliverySummary`、写一条 `[交付摘要]` pipe 回执，并向根会话发 1 行 `[子会话交付]` 交接通知（不当作 advance）。
 - **一键启动与续派（不是静默禁用）**：`pipeline.launch` 是 R2 原子复合动作，默认 `mode:'orchestrate'`：preflight（terminated/paused/四档预算/根会话 live/非审批等待）通过后，先写 goal、仅填补空白的 EXECUTE/VALIDATE 模板契约、记录 `goalDispatchedAt`，再向 ORCHESTRATE 根会话下发含目标/契约/角色的结构化启动指令；绝不直接 recruit，也不额外 advance。`mode:'direct'` 才直接 recruit 一次 EXECUTE（`instruction=goal`），且 recruit 后**不再 advance**。模板固定为 `coding / frontend(requires vision) / research`，不覆写自定义契约；状态成功后 `persistNow` 立即落盘。空 EXECUTE 主舞台只显示单行启动条 `[模板] [目标] [启动流水线（编排拆解）] [▾ 直派执行]`，不再在列内叠第二块黄警告；全退役 EXECUTE 不显示启动条，列内主按钮为 `+ 续派执行体`，自动把当前契约 + 未投递消息带入，并在 spawn 成功后才标记投递、绝不追加 advance。
 - **Agent 语义命名（后端治本 + 前端兜底）**：`recruit` 的初始 prompt 改为「实际任务指令首行 → 阶段契约/未读消息 → `[stage role] You are the …`」；Host 自动命名器不再把固定角色模板当标题。每个成员在 `pipeline-state.json` 固化轻量 `memberMeta{displayName, role, lineage, modelRoute, spawnSeq, round, deliverySummary, at}` 与 `spawnSeq` 计数，服务重启/子会话转冷后仍可读。自动名规则：显式 `title`/`displayName`（≤16 字）优先；有指令时 `前端/编码/美术/执行体 · <任务摘要>`；无指令时 `执行体 #N · role` 或 `只读验收 · R<round>`；send_back 续派自动生成 `编码 · 按R1返修 (R2)`（轮次递增、≤16 字）。前端渲染前用 `sanitizeAgentTitle` 清掉旧模板头（中英文、`of the pipeline rooted at`、尾部状态词），清洗为空回退 `memberMeta.displayName` → 阶段基名 `#序号`；同列重名自动追加 ` · #N`。成员卡首行四锚点：`data-pm-card-seq=#N` + 语义名（memberMeta 权威，flex 截断）+ 短模型 chip（`data-pm-card-model`，如 `v4-pro` / `v4.1-flash` / `qwen3.8` / `M4`，title 保留完整 route+effort）+ `data-pm-card-state=retired|idle|running|waiting`（`data-pm-card-live`），退役明确显示「已退役」，不再与空闲混用；`lineage=child|assigned` 落 `data-pm-card-lineage`，外挂成员标「外挂」；右侧抽屉头、pipe 摘要、TOOLS 调用行统一用同一 `displayName`（短 ID 仅次要辅助）。卡片绝对路径行删除，低层事件（agent/status、session/turn 等）不进活动条；展开态/抽屉顶部显示 1～2 行 `deliverySummary`。
-- **紧凑 IA 数据属性**：`data-pm-topbar`、`data-pm-nav-toggle`/`data-pm-nav-panel`/`data-pm-nav-workspaces`/`data-pm-nav-pipeline`、`data-pm-budget-capsule`（`data-pm-budget-cost/-cost-incomplete/-cost-unpriced/-cache/-legacy`）、`data-pm-config-open`、`data-pm-settings-toggle`/`data-pm-settings-menu`、`data-pm-pipe-notice`/`data-pm-pipe-all`/`data-pm-pipe-filter`/`data-pm-pipe-stats`/`data-pm-pipe-stat`、抽屉 `data-pm-inspector=budget|config|pipe`、`data-pm-budget-detail`/`data-pm-budget-edit`/`data-pm-budget-save`/`data-pm-budget-stage-row`/`data-pm-budget-model-row`、`data-pm-config-goal`/`data-pm-config-goal-save`/`data-pm-config-stage`/`data-pm-config-contract`/`data-pm-config-preset`、`data-pm-human-collapsed`、`data-pm-tool-collapsed`、`data-pm-card-model`（首行短名，完整 route+effort 在 title）、`data-pm-card-seq=#N`、`data-pm-card-state=retired|idle|running|waiting`/`data-pm-card-live`、`data-pm-stage-member-menu`/`data-pm-member-menu`、`data-pm-pipe-deliver-all`、`data-pm-tool-port-left`/`data-pm-tool-port-right`、`data-pm-card-cost`、`data-pm-member-actions`、`data-pm-card-lineage`、`data-pm-nav-search`/`data-pm-nav-list`/`data-pm-nav-row`/`data-pm-nav-state`/`data-pm-nav-group`/`data-pm-nav-cursor`/`data-pm-nav-indicator`/`data-pm-nav-title`/`data-pm-nav-short-id`/`data-pm-nav-workspace-badge`/`data-pm-nav-undelivered`/`data-pm-nav-empty`、`data-pm-nav-trigger-workspace`/`-title`/`-id`/`-arrow`/`data-pm-card-lineage-badge`/`data-pm-card-delivery-summary`、`data-pm-inspector-member-name`/`-lineage`/`data-pm-inspector-delivery`、`data-pm-tool-member`、`data-pm-stage-sendback-resume`、`data-pm-stage-resume-execute`。
+- **紧凑 IA 数据属性**：`data-pm-topbar`、`data-pm-nav-toggle`/`data-pm-nav-panel`/`data-pm-nav-workspaces`/`data-pm-nav-pipeline`、`data-pm-budget-capsule`（`data-pm-budget-cost/-cost-incomplete/-cost-unpriced/-cache/-legacy`）、`data-pm-config-open`、`data-pm-settings-toggle`/`data-pm-settings-menu`、`data-pm-pipe-notice`/`data-pm-pipe-all`/`data-pm-pipe-filter`/`data-pm-pipe-stats`/`data-pm-pipe-stat`、抽屉 `data-pm-inspector=budget|config|pipe`、`data-pm-budget-detail`/`data-pm-budget-edit`/`data-pm-budget-save`/`data-pm-budget-stage-row`/`data-pm-budget-model-row`、`data-pm-config-summary`/`data-pm-freeze-badge`/`data-pm-config-stage`/`data-pm-config-contract-panel`/`data-pm-config-contract-edit`/`data-pm-config-goal`/`data-pm-config-goal-save`/`data-pm-config-preset`/`data-pm-template-preset`/`data-pm-template-preview`/`data-pm-undo-strip`/`data-pm-undo`/`data-pm-model-policy-editing`/`data-pm-model-policy-clear-confirm`/`data-pm-model-policy-apply-all`/`data-pm-model-policy-picked`、`data-pm-human-collapsed`、`data-pm-tool-collapsed`、`data-pm-card-model`（首行短名，完整 route+effort 在 title）、`data-pm-card-seq=#N`、`data-pm-card-state=retired|idle|running|waiting`/`data-pm-card-live`、`data-pm-stage-member-menu`/`data-pm-member-menu`、`data-pm-pipe-deliver-all`、`data-pm-tool-port-left`/`data-pm-tool-port-right`、`data-pm-card-cost`、`data-pm-member-actions`、`data-pm-card-lineage`、`data-pm-nav-search`/`data-pm-nav-list`/`data-pm-nav-row`/`data-pm-nav-state`/`data-pm-nav-group`/`data-pm-nav-cursor`/`data-pm-nav-indicator`/`data-pm-nav-title`/`data-pm-nav-short-id`/`data-pm-nav-workspace-badge`/`data-pm-nav-undelivered`/`data-pm-nav-empty`、`data-pm-nav-trigger-workspace`/`-title`/`-id`/`-arrow`/`data-pm-card-lineage-badge`/`data-pm-card-delivery-summary`、`data-pm-inspector-member-name`/`-lineage`/`data-pm-inspector-delivery`、`data-pm-tool-member`、`data-pm-stage-sendback-resume`、`data-pm-stage-resume-execute`。
 - **7 路轮询合并评估（未落地）**：现有 `loadLanes` 每 2s `Promise.all` 7 个 `list` 调用（agent/event/approval/pipeline/pipe/artifact/stage）。合并需要 Host 新增 revisioned `pm/snapshot?sinceRev` 路由（鉴权/脱敏/失败降级/SSE 语义一起改）并重写客户端降级路径，改动面跨 channel/http 与全部泳道数据源，超出本轮 A 的可控边界；保留现状，留待路线 B。
 
 ## 4. 验收（Host 侧）
@@ -265,25 +266,28 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `a9a7a0fab273`（617569 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle 与仓库逐字节一致（loader 仅追加 `;` 行；rev/字节数随构建更新），包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 287/287（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 292/292（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
 
 ### 线上验证（2026-12-15，Phase 2 模型能力/等级冻结）
 
-- 插件经 `plugin_manager set_bundle target=@local/programmatter enabled=false→true` 重载后，`/pm/status` 的
-  `client.rev = a9a7a0fab273`；服务端 bundle 617571 字节，仓库 `packages/host/client.js` 617569 字节，
-  去掉 loader 追加的 `;` 与 `sourceMappingURL` 行后逐字节一致，包含
+- Phase 2 当轮插件经 `plugin_manager set_bundle target=@local/programmatter enabled=false→true` 重载后，
+  `/pm/status` 的 client bundle 与仓库逐字节一致（去掉 loader 追加的 `;` 与 `sourceMappingURL` 行），包含
   `data-pm-launch-requirements-panel`、`data-pm-launch-multimodal`、`data-pm-model-catalog-row`、
   `data-pm-model-policy-frozen`、`data-pm-card-requirement` 等新属性。
-- 离线全量 19/19 套件：client 454/454、pipeline 287/287，合计 1352 项检查；新增 P161–P163（能力目录/模板默认、示例 profile 三模板默认路由、
-  无效要求拒绝、启动前冻结与失败零写入、策略/显式招募/手动切换的严格守卫、状态持久化、voice 角色）与
-  K285–K285c（启动要求面板与提交参数、策略资格与目录点击、成员卡要求行）。
-- 本轮未做浏览器像素级点击验证；面板交互由 vm/React stub 客户端单测与线上 bundle 字节校验覆盖。
+- 当轮新增 P161–P163（能力目录/模板默认、示例 profile 三模板默认路由、无效要求拒绝、启动前冻结与失败零写入、策略/显式招募/手动切换的严格守卫、状态持久化、voice 角色）与 K285–K285c（启动要求面板与提交参数、策略资格与目录点击、成员卡要求行）；当前累计见下方 2026-12-16 验证。
+- 当轮未做浏览器像素级点击验证；面板交互由 vm/React stub 客户端单测与线上 bundle 字节校验覆盖。
+
+### 线上验证（2026-12-16，配置弹窗重构 + 契约工具权限 + 冻结状态）
+
+- `/pm/status` 的 `client.rev = 86050357f129`；服务端 bundle 658572 字节，仓库 `packages/host/client.js` 658570 字节；去掉 loader 追加的 `;` 与 `sourceMappingURL` 行后逐字节一致。新 bundle 包含 `data-pm-config-summary`、`data-pm-freeze-badge`、`data-pm-config-stage`、`data-pm-config-contract-panel`、`data-pm-contract-readTools`/`-writeTools`、`data-pm-model-policy-editing`、`data-pm-model-policy-apply-all`、`data-pm-undo`、`data-pm-template-preset`/`data-pm-template-preview`。
+- 离线全量 `node scripts/run-tests.mjs`：19/19 套件；client 475/475、pipeline 292/292，17 套合计 1386 项检查（另 2 个冒烟套件通过）。本轮新增 P164–P165（契约工具权限规范化/注入/持久化/越界拒绝、freeze 三态流转）与 K286–K286q（摘要/冻结徽章、阶段 Tab 与旧宽按钮移除、契约工具字段、清除确认与撤销、预设预览/选择、策略编辑徽章/目录对齐/一键填入/应用到全部/禁用保存、空目标与缺 model_id 校验）。
+- 环境未安装 Chrome/Chromium（`which google-chrome chromium ...` 均无，bcdp 后端无可用浏览器），因此未做真实浏览器像素/折行截图验证；响应式与交互由 React stub 客户端单测覆盖，线上仅验证 bundle 字节一致与 `/pm/status`。
 
 ## 6. 运行时状态持久化
 
