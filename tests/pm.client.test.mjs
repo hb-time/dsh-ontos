@@ -4064,6 +4064,7 @@ function makeLocaleFace(active) {
     const pendingClearTree = renderTools()
     check('K262', configDrawer?.props['data-pm-inspector'] === 'config'
       && /EXECUTE → p\/m1/.test(textOf(currentPolicy)) && /EXECUTE:coding → q\/m2/.test(textOf(currentPolicy))
+      && /EXECUTE → p\/m1/.test(currentPolicy?.props.title ?? '')
       && policyForm !== undefined && policyStageSelect !== undefined && policyInputs.role !== undefined
       && policySaveCall !== undefined && policySaveCall.body.args.uri === 'pm://dsh/pipeline/s-idle'
       && JSON.stringify(policySaveCall.body.args.args) === JSON.stringify({ stage: 'EXECUTE', role: 'default', provider: 'acme', model: 'm1' })
@@ -5420,6 +5421,7 @@ function makeLocaleFace(active) {
       && cfgCatalogRows.length === 2
       && cfgCatalogRows.every(node => node.props.style?.gridTemplateColumns === cfgColumns.props['data-pm-model-catalog-columns'])
       && cfgCurrentRow?.props.style?.whiteSpace === 'nowrap' && cfgCurrentRow?.props.style?.overflowX === 'auto'
+      && cfgCurrentRow?.props.style?.scrollbarWidth === 'thin'
       && cfgPolicySave?.props.disabled === true
       && findAll(cfgPolicyTree, node => node.props?.['data-pm-model-policy-goal-required'] !== undefined).length === 1,
       `editing=${JSON.stringify(textOf(cfgEditing ?? {}))} columns=${cfgColumns?.props['data-pm-model-catalog-columns']} rows=${cfgCatalogRows.map(node => node.props.style?.gridTemplateColumns)} saveDisabled=${cfgPolicySave?.props.disabled}`)

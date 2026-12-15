@@ -8792,12 +8792,12 @@ window.__ModuleLoader__.load({
           ].filter(Boolean)),
             h('div', {
               key: 'current-row', 'data-pm-model-policy-current-row': '1',
-              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflowX: 'auto', whiteSpace: 'nowrap', paddingBottom: 1 },
+              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflowX: 'auto', whiteSpace: 'nowrap', paddingBottom: 1, scrollbarWidth: 'thin' },
             }, [
               h('span', { key: 'label', style: { ...captionStyle, flex: 'none', fontWeight: 600 } }, translate('pipeline.modelPolicyCurrent')),
               Object.entries(policies).length === 0
                 ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.7, flex: 'none' } }, translate('pipeline.modelPolicyNone'))
-                : h('span', { key: 'current', 'data-pm-model-policy-current': '1', style: { ...captionStyle, opacity: 0.8, flex: 'none', whiteSpace: 'nowrap' } }, currentOverrides),
+                : h('span', { key: 'current', 'data-pm-model-policy-current': '1', title: currentOverrides, style: { ...captionStyle, opacity: 0.8, flex: 'none', whiteSpace: 'nowrap' } }, currentOverrides),
             ]),
             h('div', {
               key: 'frozen', 'data-pm-model-policy-frozen': stage,

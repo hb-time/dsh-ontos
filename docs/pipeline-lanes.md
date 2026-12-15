@@ -285,9 +285,9 @@
 
 ### 线上验证（2026-12-16，配置弹窗重构 + 契约工具权限 + 冻结状态）
 
-- `/pm/status` 的 `client.rev = 86050357f129`；服务端 bundle 658572 字节，仓库 `packages/host/client.js` 658570 字节；去掉 loader 追加的 `;` 与 `sourceMappingURL` 行后逐字节一致。新 bundle 包含 `data-pm-config-summary`、`data-pm-freeze-badge`、`data-pm-config-stage`、`data-pm-config-contract-panel`、`data-pm-contract-readTools`/`-writeTools`、`data-pm-model-policy-editing`、`data-pm-model-policy-apply-all`、`data-pm-undo`、`data-pm-template-preset`/`data-pm-template-preview`。
+- `/pm/status` 的 `client.rev = 209a3bf639d2`；服务端 bundle 658621 字节，仓库 `packages/host/client.js` 658619 字节；去掉 loader 追加的 `;` 与 `sourceMappingURL` 行后逐字节一致。新 bundle 包含 `data-pm-config-summary`、`data-pm-freeze-badge`、`data-pm-config-stage`、`data-pm-config-contract-panel`、`data-pm-contract-readTools`/`-writeTools`、`data-pm-model-policy-editing`、`data-pm-model-policy-apply-all`、`data-pm-undo`、`data-pm-template-preset`/`data-pm-template-preview`。
 - 离线全量 `node scripts/run-tests.mjs`：19/19 套件；client 475/475、pipeline 292/292，17 套合计 1386 项检查（另 2 个冒烟套件通过）。本轮新增 P164–P165（契约工具权限规范化/注入/持久化/越界拒绝、freeze 三态流转）与 K286–K286q（摘要/冻结徽章、阶段 Tab 与旧宽按钮移除、契约工具字段、清除确认与撤销、预设预览/选择、策略编辑徽章/目录对齐/一键填入/应用到全部/禁用保存、空目标与缺 model_id 校验）。
-- 环境未安装 Chrome/Chromium（`which google-chrome chromium ...` 均无，bcdp 后端无可用浏览器），因此未做真实浏览器像素/折行截图验证；响应式与交互由 React stub 客户端单测覆盖，线上仅验证 bundle 字节一致与 `/pm/status`。
+- 真实浏览器实测（Chromium 156 headless / ego-lite，1440×900、1280×900、1024×900、780×900）：经本机启动 cookie 登录 `http://127.0.0.1:3080`，打开 PM 面板与当前会话的「管道配置」抽屉。实测通过：摘要与冻结徽章（未冻结）、阶段 Tab/契约面板与阶段卡空槽直达编辑、契约保存（`input`/`output`/`readTools`/`writeTools`/`acceptance`）、清除二次确认/取消/确认/撤销、模板悬停与点选预览及套用（research）、目标保存、策略编辑徽章/目录点选回填/保存/清除确认与撤销/应用到全部、目标为空与缺 `model_id` 时禁用保存。1024/780 下抽屉自适应（460/448 宽）不溢出，策略头行改为两行（角色输入落到第二行），目录列对齐；`Current overrides` 保持单行（内容 821px）横向滚动，为避免截断无提示，浏览器验证后补 `scrollbarWidth: 'thin'` 与完整文本 `title`，并在 K262/K286n 加断言。headless 环境无中文字体，中文用例文本呈 tofu（环境限制）；live 仅有未冻结管道，启动冻结/已锁定两态由离线测试与线上其他已冻结管道的状态字段覆盖，未在浏览器内切换已冻结/终止管道。
 
 ## 6. 运行时状态持久化
 
