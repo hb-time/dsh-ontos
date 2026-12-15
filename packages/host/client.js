@@ -200,6 +200,48 @@ window.__ModuleLoader__.load({
       'pipeline.modelProviderHint': 'provider id',
       'pipeline.modelName': 'Model',
       'pipeline.modelNameHint': 'model id',
+      'pipeline.modelPolicyFrozen': 'Frozen needs',
+      'pipeline.modelPolicyFrozenEmpty': 'no minimums',
+      'pipeline.modelPolicyFrozenOrchestrate': 'ORCHESTRATE reuses the launching session; needs freeze for EXECUTE/VALIDATE',
+      'pipeline.modelPolicyNotInCatalog': 'Not in the capability catalog; eligibility cannot be verified',
+      'pipeline.modelPolicyEligibleShort': 'meets',
+      'pipeline.modelPolicyFrozenNone': 'Not frozen yet; written at launch',
+      'pipeline.modelCatalog': 'Model capability catalog',
+      'pipeline.modelCatalogHint': 'Multimodal · image/voice/audio/video · grades 0–5. Click a row to fill the policy.',
+      'pipeline.modelCatalogEmpty': 'No model capability routes configured in this profile',
+      'pipeline.modelPolicyEligibility': 'Eligibility',
+      'pipeline.modelPolicyEligible': 'Meets {stage} frozen needs',
+      'pipeline.modelPolicyMissing': 'Missing: {missing}',
+      'pipeline.modelPolicyPickModel': 'Pick a catalog model to check eligibility',
+      'pipeline.modelMultimodal': 'multimodal',
+      'pipeline.modelMultimodalShort': 'MM',
+      'pipeline.modelTextOnly': 'text-only',
+      'pipeline.modelModalUnknown': 'unclassified',
+      'pipeline.capability.image': 'image',
+      'pipeline.capability.voice': 'voice',
+      'pipeline.capability.audio': 'audio',
+      'pipeline.capability.video': 'video',
+      'pipeline.capabilityShort.image': 'img',
+      'pipeline.capabilityShort.voice': 'voice',
+      'pipeline.capabilityShort.audio': 'audio',
+      'pipeline.capabilityShort.video': 'video',
+      'pipeline.grade.coding': 'coding',
+      'pipeline.grade.reasoning': 'reasoning',
+      'pipeline.grade.aesthetic': 'aesthetic',
+      'pipeline.grade.writing': 'writing',
+      'pipeline.grade.planning': 'planning',
+      'pipeline.grade.toolUse': 'tool use',
+      'pipeline.gradeShort.coding': 'code',
+      'pipeline.gradeShort.reasoning': 'reas',
+      'pipeline.gradeShort.aesthetic': 'aes',
+      'pipeline.gradeShort.writing': 'writ',
+      'pipeline.gradeShort.planning': 'plan',
+      'pipeline.gradeShort.toolUse': 'tool',
+      'pipeline.routeSource.pipeline-policy': 'stage policy',
+      'pipeline.routeSource.profile': 'profile',
+      'pipeline.routeSource.recruit': 'recruit',
+      'pipeline.routeSource.inherit': 'inherit',
+      'pipeline.routeSource.manual': 'manual',
       'pipeline.budgetTools': '{used}/{max} calls',
       'pipeline.overflow': 'ring {evicted} evict / {rejected} reject',
       'pipeline.policyPreset': 'preset: {preset}',
@@ -338,6 +380,21 @@ window.__ModuleLoader__.load({
       'pipeline.launchSwitchDirect': 'Switch to direct EXECUTE',
       'pipeline.launchSwitchOrchestrate': 'Switch to ORCHESTRATE',
       'pipeline.launchModeHint': 'ORCHESTRATE decomposes the goal; direct spawns one EXECUTE member',
+      'pipeline.launchNeeds': 'Needs',
+      'pipeline.launchRequirements': 'Model needs',
+      'pipeline.launchRequirementsHint': 'Frozen at launch as minimums; every recruit, dispatch, validation and model switch is mapped to a qualifying model.',
+      'pipeline.launchRequirementsDefault': 'template default',
+      'pipeline.launchModalities': 'Modalities',
+      'pipeline.launchModalitiesHint': 'Pick modalities the model must prove; generic multimodal is a separate need',
+      'pipeline.launchGrades': 'Min grades',
+      'pipeline.launchGradesHint': '0 = no extra minimum',
+      'pipeline.launchGradeAny': 'Any',
+      'pipeline.launchTemplateDefaults': 'Template defaults: {summary}',
+      'pipeline.launchTemplateDefaultsNone': 'Template defaults: no extra grade minimums',
+      'pipeline.launchRequirementsSummary': 'Needs: {detail}',
+      'pipeline.launchNoExtraNeeds': 'No extra minimums; template defaults still apply',
+      'pipeline.cardRequirement': 'Req',
+      'pipeline.cardRequirementHint': 'Frozen model needs: {detail} · route: {source}',
       'pipeline.launching': 'Launching…',
       'pipeline.launchDone': 'Pipeline launched',
       'pipeline.resumeExecute': '+ Continue EXECUTE',
@@ -782,6 +839,48 @@ window.__ModuleLoader__.load({
       'pipeline.modelProviderHint': 'provider id',
       'pipeline.modelName': '模型',
       'pipeline.modelNameHint': 'model id',
+      'pipeline.modelPolicyFrozen': '冻结要求',
+      'pipeline.modelPolicyFrozenEmpty': '无额外下限',
+      'pipeline.modelPolicyFrozenOrchestrate': 'ORCHESTRATE 沿用发起会话；要求冻结于 EXECUTE/VALIDATE',
+      'pipeline.modelPolicyNotInCatalog': '不在能力目录中；无法校验资格',
+      'pipeline.modelPolicyEligibleShort': '满足',
+      'pipeline.modelPolicyFrozenNone': '尚未冻结；启动时写入',
+      'pipeline.modelCatalog': '模型能力目录',
+      'pipeline.modelCatalogHint': '多模态 · 图片/语音/音频/视频 · 等级 0–5；点选填入策略',
+      'pipeline.modelCatalogEmpty': '当前 profile 未配置模型能力路由',
+      'pipeline.modelPolicyEligibility': '资格检查',
+      'pipeline.modelPolicyEligible': '满足 {stage} 冻结要求',
+      'pipeline.modelPolicyMissing': '缺少：{missing}',
+      'pipeline.modelPolicyPickModel': '选择目录模型以检查资格',
+      'pipeline.modelMultimodal': '多模态',
+      'pipeline.modelMultimodalShort': '多模',
+      'pipeline.modelTextOnly': '纯文本',
+      'pipeline.modelModalUnknown': '未分类',
+      'pipeline.capability.image': '图片',
+      'pipeline.capability.voice': '语音',
+      'pipeline.capability.audio': '音频',
+      'pipeline.capability.video': '视频',
+      'pipeline.capabilityShort.image': '图',
+      'pipeline.capabilityShort.voice': '语',
+      'pipeline.capabilityShort.audio': '音',
+      'pipeline.capabilityShort.video': '视',
+      'pipeline.grade.coding': '编码',
+      'pipeline.grade.reasoning': '推理',
+      'pipeline.grade.aesthetic': '审美',
+      'pipeline.grade.writing': '写作',
+      'pipeline.grade.planning': '规划',
+      'pipeline.grade.toolUse': '工具',
+      'pipeline.gradeShort.coding': '编',
+      'pipeline.gradeShort.reasoning': '推',
+      'pipeline.gradeShort.aesthetic': '审',
+      'pipeline.gradeShort.writing': '写',
+      'pipeline.gradeShort.planning': '规',
+      'pipeline.gradeShort.toolUse': '工',
+      'pipeline.routeSource.pipeline-policy': '阶段策略',
+      'pipeline.routeSource.profile': 'Profile 矩阵',
+      'pipeline.routeSource.recruit': '招募',
+      'pipeline.routeSource.inherit': '继承',
+      'pipeline.routeSource.manual': '手动',
       'pipeline.budgetTools': '{used}/{max} 次调用',
       'pipeline.overflow': '环 {evicted} 淘汰 / {rejected} 拒绝',
       'pipeline.policyPreset': '预设：{preset}',
@@ -920,6 +1019,21 @@ window.__ModuleLoader__.load({
       'pipeline.launchSwitchDirect': '切为直派执行',
       'pipeline.launchSwitchOrchestrate': '切为编排拆解',
       'pipeline.launchModeHint': '编排拆解由根会话拆任务；直派会直接招募一个执行体',
+      'pipeline.launchNeeds': '要求',
+      'pipeline.launchRequirements': '模型要求',
+      'pipeline.launchRequirementsHint': '启动时冻结为最低要求；后续招募、派发、验证与模型切换都必须映射到满足要求的模型。',
+      'pipeline.launchRequirementsDefault': '模板默认',
+      'pipeline.launchModalities': '模态',
+      'pipeline.launchModalitiesHint': '勾选模型必须具备的细分能力；是否多模态可单独要求',
+      'pipeline.launchGrades': '等级下限',
+      'pipeline.launchGradesHint': '0 = 不额外加码',
+      'pipeline.launchGradeAny': '不限',
+      'pipeline.launchTemplateDefaults': '模板默认：{summary}',
+      'pipeline.launchTemplateDefaultsNone': '模板默认：无额外等级下限',
+      'pipeline.launchRequirementsSummary': '要求：{detail}',
+      'pipeline.launchNoExtraNeeds': '未指定额外下限；仍按模板默认执行',
+      'pipeline.cardRequirement': '要求',
+      'pipeline.cardRequirementHint': '冻结的模型要求：{detail} · 路由：{source}',
       'pipeline.launching': '启动中…',
       'pipeline.launchDone': '流水线已启动',
       'pipeline.resumeExecute': '+ 续派执行体',
@@ -2771,6 +2885,88 @@ window.__ModuleLoader__.load({
       return `${text}${incomplete === true ? ' *' : ''}`
     }
 
+    const REQUIREMENT_MODALITY_KEYS = Object.freeze(['image', 'voice', 'audio', 'video'])
+    const REQUIREMENT_GRADE_KEYS = Object.freeze(['coding', 'reasoning', 'aesthetic', 'writing', 'planning', 'toolUse'])
+
+    /** Localized requirement tokens (`多模态`, `图片`, `编码 ≥4`/`编≥4`). */
+    function requirementTokens(requirements, compact = false) {
+      const record = asRecord(requirements)
+      const modalities = asRecord(record.modalities)
+      const grades = asRecord(record.grades)
+      const tokens = []
+      if (record.multimodal === true) {
+        tokens.push(translate(compact ? 'pipeline.modelMultimodalShort' : 'pipeline.modelMultimodal'))
+      }
+      for (const key of REQUIREMENT_MODALITY_KEYS) {
+        if (modalities[key] === true) tokens.push(translate(`pipeline.capability${compact ? 'Short' : ''}.${key}`))
+      }
+      for (const key of REQUIREMENT_GRADE_KEYS) {
+        const min = Number(grades[key])
+        if (Number.isInteger(min) && min > 0) {
+          tokens.push(`${translate(`pipeline.grade${compact ? 'Short' : ''}.${key}`)}${compact ? '≥' : ' ≥'}${min}`)
+        }
+      }
+      return tokens
+    }
+
+    function requirementSummaryText(requirements, compact = false) {
+      return requirementTokens(requirements, compact).join(' · ')
+    }
+
+    /** Capability tokens of one catalog model, including every grade value. */
+    function modelCapabilityTokens(model, compact = false) {
+      const record = asRecord(model)
+      const modalities = asRecord(record.modalities)
+      const tokens = []
+      if (record.multimodal === true) {
+        tokens.push(translate(compact ? 'pipeline.modelMultimodalShort' : 'pipeline.modelMultimodal'))
+      }
+      let hasModality = record.multimodal === true
+      for (const key of REQUIREMENT_MODALITY_KEYS) {
+        if (modalities[key] === true) {
+          hasModality = true
+          tokens.push(translate(`pipeline.capability${compact ? 'Short' : ''}.${key}`))
+        }
+      }
+      if (!hasModality) tokens.push(translate('pipeline.modelTextOnly'))
+      const grades = asRecord(record.grades)
+      for (const key of REQUIREMENT_GRADE_KEYS) {
+        const value = Number(grades[key])
+        if (Number.isInteger(value) && value >= 0) {
+          tokens.push(`${translate(`pipeline.grade${compact ? 'Short' : ''}.${key}`)}${compact ? '' : ' '}${value}`)
+        }
+      }
+      return tokens
+    }
+
+    /** Requirement tokens a catalog model misses; empty means eligible. */
+    function modelMissingRequirements(model, requirements) {
+      const record = asRecord(model)
+      const req = asRecord(requirements)
+      const modalities = asRecord(record.modalities)
+      const grades = asRecord(record.grades)
+      const missing = []
+      if (req.multimodal === true && record.multimodal !== true) missing.push(translate('pipeline.modelMultimodal'))
+      for (const key of REQUIREMENT_MODALITY_KEYS) {
+        if (asRecord(req.modalities)[key] === true && modalities[key] !== true) missing.push(translate(`pipeline.capability.${key}`))
+      }
+      for (const key of REQUIREMENT_GRADE_KEYS) {
+        const min = Number(asRecord(req.grades)[key])
+        if (Number.isInteger(min) && min > 0 && !(Number(grades[key]) >= min)) {
+          missing.push(`${translate(`pipeline.grade.${key}`)} ≥${min}`)
+        }
+      }
+      return missing
+    }
+
+    function routeSourceLabel(source) {
+      const raw = asText(source) ?? ''
+      if (raw === '') return ''
+      const key = `pipeline.routeSource.${raw}`
+      const text = translate(key)
+      return text === key ? raw : text
+    }
+
     function memberStateKey(member, lane) {
       if (member?.live === false) return 'retired'
       const state = String(member?.state ?? '').toLowerCase()
@@ -4294,6 +4490,8 @@ window.__ModuleLoader__.load({
         const [budgetForm, setBudgetForm] = ReactRef.useState({ maxTurns: '', maxTokens: '', maxToolCalls: '', maxCost: '' })
         const [modelPolicyOpen, setModelPolicyOpen] = ReactRef.useState(false)
         const [modelPolicyDraft, setModelPolicyDraft] = ReactRef.useState({ stage: 'EXECUTE', role: 'default', provider: '', model: '' })
+        const [launchRequirementsOpen, setLaunchRequirementsOpen] = ReactRef.useState(false)
+        const [launchRequirementDraft, setLaunchRequirementDraft] = ReactRef.useState({ multimodal: false, modalities: {}, grades: {} })
         const [neuralGeometry, setNeuralGeometry] = ReactRef.useState({})
         const [motionEvents, setMotionEvents] = ReactRef.useState([])
         const [blackout, setBlackout] = ReactRef.useState(false)
@@ -5799,57 +5997,186 @@ window.__ModuleLoader__.load({
             ? translate('pipeline.launching')
             : launchMode === 'direct' ? translate('pipeline.launchDirect') : translate('pipeline.launchOrchestrate')
           const templateLabel = key => translate(`pipeline.launchTemplate.${key}`)
-          return h('section', {
-            key: 'pipeline-launchbar',
-            'data-pm-pipeline-launchbar': launchMode,
-            'data-pm-goal-dispatched': goalDispatched ? '1' : '0',
-            role: 'region',
-            'aria-label': translate('pipeline.launchTitle'),
+          const needsDraft = asRecord(launchRequirementDraft)
+          const needsModalities = asRecord(needsDraft.modalities)
+          const needsGrades = asRecord(needsDraft.grades)
+          // Explicit minimums; launch always sends this document so the backend
+          // freezes requirements (including template defaults) at build start.
+          const requirementInput = () => {
+            const modalities = {}
+            for (const key of REQUIREMENT_MODALITY_KEYS) if (needsModalities[key] === true) modalities[key] = true
+            const grades = {}
+            for (const key of REQUIREMENT_GRADE_KEYS) {
+              const min = Number(needsGrades[key])
+              if (Number.isInteger(min) && min > 0 && min <= 5) grades[key] = min
+            }
+            return { multimodal: needsDraft.multimodal === true, modalities, grades }
+          }
+          const needsSummary = requirementSummaryText(requirementInput())
+          const needsCount = requirementTokens(requirementInput()).length
+          const launchTemplates = asRecord(pipeline.launchTemplates)
+          const templateInfo = asRecord(launchTemplates[template])
+          const templateRequirements = asRecord(templateInfo.requirements)
+          const templateDefaultParts = ASSIGNABLE_STAGES
+            .map(stage => {
+              const summary = requirementSummaryText(templateRequirements[stage], true)
+              return summary === '' ? undefined : `${stageLabel(stage)} ${summary}`
+            })
+            .filter(Boolean)
+          const templateDefaultText = Object.keys(templateRequirements).length === 0
+            ? ''
+            : templateDefaultParts.length === 0
+              ? translate('pipeline.launchTemplateDefaultsNone')
+              : translate('pipeline.launchTemplateDefaults', { summary: templateDefaultParts.join(' · ') })
+          const optionStyle = { display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 10, flex: 'none', cursor: 'pointer' }
+          const toggleNeeds = () => setLaunchRequirementsOpen(open => open !== true)
+          const needsPanel = launchRequirementsOpen !== true ? null : h('div', {
+            key: 'launch-requirements', 'data-pm-launch-requirements-panel': '1', role: 'region',
+            'aria-label': translate('pipeline.launchRequirements'),
             style: {
-              display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap', minWidth: 0,
-              padding: '3px 6px', flex: 'none', overflow: 'hidden',
+              display: 'flex', flexDirection: 'column', gap: 5, padding: '6px 8px',
               border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-              background: 'var(--dsw-alias-bg-layer-1, transparent)',
+              background: 'var(--dsw-alias-bg-layer-1, transparent)', fontSize: 10,
             },
           }, [
-            h('span', { key: 'title', style: { fontSize: 11, fontWeight: 700, flex: 'none', color: 'var(--dsw-alias-brand-primary)' } },
-              translate('pipeline.launchTitle')),
-            h('select', {
-              key: 'template', 'data-pm-launch-template': template,
-              value: template, 'aria-label': translate('pipeline.launchTemplateLabel'),
-              title: translate(`pipeline.launchTemplateHint.${template}`),
-              onChange: event => setLaunchTemplate(event.target.value),
-              style: { ...inputStyle, flex: 'none', width: 104, minHeight: 22, padding: '0 4px', fontSize: 10 },
-            }, ['coding', 'frontend', 'research'].map(key => h('option', { key, value: key }, templateLabel(key)))),
-            h('input', {
-              key: 'goal', type: 'text', 'data-pm-launch-goal': '1',
-              value: effectiveGoal,
-              placeholder: translate('pipeline.launchGoalPlaceholder'),
-              'aria-label': translate('pipeline.launchGoalPlaceholder'),
-              onChange: event => setLaunchGoal(event.target.value),
-              style: { ...inputStyle, flex: '1 1 180px', minWidth: 100, minHeight: 22, padding: '0 6px', fontSize: 11 },
-            }),
-            h('button', {
-              key: 'submit', type: 'button', 'data-pm-launch-submit': launchMode,
-              'data-pm-launch-busy': launching ? '1' : '0',
-              disabled: launching || busy !== '' || effectiveGoal.trim() === '',
-              style: withDisabled({ ...primaryButtonStyle, minHeight: 22, padding: '0 8px', fontSize: 11, flex: 'none' }, launching || busy !== '' || effectiveGoal.trim() === ''),
-              onClick: async event => {
-                event?.stopPropagation?.()
-                const goal = effectiveGoal.trim()
-                if (goal === '' || launching) return
-                const ok = await invoke('pipeline-launch', pipelineUri(), 'launch', {
-                  goal, mode: launchMode, template,
-                }, translate('pipeline.launchDone'))
-                if (ok) setLaunchGoal('')
+            h('div', { key: 'head', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6 } }, [
+              h('span', { key: 'title', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.launchRequirements')),
+              h('span', { key: 'hint', style: { ...captionStyle, opacity: 0.7, flex: '1 1 180px', minWidth: 0 } }, translate('pipeline.launchRequirementsHint')),
+            ]),
+            h('div', { key: 'modalities', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } }, [
+              h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.launchModalities')),
+              h('label', { key: 'multimodal', style: optionStyle }, [
+                h('input', {
+                  key: 'input', type: 'checkbox', checked: needsDraft.multimodal === true,
+                  'data-pm-launch-multimodal': '1',
+                  style: { margin: 0, flex: 'none' },
+                  onChange: event => {
+                    const checked = event?.target?.checked === true
+                    setLaunchRequirementDraft(current => ({ ...asRecord(current), multimodal: checked }))
+                  },
+                }),
+                translate('pipeline.modelMultimodal'),
+              ]),
+              ...REQUIREMENT_MODALITY_KEYS.map(key => h('label', { key, style: optionStyle }, [
+                h('input', {
+                  key: 'input', type: 'checkbox', checked: needsModalities[key] === true,
+                  'data-pm-launch-modality': key,
+                  style: { margin: 0, flex: 'none' },
+                  onChange: event => {
+                    const checked = event?.target?.checked === true
+                    setLaunchRequirementDraft(current => {
+                      const record = asRecord(current)
+                      return { ...record, modalities: { ...asRecord(record.modalities), [key]: checked } }
+                    })
+                  },
+                }),
+                translate(`pipeline.capability.${key}`),
+              ])),
+              h('span', { key: 'hint', style: { ...captionStyle, opacity: 0.65 } }, translate('pipeline.launchModalitiesHint')),
+            ]),
+            h('div', { key: 'grades', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } }, [
+              h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.launchGrades')),
+              ...REQUIREMENT_GRADE_KEYS.map(key => h('label', { key, style: optionStyle }, [
+                h('span', { key: 'label', style: { ...captionStyle, opacity: 0.85 } }, translate(`pipeline.grade.${key}`)),
+                h('select', {
+                  key: 'select', value: String(Number(needsGrades[key]) > 0 ? Number(needsGrades[key]) : 0),
+                  'data-pm-launch-grade': key, 'aria-label': translate(`pipeline.grade.${key}`),
+                  onChange: event => {
+                    const min = Math.max(0, Math.min(5, Number.parseInt(event.target.value, 10) || 0))
+                    setLaunchRequirementDraft(current => {
+                      const record = asRecord(current)
+                      return { ...record, grades: { ...asRecord(record.grades), [key]: min } }
+                    })
+                  },
+                  style: { ...inputStyle, padding: '0 2px', fontSize: 10, minHeight: 20, flex: 'none' },
+                }, [0, 1, 2, 3, 4, 5].map(min => h('option', { key: String(min), value: String(min) },
+                  min === 0 ? translate('pipeline.launchGradeAny') : `≥${min}`))),
+              ])),
+              h('span', { key: 'hint', style: { ...captionStyle, opacity: 0.65 } }, translate('pipeline.launchGradesHint')),
+            ]),
+            h('div', { key: 'foot', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6 } }, [
+              h('span', { key: 'summary', 'data-pm-launch-requirements-summary': '1', style: { ...captionStyle, fontWeight: 600 } },
+                needsSummary === ''
+                  ? translate('pipeline.launchNoExtraNeeds')
+                  : translate('pipeline.launchRequirementsSummary', { detail: needsSummary })),
+              templateDefaultText === ''
+                ? null
+                : h('span', { key: 'template-defaults', 'data-pm-launch-template-defaults': template, style: { ...captionStyle, opacity: 0.72 } }, templateDefaultText),
+            ]),
+          ])
+          return h('div', {
+            key: 'pipeline-launch', 'data-pm-launch-wrapper': '1',
+            style: { display: 'flex', flexDirection: 'column', gap: 4, flex: 'none', minWidth: 0 },
+          }, [
+            h('section', {
+              key: 'pipeline-launchbar',
+              'data-pm-pipeline-launchbar': launchMode,
+              'data-pm-goal-dispatched': goalDispatched ? '1' : '0',
+              role: 'region',
+              'aria-label': translate('pipeline.launchTitle'),
+              style: {
+                display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap', minWidth: 0,
+                padding: '3px 6px', flex: 'none', overflow: 'hidden',
+                border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
+                background: 'var(--dsw-alias-bg-layer-1, transparent)',
               },
-            }, submitLabel),
-            h('button', {
-              key: 'mode', type: 'button', 'data-pm-launch-toggle': launchMode,
-              title: translate('pipeline.launchModeHint'),
-              style: { ...buttonStyle, minHeight: 22, padding: '0 6px', fontSize: 10, flex: 'none' },
-              onClick: () => setLaunchMode(current => current === 'orchestrate' ? 'direct' : 'orchestrate'),
-            }, launchMode === 'orchestrate' ? '▾ ' + translate('pipeline.launchSwitchDirect') : '▾ ' + translate('pipeline.launchSwitchOrchestrate')),
+            }, [
+              h('span', { key: 'title', style: { fontSize: 11, fontWeight: 700, flex: 'none', color: 'var(--dsw-alias-brand-primary)' } },
+                translate('pipeline.launchTitle')),
+              h('select', {
+                key: 'template', 'data-pm-launch-template': template,
+                value: template, 'aria-label': translate('pipeline.launchTemplateLabel'),
+                title: translate(`pipeline.launchTemplateHint.${template}`),
+                onChange: event => setLaunchTemplate(event.target.value),
+                style: { ...inputStyle, flex: 'none', width: 104, minHeight: 22, padding: '0 4px', fontSize: 10 },
+              }, ['coding', 'frontend', 'research'].map(key => h('option', { key, value: key }, templateLabel(key)))),
+              h('input', {
+                key: 'goal', type: 'text', 'data-pm-launch-goal': '1',
+                value: effectiveGoal,
+                placeholder: translate('pipeline.launchGoalPlaceholder'),
+                'aria-label': translate('pipeline.launchGoalPlaceholder'),
+                onChange: event => setLaunchGoal(event.target.value),
+                style: { ...inputStyle, flex: '1 1 180px', minWidth: 100, minHeight: 22, padding: '0 6px', fontSize: 11 },
+              }),
+              h('button', {
+                key: 'needs', type: 'button',
+                'data-pm-launch-requirements-toggle': launchRequirementsOpen === true ? 'open' : 'closed',
+                'aria-expanded': launchRequirementsOpen === true ? 'true' : 'false',
+                title: translate('pipeline.launchRequirementsHint'),
+                style: {
+                  ...buttonStyle, minHeight: 22, padding: '0 6px', fontSize: 10, flex: 'none',
+                  ...(launchRequirementsOpen === true
+                    ? { borderColor: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-brand-primary)' }
+                    : {}),
+                },
+                onClick: event => {
+                  event?.stopPropagation?.()
+                  toggleNeeds()
+                },
+              }, `${launchRequirementsOpen === true ? '▴' : '▾'} ${translate('pipeline.launchNeeds')}${needsCount > 0 ? ` ${needsCount}` : ''}`),
+              h('button', {
+                key: 'submit', type: 'button', 'data-pm-launch-submit': launchMode,
+                'data-pm-launch-busy': launching ? '1' : '0',
+                disabled: launching || busy !== '' || effectiveGoal.trim() === '',
+                style: withDisabled({ ...primaryButtonStyle, minHeight: 22, padding: '0 8px', fontSize: 11, flex: 'none' }, launching || busy !== '' || effectiveGoal.trim() === ''),
+                onClick: async event => {
+                  event?.stopPropagation?.()
+                  const goal = effectiveGoal.trim()
+                  if (goal === '' || launching) return
+                  const ok = await invoke('pipeline-launch', pipelineUri(), 'launch', {
+                    goal, mode: launchMode, template, requirements: requirementInput(),
+                  }, translate('pipeline.launchDone'))
+                  if (ok) setLaunchGoal('')
+                },
+              }, submitLabel),
+              h('button', {
+                key: 'mode', type: 'button', 'data-pm-launch-toggle': launchMode,
+                title: translate('pipeline.launchModeHint'),
+                style: { ...buttonStyle, minHeight: 22, padding: '0 6px', fontSize: 10, flex: 'none' },
+                onClick: () => setLaunchMode(current => current === 'orchestrate' ? 'direct' : 'orchestrate'),
+              }, launchMode === 'orchestrate' ? '▾ ' + translate('pipeline.launchSwitchDirect') : '▾ ' + translate('pipeline.launchSwitchOrchestrate')),
+            ]),
+            needsPanel,
           ])
         }
 
@@ -8037,6 +8364,41 @@ window.__ModuleLoader__.load({
           if (modelPolicyOpen !== true) return null
           const draft = asRecord(modelPolicyDraft)
           const policies = asRecord(pipeline.modelPolicies)
+          const stage = asText(draft.stage) ?? 'EXECUTE'
+          const plan = asRecord(pipeline.modelRequirements)
+          const frozenAgent = asRecord(asRecord(plan.agents)[stage])
+          const hasFrozen = stage !== 'ORCHESTRATE' && Object.keys(frozenAgent).length > 0
+          const frozenRequirements = asRecord(frozenAgent.requirements)
+          const frozenText = requirementSummaryText(frozenRequirements)
+          const frozenRole = asText(frozenAgent.role)
+          const frozenRoute = asRecord(frozenAgent.route)
+          const frozenSource = asText(frozenAgent.source)
+          const frozenRouteText = asText(frozenRoute.provider) !== undefined && asText(frozenRoute.model) !== undefined
+            ? `${asText(frozenRoute.provider)}/${asText(frozenRoute.model)}`
+            : ''
+          const frozenParts = [frozenText === '' ? translate('pipeline.modelPolicyFrozenEmpty') : frozenText]
+          if (frozenRole !== undefined) frozenParts.push(frozenRole)
+          if (frozenRouteText !== '') frozenParts.push(frozenRouteText)
+          else if (frozenSource !== undefined) frozenParts.push(routeSourceLabel(frozenSource))
+          const catalog = asRecord(pipeline.modelCatalog)
+          const models = asArray(catalog.models).map(asRecord).filter(entry => asText(entry.provider) !== undefined && asText(entry.model) !== undefined)
+          const provider = asText(draft.provider) ?? ''
+          const model = asText(draft.model) ?? ''
+          const selectedModel = models.find(entry => asText(entry.provider) === provider && asText(entry.model) === model)
+          const selectedMissing = selectedModel === undefined ? [] : modelMissingRequirements(selectedModel, frozenRequirements)
+          const eligibleState = selectedModel === undefined ? 'unclassified' : selectedMissing.length === 0 ? 'eligible' : 'missing'
+          const eligibility = !hasFrozen
+            ? null
+            : selectedModel === undefined
+              ? (provider.trim() === '' || model.trim() === ''
+                ? translate('pipeline.modelPolicyPickModel')
+                : translate('pipeline.modelPolicyNotInCatalog'))
+              : selectedMissing.length === 0
+                ? translate('pipeline.modelPolicyEligible', { stage })
+                : translate('pipeline.modelPolicyMissing', { missing: selectedMissing.join(' · ') })
+          const eligibilityTone = hasFrozen && selectedModel !== undefined
+            ? (selectedMissing.length === 0 ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-state-warn-primary)')
+            : 'var(--dsw-alias-label-secondary)'
           const field = (key, labelKey, valueKey, placeholder) => h('input', {
             key, type: 'text', value: String(draft[valueKey] ?? ''),
             [valueKey === 'role' ? 'data-pm-model-policy-role' : `data-pm-model-policy-${valueKey}`]: '1',
@@ -8044,56 +8406,147 @@ window.__ModuleLoader__.load({
             onChange: event => setModelPolicyDraft(current => ({ ...current, [valueKey]: event.target.value })),
             style: { ...inputStyle, minWidth: 96, padding: '1px 5px', fontSize: 11, flex: 'none' },
           })
+          const catalogRow = entry => {
+            const routeKey = asText(entry.routeKey) ?? `${asText(entry.provider)}/${asText(entry.model)}`
+            const missing = hasFrozen ? modelMissingRequirements(entry, frozenRequirements) : []
+            const rowEligible = hasFrozen ? missing.length === 0 : undefined
+            const selected = asText(entry.provider) === provider && asText(entry.model) === model
+            const capabilityText = modelCapabilityTokens(entry, true).join(' · ')
+            const rowTitle = [
+              routeKey,
+              capabilityText,
+              hasFrozen
+                ? (rowEligible === true
+                  ? translate('pipeline.modelPolicyEligible', { stage })
+                  : translate('pipeline.modelPolicyMissing', { missing: missing.join(' · ') }))
+                : '',
+            ].filter(Boolean).join(' | ')
+            return h('button', {
+              key: routeKey, type: 'button',
+              'data-pm-model-catalog-row': routeKey,
+              'data-pm-model-catalog-eligible': rowEligible === undefined ? undefined : rowEligible ? '1' : '0',
+              'data-pm-model-catalog-selected': selected ? '1' : undefined,
+              'aria-pressed': selected ? 'true' : 'false',
+              title: rowTitle,
+              style: {
+                display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 6px', width: '100%', minWidth: 0,
+                padding: '2px 5px', fontSize: 10, textAlign: 'left', cursor: 'pointer',
+                border: `1px solid ${selected ? 'var(--dsw-alias-brand-primary)' : 'transparent'}`,
+                borderRadius: 'var(--dsw-radius-sm)',
+                background: selected ? 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, transparent))' : 'transparent',
+                color: 'var(--dsw-alias-label-primary)', fontFamily: 'inherit',
+              },
+              onClick: () => setModelPolicyDraft(current => ({
+                ...asRecord(current),
+                provider: asText(entry.provider) ?? '',
+                model: asText(entry.model) ?? '',
+              })),
+            }, [
+              h('span', {
+                key: 'route', className: 'pmv2-tabular',
+                style: { flex: '1 1 110px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 },
+              }, routeKey),
+              h('span', {
+                key: 'caps', className: 'pmv2-tabular',
+                style: { flex: '2 1 170px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: 0.75 },
+              }, capabilityText),
+              hasFrozen
+                ? h('span', {
+                  key: 'elig', 'data-pm-model-catalog-missing': rowEligible === true ? undefined : missing.join(' · '),
+                  style: { flex: 'none', whiteSpace: 'nowrap', fontSize: 9, color: rowEligible === true ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-state-warn-primary)' },
+                }, rowEligible === true
+                  ? `✓ ${translate('pipeline.modelPolicyEligibleShort')}`
+                  : `✕ ${missing.join(' · ')}`)
+                : null,
+            ].filter(Boolean))
+          }
           return h('section', {
             key: 'model-policy-form', 'data-pm-model-policy-form': '1',
             style: {
-              display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, padding: '5px 8px',
+              display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '5px 8px',
               border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 'var(--dsw-radius-md)',
-              background: 'var(--dsw-alias-bg-layer-1, transparent)', fontSize: 11,
+              background: 'var(--dsw-alias-bg-layer-1, transparent)', fontSize: 11, minWidth: 0,
             },
           }, [
-            h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.modelPolicy')),
-            h('select', {
-              key: 'stage', value: String(draft.stage ?? 'EXECUTE'),
-              'data-pm-model-policy-stage': '1',
-              onChange: event => setModelPolicyDraft(current => ({ ...current, stage: event.target.value })),
-              style: { ...inputStyle, padding: '1px 4px', fontSize: 11, flex: 'none' },
-            }, ASSIGNABLE_STAGES.map(stage => h('option', { key: stage, value: stage }, stageLabel(stage)))),
-            field('role', 'pipeline.modelRole', 'role', 'pipeline.modelRoleHint'),
-            field('provider', 'pipeline.modelProvider', 'provider', 'pipeline.modelProviderHint'),
-            field('model', 'pipeline.modelName', 'model', 'pipeline.modelNameHint'),
-            h('button', {
-              key: 'save', type: 'button', 'data-pm-model-policy-save': '1',
-              disabled: String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === '',
-              style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
-                String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === ''),
-              onClick: () => {
-                pipelineAction('model-policy', 'set_model_policy', {
+            h('div', { key: 'row', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, minWidth: 0 } }, [
+              h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.modelPolicy')),
+              h('select', {
+                key: 'stage', value: String(draft.stage ?? 'EXECUTE'),
+                'data-pm-model-policy-stage': '1',
+                onChange: event => setModelPolicyDraft(current => ({ ...current, stage: event.target.value })),
+                style: { ...inputStyle, padding: '1px 4px', fontSize: 11, flex: 'none' },
+              }, ASSIGNABLE_STAGES.map(name => h('option', { key: name, value: name }, stageLabel(name)))),
+              field('role', 'pipeline.modelRole', 'role', 'pipeline.modelRoleHint'),
+              field('provider', 'pipeline.modelProvider', 'provider', 'pipeline.modelProviderHint'),
+              field('model', 'pipeline.modelName', 'model', 'pipeline.modelNameHint'),
+              h('button', {
+                key: 'save', type: 'button', 'data-pm-model-policy-save': '1',
+                disabled: String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === '',
+                style: withDisabled({ ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
+                  String(draft.provider ?? '').trim() === '' || String(draft.model ?? '').trim() === ''),
+                onClick: () => {
+                  pipelineAction('model-policy', 'set_model_policy', {
+                    stage: String(draft.stage ?? 'EXECUTE'),
+                    role: String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim(),
+                    provider: String(draft.provider ?? '').trim(),
+                    model: String(draft.model ?? '').trim(),
+                  }, translate('pipeline.modelPolicySaved'))
+                },
+              }, translate('pipeline.save')),
+              h('button', {
+                key: 'clear', type: 'button', 'data-pm-model-policy-clear': '1',
+                style: { ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
+                onClick: () => pipelineAction('model-policy-clear', 'set_model_policy', {
                   stage: String(draft.stage ?? 'EXECUTE'),
                   role: String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim(),
-                  provider: String(draft.provider ?? '').trim(),
-                  model: String(draft.model ?? '').trim(),
-                }, translate('pipeline.modelPolicySaved'))
+                  clear: true,
+                }, translate('pipeline.modelPolicyCleared')),
+              }, translate('pipeline.clear')),
+              noteFor('model-policy'),
+              noteFor('model-policy-clear'),
+              h('span', { key: 'spacer', style: { flex: 1 } }),
+              Object.entries(policies).length === 0
+                ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.7 } }, translate('pipeline.modelPolicyNone'))
+                : h('span', { key: 'current', 'data-pm-model-policy-current': '1', style: { ...captionStyle, opacity: 0.8 } },
+                  Object.entries(policies).map(([policyStage, byRole]) => Object.entries(asRecord(byRole))
+                    .map(([role, route]) => `${policyStage}${role === 'default' ? '' : `:${role}`} → ${asText(asRecord(route).provider)}/${asText(asRecord(route).model)}`)
+                    .join(' · ')).join(' · ')),
+            ]),
+            h('div', {
+              key: 'frozen', 'data-pm-model-policy-frozen': stage,
+              style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 6px', fontSize: 10, lineHeight: 1.4, minWidth: 0 },
+            }, [
+              h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600, flex: 'none' } }, translate('pipeline.modelPolicyFrozen')),
+              h('span', {
+                key: 'text', 'data-pm-model-policy-frozen-text': '1',
+                style: { ...captionStyle, opacity: 0.85, minWidth: 0, overflowWrap: 'anywhere' },
+              }, hasFrozen
+                ? frozenParts.join(' · ')
+                : stage === 'ORCHESTRATE'
+                  ? translate('pipeline.modelPolicyFrozenOrchestrate')
+                  : translate('pipeline.modelPolicyFrozenNone')),
+              eligibility === null
+                ? null
+                : h('span', {
+                  key: 'eligibility', 'data-pm-model-policy-eligibility': eligibleState,
+                  style: { ...captionStyle, flex: '1 1 100%', color: eligibilityTone, minWidth: 0, overflowWrap: 'anywhere' },
+                }, eligibility),
+            ]),
+            h('div', {
+              key: 'catalog', 'data-pm-model-catalog': '1',
+              style: {
+                display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 4, minWidth: 0,
+                borderTop: '1px solid var(--dsw-alias-border-l1)',
               },
-            }, translate('pipeline.save')),
-            h('button', {
-              key: 'clear', type: 'button', 'data-pm-model-policy-clear': '1',
-              style: { ...buttonStyle, minHeight: 20, padding: '0 7px', fontSize: 10, flex: 'none' },
-              onClick: () => pipelineAction('model-policy-clear', 'set_model_policy', {
-                stage: String(draft.stage ?? 'EXECUTE'),
-                role: String(draft.role ?? '').trim() === '' ? 'default' : String(draft.role).trim(),
-                clear: true,
-              }, translate('pipeline.modelPolicyCleared')),
-            }, translate('pipeline.clear')),
-            noteFor('model-policy'),
-            noteFor('model-policy-clear'),
-            h('span', { key: 'spacer', style: { flex: 1 } }),
-            Object.entries(policies).length === 0
-              ? h('span', { key: 'none', style: { ...captionStyle, opacity: 0.7 } }, translate('pipeline.modelPolicyNone'))
-              : h('span', { key: 'current', 'data-pm-model-policy-current': '1', style: { ...captionStyle, opacity: 0.8 } },
-                Object.entries(policies).map(([stage, byRole]) => Object.entries(asRecord(byRole))
-                  .map(([role, route]) => `${stage}${role === 'default' ? '' : `:${role}`} → ${asText(asRecord(route).provider)}/${asText(asRecord(route).model)}`)
-                  .join(' · ')).join(' · ')),
+            }, [
+              h('div', { key: 'head', style: { display: 'flex', flexWrap: 'wrap', gap: '2px 6px', alignItems: 'baseline' } }, [
+                h('span', { key: 'label', style: { ...captionStyle, fontWeight: 600 } }, translate('pipeline.modelCatalog')),
+                h('span', { key: 'hint', style: { ...captionStyle, opacity: 0.65, flex: '1 1 160px', minWidth: 0 } }, translate('pipeline.modelCatalogHint')),
+              ]),
+              models.length === 0
+                ? h('span', { key: 'empty', 'data-pm-model-catalog-empty': '1', style: { ...captionStyle, opacity: 0.7 } }, translate('pipeline.modelCatalogEmpty'))
+                : h('div', { key: 'rows', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } }, models.map(catalogRow)),
+            ]),
           ])
         }
 
@@ -8616,6 +9069,13 @@ window.__ModuleLoader__.load({
           const modelRoute = asText(pipelineMember?.model) ?? asText(status.model)
           const modelShort = shortModelName(modelRoute)
           const modelEffort = asText(asRecord(pipelineMember?.modelInfo ?? status.modelInfo).reasoningEffort)
+          const modelAssignment = asRecord(pipelineMember?.modelAssignment)
+          const assignmentSource = asText(modelAssignment.source)
+          const assignmentRole = asText(modelAssignment.role)
+          const assignmentDetail = requirementSummaryText(asRecord(modelAssignment.requirements))
+          const assignmentSourceText = routeSourceLabel(assignmentSource)
+          const assignmentRequirementText = assignmentDetail === '' ? translate('pipeline.modelPolicyFrozenEmpty') : assignmentDetail
+          const hasModelAssignment = assignmentSource !== undefined
           const subagent = status.origin === 'subagent'
           const queue = asRecord(status.queue)
           // A request decided here disappears at once; the next poll would
@@ -8750,6 +9210,18 @@ window.__ModuleLoader__.load({
                 style: { position: 'absolute', right: -1, top: '50%', width: 2, height: 2, borderRadius: 999, background: 'var(--dsw-alias-border-l1)' },
               }),
             ].filter(Boolean)),
+            hasModelAssignment
+              ? h('div', {
+                key: 'requirement', 'data-pm-card-requirement': assignmentDetail, 'data-pm-card-model-source': assignmentSource,
+                'data-pm-card-model-role': assignmentRole ?? '',
+                title: translate('pipeline.cardRequirementHint', { detail: assignmentRequirementText, source: assignmentSourceText }),
+                style: {
+                  ...captionStyle, fontSize: 9, opacity: 0.72, display: 'flex', alignItems: 'baseline', gap: 4,
+                  minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap',
+                },
+              }, h('span', { key: 'text', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } },
+                `${translate('pipeline.cardRequirement')} ${assignmentRequirementText} → ${assignmentSourceText}${assignmentRole !== undefined && assignmentRole !== 'default' ? ` (${assignmentRole})` : ''}`))
+              : null,
             meta === '' ? null : h('div', { key: 'meta', style: { ...captionStyle, fontSize: 11, opacity: 0.55, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, meta),
             timelineOpen && deliverySummary !== ''
               ? h('div', {
@@ -9012,6 +9484,7 @@ window.__ModuleLoader__.load({
               toolCalls: Number(asRecord(entry).toolCalls) || 0,
               model: asText(asRecord(entry).model),
               modelInfo: asRecord(entry).modelInfo ?? null,
+              modelAssignment: asRecord(asRecord(entry).modelAssignment),
               lastRun: asRecord(entry).lastRun ?? null,
               memberMeta: asRecord(entry).memberMeta ?? null,
               memberSeq: Number(asRecord(entry).memberSeq) || null,
@@ -9069,6 +9542,8 @@ window.__ModuleLoader__.load({
         ReactRef.useEffect(() => {
           setLaunchMode('orchestrate')
           setLaunchGoal('')
+          setLaunchRequirementsOpen(false)
+          setLaunchRequirementDraft({ multimodal: false, modalities: {}, grades: {} })
           setLaunchTemplate(typeof pipeline.template === 'string' && ['coding', 'frontend', 'research'].includes(pipeline.template)
             ? pipeline.template : 'coding')
         }, [pipelineRoot])

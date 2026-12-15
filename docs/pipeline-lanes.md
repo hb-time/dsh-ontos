@@ -265,13 +265,25 @@
 - ORCHESTRATE = `running`（根会话自身），EXECUTE = `running`（1 个 live 子会话），TOOLS = `running`（4 条活动工具调用），VALIDATE/HUMAN = `idle`；
 - `call pm://dsh/pipe/<root> send from=EXECUTE to=ORCHESTRATE text=hello` 成功，pipe 状态 `count:1, undelivered:1`，消息带 `seq/from/to/at/delivered`；
 - `call pm://dsh/pipeline/<root> draft_artifact title=设计稿 content=hello` 成功创建 `art-1`（version 1，URI id 编码为 `<root>%3Aart-1`），`ls kind:dsh/artifact` 可见；`discard` 后工件列表清空；
-- 面板 bundle rev `600355249e48`（588301 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
+- 面板 bundle rev `a9a7a0fab273`（617569 字节）与仓库逐字节一致，包含 `data-pm-pipeline/stage/pipe/human/artifact/tool-*` 与 `data-pm-stage-contract*` 属性；
 - `call pm://dsh/stage/<root>:EXECUTE recruit instruction=派新演示执行体…` 在 EXECUTE 无 live 成员时成功派生新子会话 `f91e1d22…`（provider spawn、delivery caller），`turnsUsed` +1、`lastAdvancedAt` 更新，EXECUTE 列出现 running 新成员、旧成员显示 retired；
 - `ls kind:dsh/stage` 线上返回 50 个阶段对象（10 管道 × 5），`get pm://dsh/stage/<root>:EXECUTE` 返回 state/count/contract；`call pm://dsh/stage/<root>:EXECUTE set_contract output=模块A acceptance=测试全绿` 经 stage 对象委托成功（envelope URI 编码为 `%3A`），pipeline 的 `contracts.EXECUTE.updatedAt` 同步更新；
 - `call pm://dsh/pipeline/<root> set_contract stage=EXECUTE output=模块A acceptance=测试全绿` 成功，`status.contracts.EXECUTE` 与状态文件同步写入（重载后仍在）；
 - `call pm://dsh/pipeline/<root> verdict verdict=pass` 在 VALIDATE 无会话时返回 `INVALID_ARGUMENT`（守卫生效），`status.validation` 保持 null。
 
-离线测试：`tests/pm.pipeline.test.mjs` 278/278（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+离线测试：`tests/pm.pipeline.test.mjs` 287/287（含 turn budget 闸门 P46–P47c、send{deliver:true} P97–P97g、状态持久化 P94–P96b）。
+
+### 线上验证（2026-12-15，Phase 2 模型能力/等级冻结）
+
+- 插件经 `plugin_manager set_bundle target=@local/programmatter enabled=false→true` 重载后，`/pm/status` 的
+  `client.rev = a9a7a0fab273`；服务端 bundle 617571 字节，仓库 `packages/host/client.js` 617569 字节，
+  去掉 loader 追加的 `;` 与 `sourceMappingURL` 行后逐字节一致，包含
+  `data-pm-launch-requirements-panel`、`data-pm-launch-multimodal`、`data-pm-model-catalog-row`、
+  `data-pm-model-policy-frozen`、`data-pm-card-requirement` 等新属性。
+- 离线全量 19/19 套件：client 454/454、pipeline 287/287，合计 1352 项检查；新增 P161–P163（能力目录/模板默认、示例 profile 三模板默认路由、
+  无效要求拒绝、启动前冻结与失败零写入、策略/显式招募/手动切换的严格守卫、状态持久化、voice 角色）与
+  K285–K285c（启动要求面板与提交参数、策略资格与目录点击、成员卡要求行）。
+- 本轮未做浏览器像素级点击验证；面板交互由 vm/React stub 客户端单测与线上 bundle 字节校验覆盖。
 
 ## 6. 运行时状态持久化
 
@@ -345,7 +357,7 @@ call pm://dsh/pipeline/ROOT terminate reason=已交付
 get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
 ```
 
-## 7. Phase 1：阶段/角色模型路由与分项 Token/成本
+## 7. Phase 1/2：阶段/角色模型路由、能力等级与分项 Token/成本
 
 ### 7.1 计量事实（来自 Host 源码，非推测）
 
@@ -364,26 +376,59 @@ get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
 ### 7.2 两层配置
 
 1. **profile 文件**：`$DSH_HOME/programmatter/model-routing.json`（示例 `examples/model-routing.json`），含
-   `models`（`supportsVision`、每 1M 的 `input/output/cacheRead/cacheWrite` 价格）与 `roles`
+   `models`（能力 `multimodal`、`modalities{image,voice,audio,video}`、0–5 等级
+   `grades{coding,reasoning,aesthetic,writing,planning,toolUse}`、旧字段 `supportsVision`、
+   每 1M 的 `input/output/cacheRead/cacheWrite` 价格）与 `roles`
    （`ORCHESTRATE`、`EXECUTE`、`EXECUTE:coding`、`EXECUTE:frontend`、`EXECUTE:art`、`VALIDATE`）。
+   `supportsVision:true` 仍兼容，等价于 `modalities.image:true` 且多模态；任一细化模态为 true
+   自动视为多模态。等级省略即“未分级”，被要求等级时视为不满足（不假设默认等级）。
    缺失/损坏时路由为空，recruit 继续继承父 Agent 模型，不阻塞激活。
 示例文件里的价格是**占位估算值**（仅用于把 `maxCost`/健康闸门跑真），上线前必须替换为账单实际单价；`null` 或省略仍表示未定价。
+示例里的 `pricingDisclaimer` / `capabilityDisclaimer` 只是说明字段，不参与路由解析；能力与等级同样是**运营方声明的最低门槛**
+（不是供应商认证基准），provider/模型变更后要重新核对。等级维度含义：`coding` 代码实现/调试，`reasoning` 分析推理，
+`aesthetic` 视觉/界面/文案审美，`writing` 文档与表达，`planning` 任务分解/编排，`toolUse` 工具调用/执行；
+要求 `grades.<dim> >= min` 是最低值，省略即未分级、按不满足处理。示例 profile 只声明了 image 模态（voice/audio/video 为 false），
+需要语音等能力时由运营方按真实 provider 能力补充，未声明就要求会严格失败。
 
 2. **管道覆写**：`set_model_policy` 写入 `pipeline-state.json` 的 `modelPolicies`
    （`{ stage: { role|default: { provider, model, reasoningEffort?, fallback? } } }`），原子落盘。
+   主候选必须满足该阶段已冻结要求 + 角色默认要求（例如 vision 角色要求 image），否则返回
+   `PRECONDITION_FAILED` 且不写入策略；`fallback` 原样保存，由解析器按能力过滤，不要求每个候选都达标。
 
 优先级：**recruit 显式参数 > 管道阶段/角色策略 > profile 默认矩阵 > agent-default-model 继承**。
+要求（`launch.requirements` / `recruit.requirements` / 旧 `requires` 别名）是叠加的**过滤条件**而非路由层级：
+`requires:['vision']` 等价 image 模态；`multimodal/image/voice/audio/video` 与 `grades.<dim>=0-5`
+均可写入。
 
-### 7.3 路由与守卫
+### 7.3 路由、能力等级守卫与启动期冻结
 
-- `recruit { stage, role?, requires?, agentOptions?, provider?, preset?, force? }` 解析路由并通过
-  `subagents.startActivation({ agentOptions })` 绑定；返回值带 `model/modelSource`。
-- 视觉守卫：`frontend` / `art` / `requires:['vision']` 要求目标模型 `supportsVision === true`
-  （未配置收费为未知，同样拒绝）；显式 recruit/管道策略无视觉候选时直接 `PRECONDITION_FAILED`，
-  **绝不静默降级**到 base/profile 路由。
-- 既有会话切换：`select_stage_model { stage, provider, model, role?, sessionId? }` 只在 idle
-  （非 RUN）允许，RUN/busy 返回 `CONFLICT`；无热切换、无排队。
-- 成员真实路由从 agent 投影 `status.model/modelInfo` 回写，而不是回显请求值。
+- **启动期冻结**：`launch` 接受 `requirements{multimodal?, modalities?{image,voice,audio,video}, grades?{coding,reasoning,aesthetic,writing,planning,toolUse}}`
+  （另保留 `requires` 别名），在 preflight 中计算并冻结 EXECUTE / VALIDATE 两个阶段（按角色）的最低要求与候选路由。
+  基础要求 = 显式 `requirements` ∪ `requires` ∪ 模板 `requires`；当 profile 声明了任一模型等级（或 `requirements` 被显式携带，
+  哪怕 `{}`，面板总是携带）时并入模板 `requirements` 的等级默认值，兼顾新 profile 默认严格与旧无等级 profile 的兼容。阶段要求 = 基础要求 ∪ 模板默认（如生效）
+  ∪ 角色默认（vision 角色要求 image）；EXECUTE 角色取 `args.role ?? template.role ?? default`，VALIDATE 取 `template.role ?? default`。
+  路由按「管道策略 > profile 矩阵 > 继承」解析，继承仅在要求为空时允许；策略已有候选但无人达标时硬失败，
+  **不回落 profile**。冻结结果写入 `state.modelRequirements`：
+  `{at, template, mode, templateDefaultsApplied, base, agents:{EXECUTE:{role,requirements,requirementsText,route,source},
+  VALIDATE:{...}}, assignments:{<sessionId>:{sessionId,stage,role,requirements,requirementsText,route,source,at}}}`，
+  随 `pipeline-state.json` 持久化/恢复，`status.modelRequirements` 回读；`status.modelCatalog` 暴露模型能力目录、
+  `status.launchTemplates` 暴露模板 `role/requires/requirements/description`。
+- **执行期只紧不松**：`recruit { stage, role?, requires?, agentOptions?, provider?, preset?, force?, requirements? }`
+  自动并入冻结计划中该阶段 agent 的 `requirements`、显式 `requires`、`recruit.requirements` 与角色默认；
+  候选必须逐项满足 `multimodal`、每个 `modalities.*` 与每个 `grades.<dim> >= min`。显式路由或管道策略候选不达标时
+  直接 `PRECONDITION_FAILED` 并在 `details` 给出 `missing/requirements/role/route`，**绝不静默降级**到 base/profile 路由；
+  无冻结计划且要求为空时维持继承。`recruit` 成功后记录 `state.modelRequirements.assignments[childId]`，
+  返回值与成员状态带 `modelAssignment`、`requirements/requirementsText`；`memberMeta.role` 记录解析后的角色。
+  `send_back`、自动 VALIDATE 等自动招募同样受冻结要求约束（无需重新传参）。
+- **视觉守卫兼容**：旧 `supportsVision:true` 归一化为 image 模态 + 多模态；`frontend` / `art` / `vision` / `design`
+  角色或 `requires:['vision']` 仍要求 image；仅支持文本的模型在要求 image 时失败（错误文本保留 `vision-capable` 说明）。
+  未在 profile 中声明的模型同样按 fail-closed 处理：有要求即拒绝，不会当作满足。
+- **策略与手动切换**：`set_model_policy` 校验主候选满足该阶段冻结要求 ∪ 角色默认（`fallback` 只保存、解析时按能力过滤），
+  不达标不写入；`select_stage_model { stage, provider, model, role?, sessionId? }` 在切换前按目标会话的
+  `assignment.role`/冻结 agent 角色/显式 `role`/`requires` 计算要求并校验，不达标返回 `PRECONDITION_FAILED`
+  且不改任何会话，成功后把 `assignments[sessionId]` 记为 `source:'manual'`；仅 idle（非 RUN）允许，RUN/busy 返回
+  `CONFLICT`；无热切换、无排队。
+- **成员真实路由**从 agent 投影 `status.model/modelInfo` 回写，而不是回显请求值；冻结要求映射走 `modelAssignment`。
 
 ### 7.4 分项计量/成本/预算
 
@@ -404,9 +449,20 @@ get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
 
 ### 7.5 面板
 
+- 启动条：`data-pm-launch-requirements-toggle`（open/closed）展开 `data-pm-launch-requirements-panel`；
+  含通用多模态 `data-pm-launch-multimodal`、细分 `data-pm-launch-modality`、六个等级下限
+  `data-pm-launch-grade`（0=不限、1–5=`≥N`）；摘要 `data-pm-launch-requirements-summary` 与
+  `data-pm-launch-template-defaults`（从 `status.launchTemplates[template].requirements` 推导默认等级）。
+  面板提交始终带 `requirements:{multimodal,modalities,grades}`（空对象也带），让后端在启动时冻结模板默认。
 - 成员卡：模型 chip（`data-pm-card-model`，title 带 provider/effort）、累计分项
-  （fresh / cached / 金额，未定价显示「未定价」或部分定价 `*`）、本轮 digest（fresh/cache/成本）。
+  （fresh / cached / 金额，未定价显示「未定价」或部分定价 `*`）、本轮 digest（fresh/cache/成本）；
+  模型 chip 后新增要求行 `data-pm-card-requirement` / `data-pm-card-model-source` / `data-pm-card-model-role`，
+  文案「要求 <detail|无额外下限> → <阶段策略|Profile 矩阵|招募|继承|手动>[ (role)]」。
 - 预算行：`fresh/max`、缓存读、金额（`data-pm-budget-cost`，未定价 `*`）、压力条；
   `data-pm-budget-breakdown-toggle` 展开 `data-pm-budget-stage-row` / `data-pm-budget-model-row`。
 - `data-pm-model-policy` 打开策略表单（stage/role/provider/model），保存/清除走同一
-  `set_model_policy` action（面板与 Console/RPC 等价）。
+  `set_model_policy` action（面板与 Console/RPC 等价）；新增冻结要求行
+  `data-pm-model-policy-frozen=<stage>` / `data-pm-model-policy-frozen-text`（要求 · 角色 · 路由/来源，ORCHESTRATE 与旧状态有说明文案）、
+  资格 `data-pm-model-policy-eligibility=eligible|missing|unclassified` 与能力目录 `data-pm-model-catalog`
+  行按钮 `data-pm-model-catalog-row=<routeKey>`（`eligible` / `selected` / `missing` 属性，点击填 provider/model）。
+- 策略表单/启动要求使用同一规则：通用多模态与细分模态互不推导，可同时要求；等级可任意组合。

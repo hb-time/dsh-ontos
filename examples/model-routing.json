@@ -2,21 +2,30 @@
   "version": 1,
   "currency": "USD",
   "pricingDisclaimer": "PLACEHOLDER estimates used to exercise maxCost/health gates. Replace input/output/cacheRead/cacheWrite with the actual billed per-1M rates before trusting money numbers.",
+  "capabilityDisclaimer": "Capabilities and 0-5 grades are operator-declared minimums for strict screening, not provider-certified benchmarks. Re-check them when providers/models change; ungraded dimensions fail grade requirements.",
   "models": {
     "opencode-go::deepseek-v4-pro": {
-      "supportsVision": false,
+      "multimodal": false,
+      "modalities": { "image": false, "voice": false, "audio": false, "video": false },
+      "grades": { "coding": 5, "reasoning": 5, "aesthetic": 3, "writing": 4, "planning": 5, "toolUse": 5 },
       "pricing": { "input": 0.27, "output": 1.1, "cacheRead": 0.07, "cacheWrite": 0.27 }
     },
     "opencode-go::qwen3.8-max": {
-      "supportsVision": true,
+      "multimodal": true,
+      "modalities": { "image": true, "voice": false, "audio": false, "video": false },
+      "grades": { "coding": 4, "reasoning": 4, "aesthetic": 5, "writing": 4, "planning": 4, "toolUse": 4 },
       "pricing": { "input": 0.4, "output": 1.2, "cacheRead": 0.08, "cacheWrite": 0.4 }
     },
     "minimax-cn::MiniMax-M4": {
-      "supportsVision": true,
+      "multimodal": true,
+      "modalities": { "image": true, "voice": false, "audio": false, "video": false },
+      "grades": { "coding": 3, "reasoning": 4, "aesthetic": 4, "writing": 4, "planning": 3, "toolUse": 3 },
       "pricing": { "input": 0.3, "output": 1.2, "cacheRead": 0.06, "cacheWrite": 0.3 }
     },
     "opencode-go::deepseek-v4.1-flash": {
-      "supportsVision": true,
+      "multimodal": true,
+      "modalities": { "image": true, "voice": false, "audio": false, "video": false },
+      "grades": { "coding": 4, "reasoning": 4, "aesthetic": 3, "writing": 4, "planning": 4, "toolUse": 4 },
       "pricing": { "input": 0.1, "output": 0.4, "cacheRead": 0.02, "cacheWrite": 0.1 }
     }
   },

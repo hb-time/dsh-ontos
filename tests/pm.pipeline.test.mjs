@@ -3140,6 +3140,265 @@ const MODEL_ROUTING_FIXTURE = {
   scenario.dispose()
 }
 
+// ── 6t. Requirement-driven model selection (capability taxonomy + frozen plan) ─
+// Multimodal is the first-class flag; image/voice/audio/video are concrete
+// switches; grades are 0-5 minimums. A route that cannot prove a frozen
+// minimum never receives the agent, and an explicit choice is never bypassed
+// silently.
+
+const CAPABILITY_ROUTING = {
+  currency: 'USD',
+  models: {
+    // Text-only coder: highest coding grade, no modalities.
+    'opencode-go::coder-max': { grades: { coding: 5, reasoning: 4, planning: 4, toolUse: 5 } },
+    // Cheap generalist: strong reasoning, weak coding, no modalities.
+    'opencode-go::general-mini': { grades: { coding: 2, reasoning: 5, aesthetic: 1, writing: 2 } },
+    // Omni model: image + voice + audio, strong aesthetic and coding.
+    'opencode-go::omni-pro': { modalities: { image: true, voice: true, audio: true }, grades: { coding: 4, reasoning: 4, aesthetic: 5, writing: 4 } },
+    // Legacy vision declaration still implies image + multimodal.
+    'opencode-go::legacy-vision': { supportsVision: true, grades: { aesthetic: 3 } },
+    // Voice-only multimodal model: no image capability at all.
+    'opencode-go::voice-small': { multimodal: true, modalities: { voice: true }, grades: { coding: 1, reasoning: 2 } },
+  },
+  roles: {
+    EXECUTE: [{ provider: 'opencode-go', model: 'coder-max' }],
+    VALIDATE: [{ provider: 'opencode-go', model: 'omni-pro' }],
+    'EXECUTE:frontend': [{ provider: 'opencode-go', model: 'omni-pro' }],
+    'EXECUTE:art': [{ provider: 'opencode-go', model: 'legacy-vision' }],
+    'EXECUTE:voice': [{ provider: 'opencode-go', model: 'voice-small' }],
+  },
+}
+
+{
+  // A. Capability catalogue, launch-time freeze, hard failures, policy/recruit/
+  // select enforcement, and persistence of the plan + member assignments.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-capability-plan-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const subagents = fakeSubagents()
+  const agents = fakeAgents(['root', 'sub'])
+  const scenario = buildHub(fakeCtx({ agents, sessionController: fakeController(), subagents }), [
+    sessionMatter('root', { title: 'Capability root' }), agentMatter('root'),
+  ], { stateFile: statePath, modelRouting: CAPABILITY_ROUTING })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const status0 = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const catalogOf = model => status0.modelCatalog?.models?.find(entry => entry.model === model)
+  const coder = catalogOf('coder-max')
+  const omni = catalogOf('omni-pro')
+  const voice = catalogOf('voice-small')
+  const legacyVision = catalogOf('legacy-vision')
+  check('P161', status0.launchTemplates?.coding?.requirements?.EXECUTE?.grades?.coding === 4
+    && status0.launchTemplates?.frontend?.requirements?.VALIDATE?.grades?.aesthetic === 4
+    && coder?.multimodal === false && Object.values(coder?.modalities ?? {}).every(value => value === false)
+    && coder?.grades?.coding === 5 && coder?.grades?.planning === 4
+    && omni?.multimodal === true && omni?.supportsVision === true
+    && omni?.modalities?.image === true && omni?.modalities?.voice === true && omni?.modalities?.audio === true
+    && omni?.modalities?.video === false && omni?.grades?.aesthetic === 5
+    && voice?.supportsVision === false && voice?.multimodal === true
+    && voice?.modalities?.voice === true && voice?.modalities?.image === false
+    && legacyVision?.supportsVision === true && legacyVision?.multimodal === true
+    && legacyVision?.modalities?.image === true,
+    JSON.stringify({ templates: status0.launchTemplates, coder, omni, voice, legacyVision }))
+
+  const badModality = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, {
+    goal: 'bad modality', mode: 'direct', template: 'coding', requirements: { modalities: { smell: true } },
+  })
+  const badGrade = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, {
+    goal: 'bad grade', mode: 'direct', template: 'coding', requirements: { grades: { coding: 9 } },
+  })
+  check('P161a', badModality.ok === false && badModality.code === 'INVALID_ARGUMENT'
+    && /unknown modality requirement: smell/.test(badModality.message)
+    && badGrade.ok === false && badGrade.code === 'INVALID_ARGUMENT'
+    && /grades\.coding must be an integer 0-5/.test(badGrade.message)
+    && subagents.activations.length === 0
+    && scenario.pipelineProvider.get(scenario.hub, 'root').status.goal === status0.goal,
+    JSON.stringify({ badModality, badGrade }))
+
+  // EXECUTE profile resolves to text-only coder-max; requiring image at launch
+  // must fail closed before any mutation or spawn.
+  const denied = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, {
+    goal: 'capability goal', mode: 'direct', template: 'coding', requirements: { modalities: { image: true } },
+  })
+  const afterDenied = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P161b', denied.ok === false && denied.code === 'PRECONDITION_FAILED'
+    && /vision-capable model required/.test(denied.message)
+    && afterDenied.goal === status0.goal && afterDenied.modelRequirements === null
+    && subagents.activations.length === 0,
+    JSON.stringify({ code: denied.code, message: denied.message, goal: afterDenied.goal, plan: afterDenied.modelRequirements, activations: subagents.activations.length }))
+
+  // Policy can pick a stronger route before launch; requirements are frozen:
+  // template defaults apply only when the caller supplies structured requirements.
+  const policy = await scenario.pipelineProvider.actions.set_model_policy(scenario.hub, matter.data, {
+    stage: 'EXECUTE', role: 'coding', provider: 'opencode-go', model: 'omni-pro',
+  })
+  const launched = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, {
+    goal: 'capability goal', mode: 'direct', template: 'coding', role: 'coding', requirements: { modalities: { image: true } },
+  })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const plan = status.modelRequirements
+  const techPrompt = subagents.activations[0]?.prompt?.[0]?.text ?? ''
+  check('P161c', policy.ok === true && launched.ok === true
+    && plan?.template === 'coding' && plan?.mode === 'direct' && plan?.templateDefaultsApplied === true
+    && plan?.base?.modalities?.image === true && plan?.base?.multimodal === false
+    && plan?.agents?.EXECUTE?.role === 'coding'
+    && plan?.agents?.EXECUTE?.requirements?.modalities?.image === true
+    && plan?.agents?.EXECUTE?.requirements?.grades?.coding === 4
+    && plan?.agents?.EXECUTE?.requirements?.grades?.reasoning === 4
+    && plan?.agents?.VALIDATE?.requirements?.grades?.coding === 3
+    && plan?.agents?.VALIDATE?.requirements?.grades?.reasoning === 4
+    && plan?.agents?.EXECUTE?.route?.model === 'omni-pro' && plan?.agents?.EXECUTE?.source === 'pipeline-policy'
+    && plan?.agents?.VALIDATE?.route?.model === 'omni-pro'
+    && plan?.assignments?.['recruit-1']?.role === 'coding'
+    && plan?.assignments?.['recruit-1']?.route?.model === 'omni-pro'
+    && plan?.assignments?.['recruit-1']?.requirements?.modalities?.image === true
+    && plan?.assignments?.['recruit-1']?.requirements?.grades?.coding === 4
+    && launched.data?.modelRequirements?.agents?.EXECUTE?.route?.model === 'omni-pro'
+    && subagents.activations[0]?.agentOptions?.model === 'omni-pro'
+    && techPrompt.includes('[model requirement mapping]') && techPrompt.includes('frozen required capabilities: image, coding>=4, reasoning>=4')
+    && techPrompt.includes('assigned route: opencode-go/omni-pro (pipeline-policy)'),
+    JSON.stringify({ policy: policy.data, plan, assignment: plan?.assignments?.['recruit-1'], launched, prompt: techPrompt, options: subagents.activations[0]?.agentOptions }))
+
+  // A weaker policy is rejected against the frozen stage minimums; the primary
+  // policy stays intact. A weaker explicit recruit route is rejected too.
+  const weakPolicy = await scenario.pipelineProvider.actions.set_model_policy(scenario.hub, matter.data, {
+    stage: 'EXECUTE', role: 'coding', provider: 'opencode-go', model: 'coder-max',
+  })
+  const weakExplicit = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, agentOptions: { provider: 'opencode-go', model: 'coder-max' },
+  })
+  const tightened = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, requirements: { modalities: { video: true } },
+    agentOptions: { provider: 'opencode-go', model: 'omni-pro' },
+  })
+  const afterHardening = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  check('P161d', weakPolicy.ok === false && weakPolicy.code === 'PRECONDITION_FAILED'
+    && /frozen stage requirements/.test(weakPolicy.message) && /missing: image/.test(weakPolicy.message)
+    && afterHardening.modelPolicies?.EXECUTE?.coding?.model === 'omni-pro'
+    && weakExplicit.ok === false && weakExplicit.code === 'PRECONDITION_FAILED'
+    && /explicit recruit route opencode-go::coder-max/.test(weakExplicit.message)
+    && /vision-capable model required/.test(weakExplicit.message)
+    && tightened.ok === false && tightened.code === 'PRECONDITION_FAILED'
+    && /explicit recruit route opencode-go::omni-pro/.test(tightened.message)
+    && /video/.test(tightened.message)
+    && subagents.activations.length === 1,
+    JSON.stringify({ weakPolicy, weakExplicit, tightened, policies: afterHardening.modelPolicies, activations: subagents.activations.length }))
+
+  // A role-specific profile route cannot bypass the frozen stage minimum; a
+  // matching recruit records its own agent binding and renders it in the prompt.
+  const voiceRole = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, role: 'voice', title: '语音 · 通道测试',
+  })
+  const okRecruit = await scenario.pipelineProvider.actions.recruit(scenario.hub, matter.data, {
+    stage: 'EXECUTE', force: true, title: '编码 · 第二轮覆盖',
+  })
+  const selectDenied = await scenario.pipelineProvider.actions.select_stage_model(scenario.hub, matter.data, {
+    stage: 'EXECUTE', sessionId: 'sub', provider: 'opencode-go', model: 'coder-max',
+  })
+  const afterSelect = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const secondPrompt = subagents.activations.at(-1)?.prompt?.[0]?.text ?? ''
+  check('P161e', voiceRole.ok === false && voiceRole.code === 'PRECONDITION_FAILED'
+    && /voice-small|vision-capable|image/.test(voiceRole.message)
+    && okRecruit.ok === true && okRecruit.data?.model === 'opencode-go::omni-pro'
+    && okRecruit.data?.role === 'coding'
+    && okRecruit.data?.requirements?.grades?.coding === 4
+    && okRecruit.data?.modelAssignment?.stage === 'EXECUTE'
+    && okRecruit.data?.modelAssignment?.route?.model === 'omni-pro'
+    && secondPrompt.includes('assigned route: opencode-go/omni-pro (pipeline-policy)')
+    && selectDenied.ok === false && selectDenied.code === 'PRECONDITION_FAILED'
+    && /frozen requirements/.test(selectDenied.message) && /missing: image/.test(selectDenied.message)
+    && agents.selections.length === 0
+    && afterSelect.modelRequirements?.assignments?.['recruit-2']?.route?.model === 'omni-pro'
+    && afterSelect.modelRequirements?.assignments?.['sub'] === undefined,
+    JSON.stringify({ voiceRole, okRecruit: okRecruit.data, selectDenied, selections: agents.selections, assignments: afterSelect.modelRequirements?.assignments }))
+
+  scenario.flush()
+  scenario.dispose()
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController() }), mainSeeds,
+    { stateFile: statePath, modelRouting: CAPABILITY_ROUTING })
+  const restored = reader.pipelineProvider.get(reader.hub, 'root').status
+  const restoredPlan = restored.modelRequirements
+  check('P161f', restoredPlan?.template === 'coding' && restoredPlan?.templateDefaultsApplied === true
+    && restoredPlan?.base?.modalities?.image === true
+    && restoredPlan?.agents?.EXECUTE?.requirements?.grades?.coding === 4
+    && restoredPlan?.agents?.EXECUTE?.route?.model === 'omni-pro'
+    && restoredPlan?.assignments?.['recruit-1']?.route?.model === 'omni-pro'
+    && restoredPlan?.assignments?.['recruit-1']?.role === 'coding'
+    && restoredPlan?.assignments?.['recruit-2']?.stage === 'EXECUTE'
+    && restored.modelPolicies?.EXECUTE?.coding?.model === 'omni-pro',
+    JSON.stringify({ plan: restoredPlan, policies: restored.modelPolicies }))
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // B. Voice-only multimodal model: multimodal=true + voice=true is enough when
+  // image is not required; the plan never implicitly demands vision for a
+  // non-visual role.
+  const subagents = fakeSubagents()
+  const scenario = buildHub(fakeCtx({ agents: fakeAgents(['root']), sessionController: fakeController(), subagents }), [
+    sessionMatter('root', { title: 'Voice root' }), agentMatter('root'),
+  ], { modelRouting: CAPABILITY_ROUTING })
+  await scenario.hub.sync({}, { force: true })
+  const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+  const launched = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, {
+    goal: 'voice goal', mode: 'direct', role: 'voice', requirements: { multimodal: true, modalities: { voice: true } },
+  })
+  const status = scenario.pipelineProvider.get(scenario.hub, 'root').status
+  const plan = status.modelRequirements
+  check('P162', launched.ok === true
+    && launched.data?.model === 'opencode-go::voice-small'
+    && subagents.activations[0]?.agentOptions?.model === 'voice-small'
+    && plan?.template === null && plan?.templateDefaultsApplied === true
+    && plan?.base?.multimodal === true && plan?.base?.modalities?.voice === true
+    && plan?.base?.modalities?.image === undefined
+    && plan?.agents?.EXECUTE?.role === 'voice'
+    && plan?.agents?.EXECUTE?.requirements?.multimodal === true
+    && plan?.agents?.EXECUTE?.requirements?.modalities?.voice === true
+    && plan?.agents?.EXECUTE?.route?.model === 'voice-small' && plan?.agents?.EXECUTE?.source === 'profile'
+    && plan?.assignments?.['recruit-1']?.route?.model === 'voice-small'
+    && plan?.assignments?.['recruit-1']?.requirementsText === 'multimodal, voice',
+    JSON.stringify({ data: launched.data, plan, options: subagents.activations[0]?.agentOptions }))
+  scenario.dispose()
+}
+
+{
+  // The shipped example profile must support every launch template out of the
+  // box: a graded profile applies template defaults even without an explicit
+  // requirements document, while legacy ungraded profiles stay compatible.
+  const exampleRouting = JSON.parse(readFileSync(new URL('../examples/model-routing.json', import.meta.url), 'utf8'))
+  const cases = [
+    { template: 'coding', execute: 'deepseek-v4-pro', validate: 'MiniMax-M4' },
+    { template: 'frontend', execute: 'qwen3.8-max', validate: 'MiniMax-M4' },
+    { template: 'research', execute: 'deepseek-v4-pro', validate: 'MiniMax-M4' },
+  ]
+  const mapped = []
+  for (const item of cases) {
+    const controller = fakeController()
+    const scenario = buildHub(fakeCtx({
+      agents: fakeAgents(['root']), sessionController: controller, subagents: fakeSubagents(),
+    }), [
+      sessionMatter('root', { title: 'Profile root' }), agentMatter('root'),
+    ], { modelRouting: exampleRouting })
+    await scenario.hub.sync({}, { force: true })
+    const matter = await scenario.hub.get(makeUri('pipeline', 'root'))
+    const launched = await scenario.pipelineProvider.actions.launch(scenario.hub, matter.data, {
+      goal: `profile ${item.template}`, template: item.template, mode: 'orchestrate',
+    })
+    const plan = scenario.pipelineProvider.get(scenario.hub, 'root').status.modelRequirements
+    mapped.push({
+      template: item.template,
+      ok: launched.ok === true
+        && plan?.templateDefaultsApplied === true
+        && plan?.agents?.EXECUTE?.route?.model === item.execute
+        && plan?.agents?.EXECUTE?.source === 'profile'
+        && plan?.agents?.VALIDATE?.route?.model === item.validate
+        && plan?.agents?.VALIDATE?.source === 'profile',
+    })
+    scenario.dispose()
+  }
+  check('P163', mapped.every(item => item.ok), JSON.stringify(mapped))
+}
+
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length
 assert.equal(passed, results.length, `${results.length - passed} pipeline checks failed`)

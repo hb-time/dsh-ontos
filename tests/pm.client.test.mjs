@@ -4978,6 +4978,184 @@ function makeLocaleFace(active) {
       drainTimers()
       await flush()
     }
+    // K285: launch needs are explicit at build start, from the bar itself.
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      goal: 'Ship launch requirements',
+      stages: { EXECUTE: { state: 'idle', sessions: [] }, VALIDATE: { state: 'idle', sessions: [] } },
+      launchTemplates: { coding: { requirements: {
+        EXECUTE: { grades: { coding: 3 } },
+        VALIDATE: { modalities: { image: true } },
+      } } },
+    })] })
+    drainTimers()
+    await flush()
+    const reqLaunchBefore = renderTools()
+    const reqToggleBefore = findAll(reqLaunchBefore, node => node.props?.['data-pm-launch-requirements-toggle'] !== undefined)[0]
+    const reqSubmit = findAll(reqLaunchBefore, node => node.props?.['data-pm-launch-submit'] !== undefined)[0]
+    const reqLaunchMode = findAll(reqLaunchBefore, node => node.props?.['data-pm-pipeline-launchbar'] !== undefined)[0]?.props['data-pm-pipeline-launchbar']
+    reqToggleBefore.props.onClick({ stopPropagation() {} })
+    await flush()
+    const reqOpenedTree = renderTools()
+    const reqPanel = findAll(reqOpenedTree, node => node.props?.['data-pm-launch-requirements-panel'] === '1')[0]
+    const reqToggleOpen = findAll(reqOpenedTree, node => node.props?.['data-pm-launch-requirements-toggle'] !== undefined)[0]
+    const reqTemplateDefaults = findAll(reqOpenedTree, node => node.props?.['data-pm-launch-template-defaults'] !== undefined)[0]
+    findAll(reqOpenedTree, node => node.props?.['data-pm-launch-multimodal'] !== undefined)[0].props.onChange({ target: { checked: true } })
+    findAll(reqOpenedTree, node => node.props?.['data-pm-launch-modality'] === 'image')[0].props.onChange({ target: { checked: true } })
+    findAll(reqOpenedTree, node => node.props?.['data-pm-launch-grade'] === 'coding')[0].props.onChange({ target: { value: '4' } })
+    await flush()
+    const reqFilledTree = renderTools()
+    const reqSummary = findAll(reqFilledTree, node => node.props?.['data-pm-launch-requirements-summary'] !== undefined)[0]
+    const reqLaunchArgsBefore = calls.length
+    findAll(reqFilledTree, node => node.props?.['data-pm-launch-submit'] !== undefined)[0].props.onClick()
+    await flush()
+    const reqLaunchCall = calls.slice(reqLaunchArgsBefore).find(call => call.body.args?.action === 'launch')
+    const reqLaunchArgs = reqLaunchCall?.body.args?.args ?? {}
+    check('K285', reqToggleBefore?.props['data-pm-launch-requirements-toggle'] === 'closed'
+      && reqToggleOpen?.props['data-pm-launch-requirements-toggle'] === 'open'
+      && reqPanel !== undefined && reqSubmit?.props['data-pm-launch-submit'] === reqLaunchMode
+      && /Execute code≥3/i.test(textOf(reqTemplateDefaults ?? {})) && /Validate img/i.test(textOf(reqTemplateDefaults ?? {}))
+      && textOf(reqSummary ?? {}) === 'Needs: multimodal · image · coding ≥4'
+      && reqLaunchCall?.body.args.args?.mode === reqLaunchMode
+      && reqLaunchCall?.body.args.args?.template === 'coding'
+      && JSON.stringify(reqLaunchArgs.requirements) === JSON.stringify({ multimodal: true, modalities: { image: true }, grades: { coding: 4 } }),
+      `toggle=${reqToggleBefore?.props['data-pm-launch-requirements-toggle']}->${reqToggleOpen?.props['data-pm-launch-requirements-toggle']} defaults=${JSON.stringify(textOf(reqTemplateDefaults ?? {}))} summary=${JSON.stringify(textOf(reqSummary ?? {}))} args=${JSON.stringify(reqLaunchArgs)}`)
+    void reqPanel
+
+    // K285b: the policy editor shows the frozen EXECUTE/VALIDATE needs and
+    // classifies catalog rows against the selected stage's frozen requirements.
+    const reqPolicyPipeline = pipelineOf({
+      modelRequirements: {
+        template: 'coding', mode: 'direct',
+        agents: {
+          EXECUTE: {
+            role: 'coding', source: 'profile', route: { provider: 'acme', model: 'coder-1' },
+            requirements: { multimodal: false, modalities: {}, grades: { coding: 4 } },
+          },
+          VALIDATE: {
+            role: 'default', source: 'inherit',
+            requirements: { multimodal: false, modalities: { image: true }, grades: { aesthetic: 3 } },
+          },
+        },
+        assignments: {},
+      },
+      modelCatalog: {
+        currency: 'USD',
+        models: [
+          { routeKey: 'acme/coder-1', provider: 'acme', model: 'coder-1', multimodal: false, modalities: {}, grades: { coding: 5, reasoning: 4, aesthetic: 5 }, priced: true },
+          { routeKey: 'acme/general-1', provider: 'acme', model: 'general-1', multimodal: true, modalities: { image: true }, grades: { coding: 2, reasoning: 3, aesthetic: 2 }, priced: true },
+        ],
+      },
+      modelPolicies: { EXECUTE: { default: { provider: 'acme', model: 'coder-1' } } },
+    })
+    states.tools[0] = laneState({ pipelines: [reqPolicyPipeline] })
+    drainTimers()
+    await flush()
+    findAll(renderTools(), node => node.props?.['data-pm-config-open'] !== undefined)[0].props.onClick()
+    await flush()
+    const reqConfigDrawer = findAll(renderTools(), node => node.props?.['data-pm-inspector'] !== undefined)[0]
+    let reqPolicyTree = renderTools()
+    let reqPolicyForm = findAll(reqPolicyTree, node => node.props?.['data-pm-model-policy-form'] !== undefined)[0]
+    if (reqPolicyForm === undefined) {
+      // The config effect opens the form synchronously in a real browser; the
+      // stub does not re-run effects, so probe false hook slots for its flag.
+      const reqPolicySlot = (() => {
+        const candidates = states.tools.map((entry, slot) => (entry === false ? slot : -1)).filter(slot => slot >= 0)
+        for (const slot of candidates) {
+          const saved = states.tools[slot]
+          states.tools[slot] = true
+          try {
+            if (findAll(renderTools(), node => node.props?.['data-pm-model-policy-form'] !== undefined).length === 1) {
+              states.tools[slot] = saved
+              return slot
+            }
+          } catch { /* candidate slot is not the policy open flag */ }
+          states.tools[slot] = saved
+        }
+        return -1
+      })()
+      if (reqPolicySlot >= 0) states.tools[reqPolicySlot] = true
+      await flush()
+      reqPolicyTree = renderTools()
+      reqPolicyForm = findAll(reqPolicyTree, node => node.props?.['data-pm-model-policy-form'] !== undefined)[0]
+    }
+    const reqFrozen = findAll(reqPolicyTree, node => node.props?.['data-pm-model-policy-frozen'] !== undefined)[0]
+    const reqFrozenText = findAll(reqPolicyTree, node => node.props?.['data-pm-model-policy-frozen-text'] !== undefined)[0]
+    const reqRowsBefore = findAll(reqPolicyTree, node => node.props?.['data-pm-model-catalog-row'] !== undefined)
+    const reqEligibilityBefore = findAll(reqPolicyTree, node => node.props?.['data-pm-model-policy-eligibility'] !== undefined)[0]
+    findAll(reqPolicyTree, node => node.props?.['data-pm-model-catalog-row'] === 'acme/general-1')[0].props.onClick()
+    await flush()
+    const reqGeneralTree = renderTools()
+    const reqGeneralRow = findAll(reqGeneralTree, node => node.props?.['data-pm-model-catalog-row'] === 'acme/general-1')[0]
+    const reqCoderRow = findAll(reqGeneralTree, node => node.props?.['data-pm-model-catalog-row'] === 'acme/coder-1')[0]
+    const reqMissingEligibility = findAll(reqGeneralTree, node => node.props?.['data-pm-model-policy-eligibility'] !== undefined)[0]
+    findAll(reqGeneralTree, node => node.props?.['data-pm-model-catalog-row'] === 'acme/coder-1')[0].props.onClick()
+    await flush()
+    const reqCoderTree = renderTools()
+    const reqEligibleEligibility = findAll(reqCoderTree, node => node.props?.['data-pm-model-policy-eligibility'] !== undefined)[0]
+    findAll(reqCoderTree, node => node.props?.['data-pm-model-policy-stage'] !== undefined)[0].props.onChange({ target: { value: 'VALIDATE' } })
+    await flush()
+    const reqValidateTree = renderTools()
+    const reqValidateFrozen = findAll(reqValidateTree, node => node.props?.['data-pm-model-policy-frozen'] !== undefined)[0]
+    const reqValidateFrozenText = findAll(reqValidateTree, node => node.props?.['data-pm-model-policy-frozen-text'] !== undefined)[0]
+    const reqValidateEligibility = findAll(reqValidateTree, node => node.props?.['data-pm-model-policy-eligibility'] !== undefined)[0]
+    check('K285b', reqConfigDrawer?.props['data-pm-inspector'] === 'config'
+      && reqFrozen?.props['data-pm-model-policy-frozen'] === 'EXECUTE'
+      && textOf(reqFrozenText ?? {}) === 'coding ≥4 · coding · acme/coder-1'
+      && reqEligibilityBefore?.props['data-pm-model-policy-eligibility'] === 'unclassified'
+      && reqRowsBefore.map(node => `${node.props['data-pm-model-catalog-row']}:${node.props['data-pm-model-catalog-eligible']}`).join(',') === 'acme/coder-1:1,acme/general-1:0'
+      && reqGeneralRow?.props['data-pm-model-catalog-selected'] === '1'
+      && reqCoderRow?.props['data-pm-model-catalog-selected'] === undefined
+      && reqMissingEligibility?.props['data-pm-model-policy-eligibility'] === 'missing'
+      && /^Missing: coding ≥4$/.test(textOf(reqMissingEligibility ?? {}))
+      && reqEligibleEligibility?.props['data-pm-model-policy-eligibility'] === 'eligible'
+      && /^Meets EXECUTE frozen needs$/.test(textOf(reqEligibleEligibility ?? {}))
+      && reqValidateFrozen?.props['data-pm-model-policy-frozen'] === 'VALIDATE'
+      && textOf(reqValidateFrozenText ?? {}) === 'image · aesthetic ≥3 · default · inherit'
+      && reqValidateEligibility?.props['data-pm-model-policy-eligibility'] === 'missing'
+      && /^Missing: image$/.test(textOf(reqValidateEligibility ?? {})),
+      `frozen=${JSON.stringify(textOf(reqFrozenText ?? {}))} rows=${reqRowsBefore.map(node => `${node.props['data-pm-model-catalog-row']}:${node.props['data-pm-model-catalog-eligible']}`).join(',')} missing=${JSON.stringify(textOf(reqMissingEligibility ?? {}))} eligible=${JSON.stringify(textOf(reqEligibleEligibility ?? {}))} validate=${JSON.stringify(textOf(reqValidateFrozenText ?? {}))}/${JSON.stringify(textOf(reqValidateEligibility ?? {}))}`)
+    findAll(reqValidateTree, node => node.props?.['data-pm-inspector-close'] !== undefined)[0].props.onClick()
+    await flush()
+
+    // K285c: each card shows the frozen need it was bound to, the route source,
+    // and the role; an empty requirement still says "no minimums".
+    states.tools[0] = laneState({
+      items: [...items,
+        { id: 's-req', status: { lane: 'RUN', title: 'Req card' } },
+        { id: 's-req-none', status: { lane: 'RUN', title: 'Free card' } }],
+      total: items.length + 2,
+      pipelines: [pipelineOf({ stages: {
+      EXECUTE: { state: 'running', sessions: [
+        { sessionId: 's-req', title: 'Req card', state: 'running', live: true, origin: 'root', model: 'acme/coder-1',
+          modelInfo: { provider: 'acme', model: 'coder-1', reasoningEffort: 'high' },
+          modelAssignment: { sessionId: 's-req', stage: 'EXECUTE', role: 'coding',
+            requirements: { multimodal: true, modalities: { image: true }, grades: { coding: 4, aesthetic: 3 } },
+            requirementsText: 'multimodal + image, coding>=4, aesthetic>=3',
+            route: { provider: 'acme', model: 'coder-1' }, source: 'profile', at: timelineNow } },
+        { sessionId: 's-req-none', title: 'Free card', state: 'running', live: true, origin: 'root', model: 'acme/coder-1',
+          modelInfo: { provider: 'acme', model: 'coder-1' },
+          modelAssignment: { sessionId: 's-req-none', stage: 'EXECUTE', role: 'default', requirements: {}, requirementsText: 'none', source: 'inherit', at: timelineNow } },
+      ] },
+    } })] })
+    drainTimers()
+    await flush()
+    const reqCardsTree = renderTools()
+    const reqCard = cardOf(reqCardsTree, 's-req')
+    const reqNoneCard = cardOf(reqCardsTree, 's-req-none')
+    const reqCardRow = findAll(reqCard ?? {}, node => node.props?.['data-pm-card-requirement'] !== undefined)[0]
+    const reqNoneRow = findAll(reqNoneCard ?? {}, node => node.props?.['data-pm-card-requirement'] !== undefined)[0]
+    check('K285c', reqCardRow?.props['data-pm-card-requirement'] === 'multimodal · image · coding ≥4 · aesthetic ≥3'
+      && reqCardRow?.props['data-pm-card-model-source'] === 'profile'
+      && reqCardRow?.props['data-pm-card-model-role'] === 'coding'
+      && textOf(reqCardRow ?? {}) === 'Req multimodal · image · coding ≥4 · aesthetic ≥3 → profile (coding)'
+      && reqNoneRow?.props['data-pm-card-requirement'] === ''
+      && reqNoneRow?.props['data-pm-card-model-source'] === 'inherit'
+      && reqNoneRow?.props['data-pm-card-model-role'] === 'default'
+      && textOf(reqNoneRow ?? {}) === 'Req no minimums → inherit',
+      `card=${reqCard !== undefined} cardText=${JSON.stringify(textOf(reqCard ?? {}).slice(0, 240))} req=${JSON.stringify(textOf(reqCardRow ?? {}))} source=${reqCardRow?.props['data-pm-card-model-source']} role=${reqCardRow?.props['data-pm-card-model-role']} none=${JSON.stringify(textOf(reqNoneRow ?? {}))}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
     // ── compact IA: drawer modes, topbar, collapsed zones, geometry ────────
     // K274: the four drawer modes share one slot and never stack.
     states.tools[0] = laneState({ pipelines: [pipelineOf({})] })

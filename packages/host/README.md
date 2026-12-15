@@ -216,38 +216,57 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 - 编排：`pm(verb:"plan", text:"load skill programmatter")` → 审阅 `maxRisk` → `pm(verb:"exec", planId:"pl-1")`。
 - 技能：任务匹配 PM 化场景时 Agent 会自动加载 `programmatter`，也可输入 `/programmatter`。
 
-## 阶段模型路由与分项成本（Phase 1）
+## 阶段模型路由、能力等级与分项成本（Phase 1/2）
 
 profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见 `examples/model-routing.json`）：
-`models` 声明每个路由的 `supportsVision` 与每 1M token 的 `input/output/cacheRead/cacheWrite`
+`models` 声明每个路由的能力与每 1M token 的 `input/output/cacheRead/cacheWrite`
 价格（`null` 或省略 = 未定价，账本会标 `costIncomplete`；仓库示例中的数字是**占位估算值**，
 只用于把 `maxCost` 闸门跑真，上线前必须换成实际账单单价），`roles` 声明阶段/角色默认模型。
-文件缺失或损坏时 recruit 继续继承父 Agent 模型，不阻塞插件激活。
+能力字段：`multimodal`（通用多模态）、`modalities{image,voice,audio,video}` 细分模态、0–5 等级
+`grades{coding,reasoning,aesthetic,writing,planning,toolUse}`；旧 `supportsVision:true` 兼容为
+`image` + 多模态，任一细化模态为 true 也自动视为多模态；等级省略即未分级，被要求等级时按不满足处理。
+维度含义：`coding` 代码实现/调试，`reasoning` 分析推理，`aesthetic` 视觉/界面/文案审美，`writing` 文档与表达，
+`planning` 任务分解/编排，`toolUse` 工具调用/执行。这些能力与等级都是运营方声明的最低门槛（不是供应商认证基准）；
+`pricingDisclaimer`/`capabilityDisclaimer` 只是说明字段，不参与解析。文件缺失或损坏时 recruit 继续继承父 Agent 模型，不阻塞插件激活。
 
 ```json
 {
   "currency": "USD",
   "models": {
-    "opencode-go::qwen3.8-max": { "supportsVision": true, "pricing": { "input": 1, "output": 4, "cacheRead": 0.2, "cacheWrite": 1 } }
+    "opencode-go::qwen3.8-max": {
+      "multimodal": true,
+      "modalities": { "image": true, "voice": false },
+      "grades": { "coding": 4, "reasoning": 4, "aesthetic": 5, "writing": 4, "planning": 4, "toolUse": 4 },
+      "pricing": { "input": 1, "output": 4, "cacheRead": 0.2, "cacheWrite": 1 }
+    }
   },
   "roles": { "EXECUTE:frontend": [{ "provider": "opencode-go", "model": "qwen3.8-max" }] }
 }
 ```
 
+- 启动期冻结：`launch {goal, mode?, template?, role?, requires?, requirements?{multimodal, modalities, grades}}`
+  在 preflight 计算并冻结 EXECUTE/VALIDATE 各角色最低要求与候选路由到 `state.modelRequirements`
+  （基础要求 ∪ 模板默认（profile 声明了等级，或显式携带 `requirements` 时；面板总是携带）∪ 角色默认；`requires:['vision']` 等价 image）。
+  失败在写入 goal/契约/策略之前返回；成功响应带 `modelRequirements`，启动提示与成员 `modelAssignment` 映射同一份计划。
+  策略已有候选但无人达标时硬失败，不回落 profile；仅要求为空才允许继承。
 - 单管道覆写：`invoke pm://dsh/pipeline/<root> set_model_policy {stage, role?, provider, model, reasoningEffort?, fallback?}`；
-  优先级 `recruit 显式 > 管道策略 > profile 矩阵 > 父模型`。
-- 招募：`recruit {stage, role?, requires?, agentOptions?}`；`agentOptions` 只透传
-  `provider/model/reasoningEffort`（`maxTokens` 是单次补全上限，不是管道预算）。
-- 视觉守卫：`frontend`/`art`/`requires:['vision']` 要求 `supportsVision === true`；显式或管道策略无视觉候选直接
-  `PRECONDITION_FAILED`，不会静默回退。已有会话用 `select_stage_model` 切模型，仅 idle（RUN 返回 CONFLICT）。
+  主候选必须满足该阶段冻结要求 + 角色默认，`fallback` 只保存、解析时按能力过滤；
+  优先级 `recruit 显式 > 管道策略 > profile 矩阵 > 父模型`（要求是叠加的过滤条件，不改变层级）。
+- 招募：`recruit {stage, role?, requires?, agentOptions?, requirements?}`；自动并入冻结计划中该阶段要求、
+  角色默认（vision 角色要求 image）与显式要求；`agentOptions` 只透传 `provider/model/reasoningEffort`
+  （`maxTokens` 是单次补全上限，不是管道预算）。显式/策略候选不达标返回 `PRECONDITION_FAILED` 并给出 missing 原因，
+  绝不静默降级；`send_back`、自动 VALIDATE 等续派无需重复传参也受冻结要求约束。
+- 手动切换：已有会话用 `select_stage_model` 切模型，切换前按目标会话/角色要求校验，不达标不改变任何会话；
+  仅 idle（RUN 返回 CONFLICT），成功后记录 `source:'manual'` 的会议要求映射。
 - 计量：input 为未缓存输入，cacheRead/cacheWrite 独立，reasoning 是 output 子集故不重复计价；
   `fresh = input + cacheWrite + output`，预算 `maxTokens` 用 fresh，缓存读单独展示。
-- 面板：成员卡模型 chip/分项金额，预算行 fresh/缓存读/金额与可展开的分阶段、分模型明细；
-  `data-pm-model-policy` 打开策略编辑器。
+- 面板：成员卡模型 chip/分项金额/要求→来源行，预算行 fresh/缓存读/金额与可展开的分阶段、分模型明细；
+  启动条要求面板（通用多模态 + 细分模态 + 六等级下限）与模板默认提示；`data-pm-model-policy` 打开策略编辑器，
+  展示冻结要求、能力目录与逐模型资格（✓/Missing），启动条提交始终携带 `requirements`。
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1348 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **19 套、1352 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 19 套全跑，逐套打印一行摘要
@@ -257,14 +276,14 @@ node tests/pm.conformance.mjs         # 单套
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
 | `pm.conformance.mjs` | 78/78 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
-| `pm.client.test.mjs` | 451/451 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
+| `pm.client.test.mjs` | 454/454 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析（含引号参数与 `k:=<urlencoded-json>` 结构化 payload）、块命令、计划预检、回环端点与令牌鉴权 |
 | `pm.lanes.test.mjs` | 50/50 | 泳道派生、决定追踪器（含 prepend 回归）、humanOnly 策略、provider 生命周期 |
 | `pm.journey.test.mjs` | 10/10 | 端到端（纯 PM verbs）：目标/契约、stage 分配/推进/提供信息、send_back nudge、工件 draft/write/commit(humanVerified)、pass、terminate 与只读归档 |
-| `pm.pipeline.test.mjs` | 278/278 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
+| `pm.pipeline.test.mjs` | 287/287 | 五阶段派生、assign/release/advance（含 turn budget 闸门/onExceeded 策略与阶段契约注入）、只读归档、pause/resume、set_contract、verdict 验证门、活动时钟、pipe send/deliver（含 seq 单条投递、HUMAN 终端即投递）、MCP server probe/restart（UI）、健康判定、dsh/stage 对象（provide/verdict）、artifact write/commit/discard、状态持久化与恢复、token+tool-call 计量（usage/tool.cal 拉取 + 三档预算闸门 + 持久化）、VALIDATE 自审拦截与 set_policy 只读 preset 招募、管道环未投递保护与 overflow 审计、高价值动作立即落盘、推进拒绝有界重试、knownSessions 上限 500 的 FIFO 淘汰、`meters` 增量水位线持久化、pipeline/stage 的 workspace 归属（session workspaceId + workspace 行 sessionIds 回退）、stage 成员的 per-session tokens/toolCalls 计量与末轮 lastRun 摘要（含持久化恢复）、pipeline 只为顶层会话派生、TOOLS start/end 配对与 agent-lane 运行判定（active/recent 分离，P136）、健康度与预算同阈值（P137）、有界巡航（set_cruise/runCruise 自动接力与自动打回，P133–P134b）、急停 interrupt 经 controller.cancel（P135–P135b）、降级与 dispose |
 | `pm.executions.test.mjs` | 37/37 | 执行记录写入/查询/轮转、四类入口埋点 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.monitor.test.mjs` | 29/29 | monitor 快照、alerts、探针/指标端点、approvals 指标 |

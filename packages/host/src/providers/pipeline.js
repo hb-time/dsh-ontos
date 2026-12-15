@@ -49,11 +49,30 @@ const DISPLAY_NAME_MAX = 16
 const STAGE_BASE_LABELS = { ORCHESTRATE: '编排', EXECUTE: '执行体', VALIDATE: '只读验收' }
 const ROLE_LABELS = { default: '执行体', coding: '编码', frontend: '前端', art: '美术', vision: '视觉', design: '设计' }
 
+/**
+ * First-class capability taxonomy for model selection. A model has one primary
+ * multimodal flag plus concrete modality switches; grades are 0-5 levels over
+ * fixed dimensions. Requirements are minimums, never preferences: a route that
+ * cannot prove a requirement is rejected rather than silently downgraded.
+ */
+const MODALITY_KEYS = Object.freeze(['image', 'voice', 'audio', 'video'])
+const GRADE_DIMENSIONS = Object.freeze(['coding', 'reasoning', 'aesthetic', 'writing', 'planning', 'toolUse'])
+const MAX_GRADE = 5
+const GRADE_DIMENSION_RE = /^[a-z][a-zA-Z0-9]*$/
+const GRADE_LABELS_ZH = Object.freeze({
+  coding: '编码', reasoning: '推理', aesthetic: '审美', writing: '写作', planning: '规划', toolUse: '工具调用',
+})
+const MODALITY_LABELS_ZH = Object.freeze({ image: '图片', voice: '语音', audio: '音频', video: '视频' })
+
 /** Minimal first-launch templates; they only fill EMPTY contracts. */
 const LAUNCH_TEMPLATES = Object.freeze({
   coding: {
     role: 'coding',
     requires: [],
+    requirements: {
+      EXECUTE: { grades: { coding: 4, reasoning: 4 } },
+      VALIDATE: { grades: { reasoning: 4, coding: 3 } },
+    },
     description: '编码实现：可运行代码、构建/测试通过、无回归',
     contracts: {
       EXECUTE: { input: '编码任务与验收标准', output: '可运行的代码变更与变更说明', acceptance: '构建/测试通过，无回归' },
@@ -63,6 +82,10 @@ const LAUNCH_TEMPLATES = Object.freeze({
   frontend: {
     role: 'frontend',
     requires: ['vision'],
+    requirements: {
+      EXECUTE: { grades: { coding: 3, aesthetic: 4 } },
+      VALIDATE: { grades: { aesthetic: 4 } },
+    },
     description: '前端/视觉：界面与视觉产出，必须使用视觉能力模型做只读验收',
     contracts: {
       EXECUTE: { input: '界面/交互/视觉任务', output: '可运行的界面实现与视觉截图/说明', acceptance: '界面可运行，视觉与交互符合验收标准' },
@@ -72,6 +95,10 @@ const LAUNCH_TEMPLATES = Object.freeze({
   research: {
     role: 'default',
     requires: [],
+    requirements: {
+      EXECUTE: { grades: { reasoning: 4, writing: 4 } },
+      VALIDATE: { grades: { reasoning: 4, writing: 4 } },
+    },
     description: '通用调研：结构化结论与证据来源',
     contracts: {
       EXECUTE: { input: '调研问题与范围', output: '结构化结论、证据来源与不确定性', acceptance: '结论可追溯，来源可核验' },
@@ -305,6 +332,7 @@ function stateSnapshot(runtime) {
       cruise: state.cruise ?? null,
       stagePolicies: state.stagePolicies ?? {},
       modelPolicies: state.modelPolicies ?? {},
+      modelRequirements: state.modelRequirements ?? null,
       memberRoutes: state.memberRoutes ?? {},
       memberMeta: state.memberMeta ?? {},
       spawnSeq: state.spawnSeq ?? {},
@@ -530,6 +558,7 @@ function loadRuntimeState(runtime) {
         }
         return seq
       })(),
+      modelRequirements: normalizeModelRequirementsPlan(entry.modelRequirements),
       modelPolicies: (() => {
         const policies = {}
         const raw = entry.modelPolicies
@@ -762,6 +791,12 @@ function routeKeyOf(provider, model) {
   return `${provider}::${model}`
 }
 
+function routeLabelOf(route) {
+  if (route === undefined || route === null) return 'inherit'
+  const effort = textOf(route.reasoningEffort)
+  return `${route.provider}/${route.model}${effort === undefined ? '' : ` (${effort})`}`
+}
+
 function finitePrice(value) {
   // null/empty means "price not configured"; Number(null) would otherwise turn
   // it into a free model and falsely complete the ledger.
@@ -795,10 +830,35 @@ function normalizeModelRouting(raw) {
         reasoning: finitePrice(pricingRaw.reasoning),
       }
       const priced = ['input', 'output', 'cacheRead', 'cacheWrite'].some(field => pricing[field] !== undefined)
+      const rawModalities = entry.modalities !== null && typeof entry.modalities === 'object' ? entry.modalities : {}
+      const modalityList = Array.isArray(rawModalities) ? new Set(rawModalities.map(item => String(item))) : null
+      const modalities = {}
+      for (const key of MODALITY_KEYS) {
+        modalities[key] = modalityList === null
+          ? rawModalities[key] === true
+          : modalityList.has(key)
+      }
+      // `supportsVision` is the legacy spelling of image capability; it implies
+      // both image and multimodal. Any concrete modality also implies multimodal.
+      if (entry.supportsVision === true) modalities.image = true
+      const supportsVision = modalities.image === true
+      const multimodal = entry.multimodal === true || supportsVision || MODALITY_KEYS.some(key => modalities[key] === true)
+      const grades = {}
+      if (entry.grades !== null && typeof entry.grades === 'object' && !Array.isArray(entry.grades)) {
+        for (const [dimension, value] of Object.entries(entry.grades)) {
+          if (!GRADE_DIMENSION_RE.test(dimension)) continue
+          const number = Number(value)
+          if (!Number.isInteger(number) || number < 0 || number > MAX_GRADE) continue
+          grades[dimension] = number
+        }
+      }
       models[routeKeyOf(provider, model)] = {
         provider,
         model,
-        supportsVision: entry.supportsVision === true,
+        supportsVision,
+        multimodal,
+        modalities,
+        grades,
         priced,
         pricing,
       }
@@ -845,6 +905,126 @@ function configuredRoutes(routing, stage, role) {
     for (const route of routing.roles[key] ?? []) routes.push(route)
   }
   return routes
+}
+
+/**
+ * Requirement documents are canonicalised to the same shape stored on a frozen
+ * launch plan: positive modalities only and grade minimums above zero. An empty
+ * document means "no capability restriction" (inherit/operator discretion).
+ */
+function emptyRequirements() {
+  return { multimodal: false, modalities: {}, grades: {} }
+}
+
+function canonicalRequirements(requirements) {
+  const source = requirements !== null && typeof requirements === 'object' ? requirements : {}
+  const modalities = {}
+  for (const key of MODALITY_KEYS) {
+    if (source.modalities?.[key] === true) modalities[key] = true
+  }
+  const grades = {}
+  for (const dimension of Object.keys(source.grades ?? {}).sort()) {
+    const value = Number(source.grades[dimension])
+    if (Number.isInteger(value) && value > 0 && value <= MAX_GRADE) grades[dimension] = value
+  }
+  return { multimodal: source.multimodal === true, modalities, grades }
+}
+
+/** Strict parser for operator/agent supplied requirements; typos fail loudly. */
+function normalizeRequirementInput(raw) {
+  if (raw === undefined || raw === null) return { ok: true, requirements: emptyRequirements() }
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, message: 'requirements must be an object' }
+  for (const key of Object.keys(raw)) {
+    if (key !== 'multimodal' && key !== 'modalities' && key !== 'grades') {
+      return { ok: false, message: `unknown requirement key: ${key} (expected multimodal, modalities, grades)` }
+    }
+  }
+  const normalized = emptyRequirements()
+  if (raw.multimodal !== undefined) {
+    if (typeof raw.multimodal !== 'boolean') return { ok: false, message: 'requirements.multimodal must be a boolean' }
+    normalized.multimodal = raw.multimodal
+  }
+  if (raw.modalities !== undefined) {
+    if (raw.modalities === null || typeof raw.modalities !== 'object') {
+      return { ok: false, message: 'requirements.modalities must be an object or an array of modality names' }
+    }
+    const entries = Array.isArray(raw.modalities)
+      ? raw.modalities.map(item => [String(item), true])
+      : Object.entries(raw.modalities)
+    for (const [rawKey, value] of entries) {
+      const key = String(rawKey).toLowerCase()
+      if (!MODALITY_KEYS.includes(key)) {
+        return { ok: false, message: `unknown modality requirement: ${rawKey} (expected ${MODALITY_KEYS.join(', ')})` }
+      }
+      if (typeof value !== 'boolean') return { ok: false, message: `requirements.modalities.${key} must be a boolean` }
+      if (value === true) normalized.modalities[key] = true
+    }
+  }
+  if (raw.grades !== undefined) {
+    if (raw.grades === null || typeof raw.grades !== 'object' || Array.isArray(raw.grades)) {
+      return { ok: false, message: 'requirements.grades must be an object' }
+    }
+    for (const [dimension, rawMin] of Object.entries(raw.grades)) {
+      if (!GRADE_DIMENSION_RE.test(dimension)) return { ok: false, message: `invalid grade dimension: ${dimension}` }
+      const min = Number(rawMin)
+      if (!Number.isInteger(min) || min < 0 || min > MAX_GRADE) {
+        return { ok: false, message: `requirements.grades.${dimension} must be an integer 0-${MAX_GRADE}` }
+      }
+      if (min > 0) normalized.grades[dimension] = min
+    }
+  }
+  return { ok: true, requirements: canonicalRequirements(normalized) }
+}
+
+/** Legacy `requires: ['vision']` strings map onto the structured taxonomy. */
+function requirementsFromRequires(requires) {
+  const req = emptyRequirements()
+  for (const raw of Array.isArray(requires) ? requires : []) {
+    const item = String(raw).trim().toLowerCase()
+    if (item === 'vision') req.modalities.image = true
+    else if (item === 'multimodal') req.multimodal = true
+    else if (MODALITY_KEYS.includes(item)) req.modalities[item] = true
+    else {
+      const match = /^([a-z][a-z0-9]*)>=([0-5])$/.exec(item)
+      if (match !== null && Number(match[2]) > 0) req.grades[match[1]] = Number(match[2])
+    }
+  }
+  return canonicalRequirements(req)
+}
+
+function mergeRequirements(...items) {
+  const merged = emptyRequirements()
+  for (const item of items) {
+    const parsed = normalizeRequirementInput(item)
+    if (parsed.ok !== true) continue
+    if (parsed.requirements.multimodal === true) merged.multimodal = true
+    for (const key of MODALITY_KEYS) {
+      if (parsed.requirements.modalities[key] === true) merged.modalities[key] = true
+    }
+    for (const [dimension, min] of Object.entries(parsed.requirements.grades)) {
+      merged.grades[dimension] = Math.max(merged.grades[dimension] ?? 0, min)
+    }
+  }
+  return canonicalRequirements(merged)
+}
+
+function requirementsEmpty(requirements) {
+  return requirements?.multimodal !== true
+    && MODALITY_KEYS.every(key => requirements?.modalities?.[key] !== true)
+    && Object.keys(requirements?.grades ?? {}).length === 0
+}
+
+function requirementsDescribe(requirements) {
+  if (requirementsEmpty(requirements)) return 'none'
+  const parts = []
+  if (requirements.multimodal === true) parts.push('multimodal')
+  for (const key of MODALITY_KEYS) if (requirements.modalities?.[key] === true) parts.push(key)
+  for (const [dimension, min] of Object.entries(requirements.grades ?? {})) parts.push(`${dimension}>=${min}`)
+  return parts.join(', ')
+}
+
+function roleDefaultRequirements(role) {
+  return roleNeedsVision(role, []) ? canonicalRequirements({ modalities: { image: true } }) : emptyRequirements()
 }
 
 function emptyUsageTotals() {
@@ -1195,6 +1375,8 @@ function ensurePipelineState(runtime, rootSessionId) {
       stagePolicies: {},
       /** Stage/role model overrides: { stage: { role|default: route } }. */
       modelPolicies: {},
+      /** Frozen launch-time capability plan: base + per-agent requirements/route + assignments. */
+      modelRequirements: null,
       /** Resolved route per member session, kept after the child goes cold. */
       memberRoutes: {},
       /** Semantic identity per recruited member (survives cold/restart). */
@@ -1791,7 +1973,7 @@ function normalizeMemberMeta(raw) {
  * template only follows the real context, so newly spawned tabs are not all
  * named `You are the EXECUTE stage ...`.
  */
-function recruitPromptText(runtime, rootSessionId, stage, instruction) {
+function recruitPromptText(runtime, rootSessionId, stage, instruction, binding) {
   const state = ensurePipelineState(runtime, rootSessionId)
   const lines = [instruction]
   const contract = formatContractText(state.contracts?.[stage])
@@ -1801,6 +1983,16 @@ function recruitPromptText(runtime, rootSessionId, stage, instruction) {
   if (pending.length > 0) {
     lines.push('', '[unread stage messages]')
     for (const message of pending) lines.push(`- ${message.from} → ${stage}: ${message.text}`)
+  }
+  if (binding !== undefined) {
+    lines.push(
+      '',
+      '[model requirement mapping]',
+      `- agent: ${stage}`,
+      `- role: ${binding.role ?? 'default'}`,
+      `- frozen required capabilities: ${requirementsDescribe(binding.requirements)}`,
+      `- assigned route: ${routeLabelOf(binding.route)} (${binding.source})`,
+    )
   }
   lines.push('', `[stage role] You are the ${stage} stage of the pipeline rooted at ${rootSessionId}.`)
   return lines.join('\n')
@@ -1849,51 +2041,165 @@ function routeVisionCapability(runtime, route) {
 }
 
 /**
- * Resolve one recruit route with the mandated precedence:
- * recruit explicit > pipeline stage/role policy > profile role matrix >
- * agent-default inheritance. Vision guards are strict: a role or task that
- * requires vision NEVER silently downgrades to a text-only/unknown model.
+ * Check one configured route against a requirement document. Missing profile
+ * classification or missing grade evidence fails closed: unknown is never
+ * treated as capable.
  */
-function resolveRecruitRoute(runtime, state, stage, options) {
-  const role = textOf(options?.role)
-  const requiresVision = roleNeedsVision(role, options?.requires)
-  const explicit = normalizeRouteCandidate(options?.agentOptions)
-    ?? normalizeRouteCandidate({ provider: options?.provider, model: options?.model, reasoningEffort: options?.reasoningEffort })
-  const groups = []
-  if (explicit !== undefined) groups.push({ source: 'recruit', routes: [explicit] })
-  const policyRoutes = policyRouteCandidates(state, stage, role)
-  if (policyRoutes.length > 0) groups.push({ source: 'pipeline-policy', routes: policyRoutes })
-  const profileRoutes = configuredRoutes(runtime.modelRouting, stage, role)
-  if (profileRoutes.length > 0) groups.push({ source: 'profile', routes: profileRoutes })
+function routeSatisfiesRequirements(runtime, route, requirements) {
+  const req = canonicalRequirements(requirements)
+  const entry = route === undefined ? undefined : configuredModel(runtime.modelRouting, route.provider, route.model)
+  if (requirementsEmpty(req)) return { ok: true, reasons: [], supportsVision: entry?.supportsVision === true }
+  if (entry === undefined) return { ok: false, reasons: ['unclassified'], supportsVision: false }
+  const reasons = []
+  if (req.multimodal === true && entry.multimodal !== true) reasons.push('multimodal')
+  for (const key of MODALITY_KEYS) {
+    if (req.modalities[key] === true && entry.modalities?.[key] !== true) reasons.push(key)
+  }
+  for (const [dimension, min] of Object.entries(req.grades)) {
+    const value = entry.grades?.[dimension]
+    if (!Number.isInteger(value) || value < min) reasons.push(`${dimension}>=${min}`)
+  }
+  return { ok: reasons.length === 0, reasons, supportsVision: entry.supportsVision === true }
+}
+
+function requirementFailure(requirements, prefix, stage, role, tried, code = 'PRECONDITION_FAILED') {
+  const description = requirementsDescribe(requirements)
+  const visionNote = requirements.modalities.image === true ? ' (vision-capable model required)' : ''
+  return {
+    ok: false,
+    code,
+    message: `${prefix} [${description}]${visionNote}; refusing to downgrade to a text-only/unclassified model or silently bypass an explicit choice`,
+    details: {
+      stage,
+      role: role ?? null,
+      requirements,
+      requirementsText: description,
+      visionRequired: requirements.modalities.image === true,
+      tried,
+    },
+  }
+}
+
+/**
+ * Lowest-precedence plan resolution: policy candidates first, then the profile
+ * role matrix, then inheritance only when no capability is required. A policy
+ * with candidates that all miss the bar is a hard error, never bypassed to the
+ * profile matrix behind the operator's back.
+ */
+function resolveRequirementRoute(runtime, state, stage, role, requirements) {
+  const req = canonicalRequirements(requirements)
+  const groups = [
+    { source: 'pipeline-policy', routes: policyRouteCandidates(state, stage, role) },
+    { source: 'profile', routes: configuredRoutes(runtime.modelRouting, stage, role) },
+  ]
   const tried = []
   for (const group of groups) {
+    if (group.routes.length === 0) continue
     for (const route of group.routes) {
-      const supportsVision = routeVisionCapability(runtime, route)
-      tried.push({ ...route, source: group.source, supportsVision })
-      if (requiresVision === true && supportsVision !== true) continue
-      return { ok: true, route, source: group.source, supportsVision, requiresVision, tried }
-    }
-    // An explicit recruit route or an explicit pipeline policy that cannot
-    // serve a vision task is a hard error: falling through to the profile
-    // matrix would silently ignore the operator's explicit choice.
-    if (requiresVision === true && (group.source === 'recruit' || group.source === 'pipeline-policy')) {
-      return {
-        ok: false,
-        code: 'PRECONDITION_FAILED',
-        message: `the explicit ${group.source === 'recruit' ? 'recruit route' : 'pipeline model policy'} has no vision-capable candidate; refusing to fall back to another route silently`,
-        details: { stage, role: role ?? null, source: group.source, tried },
+      const check = routeSatisfiesRequirements(runtime, route, req)
+      tried.push({
+        ...route,
+        source: group.source,
+        supportsVision: check.supportsVision,
+        satisfied: check.ok,
+        reasons: check.reasons,
+      })
+      if (check.ok === true) {
+        return {
+          ok: true,
+          route,
+          source: group.source,
+          satisfied: true,
+          role: role ?? null,
+          requirements: req,
+          requirementsText: requirementsDescribe(req),
+          supportsVision: check.supportsVision,
+          tried,
+        }
       }
     }
-  }
-  if (requiresVision === true) {
-    return {
-      ok: false,
-      code: 'PRECONDITION_FAILED',
-      message: `role "${role ?? 'task'}" requires a vision-capable model, but no resolved route has supportsVision=true; refusing to downgrade to a text-only model`,
-      details: { stage, role: role ?? null, requires: options?.requires ?? null, tried },
+    if (group.source === 'pipeline-policy') {
+      return requirementFailure(req, 'the pipeline model policy has no candidate satisfying the required capabilities', stage, role, tried)
     }
   }
-  return { ok: true, route: undefined, source: 'inherit', supportsVision: false, requiresVision, tried }
+  if (requirementsEmpty(req)) {
+    return {
+      ok: true,
+      route: undefined,
+      source: 'inherit',
+      satisfied: true,
+      role: role ?? null,
+      requirements: req,
+      requirementsText: 'none',
+      supportsVision: false,
+      tried,
+    }
+  }
+  return requirementFailure(
+    req,
+    `role "${role ?? 'task'}" requires capabilities`,
+    stage,
+    role,
+    tried,
+  )
+}
+
+/**
+ * Resolve one recruit route with the mandated precedence:
+ * recruit explicit > pipeline stage/role policy > profile role matrix >
+ * agent-default inheritance. Requirements (frozen launch minimums + role
+ * defaults + explicit recruit additions) are strict: a route that cannot prove
+ * every minimum NEVER silently downgrades to a weaker/unknown model.
+ */
+function resolveRecruitRoute(runtime, state, stage, options, requirementsInput) {
+  const planAgent = state.modelRequirements?.agents?.[stage]
+  const role = textOf(options?.role) ?? textOf(planAgent?.role)
+  const requirements = mergeRequirements(
+    requirementsInput,
+    planAgent?.requirements,
+    requirementsFromRequires(options?.requires),
+    roleDefaultRequirements(role),
+  )
+  const explicit = normalizeRouteCandidate(options?.agentOptions)
+    ?? normalizeRouteCandidate({ provider: options?.provider, model: options?.model, reasoningEffort: options?.reasoningEffort })
+  if (explicit !== undefined) {
+    const check = routeSatisfiesRequirements(runtime, explicit, requirements)
+    const tried = [{
+      ...explicit,
+      source: 'recruit',
+      supportsVision: check.supportsVision,
+      satisfied: check.ok,
+      reasons: check.reasons,
+    }]
+    if (check.ok === true) {
+      return {
+        ok: true,
+        route: explicit,
+        source: 'recruit',
+        satisfied: true,
+        role: role ?? null,
+        requirements,
+        requirementsText: requirementsDescribe(requirements),
+        supportsVision: check.supportsVision,
+        tried,
+      }
+    }
+    return requirementFailure(
+      requirements,
+      `the explicit recruit route ${routeKeyOf(explicit.provider, explicit.model)} does not satisfy the frozen requirements`,
+      stage,
+      role,
+      tried,
+    )
+  }
+  const resolved = resolveRequirementRoute(runtime, state, stage, role, requirements)
+  if (resolved.ok !== true) return resolved
+  return {
+    ...resolved,
+    supportsVision: resolved.route === undefined
+      ? false
+      : routeVisionCapability(runtime, resolved.route),
+  }
 }
 
 /**
@@ -1979,7 +2285,16 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   // same subagent registry; include a short root fingerprint so two pipelines
   // can both spawn pm-execute-1 / pm-validate-1 without colliding.
   const rootKey = String(rootSessionId).replace(/[^a-zA-Z0-9]/g, '').slice(-6) || 'root'
-  const prompt = recruitPromptText(runtime, rootSessionId, stage, instruction)
+  // Resolve the model route BEFORE rendering the prompt so the agent receives
+  // the concrete requirement -> route mapping that actually governs it.
+  const routed = resolveRecruitRoute(runtime, state, stage, options, options.requirements)
+  if (routed.ok !== true) return routed
+  const prompt = recruitPromptText(runtime, rootSessionId, stage, instruction, {
+    role: routed.role,
+    requirements: routed.requirements,
+    route: routed.route,
+    source: routed.source,
+  })
   // Snapshot exactly the unread messages that made it into this prompt; a
   // message arriving during activation must stay unread for the next turn.
   const drainedSeqs = options.drainPipe === true
@@ -1990,8 +2305,6 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   // A stage policy can pin a read-only agent preset for VALIDATE recruits; an
   // explicit recruit preset wins over the persisted policy.
   const requestedPreset = textOf(options.preset) ?? textOf(state.stagePolicies?.[stage]?.preset)
-  const routed = resolveRecruitRoute(runtime, state, stage, options)
-  if (routed.ok !== true) return routed
   const route = routed.route
   const startRecruit = async presetId => {
     const signal = new AbortController().signal
@@ -2132,11 +2445,24 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
   state.memberRoutes[childId] = route === undefined
     ? { provider: 'inherit', model: 'inherit', source: routed.source, at: runtime.now() }
     : { ...route, source: routed.source, at: runtime.now() }
+  if (state.modelRequirements !== undefined && state.modelRequirements !== null) {
+    state.modelRequirements.assignments = state.modelRequirements.assignments ?? {}
+    state.modelRequirements.assignments[childId] = {
+      sessionId: childId,
+      stage,
+      role: routed.role ?? 'default',
+      requirements: routed.requirements,
+      requirementsText: requirementsDescribe(routed.requirements),
+      route: route ?? null,
+      source: routed.source,
+      at: runtime.now(),
+    }
+  }
   state.spawnSeq[stage] = spawnSeq
   state.memberMeta = state.memberMeta ?? {}
   state.memberMeta[childId] = {
     displayName,
-    ...textOf(options.role) === undefined ? {} : { role: textOf(options.role) },
+    ...routed.role === undefined ? {} : { role: routed.role },
     lineage: 'child',
     ...route === undefined ? { modelRoute: 'inherit' } : { modelRoute: routeKeyOf(route.provider, route.model) },
     spawnSeq,
@@ -2156,6 +2482,9 @@ async function recruitStage(runtime, env, hub, rootSessionId, stage, options = {
       spawnSeq,
       round,
       drained,
+      role: routed.role ?? null,
+      requirements: routed.requirements,
+      requirementsText: requirementsDescribe(routed.requirements),
       ...route === undefined ? {} : { model: routeKeyOf(route.provider, route.model), provider: route.provider, modelId: route.model },
       modelSource: routed.source,
     },
@@ -2172,6 +2501,7 @@ function launchStateSnapshot(state) {
     goalDispatchedAt: state.goalDispatchedAt,
     updatedAt: state.updatedAt,
     contracts: JSON.parse(JSON.stringify(state.contracts ?? {})),
+    modelRequirements: JSON.parse(JSON.stringify(state.modelRequirements ?? null)),
   }
 }
 
@@ -2181,6 +2511,155 @@ function restoreLaunchState(state, snapshot) {
   state.goalDispatchedAt = snapshot.goalDispatchedAt
   state.updatedAt = snapshot.updatedAt
   state.contracts = snapshot.contracts
+  state.modelRequirements = snapshot.modelRequirements
+}
+
+/** UI-facing template capability defaults; contracts stay server-owned. */
+function launchTemplatesCatalog() {
+  const templates = {}
+  for (const [key, template] of Object.entries(LAUNCH_TEMPLATES)) {
+    templates[key] = {
+      key,
+      role: template.role,
+      requires: [...(template.requires ?? [])],
+      description: template.description,
+      requirements: template.requirements ?? null,
+    }
+  }
+  return templates
+}
+
+/** Profile capability catalogue exposed read-only to the panel. */
+function modelCatalogOf(runtime) {
+  const routing = runtime.modelRouting ?? {}
+  const models = Object.entries(routing.models ?? {})
+    .map(([routeKey, entry]) => ({
+      routeKey,
+      provider: entry.provider,
+      model: entry.model,
+      supportsVision: entry.supportsVision === true,
+      multimodal: entry.multimodal === true,
+      modalities: { ...entry.modalities },
+      grades: { ...entry.grades },
+      priced: entry.priced === true,
+    }))
+    .sort((left, right) => left.routeKey.localeCompare(right.routeKey))
+  return { currency: routing.currency ?? 'USD', models, roles: routing.roles ?? {} }
+}
+
+/** A profile that declares any grade is treated as capability-graded. */
+function routingHasGradedModels(runtime) {
+  return Object.values(runtime?.modelRouting?.models ?? {})
+    .some(entry => entry !== null && typeof entry === 'object' && Object.keys(entry.grades ?? {}).length > 0)
+}
+
+/**
+ * Build and resolve the launch-time model plan. Requirements are FROZEN here:
+ * every later recruit, policy change and manual switch is checked against these
+ * documents. Existing pipelines relaunched keep prior member assignments as
+ * history; the new plan replaces stage agents.
+ */
+function buildLaunchModelPlan(runtime, state, templateKey, mode, options) {
+  const template = templateKey === null || templateKey === undefined ? undefined : LAUNCH_TEMPLATES[templateKey]
+  let explicitRequirements
+  if (options.requirements !== undefined) {
+    const parsed = normalizeRequirementInput(options.requirements)
+    if (parsed.ok !== true) {
+      return { ok: false, code: 'INVALID_ARGUMENT', message: `requirements: ${parsed.message}`, details: { requirements: options.requirements } }
+    }
+    explicitRequirements = parsed.requirements
+  }
+  // Template grade defaults always apply to graded profiles; the explicit
+  // requirements document is what lets an ungraded legacy profile opt in.
+  const templateDefaultsApplied = options.requirements !== undefined || routingHasGradedModels(runtime)
+  const base = mergeRequirements(
+    explicitRequirements,
+    requirementsFromRequires(options.requires),
+    requirementsFromRequires(template?.requires),
+  )
+  const plan = {
+    at: runtime.now(),
+    template: templateKey ?? null,
+    mode,
+    templateDefaultsApplied,
+    base,
+    agents: {},
+    assignments: JSON.parse(JSON.stringify(state.modelRequirements?.assignments ?? {})),
+  }
+  for (const stage of ['EXECUTE', 'VALIDATE']) {
+    const role = stage === 'EXECUTE'
+      ? (textOf(options.role) ?? textOf(template?.role) ?? 'default')
+      : (textOf(template?.role) ?? 'default')
+    const requirements = mergeRequirements(
+      base,
+      templateDefaultsApplied ? template?.requirements?.[stage] : undefined,
+      roleDefaultRequirements(role),
+    )
+    const resolved = resolveRequirementRoute(runtime, state, stage, role, requirements)
+    if (resolved.ok !== true) return resolved
+    plan.agents[stage] = {
+      role,
+      requirements: resolved.requirements,
+      requirementsText: requirementsDescribe(resolved.requirements),
+      route: resolved.route ?? null,
+      source: resolved.source,
+    }
+  }
+  return { ok: true, plan }
+}
+
+/** Restore-time validation of a persisted model plan (best effort). */
+function normalizeModelRequirementsPlan(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const baseParsed = normalizeRequirementInput(raw.base)
+  if (baseParsed.ok !== true) return undefined
+  const agents = {}
+  for (const stage of ['EXECUTE', 'VALIDATE']) {
+    const agent = raw.agents?.[stage]
+    if (agent === null || typeof agent !== 'object' || Array.isArray(agent)) continue
+    const parsed = normalizeRequirementInput(agent.requirements)
+    if (parsed.ok !== true) continue
+    const route = normalizeRouteCandidate(agent.route) ?? null
+    agents[stage] = {
+      role: textOf(agent.role) ?? 'default',
+      requirements: parsed.requirements,
+      requirementsText: requirementsDescribe(parsed.requirements),
+      route,
+      source: textOf(agent.source) ?? (route === null ? 'inherit' : 'profile'),
+    }
+  }
+  if (Object.keys(agents).length === 0) return undefined
+  const assignments = {}
+  if (raw.assignments !== null && typeof raw.assignments === 'object' && !Array.isArray(raw.assignments)) {
+    for (const [sessionId, assignment] of Object.entries(raw.assignments)) {
+      if (typeof sessionId !== 'string' || sessionId === '') continue
+      if (assignment === null || typeof assignment !== 'object' || Array.isArray(assignment)) continue
+      const stage = stageOf(assignment.stage)
+      if (stage === undefined || !ASSIGNABLE_STAGES.includes(stage)) continue
+      const parsed = normalizeRequirementInput(assignment.requirements)
+      if (parsed.ok !== true) continue
+      const route = normalizeRouteCandidate(assignment.route) ?? null
+      assignments[sessionId] = {
+        sessionId,
+        stage,
+        role: textOf(assignment.role) ?? 'default',
+        requirements: parsed.requirements,
+        requirementsText: requirementsDescribe(parsed.requirements),
+        route,
+        source: textOf(assignment.source) ?? 'profile',
+        at: Number.isFinite(Number(assignment.at)) ? Number(assignment.at) : intOf(raw.at),
+      }
+    }
+  }
+  return {
+    at: Number.isFinite(Number(raw.at)) ? Number(raw.at) : 0,
+    template: typeof raw.template === 'string' && LAUNCH_TEMPLATES[raw.template] !== undefined ? raw.template : null,
+    mode: raw.mode === 'direct' ? 'direct' : 'orchestrate',
+    templateDefaultsApplied: raw.templateDefaultsApplied === true,
+    base: baseParsed.requirements,
+    agents,
+    assignments,
+  }
 }
 
 /**
@@ -2225,23 +2704,31 @@ function launchPreflight(runtime, env, hub, rootSessionId, mode, options) {
   if (rootLane === 'RUN' || rootLane === 'APPROVE') {
     return { ok: false, code: 'CONFLICT', message: `the root session is busy (${rootLane}); wait for its current turn or approval before launching`, details: { rootSessionId, lane: rootLane } }
   }
+  // Resolve the capability plan up front: an unsatisfiable frozen requirement
+  // or an explicit route that misses the bar fails BEFORE any goal/contract
+  // mutation, in both direct and orchestrate modes.
+  const planned = buildLaunchModelPlan(runtime, state, options.templateKey ?? null, mode, options)
+  if (planned.ok !== true) return planned
   if (mode === 'direct') {
     const subagents = serviceOf(env.ctx, 'subagents')
     if (subagents === undefined || typeof subagents.startActivation !== 'function') {
       return { ok: false, code: 'NOT_SUPPORTED', message: 'the subagent service is not mounted; direct launch is unavailable' }
     }
-    const routed = resolveRecruitRoute(runtime, state, 'EXECUTE', {
-      role: options.role,
-      requires: options.requires,
-      agentOptions: options.agentOptions,
-    })
-    if (routed.ok !== true) return routed
-    return { ok: true, state, parent, observation, route: routed.route, routeSource: routed.source, subagents }
+    return {
+      ok: true,
+      state,
+      parent,
+      observation,
+      route: planned.plan.agents.EXECUTE.route ?? undefined,
+      routeSource: planned.plan.agents.EXECUTE.source,
+      subagents,
+      modelPlan: planned.plan,
+    }
   }
   if (env.controller === undefined || typeof env.controller.prompt !== 'function') {
     return { ok: false, code: 'NOT_SUPPORTED', message: 'the Host session controller is not mounted; orchestrate launch is unavailable' }
   }
-  return { ok: true, state, parent, observation }
+  return { ok: true, state, parent, observation, modelPlan: planned.plan }
 }
 
 /** Fill ONLY empty EXECUTE/VALIDATE contract fields from a launch template. */
@@ -2301,6 +2788,15 @@ function launchPromptText(state, goal, templateKey, contractsFilled, instruction
     '- 验证通过后交给 HUMAN；不要绕过 HUMAN 的人工闸门，也不要自动终止流水线。',
     '- 本次 launch 已下发目标；不要再让用户重复点击“推进”才能启动。',
   )
+  const modelPlan = state.modelRequirements
+  if (modelPlan !== undefined && modelPlan !== null) {
+    lines.push('', '[model requirement mapping (frozen at launch)]')
+    lines.push(`- base requirements: ${requirementsDescribe(modelPlan.base)}`)
+    for (const [stage, agent] of Object.entries(modelPlan.agents ?? {})) {
+      lines.push(`- ${stage}: role ${agent.role ?? 'default'} | required ${requirementsDescribe(agent.requirements)} | planned route ${routeLabelOf(agent.route)} (${agent.source})`)
+    }
+    lines.push('- recruit 可补充 role/requires/requirements，但只能收紧、不得低于上述最低要求；选定的具体智能体绑定会写入派遣 prompt 与 modelRequirements.assignments。')
+  }
   if (typeof instruction === 'string' && instruction.trim() !== '') lines.push('', `[操作者补充] ${instruction.trim()}`)
   return lines.join('\n')
 }
@@ -2328,7 +2824,13 @@ async function launchPipeline(runtime, env, hub, rootSessionId, args = {}) {
   if (goal.length > 4000) return { ok: false, code: 'OUT_OF_RANGE', message: 'goal exceeds 4000 characters' }
   const role = textOf(args.role) ?? template?.role
   const requires = Array.isArray(args.requires) ? args.requires.map(String) : template?.requires ?? []
-  const options = { role, requires, instruction: typeof args.instruction === 'string' ? args.instruction.trim() : '' }
+  const options = {
+    role,
+    requires,
+    templateKey,
+    requirements: args.requirements,
+    instruction: typeof args.instruction === 'string' ? args.instruction.trim() : '',
+  }
 
   runtime.launchLocks = runtime.launchLocks ?? new Map()
   const now = runtime.now()
@@ -2346,6 +2848,7 @@ async function launchPipeline(runtime, env, hub, rootSessionId, args = {}) {
     try {
       state.goal = goal
       if (templateKey !== null) state.template = templateKey
+      state.modelRequirements = preflight.modelPlan
       const contractsFilled = applyLaunchTemplate(state, templateKey, now)
       if (mode === 'orchestrate') {
         const prompt = launchPromptText(state, goal, templateKey, contractsFilled, options.instruction)
@@ -2370,6 +2873,7 @@ async function launchPipeline(runtime, env, hub, rootSessionId, args = {}) {
             target: 'ORCHESTRATE',
             sessionId: rootSessionId,
             promptChars: prompt.length,
+            modelRequirements: state.modelRequirements,
           },
         }
       }
@@ -2379,6 +2883,7 @@ async function launchPipeline(runtime, env, hub, rootSessionId, args = {}) {
         instruction: options.instruction !== '' ? options.instruction : goal,
         role,
         requires,
+        requirements: args.requirements,
         drainPipe: false,
       })
       if (recruited.ok !== true) {
@@ -2400,6 +2905,7 @@ async function launchPipeline(runtime, env, hub, rootSessionId, args = {}) {
           recruited: recruited.recruited.sessionId,
           ...recruited.recruited,
           advanced: [], // explicit: recruit's first prompt is the only turn
+          modelRequirements: state.modelRequirements,
         },
       }
     } catch (error) {
@@ -2454,6 +2960,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
       ...routeFallback,
       memberMeta: state.memberMeta?.[id] ?? null,
       memberSeq: intOf(state.memberMeta?.[id]?.spawnSeq) || null,
+      modelAssignment: state.modelRequirements?.assignments?.[id] ?? null,
       tokens: summary.total,
       freshTokens: summary.fresh,
       cacheReadTokens: summary.cacheRead,
@@ -2633,6 +3140,9 @@ function pipelineStatus(runtime, rootSessionId, observation) {
     },
     stagePolicies: state.stagePolicies ?? {},
     modelPolicies: state.modelPolicies ?? {},
+    modelRequirements: state.modelRequirements ?? null,
+    modelCatalog: modelCatalogOf(runtime),
+    launchTemplates: launchTemplatesCatalog(),
     terminated,
     terminatedReason: state.terminatedReason ?? null,
     paused: state.paused === true,
@@ -3304,10 +3814,14 @@ function pipelineProvider(env) {
               mode: { type: 'string', enum: ['orchestrate', 'direct'], description: "Default: orchestrate (let ORCHESTRATE decompose). direct spawns one EXECUTE member." },
               template: { type: 'string', enum: Object.keys(LAUNCH_TEMPLATES), description: 'Optional minimal contract/role preset; never overwrites non-empty user contracts.' },
               role: { type: 'string', description: 'Direct mode role; defaults from the template.' },
-              requires: { type: 'array', items: { type: 'string' }, description: 'Direct mode capability requirements, e.g. ["vision"].' },
+              requires: { type: 'array', items: { type: 'string' }, description: 'Legacy capability aliases: vision/multimodal/image/voice/audio/video or <dimension>>=<0-5>.' },
+              requirements: {
+                type: 'object',
+                description: 'Structured launch-time capability minimums frozen onto the plan and mapped to agents: {multimodal?:boolean, modalities?:{image?,voice?,audio?,video?}, grades?:{coding?,reasoning?,aesthetic?,writing?,planning?,toolUse?:0-5}}. Passing this object also applies the template stage defaults (e.g. coding: EXECUTE coding>=4, reasoning>=4; frontend: visual/aesthetic). Unsatisfiable requirements fail at launch, never downgrade silently.',
+              },
               instruction: { type: 'string', description: 'Optional extra operator instruction for the dispatched prompt.' },
             },
-            description: 'Atomic first launch: preflight (terminated/paused/budget/root live/vision), fill only EMPTY template contracts, then either prompt ORCHESTRATE (default) or perform exactly one EXECUTE recruit (direct). Never adds a second advance.',
+            description: 'Atomic first launch: preflight (terminated/paused/budget/root live/frozen model requirements), fill only EMPTY template contracts, then either prompt ORCHESTRATE (default) or perform exactly one EXECUTE recruit (direct). Never adds a second advance.',
           },
           recruit: {
             ...PIPELINE_ACTION_SPECS.recruit,
@@ -3320,7 +3834,11 @@ function pipelineProvider(env) {
               role: { type: 'string', description: 'Role used for model routing: default | coding | frontend | art | …' },
               title: { type: 'string', description: 'Semantic member name/task title (<=16 glyphs). Role-template placeholders are rejected; omitted -> auto from role/instruction/round.' },
               displayName: { type: 'string', description: 'Alias of title for older callers.' },
-              requires: { type: 'array', items: { type: 'string' }, description: 'Capability requirements, e.g. ["vision"].' },
+              requires: { type: 'array', items: { type: 'string' }, description: 'Legacy capability aliases: vision/multimodal/image/voice/audio/video or <dimension>>=<0-5>.' },
+              requirements: {
+                type: 'object',
+                description: 'Additional structured capability minimums for this recruit: {multimodal?,modalities?:{image?,voice?,audio?,video?},grades?:{...:0-5}}. Stacks with (never lowers) the frozen stage plan.',
+              },
               agentOptions: {
                 type: 'object',
                 description: 'Explicit route override { provider, model, reasoningEffort? }. maxTokens is rejected because it is a per-request completion cap.',
@@ -3712,13 +4230,33 @@ function pipelineProvider(env) {
           if (route === undefined) continue
           fallback.push(route)
         }
-        byRole[role] = clean({
+        const primary = clean({
           provider,
           model,
           ...textOf(args?.reasoningEffort) === undefined ? {} : { reasoningEffort: textOf(args.reasoningEffort) },
-          ...fallback.length === 0 ? {} : { fallback },
-          updatedAt: runtime.now(),
         })
+        const policyRequirements = mergeRequirements(
+          state.modelRequirements?.agents?.[stage]?.requirements
+            ?? (stage === 'ORCHESTRATE' ? undefined : state.modelRequirements?.base),
+          roleDefaultRequirements(role),
+        )
+        // The primary must prove the frozen minimums. Fallbacks are filtered
+        // per-requirement at resolution time, so a weaker fallback is never
+        // selected for a task that requires more capability.
+        const policyCheck = routeSatisfiesRequirements(runtime, primary, policyRequirements)
+        if (policyCheck.ok !== true) {
+          return fail('PRECONDITION_FAILED', `model ${primary.provider}/${primary.model} does not satisfy the frozen stage requirements [${requirementsDescribe(policyRequirements)}] (missing: ${policyCheck.reasons.join(', ')}); refusing to set a weaker policy`, {
+            retryable: false,
+            details: {
+              stage,
+              role,
+              requirements: policyRequirements,
+              missing: policyCheck.reasons,
+              candidate: 'primary',
+            },
+          })
+        }
+        byRole[role] = clean({ ...primary, ...fallback.length === 0 ? {} : { fallback }, updatedAt: runtime.now() })
         touchPipeline(runtime, state)
         persistNow(runtime)
         const entry = configuredModel(runtime.modelRouting, provider, model)
@@ -3727,7 +4265,14 @@ function pipelineProvider(env) {
           role,
           policy: byRole[role],
           modelPolicies: state.modelPolicies,
-          configured: entry === undefined ? null : { supportsVision: entry.supportsVision, priced: entry.priced },
+          requirements: policyRequirements,
+          configured: entry === undefined ? null : {
+            supportsVision: entry.supportsVision,
+            multimodal: entry.multimodal,
+            modalities: { ...entry.modalities },
+            grades: { ...entry.grades },
+            priced: entry.priced,
+          },
         }, { uri: m.uri })
       },
 
@@ -3746,21 +4291,41 @@ function pipelineProvider(env) {
           return fail('INVALID_ARGUMENT', 'select_stage_model requires provider and model')
         }
         const reasoningEffort = textOf(args?.reasoningEffort)
-        const requiresVision = roleNeedsVision(args?.role, args?.requires)
-        if (requiresVision === true && routeVisionCapability(runtime, { provider, model }) !== true) {
-          return fail('PRECONDITION_FAILED', `model ${provider}/${model} is not vision-capable; refusing to switch a vision task to it`, {
-            retryable: false,
-            details: { provider, model, role: args?.role ?? null },
-          })
-        }
         const observation = observeStore(hub)
         const explicit = textOf(args?.sessionId)
         const ids = explicit === undefined ? stageIds(runtime, rootSessionId, stage, observation) : [explicit]
         if (ids.length === 0) return fail('INVALID_ARGUMENT', 'select_stage_model found no target sessions', { details: { stage } })
         const agents = env.agents
         if (agents === undefined) return fail('NOT_SUPPORTED', 'the agents service is not mounted')
+        const state = ensurePipelineState(runtime, rootSessionId)
+        const plan = state.modelRequirements ?? null
+        const route = clean({ provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } })
+        // Validate EVERY target against its own frozen binding BEFORE switching
+        // any of them, so a mixed stage never ends up half-migrated.
+        const targets = ids.map(sessionId => {
+          const assignment = plan?.assignments?.[sessionId]
+          const agent = plan?.agents?.[stage]
+          const role = textOf(args?.role) ?? textOf(assignment?.role) ?? textOf(agent?.role) ?? 'default'
+          const requirements = mergeRequirements(
+            assignment?.requirements,
+            agent?.requirements,
+            requirementsFromRequires(args?.requires),
+            roleDefaultRequirements(role),
+          )
+          return { sessionId, role, requirements }
+        })
+        for (const target of targets) {
+          const check = routeSatisfiesRequirements(runtime, { provider, model }, target.requirements)
+          if (check.ok !== true) {
+            return fail('PRECONDITION_FAILED', `model ${provider}/${model} does not satisfy the frozen requirements [${requirementsDescribe(target.requirements)}] (missing: ${check.reasons.join(', ')}) for ${target.role}; refusing to switch`, {
+              retryable: false,
+              details: { provider, model, stage, role: target.role, sessionId: target.sessionId, requirements: target.requirements, missing: check.reasons },
+            })
+          }
+        }
         const applied = []
-        for (const sessionId of ids) {
+        for (const target of targets) {
+          const sessionId = target.sessionId
           const agent = agents.get?.(sessionId)
           if (agent === undefined) {
             return fail('CONFLICT', `session ${sessionId} is not live; only live sessions can switch model`, { retryable: true, details: { sessionId } })
@@ -3777,17 +4342,37 @@ function pipelineProvider(env) {
           }
           try {
             agent.model.select(clean({ provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } }))
-            const state = ensurePipelineState(runtime, rootSessionId)
             state.memberRoutes = state.memberRoutes ?? {}
             state.memberRoutes[sessionId] = clean({ provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort }, source: 'manual', at: runtime.now() })
+            if (plan !== null) {
+              plan.assignments = plan.assignments ?? {}
+              plan.assignments[sessionId] = {
+                sessionId,
+                stage,
+                role: target.role,
+                requirements: target.requirements,
+                requirementsText: requirementsDescribe(target.requirements),
+                route,
+                source: 'manual',
+                at: runtime.now(),
+              }
+            }
             applied.push(sessionId)
           } catch (error) {
             return fail('PRECONDITION_FAILED', `model switch failed for ${sessionId}: ${String(error?.message ?? error)}`, { details: { sessionId, applied } })
           }
         }
-        touchPipeline(runtime, ensurePipelineState(runtime, rootSessionId))
+        touchPipeline(runtime, state)
         persistNow(runtime)
-        return ok({ stage, provider, model, applied, switched: applied.length }, { uri: m.uri })
+        return ok({
+          stage,
+          provider,
+          model,
+          applied,
+          switched: applied.length,
+          requirements: targets[0]?.requirements ?? null,
+          modelAssignments: plan === null ? {} : applied.map(id => plan.assignments?.[id]).filter(Boolean),
+        }, { uri: m.uri })
       },
 
       async set_cruise(hub, m, args = {}) {
@@ -3954,6 +4539,7 @@ function pipelineProvider(env) {
           preset: args?.preset,
           role: args?.role,
           requires: args?.requires,
+          requirements: args?.requirements,
           agentOptions: args?.agentOptions,
           title: args?.title,
           displayName: args?.displayName,
@@ -3976,8 +4562,12 @@ function pipelineProvider(env) {
             drained: result.recruited.drained ?? [],
             spawnSeq: result.recruited.spawnSeq ?? null,
             round: result.recruited.round ?? null,
+            role: result.recruited.role ?? null,
+            requirements: result.recruited.requirements ?? null,
+            requirementsText: result.recruited.requirementsText ?? 'none',
             model: result.recruited.model ?? null,
             modelSource: result.recruited.modelSource ?? 'inherit',
+            modelAssignment: ensurePipelineState(runtime, rootSessionId).modelRequirements?.assignments?.[result.recruited.sessionId] ?? null,
           },
           { uri: m.uri, ...result.warnings === undefined ? {} : { warnings: result.warnings } },
         )
