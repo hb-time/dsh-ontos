@@ -1,0 +1,1872 @@
+/**
+ * Workspace-level parallel task board.
+ *
+ * Three PM kinds extend the single-session pipeline into a workspace-level
+ * control plane:
+ *
+ *   - `dsh/workspace_board` — per-workspace WIP limit, workspace budget,
+ *     autopilot, pause/emergency state, default task configuration and a
+ *     summary row per board.
+ *   - `dsh/task_card` — one manageable task card. A card owns a DAG node, its
+ *     inherited configuration, an optional git worktree and the root pipeline
+ *     session it launches.
+ *   - `dsh/task_edge` — a directed dependency A → B carrying the handoff
+ *     contract (deliverables / interface spec / verify criteria). Creating or
+ *     updating an edge syncs the aggregate contract into A's VALIDATE stage.
+ *
+ * Existing top-level pipelines with no explicit card are projected as derived
+ * read-only legacy cards in their workspace column so the old single-task
+ * flow stays visible without being modified.
+ */
+
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+
+const STAGES = ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']
+const TEMPLATES = ['coding', 'frontend', 'research']
+const MODES = ['orchestrate', 'direct']
+const COLUMNS = ['backlog', 'ready_queued', 'running', 'validating', 'human_review', 'archived']
+const DEFAULT_WIP = 3
+const MAX_WIP = 32
+const MAX_TITLE = 300
+const MAX_TEXT = 20000
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const clone = value => {
+  try { return JSON.parse(JSON.stringify(value)) } catch { return value }
+}
+const textOf = (value, max = MAX_TEXT) => typeof value === 'string' ? value.trim().slice(0, max) : ''
+const stringsOf = (value, max = 32, maxLength = 500) => Array.isArray(value)
+  ? [...new Set(value.map(item => textOf(item, maxLength)).filter(Boolean))].slice(0, max)
+  : []
+const intOf = (value, fallback) => Number.isFinite(Number(value)) ? Math.trunc(Number(value)) : fallback
+const nowIso = () => new Date().toISOString()
+const safeSegment = value => String(value ?? 'x').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 100) || 'x'
+const validWorkspaceId = value => typeof value === 'string' && value !== '' && value !== 'null' && value !== 'undefined'
+const zero = () => ({ costUsed: 0, freshTokensUsed: 0 })
+const round6 = value => Math.round((Number(value) || 0) * 1e6) / 1e6
+
+const invalid = (message, details) => Object.assign(new Error(message), { boardCode: 'INVALID_ARGUMENT', ...(details === undefined ? {} : { details }) })
+const conflicted = (message, details) => Object.assign(new Error(message), { boardCode: 'CONFLICT', ...(details === undefined ? {} : { details }) })
+const rejected = (message, details) => Object.assign(new Error(message), { boardCode: 'PRECONDITION_FAILED', ...(details === undefined ? {} : { details }) })
+
+function boardDefaults(spec = {}) {
+  const out = {
+    template: TEMPLATES.includes(spec.template) ? spec.template : 'coding',
+    mode: MODES.includes(spec.mode) ? spec.mode : 'orchestrate',
+    role: textOf(spec.role, 200) || undefined,
+    requires: stringsOf(spec.requires, 16, 120),
+    modelRoutes: spec.modelRoutes !== undefined ? normalizeModelRoutes(spec.modelRoutes) : {},
+    budget: normalizeTaskBudget(spec.budget),
+  }
+  return out
+}
+
+function cleanBudgetPatch(input, base = {}) {
+  const out = { ...base }
+  for (const key of ['maxTurns', 'maxTokens', 'maxToolCalls']) {
+    if (input[key] !== undefined) {
+      const value = Number(input[key])
+      if (!Number.isFinite(value) || value < 0) throw invalid(`${key} must be a non-negative number`)
+      out[key] = Math.trunc(value)
+    }
+  }
+  if (input.maxCost !== undefined) {
+    const value = Number(input.maxCost)
+    if (!Number.isFinite(value) || value < 0) throw invalid('maxCost must be a non-negative number')
+    out.maxCost = value
+  }
+  if (input.onExceeded !== undefined) {
+    if (input.onExceeded !== 'block' && input.onExceeded !== 'terminate') throw invalid('onExceeded must be "block" or "terminate"')
+    out.onExceeded = input.onExceeded
+  }
+  return out
+}
+
+function normalizeTaskBudget(input) {
+  if (input === undefined || input === null) return {}
+  if (!isRecord(input)) throw invalid('budget must be an object')
+  return cleanBudgetPatch(input, {})
+}
+
+function normalizeModelRoutes(input) {
+  if (input === undefined || input === null) return {}
+  if (!isRecord(input)) throw invalid('modelRoutes must be an object keyed by stage')
+  const out = {}
+  for (const [rawStage, rawRoute] of Object.entries(input)) {
+    const stage = String(rawStage).toUpperCase()
+    if (!STAGES.includes(stage)) throw invalid(`modelRoutes stage must be one of ${STAGES.join(', ')}`)
+    if (rawRoute === null || rawRoute === undefined) continue
+    if (!isRecord(rawRoute)) throw invalid(`modelRoutes.${stage} must be an object`)
+    const provider = textOf(rawRoute.provider, 120)
+    const model = textOf(rawRoute.model, 200)
+    if (provider === '' || model === '') throw invalid(`modelRoutes.${stage} requires provider and model`)
+    const route = { provider, model }
+    const effort = textOf(rawRoute.reasoningEffort, 40)
+    if (effort !== '') route.reasoningEffort = effort
+    if (Array.isArray(rawRoute.fallback)) {
+      route.fallback = rawRoute.fallback
+        .filter(item => isRecord(item) && textOf(item.provider) !== '' && textOf(item.model) !== '')
+        .map(item => ({ provider: textOf(item.provider), model: textOf(item.model) }))
+    }
+    out[stage] = route
+  }
+  return out
+}
+
+function normalizeWorkspaceBudget(input, base = {}) {
+  if (!isRecord(input)) throw invalid('workspaceBudget must be an object')
+  const out = { maxCost: Number(base.maxCost) || 0, maxFreshTokens: Number(base.maxFreshTokens) || 0 }
+  for (const key of ['maxCost', 'maxFreshTokens']) {
+    if (input[key] !== undefined) {
+      const value = Number(input[key])
+      if (!Number.isFinite(value) || value < 0) throw invalid(`workspaceBudget.${key} must be a non-negative number`)
+      out[key] = value
+    }
+  }
+  return out
+}
+
+function normalizeHandoffContract(input, existing = {}) {
+  if (input === undefined || input === null) return { ...existing }
+  if (!isRecord(input)) throw invalid('handoffContract must be an object')
+  const out = {
+    deliverables: input.deliverables !== undefined ? stringsOf(input.deliverables, 32, 300) : (existing.deliverables ?? []),
+    verifyCriteria: input.verifyCriteria !== undefined ? stringsOf(input.verifyCriteria, 32, 500) : (existing.verifyCriteria ?? []),
+  }
+  if (input.interfaceSpec !== undefined) {
+    if (input.interfaceSpec === null) delete out.interfaceSpec
+    else out.interfaceSpec = textOf(input.interfaceSpec, 4000)
+    if (out.interfaceSpec === '') delete out.interfaceSpec
+  } else if (existing.interfaceSpec !== undefined) {
+    out.interfaceSpec = existing.interfaceSpec
+  }
+  return out
+}
+
+function contractPatchOf(edges) {
+  const deliverables = []
+  const verifyCriteria = []
+  const interfaces = []
+  for (const edge of edges) {
+    deliverables.push(...(edge.handoffContract?.deliverables ?? []))
+    verifyCriteria.push(...(edge.handoffContract?.verifyCriteria ?? []))
+    if (edge.handoffContract?.interfaceSpec) interfaces.push(edge.handoffContract.interfaceSpec)
+  }
+  const output = [...new Set(deliverables)].join('\n')
+  const acceptance = [...new Set(verifyCriteria)].join('\n')
+  const input = [...new Set(interfaces)].join('\n\n')
+  const patch = {}
+  if (input !== '') patch.input = input
+  if (output !== '') patch.output = output
+  if (acceptance !== '') patch.acceptance = acceptance
+  return patch
+}
+
+function emptyState() {
+  return { version: 1, boards: {}, tasks: {}, edges: {}, updatedAt: nowIso() }
+}
+
+/** Read/write the board state file atomically; `stateFile: null` is memory-only. */
+function openBoardState(stateFile) {
+  let state = emptyState()
+  if (typeof stateFile === 'string' && stateFile !== '') {
+    try {
+      if (existsSync(stateFile)) {
+        const parsed = JSON.parse(readFileSync(stateFile, 'utf8'))
+        const boards = {}
+        for (const [key, value] of Object.entries(isRecord(parsed.boards) ? parsed.boards : {})) {
+          if (validWorkspaceId(key) && isRecord(value)) boards[key] = value
+        }
+        const tasks = {}
+        for (const [key, value] of Object.entries(isRecord(parsed.tasks) ? parsed.tasks : {})) {
+          if (isRecord(value) && validWorkspaceId(value.workspaceId)) tasks[key] = value
+        }
+        const edges = {}
+        for (const [key, value] of Object.entries(isRecord(parsed.edges) ? parsed.edges : {})) {
+          if (isRecord(value) && validWorkspaceId(value.workspaceId)) edges[key] = value
+        }
+        state = {
+          version: 1,
+          boards,
+          tasks,
+          edges,
+          updatedAt: parsed.updatedAt ?? nowIso(),
+        }
+      }
+    } catch { state = emptyState() }
+  }
+  const write = () => {
+    state.updatedAt = nowIso()
+    if (typeof stateFile !== 'string' || stateFile === '') return { ok: true, memoryOnly: true }
+    try {
+      mkdirSync(dirname(stateFile), { recursive: true })
+      const tmp = `${stateFile}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify(state, null, 2))
+      renameSync(tmp, stateFile)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, message: String(error?.message ?? error) }
+    }
+  }
+  return { state, write }
+}
+
+function git(cwd, args, { timeout = 30000 } = {}) {
+  try {
+    const stdout = execFileSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout,
+      maxBuffer: 8 * 1024 * 1024,
+    })
+    return { ok: true, stdout: String(stdout).trim(), stderr: '' }
+  } catch (error) {
+    return {
+      ok: false,
+      status: Number.isInteger(error?.status) ? error.status : -1,
+      stdout: String(error?.stdout ?? '').trim(),
+      stderr: String(error?.stderr ?? '').trim() || String(error?.message ?? error),
+    }
+  }
+}
+
+export function createBoardProviders(ctx, options = {}) {
+  const service = name => {
+    try { return typeof ctx?.get === 'function' ? ctx.get(name) : ctx?.[name] } catch { return undefined }
+  }
+  const registry = service('workspaceRegistry')
+  const controller = service('sessionController') ?? service('sessions')
+  const control = options.control ?? options.pipelines?.control
+  const store = openBoardState(options.stateFile === null ? undefined : options.stateFile)
+  const state = store.state
+  const persist = () => store.write()
+  const worktreeRoot = options.worktreeRoot
+    ?? (typeof options.stateFile === 'string' && options.stateFile !== ''
+      ? join(dirname(options.stateFile), 'worktrees')
+      : join(options.stateFile === null ? '/tmp' : (process.env.DSH_HOME ?? join(process.env.HOME ?? '/tmp', '.dsh')), 'programmatter', 'worktrees'))
+  const autoReconcile = options.autoReconcile !== false
+  const runtime = {
+    locks: new Map(),
+    reconcileTimers: new Map(),
+    disposing: false,
+  }
+  const timers = new Set()
+  const later = fn => {
+    if (runtime.disposing === true) return undefined
+    const handle = setTimeout(() => { timers.delete(handle); try { fn() } catch { /* best effort */ } }, 30)
+    if (typeof handle.unref === 'function') handle.unref()
+    timers.add(handle)
+    return handle
+  }
+
+  // ── workspace / registry ────────────────────────────────────────────────
+  const workspaces = () => {
+    try { return Array.isArray(registry?.list?.()) ? registry.list() : [] } catch { return [] }
+  }
+  const workspaceOf = id => workspaces().find(candidate => String(candidate.id) === String(id))
+  const workspaceList = () => {
+    const ids = workspaces().map(workspace => String(workspace.id)).filter(validWorkspaceId)
+    for (const id of Object.keys(state.boards)) if (validWorkspaceId(id) && !ids.includes(id)) ids.push(id)
+    return ids
+  }
+
+  // ── state accessors ─────────────────────────────────────────────────────
+  const ensureBoard = id => {
+    if (!isRecord(state.boards[id])) {
+      state.boards[id] = {
+        workspaceId: id,
+        wipLimit: DEFAULT_WIP,
+        autopilot: false,
+        defaults: boardDefaults({}),
+        workspaceBudget: { maxCost: 0, maxFreshTokens: 0 },
+        budgetBaseline: zero(),
+        paused: false,
+        pausedAt: null,
+        pausedBy: null,
+        pauseReason: null,
+        emergencyStopped: false,
+        emergencyStoppedAt: null,
+        budgetPaused: false,
+        createdAt: nowIso(),
+        updatedAt: nowIso(),
+      }
+    }
+    const board = state.boards[id]
+    board.defaults = boardDefaults(board.defaults ?? {})
+    board.workspaceBudget = normalizeWorkspaceBudget(board.workspaceBudget ?? {}, {})
+    board.budgetBaseline = { ...zero(), ...(board.budgetBaseline ?? {}) }
+    if (!Number.isInteger(board.wipLimit) || board.wipLimit < 1) board.wipLimit = DEFAULT_WIP
+    board.wipLimit = Math.min(MAX_WIP, board.wipLimit)
+    board.autopilot = board.autopilot === true
+    return board
+  }
+  const taskList = (workspaceId = undefined) => Object.values(state.tasks).filter(task => workspaceId === undefined || task.workspaceId === workspaceId)
+  const edgeList = (workspaceId = undefined) => Object.values(state.edges).filter(edge => workspaceId === undefined || edge.workspaceId === workspaceId)
+  const touchBoard = board => { board.updatedAt = nowIso() }
+  const touchTask = task => { task.updatedAt = nowIso() }
+  const upstreamEdgesOf = (workspaceId, taskId) => edgeList(workspaceId).filter(edge => edge.toTaskId === taskId)
+  const downstreamEdgesOf = (workspaceId, taskId) => edgeList(workspaceId).filter(edge => edge.fromTaskId === taskId)
+
+  // ── worktree / git ──────────────────────────────────────────────────────
+  const gitInfo = workspacePath => {
+    if (typeof workspacePath !== 'string' || workspacePath === '' || !existsSync(workspacePath)) {
+      return { mode: 'shared_fallback', reason: 'workspace path is unavailable' }
+    }
+    const inside = git(workspacePath, ['rev-parse', '--is-inside-work-tree'])
+    if (!inside.ok || inside.stdout !== 'true') return { mode: 'shared_fallback', reason: 'workspace is not a git work tree' }
+    const top = git(workspacePath, ['rev-parse', '--show-toplevel'])
+    if (!top.ok || top.stdout === '') return { mode: 'shared_fallback', reason: 'cannot resolve git repository root' }
+    const repoRoot = top.stdout
+    const branch = git(repoRoot, ['symbolic-ref', '--short', 'HEAD'])
+    if (!branch.ok || branch.stdout === '') return { mode: 'shared_fallback', reason: 'detached HEAD; no base branch to merge back into' }
+    const head = git(repoRoot, ['rev-parse', 'HEAD'])
+    return { mode: 'worktree', repoRoot, baseBranch: branch.stdout, baseCommit: head.ok ? head.stdout : undefined }
+  }
+
+  const branchFor = taskId => `pm/task-${safeSegment(taskId)}`
+  const worktreePathFor = (workspaceId, taskId) => join(worktreeRoot, safeSegment(workspaceId), safeSegment(taskId))
+
+  const cleanupWorktree = (task, { deleteBranch = false } = {}) => {
+    const wt = task.worktree
+    if (!isRecord(wt) || wt.mode !== 'worktree' || !wt.repoRoot || !wt.path) {
+      if (isRecord(wt)) { wt.cleaned = true; wt.cleanedAt = nowIso() }
+      return []
+    }
+    const warnings = []
+    if (wt.status === 'merged' || wt.status === 'archived' || deleteBranch === true || task.mergedAt) {
+      const removed = git(wt.repoRoot, ['worktree', 'remove', '--force', wt.path])
+      if (!removed.ok) {
+        try { rmSync(wt.path, { recursive: true, force: true }) } catch { /* best effort */ }
+        git(wt.repoRoot, ['worktree', 'prune'])
+        warnings.push(`worktree remove: ${removed.stderr || removed.stdout}`)
+      }
+      if (wt.branch) {
+        const deleted = git(wt.repoRoot, ['branch', deleteBranch ? '-D' : '-D', wt.branch])
+        if (!deleted.ok) warnings.push(`branch cleanup: ${deleted.stderr || deleted.stdout}`)
+      }
+    }
+    wt.cleaned = true
+    wt.cleanedAt = nowIso()
+    return warnings
+  }
+
+  const archiveWorktree = (task, status) => {
+    const wt = task.worktree
+    if (!isRecord(wt)) return []
+    const warnings = []
+    if (wt.mode === 'worktree' && wt.repoRoot && wt.path) {
+      const removed = git(wt.repoRoot, ['worktree', 'remove', '--force', wt.path])
+      if (!removed.ok) {
+        try { rmSync(wt.path, { recursive: true, force: true }) } catch { /* best effort */ }
+        git(wt.repoRoot, ['worktree', 'prune'])
+        warnings.push(`worktree remove: ${removed.stderr || removed.stdout}`)
+      }
+      // The branch is retained for audit; only the checkout is removed.
+      wt.branchRetained = wt.branch
+    }
+    wt.status = status
+    wt.cleaned = true
+    wt.cleanedAt = nowIso()
+    return warnings
+  }
+
+  // ── pipeline observation ────────────────────────────────────────────────
+  const pipeMatterOf = (hub, rootId) => {
+    try {
+      const matter = hub.store.get(makeUri('pipeline', rootId))
+      if (matter?.kind === 'dsh/pipeline') return matter
+    } catch { /* ignore */ }
+    try {
+      for (const matter of hub.store.all()) if (matter.kind === 'dsh/pipeline' && String(matter.id) === String(rootId)) return matter
+    } catch { /* ignore */ }
+    return undefined
+  }
+
+  const pipeStatusOf = (hub, rootId) => {
+    if (typeof control?.status === 'function') {
+      try {
+        const status = control.status(hub, rootId)
+        if (status !== undefined && status !== null) return status
+      } catch { /* fall back to the stored matter */ }
+    }
+    const matter = pipeMatterOf(hub, rootId)
+    return matter?.status
+  }
+
+  const legacyRoots = hub => {
+    const roots = []
+    try {
+      for (const matter of hub.store.all()) {
+        if (matter.kind !== 'dsh/pipeline') continue
+        const workspaceId = matter.status?.workspaceId
+        // Pipelines outside any workspace (workspaceId null/undefined) have no board.
+        if (!validWorkspaceId(workspaceId)) continue
+        const rootId = String(matter.id)
+        roots.push({ rootId, workspaceId, matter })
+      }
+    } catch { /* no store yet */ }
+    return roots
+  }
+
+  const legacyMatters = (hub, workspaceId) => {
+    const bound = new Set(Object.values(state.tasks).map(task => task.sessionId).filter(Boolean).map(String))
+    return legacyRoots(hub)
+      .filter(root => !bound.has(root.rootId))
+      .filter(root => workspaceId === undefined ? true : String(root.workspaceId) === String(workspaceId))
+  }
+
+  const legacyTaskOf = (root, hub) => {
+    const pipe = root.matter?.status ?? pipeStatusOf(hub, root.rootId)
+    return {
+      taskId: `legacy:${root.rootId}`,
+      rootSessionId: root.rootId,
+      sessionId: root.rootId,
+      workspaceId: root.workspaceId,
+      title: textOf(pipe?.goal, 200) || `Pipeline ${root.rootId}`,
+      goal: pipe?.goal ?? '',
+      template: pipe?.template ?? 'coding',
+      mode: pipe?.mode ?? 'orchestrate',
+      createdBy: 'human',
+      legacy: true,
+      priority: 0,
+      worktree: undefined,
+      queued: false,
+      validateContract: {},
+    }
+  }
+
+  // ── derivation ──────────────────────────────────────────────────────────
+  const depsOf = (task, edges) => {
+    const incoming = edges.filter(edge => edge.toTaskId === task.taskId)
+    return {
+      incoming,
+      deps: incoming.map(edge => ({ ...edge, done: Boolean(state.tasks[edge.fromTaskId]?.mergedAt || state.tasks[edge.fromTaskId]?.archivedAt && state.tasks[edge.fromTaskId]?.mergedAt) })),
+      allDone: incoming.every(edge => Boolean(state.tasks[edge.fromTaskId]?.mergedAt)),
+    }
+  }
+
+  const columnOf = (task, pipe, deps) => {
+    if (task.mergedAt || task.archivedAt) return 'archived'
+    if (pipe?.terminated === true) return 'archived'
+    if (!task.sessionId && !task.starting) {
+      return task.queued === true && deps.allDone ? 'ready_queued' : 'backlog'
+    }
+    if (task.starting === true) return 'running'
+    if (!isRecord(pipe)) return 'running'
+    if (pipe.paused === true) return 'human_review'
+    if (pipe.validation?.verdict === 'pass') return 'human_review'
+    if (Array.isArray(pipe.stages?.HUMAN?.pending) && pipe.stages.HUMAN.pending.length > 0) return 'human_review'
+    if (pipe.health?.state === 'blocked') return 'human_review'
+    if (pipe.stages?.VALIDATE?.state === 'running') return 'validating'
+    return 'running'
+  }
+
+  const taskSummary = (task, pipe, deps, edges, board) => {
+    const column = columnOf(task, pipe, deps)
+    const incoming = deps.incoming
+    const outgoing = edges.filter(edge => edge.fromTaskId === task.taskId)
+    const activeStage = pipe?.stages ? STAGES.find(stage => pipe.stages[stage]?.state === 'running')
+      ?? (pipe.validation?.verdict === 'pass' ? 'HUMAN' : undefined)
+      : undefined
+    return {
+      taskId: task.taskId,
+      workspaceId: task.workspaceId,
+      title: task.title,
+      goal: task.goal,
+      column,
+      legacy: task.legacy === true,
+      queued: task.queued === true,
+      queueReason: task.queueReason ?? null,
+      sessionId: task.sessionId ?? null,
+      rootSessionId: task.legacy === true ? task.rootSessionId : task.sessionId ?? null,
+      pipelineUri: task.sessionId ? makeUri('pipeline', task.sessionId) : null,
+      priority: intOf(task.priority, 0),
+      createdBy: task.createdBy ?? 'human',
+      template: task.template ?? board?.defaults?.template ?? 'coding',
+      mode: task.mode ?? board?.defaults?.mode ?? 'orchestrate',
+      role: task.role ?? null,
+      requires: task.requires ?? [],
+      budget: task.budget ?? {},
+      modelRoutes: task.modelRoutes ?? {},
+      starting: task.starting === true,
+      health: pipe?.health ?? null,
+      paused: pipe?.paused === true,
+      stageStates: pipe?.stages === undefined ? null : Object.fromEntries(STAGES.map(stage => [stage, pipe.stages[stage]?.state ?? 'idle'])),
+      activeStage: activeStage ?? null,
+      validation: pipe?.validation ?? null,
+      pipelineBudget: pipe?.budget ?? null,
+      worktree: task.worktree ?? null,
+      validateContract: task.validateContract ?? {},
+      upstream: incoming.map(edge => ({ edgeId: edge.edgeId, taskId: edge.fromTaskId, title: state.tasks[edge.fromTaskId]?.title ?? edge.fromTaskId, done: Boolean(state.tasks[edge.fromTaskId]?.mergedAt), lockedBy: edge.handoffContract?.lockedBy ?? null })),
+      downstream: outgoing.map(edge => ({ edgeId: edge.edgeId, taskId: edge.toTaskId, title: state.tasks[edge.toTaskId]?.title ?? edge.toTaskId, lockedBy: edge.handoffContract?.lockedBy ?? null })),
+      depsDone: deps.allDone,
+      depsReady: deps.allDone,
+      merged: Boolean(task.mergedAt),
+      mergedAt: task.mergedAt ?? null,
+      mergeCommit: task.worktree?.mergeCommit ?? null,
+      archived: column === 'archived',
+      archivedAt: task.archivedAt ?? null,
+      archivedByPipeline: column === 'archived' && !task.mergedAt && !task.archivedAt,
+      startedAt: task.startedAt ?? null,
+      createdAt: task.createdAt ?? null,
+      updatedAt: task.updatedAt ?? null,
+    }
+  }
+
+  const budgetStatus = (board, cards) => {
+    let costUsed = 0
+    let freshTokensUsed = 0
+    let tokensUsed = 0
+    let costIncomplete = false
+    let anyPriced = false
+    for (const card of cards) {
+      const b = card.pipe?.budget
+      if (!isRecord(b)) continue
+      costUsed += Number(b.costUsed) || 0
+      freshTokensUsed += Number(b.freshTokensUsed) || 0
+      tokensUsed += Number(b.tokensUsed) || 0
+      if (b.costIncomplete === true) costIncomplete = true
+      if (Number(b.costUsed) > 0) anyPriced = true
+    }
+    const baseline = board.budgetBaseline ?? zero()
+    const usedCost = round6(Math.max(0, costUsed - (Number(baseline.costUsed) || 0)))
+    const usedFresh = Math.max(0, freshTokensUsed - (Number(baseline.freshTokensUsed) || 0))
+    const maxCost = Number(board.workspaceBudget?.maxCost) || 0
+    const maxFreshTokens = Number(board.workspaceBudget?.maxFreshTokens) || 0
+    const costExceeded = maxCost > 0 && usedCost >= maxCost
+    const tokensExceeded = maxFreshTokens > 0 && usedFresh >= maxFreshTokens
+    return {
+      maxCost,
+      maxFreshTokens,
+      costUsed: usedCost,
+      freshTokensUsed: usedFresh,
+      tokensUsed,
+      baseline: { costUsed: round6(Number(baseline.costUsed) || 0), freshTokensUsed: Math.max(0, Number(baseline.freshTokensUsed) || 0) },
+      costIncomplete,
+      anyPriced,
+      costExceeded,
+      tokensExceeded,
+      exceeded: costExceeded || tokensExceeded,
+      ratio: maxCost > 0 ? round6(usedCost / maxCost) : null,
+      attention: maxCost > 0 && usedCost >= maxCost * 0.8 && !costExceeded,
+      remainingCost: maxCost > 0 ? round6(Math.max(0, maxCost - usedCost)) : null,
+      remainingFreshTokens: maxFreshTokens > 0 ? Math.max(0, maxFreshTokens - usedFresh) : null,
+    }
+  }
+
+  const cardsForWorkspace = (hub, workspaceId, board = ensureBoard(workspaceId)) => {
+    const edges = edgeList(workspaceId)
+    const explicit = taskList(workspaceId).map(task => ({ task, legacy: false }))
+    const legacy = legacyMatters(hub, workspaceId).map(root => ({ task: legacyTaskOf(root, hub), legacy: true, matter: root.matter }))
+    return [...explicit, ...legacy].map(entry => {
+      const task = entry.task
+      const pipe = entry.legacy ? (entry.matter?.status ?? pipeStatusOf(hub, entry.task.rootSessionId)) : (task.sessionId ? pipeStatusOf(hub, task.sessionId) : undefined)
+      const deps = depsOf(task, edges)
+      return { task, pipe, deps, edges, summary: taskSummary(task, pipe, deps, edges, board), legacy: entry.legacy }
+    })
+  }
+
+  const wipCountOf = cards => cards.filter(card => card.summary.column === 'running' || card.summary.column === 'validating').length
+
+  // ── locks ───────────────────────────────────────────────────────────────
+  const exclusive = (workspaceId, fn) => {
+    const previous = runtime.locks.get(workspaceId) ?? Promise.resolve()
+    const run = previous.catch(() => {}).then(fn)
+    const marker = run.catch(() => {})
+    runtime.locks.set(workspaceId, marker)
+    marker.finally(() => { if (runtime.locks.get(workspaceId) === marker) runtime.locks.delete(workspaceId) })
+    return run
+  }
+
+  // ── contract sync ──────────────────────────────────────────────────────
+  const syncValidateContract = async (hub, workspaceId, fromTaskId, exec) => {
+    const task = state.tasks[fromTaskId]
+    if (task === undefined) return { ok: true, skipped: true }
+    const edges = downstreamEdgesOf(workspaceId, fromTaskId)
+    const patch = contractPatchOf(edges)
+    task.validateContract = { ...patch }
+    touchTask(task)
+    persist()
+    const warnings = []
+    if (Object.keys(patch).length === 0) return { ok: true, patch, warnings }
+    if (!task.sessionId || typeof control?.action !== 'function') return { ok: true, patch, warnings, draftOnly: true }
+    const pipe = pipeStatusOf(hub, task.sessionId)
+    if (pipe?.terminated === true) return { ok: true, patch, warnings, terminated: true }
+    const result = await control.action(hub, task.sessionId, 'set_contract', { stage: 'VALIDATE', ...patch }, exec)
+    if (result?.ok === false) {
+      warnings.push(`VALIDATE contract sync failed: ${result.message ?? result.code}`)
+      return { ok: false, code: result.code ?? 'PRECONDITION_FAILED', message: result.message ?? 'contract sync failed', patch, warnings }
+    }
+    return { ok: true, patch, warnings }
+  }
+
+  // ── instruction / handoff ──────────────────────────────────────────────
+  const instructionFor = async (hub, task, board, exec) => {
+    const edges = upstreamEdgesOf(task.workspaceId, task.taskId)
+    const lines = [
+      '[Workspace board handoff]',
+      `Workspace: ${workspaceIdOf(task)}`,
+      `Task: ${task.title}`,
+      `Goal: ${task.goal}`,
+    ]
+    if (task.role) lines.push(`Role: ${task.role}`)
+    if (edges.length === 0) {
+      lines.push('', 'No upstream task dependencies. Start from a clean workspace state.')
+    } else {
+      lines.push('', 'Upstream tasks (merged and accepted):')
+      for (const edge of edges) {
+        const up = state.tasks[edge.fromTaskId]
+        const contract = edge.handoffContract ?? {}
+        lines.push(`- ${up?.title ?? edge.fromTaskId} (task ${edge.fromTaskId}, session ${up?.sessionId ?? 'unknown'})`)
+        if (contract.interfaceSpec) lines.push(`  Interface: ${contract.interfaceSpec}`)
+        if (contract.deliverables?.length) lines.push(`  Deliverables: ${contract.deliverables.join('; ')}`)
+        if (contract.verifyCriteria?.length) lines.push(`  Verify: ${contract.verifyCriteria.join('; ')}`)
+        if (up?.worktree?.mergeCommit && up?.worktree?.repoRoot) {
+          const stat = git(up.worktree.repoRoot, ['show', '--stat', '--format=%h %s', up.worktree.mergeCommit])
+          if (stat.ok && stat.stdout !== '') lines.push(`  Merge diff:\n${stat.stdout.split('\n').slice(0, 24).map(line => `    ${line}`).join('\n')}`)
+        }
+        const upstreamPipe = up?.sessionId ? pipeStatusOf(hub, up.sessionId) : undefined
+        if (upstreamPipe?.validation?.note) lines.push(`  Validation note: ${String(upstreamPipe.validation.note).slice(0, 500)}`)
+      }
+    }
+    if (task.validateContract && Object.keys(task.validateContract).length > 0) {
+      lines.push('', 'Your deliverable will be validated against:')
+      if (task.validateContract.output) lines.push(`- Output: ${task.validateContract.output}`)
+      if (task.validateContract.acceptance) lines.push(`- Acceptance: ${task.validateContract.acceptance}`)
+      if (task.validateContract.input) lines.push(`- Interface: ${task.validateContract.input}`)
+    }
+    return lines.join('\n').slice(0, 12000)
+  }
+  const workspaceIdOf = task => task.workspaceId
+
+  // ── auto pause / promote ───────────────────────────────────────────────
+  const autoPauseUnlocked = async (hub, workspaceId, exec, reason = 'workspace budget exhausted') => {
+    const board = ensureBoard(workspaceId)
+    const pausedIds = []
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    for (const card of cards) {
+      if (!card.task.sessionId || card.legacy) continue
+      const pipe = card.pipe
+      if (!isRecord(pipe) || pipe.terminated === true || pipe.paused === true) continue
+      if (typeof control?.action !== 'function') continue
+      const result = await control.action(hub, card.task.sessionId, 'pause', { reason, interrupt: true }, exec)
+      if (result?.ok !== false) pausedIds.push(card.task.sessionId)
+    }
+    board.paused = true
+    board.pausedAt = nowIso()
+    board.pausedBy = 'auto'
+    board.pauseReason = reason
+    board.budgetPaused = true
+    touchBoard(board)
+    persist()
+    return pausedIds
+  }
+
+  const queueTask = (task, reason) => {
+    task.queued = true
+    task.queueReason = reason
+    touchTask(task)
+  }
+
+  const beginStart = async (hub, workspaceId, task, { auto = false, exec = {} } = {}) => {
+    const board = ensureBoard(workspaceId)
+    const edges = edgeList(workspaceId)
+    const deps = depsOf(task, edges)
+    if (!deps.allDone) {
+      const pending = deps.incoming.filter(edge => !state.tasks[edge.fromTaskId]?.mergedAt).map(edge => edge.fromTaskId)
+      return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: `upstream tasks are not merged: ${pending.join(', ')}`, details: { pending } }
+    }
+    if (task.sessionId) {
+      return { kind: 'failed', taskId: task.taskId, code: 'CONFLICT', message: 'task has already started', details: { sessionId: task.sessionId } }
+    }
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    const budget = budgetStatus(board, cards)
+    if (board.paused === true || board.emergencyStopped === true) {
+      if (auto) {
+        queueTask(task, budget.exceeded ? 'budget' : 'paused')
+        task.queuedReasonDetail = board.pauseReason ?? 'paused'
+        persist()
+        return { kind: 'queued', taskId: task.taskId, reason: budget.exceeded ? 'budget' : 'paused' }
+      }
+      return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: `workspace is paused${board.pauseReason ? `: ${board.pauseReason}` : ''}; resume the board before starting tasks`, details: { paused: true, pauseReason: board.pauseReason ?? null } }
+    }
+    if (budget.exceeded) {
+      const paused = await autoPauseUnlocked(hub, workspaceId, exec)
+      queueTask(task, 'budget')
+      persist()
+      if (auto) return { kind: 'queued', taskId: task.taskId, reason: 'budget', paused }
+      return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: 'workspace budget is exhausted; raise the budget or reset its usage before starting tasks', details: { budget, paused } }
+    }
+    if (wipCountOf(cards) >= board.wipLimit) {
+      queueTask(task, 'wip_limit')
+      persist()
+      return { kind: 'queued', taskId: task.taskId, reason: 'wip_limit' }
+    }
+
+    const workspace = workspaceOf(workspaceId) ?? { id: workspaceId, path: undefined, title: workspaceId }
+    const info = gitInfo(workspace.path)
+    let worktree
+    task.starting = true
+    task.queued = false
+    task.queueReason = null
+    task.launchError = null
+    touchTask(task)
+    persist()
+
+    if (info.mode === 'worktree') {
+      const branch = branchFor(task.taskId)
+      const path = worktreePathFor(workspaceId, task.taskId)
+      try { mkdirSync(dirname(path), { recursive: true }) } catch { /* git reports the failure */ }
+      const added = git(info.repoRoot, ['worktree', 'add', '-b', branch, path, info.baseBranch])
+      if (!added.ok) {
+        task.starting = false
+        persist()
+        return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: `git worktree add failed: ${added.stderr || added.stdout}`, details: { repoRoot: info.repoRoot, branch, path } }
+      }
+      worktree = { mode: 'worktree', status: 'active', branch, path, repoRoot: info.repoRoot, baseBranch: info.baseBranch, baseCommit: info.baseCommit ?? null, createdAt: nowIso() }
+      task.worktree = worktree
+      touchTask(task)
+      persist()
+    } else {
+      worktree = { mode: 'shared_fallback', status: 'active', reason: info.reason ?? 'git unavailable', createdAt: nowIso() }
+      task.worktree = worktree
+      touchTask(task)
+      persist()
+    }
+
+    if (typeof controller?.create !== 'function') {
+      task.starting = false
+      const warnings = cleanupWorktree(task, { deleteBranch: true })
+      persist()
+      return { kind: 'failed', taskId: task.taskId, code: 'NOT_SUPPORTED', message: 'session controller is not mounted', warnings }
+    }
+    const cwd = worktree.mode === 'worktree' ? worktree.path : workspace.path
+    if (typeof cwd !== 'string' || cwd === '') {
+      task.starting = false
+      cleanupWorktree(task, { deleteBranch: true })
+      persist()
+      return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: 'workspace path is unavailable for the task session' }
+    }
+    let created
+    try {
+      created = await controller.create({ cwd })
+    } catch (error) {
+      task.starting = false
+      task.worktree = undefined
+      const warnings = cleanupWorktree({ worktree }, { deleteBranch: true })
+      persist()
+      return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: `session creation failed: ${String(error?.message ?? error)}`, warnings }
+    }
+    const sessionId = textOf(created?.sessionId ?? created?.id ?? created?.value?.sessionId, 200)
+    if (sessionId === '') {
+      task.starting = false
+      task.worktree = undefined
+      cleanupWorktree({ worktree }, { deleteBranch: true })
+      persist()
+      return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: 'session creation returned no session id' }
+    }
+    task.sessionId = sessionId
+    task.starting = true
+    task.startedAt = nowIso()
+    task.queued = false
+    task.queueReason = null
+    touchTask(task)
+    persist()
+
+    const warnings = []
+    const workspaceObject = workspaceOf(workspaceId)
+    if (workspaceObject?.attachSession !== undefined) {
+      try { await workspaceObject.attachSession(sessionId) } catch (error) { warnings.push(`workspace attach failed: ${String(error?.message ?? error)}`) }
+    }
+
+    let launched = false
+    if (typeof control?.action === 'function') {
+      try {
+        await hub.sync(exec, { force: true })
+      } catch { /* launch preflight will report */ }
+      const configureSteps = []
+      const budgetArgs = {}
+      const taskBudget = task.budget ?? {}
+      for (const key of ['maxTurns', 'maxTokens', 'maxToolCalls', 'maxCost', 'onExceeded']) {
+        if (taskBudget[key] !== undefined) budgetArgs[key] = taskBudget[key]
+      }
+      if (Object.keys(budgetArgs).length > 0) configureSteps.push(['set_budget', budgetArgs])
+      for (const [stage, route] of Object.entries(task.modelRoutes ?? {})) {
+        if (route && route.provider && route.model) configureSteps.push(['set_model_policy', { stage, provider: route.provider, model: route.model, ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}), ...(route.fallback ? { fallback: route.fallback } : {}) }])
+      }
+      if (task.validateContract && Object.keys(task.validateContract).length > 0) configureSteps.push(['set_contract', { stage: 'VALIDATE', ...task.validateContract }])
+      let configError
+      for (const [action, args] of configureSteps) {
+        const result = await control.action(hub, sessionId, action, args, exec)
+        if (result?.ok === false) { configError = `${action}: ${result.message ?? result.code}`; break }
+      }
+      if (configError !== undefined) {
+        task.starting = false
+        task.launchError = configError
+        task.archivedAt = nowIso()
+        task.archiveReason = `launch configuration failed: ${configError}`
+        touchTask(task)
+        persist()
+        return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: `pipeline configuration failed: ${configError}`, sessionId, warnings }
+      }
+      let launchArgs = {
+        goal: task.goal || task.title,
+        mode: task.mode ?? board.defaults.mode ?? 'orchestrate',
+        template: task.template ?? board.defaults.template ?? 'coding',
+      }
+      if (task.role) launchArgs.role = task.role
+      if (Array.isArray(task.requires) && task.requires.length > 0) launchArgs.requires = task.requires
+      launchArgs.instruction = await instructionFor(hub, task, board, exec)
+      let launchResult
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        if (attempt > 0) {
+          await new Promise(resolve => setTimeout(resolve, 120))
+          try { await hub.sync(exec, { force: true }) } catch { /* retry */ }
+        }
+        launchResult = await control.action(hub, sessionId, 'launch', launchArgs, exec)
+        if (launchResult?.ok !== false) break
+        if (launchResult.code !== 'PRECONDITION_FAILED' && launchResult.code !== 'NOT_FOUND' && launchResult.code !== 'CONFLICT') break
+      }
+      if (launchResult?.ok === false) {
+        task.starting = false
+        task.launchError = `${launchResult.code ?? 'FAILED'}: ${launchResult.message ?? 'launch failed'}`
+        task.archivedAt = nowIso()
+        task.archiveReason = `pipeline launch failed: ${task.launchError}`
+        touchTask(task)
+        persist()
+        return { kind: 'failed', taskId: task.taskId, code: launchResult.code ?? 'PRECONDITION_FAILED', message: `pipeline launch failed: ${task.launchError}`, sessionId, warnings }
+      }
+      launched = true
+    } else {
+      warnings.push('pipeline control is not mounted; session was created without a pipeline launch')
+    }
+
+    task.starting = false
+    task.launched = launched
+    touchTask(task)
+    persist()
+    return { kind: 'started', taskId: task.taskId, sessionId, worktree, launched, warnings }
+  }
+
+  const promoteWorkspaceUnlocked = async (hub, workspaceId, exec, { only = undefined } = {}) => {
+    const board = ensureBoard(workspaceId)
+    const started = []
+    const queued = []
+    const failed = []
+    let pausedResult
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    const budget = budgetStatus(board, cards)
+    if (budget.exceeded && board.paused !== true && board.emergencyStopped !== true) {
+      const paused = await autoPauseUnlocked(hub, workspaceId, exec)
+      pausedResult = { paused, reason: 'budget' }
+    }
+    if (board.paused === true || board.emergencyStopped === true) {
+      // Keep every dependency-ready task visible as queued while the board is
+      // paused, with the reason that is holding it.
+      for (const task of taskList(workspaceId)) {
+        if (task.sessionId || task.mergedAt || task.archivedAt) continue
+        const deps = depsOf(task, edgeList(workspaceId))
+        if (!deps.allDone) continue
+        const reason = budget.exceeded ? 'budget' : 'paused'
+        if (task.queued !== true || task.queueReason !== reason) {
+          task.queued = true
+          task.queueReason = reason
+          touchTask(task)
+        }
+      }
+      persist()
+      return { started, queued, failed, paused: true, pauseReason: board.pauseReason ?? null, ...(pausedResult === undefined ? {} : { autoPaused: pausedResult }) }
+    }
+    const sorted = taskList(workspaceId)
+      .filter(task => !task.sessionId && !task.mergedAt && !task.archivedAt && task.starting !== true)
+      .sort((a, b) => (intOf(b.priority, 0) - intOf(a.priority, 0)) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
+    for (const task of sorted) {
+      if (only !== undefined && only.size > 0 && !only.has(task.taskId)) continue
+      const edges = edgeList(workspaceId)
+      const deps = depsOf(task, edges)
+      if (!deps.allDone) continue
+      const eligible = board.autopilot === true || task.queued === true || deps.incoming.length > 0
+      if (!eligible) continue
+      const result = await beginStart(hub, workspaceId, task, { auto: true, exec })
+      if (result.kind === 'started') started.push(result)
+      else if (result.kind === 'queued') queued.push({ taskId: result.taskId, reason: result.reason })
+      else if (result.kind === 'failed') failed.push({ taskId: result.taskId, code: result.code, message: result.message })
+    }
+    persist()
+    return { started, queued, failed, ...(pausedResult === undefined ? {} : { autoPaused: pausedResult }) }
+  }
+
+  const promoteWorkspace = async (hub, workspaceId, exec, opts = {}) => exclusive(workspaceId, () => promoteWorkspaceUnlocked(hub, workspaceId, exec, opts))
+
+  const scheduleReconcile = (hub, workspaceId) => {
+    if (autoReconcile !== true || runtime.disposing === true || runtime.reconcileTimers.has(workspaceId)) return
+    const timer = later(() => {
+      runtime.reconcileTimers.delete(workspaceId)
+      promoteWorkspace(hub, workspaceId, {}).catch(() => {})
+    })
+    if (timer !== undefined) runtime.reconcileTimers.set(workspaceId, timer)
+  }
+
+  // ── board plumbing ─────────────────────────────────────────────────────
+  const boardStatus = (hub, workspaceId, board, cards) => {
+    const columns = Object.fromEntries(COLUMNS.map(column => [column, 0]))
+    const taskIdsByColumn = Object.fromEntries(COLUMNS.map(column => [column, []]))
+    for (const card of cards) {
+      const column = card.summary.column
+      columns[column] += 1
+      taskIdsByColumn[column].push(card.task.taskId)
+    }
+    const budget = budgetStatus(board, cards)
+    return {
+      workspaceId,
+      title: workspaceOf(workspaceId)?.title ?? workspaceId,
+      path: workspaceOf(workspaceId)?.path ?? null,
+      wipLimit: board.wipLimit,
+      wipCount: wipCountOf(cards),
+      autopilot: board.autopilot === true,
+      paused: board.paused === true,
+      pausedAt: board.pausedAt ?? null,
+      pausedBy: board.pausedBy ?? null,
+      pauseReason: board.pauseReason ?? null,
+      emergencyStopped: board.emergencyStopped === true,
+      emergencyStoppedAt: board.emergencyStoppedAt ?? null,
+      budgetPaused: board.budgetPaused === true,
+      columns,
+      taskIdsByColumn,
+      taskCount: cards.length,
+      explicitTaskCount: cards.filter(card => !card.legacy).length,
+      legacyTaskCount: cards.filter(card => card.legacy).length,
+      budget,
+      defaults: clone(board.defaults),
+      workspaceBudget: { ...board.workspaceBudget },
+      updatedAt: board.updatedAt ?? null,
+      createdAt: board.createdAt ?? null,
+    }
+  }
+
+  const boardSpec = board => ({
+    workspaceId: board.workspaceId,
+    wipLimit: board.wipLimit,
+    autopilot: board.autopilot === true,
+    defaults: clone(board.defaults),
+    workspaceBudget: { ...board.workspaceBudget },
+    budgetBaseline: clone(board.budgetBaseline),
+  })
+
+  const boardMatter = (hub, workspaceId, board = ensureBoard(workspaceId)) => {
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    return {
+      uri: makeUri('workspace_board', workspaceId),
+      kind: 'dsh/workspace_board',
+      id: workspaceId,
+      label: `Workspace board · ${workspaceOf(workspaceId)?.title ?? workspaceId}`,
+      tags: ['dsh', 'workspace', 'board'],
+      traits: ['Describable', 'Configurable', 'Container'],
+      spec: boardSpec(board),
+      status: boardStatus(hub, workspaceId, board, cards),
+      meta: meta('workspace-board', { version: 1, lifecycle: 'ready' }),
+      relations: [{ role: 'belongs_to', uri: makeUri('workspace', workspaceId) }],
+    }
+  }
+
+  const taskSpec = (task, board) => ({
+    workspaceId: task.workspaceId,
+    title: task.title,
+    goal: task.goal,
+    template: task.template ?? board.defaults.template,
+    mode: task.mode ?? board.defaults.mode,
+    role: task.role ?? board.defaults.role,
+    requires: task.requires ?? board.defaults.requires ?? [],
+    priority: intOf(task.priority, 0),
+    createdBy: task.createdBy ?? 'human',
+    budget: task.budget ?? board.defaults.budget ?? {},
+    modelRoutes: task.modelRoutes ?? board.defaults.modelRoutes ?? {},
+  })
+
+  const taskMatter = (card, board) => {
+    const task = card.task
+    return {
+      uri: makeUri('task_card', task.taskId),
+      kind: 'dsh/task_card',
+      id: task.taskId,
+      label: task.title,
+      tags: ['dsh', 'workspace', 'task', card.summary.column, ...(task.legacy ? ['legacy'] : [])],
+      traits: ['Describable', 'Configurable'],
+      spec: task.legacy ? { workspaceId: task.workspaceId, title: task.title, goal: task.goal, legacy: true } : taskSpec(task, board),
+      status: card.summary,
+      meta: meta('workspace-board', {
+        version: 1,
+        lifecycle: task.mergedAt || task.archivedAt || card.pipe?.terminated === true ? 'retired' : 'ready',
+        ...(task.legacy ? { quality: 'good' } : {}),
+      }),
+      relations: [
+        { role: 'belongs_to', uri: makeUri('workspace_board', task.workspaceId) },
+        ...(task.sessionId ? [{ role: 'runs', uri: makeUri('pipeline', task.legacy ? task.rootSessionId : task.sessionId) }] : []),
+      ],
+    }
+  }
+
+  const edgeMatter = edge => ({
+    uri: makeUri('task_edge', edge.edgeId),
+    kind: 'dsh/task_edge',
+    id: edge.edgeId,
+    label: `${edge.fromTaskId} → ${edge.toTaskId}`,
+    tags: ['dsh', 'workspace', 'dependency'],
+    traits: ['Describable', 'Configurable'],
+    spec: {
+      workspaceId: edge.workspaceId,
+      fromTaskId: edge.fromTaskId,
+      toTaskId: edge.toTaskId,
+      handoffContract: clone(edge.handoffContract ?? { deliverables: [], verifyCriteria: [] }),
+    },
+    status: {
+      edgeId: edge.edgeId,
+      workspaceId: edge.workspaceId,
+      fromTaskId: edge.fromTaskId,
+      toTaskId: edge.toTaskId,
+      locked: edge.handoffContract?.lockedBy !== undefined,
+      lockedBy: edge.handoffContract?.lockedBy ?? null,
+      lockedAt: edge.handoffContract?.lockedAt ?? null,
+      createdBy: edge.createdBy ?? 'human',
+      createdAt: edge.createdAt ?? null,
+      updatedAt: edge.updatedAt ?? null,
+    },
+    meta: meta('workspace-board', { version: 1, lifecycle: 'ready' }),
+    relations: [
+      { role: 'upstream', uri: makeUri('task_card', edge.fromTaskId) },
+      { role: 'downstream', uri: makeUri('task_card', edge.toTaskId) },
+    ],
+  })
+
+  // ── action implementations ─────────────────────────────────────────────
+  const applyConfigureUnlocked = async (hub, workspaceId, patch, exec) => {
+    const board = ensureBoard(workspaceId)
+    if (!isRecord(patch)) throw invalid('configure requires an object patch')
+    const changed = []
+    if (patch.wipLimit !== undefined) {
+      const value = Number(patch.wipLimit)
+      if (!Number.isInteger(value) || value < 1 || value > MAX_WIP) throw invalid(`wipLimit must be an integer between 1 and ${MAX_WIP}`)
+      if (board.wipLimit !== value) { board.wipLimit = value; changed.push('wipLimit') }
+    }
+    if (patch.autopilot !== undefined) {
+      if (typeof patch.autopilot !== 'boolean') throw invalid('autopilot must be a boolean')
+      if (board.autopilot !== patch.autopilot) { board.autopilot = patch.autopilot; changed.push('autopilot') }
+    }
+    if (patch.workspaceBudget !== undefined) {
+      const next = normalizeWorkspaceBudget(patch.workspaceBudget, board.workspaceBudget)
+      if (next.maxCost !== board.workspaceBudget.maxCost || next.maxFreshTokens !== board.workspaceBudget.maxFreshTokens) {
+        board.workspaceBudget = next
+        changed.push('workspaceBudget')
+      }
+    }
+    if (patch.defaults !== undefined) {
+      if (!isRecord(patch.defaults)) throw invalid('defaults must be an object')
+      if (patch.defaults.template !== undefined && !TEMPLATES.includes(String(patch.defaults.template))) {
+        throw invalid(`defaults.template must be one of ${TEMPLATES.join(', ')}`)
+      }
+      if (patch.defaults.mode !== undefined && !MODES.includes(String(patch.defaults.mode))) {
+        throw invalid(`defaults.mode must be one of ${MODES.join(', ')}`)
+      }
+      const next = boardDefaults({ ...board.defaults, ...patch.defaults })
+      // Replace only the keys explicitly provided so partial defaults merge predictably.
+      for (const key of Object.keys(board.defaults)) if (!(key in patch.defaults)) next[key] = board.defaults[key]
+      board.defaults = next
+      changed.push('defaults')
+    }
+    if (patch.resetBudgetUsed === true) {
+      const cards = cardsForWorkspace(hub, workspaceId, board)
+      let costUsed = 0
+      let freshTokensUsed = 0
+      for (const card of cards) {
+        const b = card.pipe?.budget
+        if (!isRecord(b)) continue
+        costUsed += Number(b.costUsed) || 0
+        freshTokensUsed += Number(b.freshTokensUsed) || 0
+      }
+      board.budgetBaseline = { costUsed: round6(costUsed), freshTokensUsed: Math.max(0, freshTokensUsed) }
+      changed.push('budgetBaseline')
+    }
+    if (changed.length > 0) {
+      touchBoard(board)
+      persist()
+    }
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    return { changed, board: boardStatus(hub, workspaceId, board, cards), spec: boardSpec(board) }
+  }
+
+  const applyConfigure = async (hub, workspaceId, patch, exec) => {
+    const workspace = workspaceOf(workspaceId)
+    if (workspace === undefined && workspaces().length > 0 && state.boards[workspaceId] === undefined) {
+      throw Object.assign(new Error(`workspace ${workspaceId} is not registered`), { boardCode: 'NOT_FOUND' })
+    }
+    return exclusive(workspaceId, () => applyConfigureUnlocked(hub, workspaceId, patch, exec))
+  }
+
+  const startTaskPublic = async (hub, taskId, exec) => {
+    const task = state.tasks[taskId]
+    if (task === undefined) return fail('NOT_FOUND', `task ${taskId} does not exist`)
+    const result = await exclusive(task.workspaceId, () => beginStart(hub, task.workspaceId, task, { auto: false, exec }))
+    if (result.kind === 'failed') return fail(result.code, result.message, { details: result.details, retryable: result.code === 'CONFLICT' })
+    return ok(result)
+  }
+
+  const acceptAndMerge = async (hub, taskId, exec) => {
+    const initial = state.tasks[taskId]
+    if (initial === undefined) return fail('NOT_FOUND', `task ${taskId} does not exist`)
+    const workspaceId = initial.workspaceId
+    const merged = await exclusive(workspaceId, async () => {
+      const task = state.tasks[taskId]
+      const board = ensureBoard(workspaceId)
+      if (task.mergedAt) return { ok: true, alreadyMerged: true, taskId, mergeCommit: task.worktree?.mergeCommit ?? null, sessionId: task.sessionId ?? null }
+      if (task.archivedAt) return { ok: false, code: 'PRECONDITION_FAILED', message: 'task is already archived' }
+      if (!task.sessionId) return { ok: false, code: 'PRECONDITION_FAILED', message: 'task has not started; there is nothing to merge' }
+      if (typeof control?.action === 'function') {
+        try { await hub.sync(exec, { force: true }) } catch { /* inspect best effort */ }
+      }
+      const pipe = pipeStatusOf(hub, task.sessionId)
+      if (pipe?.terminated === true) return { ok: false, code: 'PRECONDITION_FAILED', message: 'the pipeline is already terminated; the task is archived and cannot be merged' }
+      if (isRecord(pipe) && pipe.validation?.verdict !== 'pass') {
+        return { ok: false, code: 'PRECONDITION_FAILED', message: 'validation has not passed yet; accept_and_merge requires a VALIDATE verdict of "pass"', details: { verdict: pipe.validation?.verdict ?? null } }
+      }
+      const warnings = []
+      const wt = task.worktree
+      let mergeCommit
+      if (isRecord(wt) && wt.mode === 'worktree') {
+        if (!wt.repoRoot || !wt.branch || !wt.path) return { ok: false, code: 'PRECONDITION_FAILED', message: 'worktree metadata is incomplete; cannot merge' }
+        const status = git(wt.repoRoot, ['status', '--porcelain'])
+        if (!status.ok) return { ok: false, code: 'PRECONDITION_FAILED', message: `cannot inspect main worktree: ${status.stderr || status.stdout}` }
+        if (status.stdout !== '') {
+          return { ok: false, code: 'PRECONDITION_FAILED', message: 'main worktree has uncommitted changes; commit or stash them before merging', details: { dirty: status.stdout.split('\n').slice(0, 12) } }
+        }
+        const current = git(wt.repoRoot, ['symbolic-ref', '--short', 'HEAD'])
+        if (!current.ok || current.stdout !== wt.baseBranch) {
+          return { ok: false, code: 'PRECONDITION_FAILED', message: `main worktree is not on the base branch "${wt.baseBranch}"`, details: { current: current.ok ? current.stdout : null, baseBranch: wt.baseBranch } }
+        }
+        const result = git(wt.repoRoot, ['merge', '--no-ff', '--no-edit', wt.branch])
+        if (!result.ok) {
+          const conflicts = git(wt.repoRoot, ['diff', '--name-only', '--diff-filter=U'])
+          const conflictFiles = conflicts.stdout.split('\n').map(line => line.trim()).filter(Boolean)
+          git(wt.repoRoot, ['merge', '--abort'])
+          wt.status = 'conflict'
+          wt.conflictFiles = conflictFiles
+          wt.mergeAttempts = intOf(wt.mergeAttempts, 0) + 1
+          wt.lastConflictAt = nowIso()
+          touchTask(task)
+          persist()
+          return {
+            ok: false,
+            code: 'CONFLICT',
+            message: `merge of ${wt.branch} into ${wt.baseBranch} conflicted; the merge was aborted and the task was not archived`,
+            details: { conflictFiles, branch: wt.branch, baseBranch: wt.baseBranch, stderr: (result.stderr || result.stdout).slice(0, 2000) },
+            retryable: false,
+            hint: 'Resolve the conflict manually (merge the branch in the workspace), then press accept again or archive the task.',
+          }
+        }
+        mergeCommit = git(wt.repoRoot, ['rev-parse', 'HEAD']).stdout
+        wt.status = 'merged'
+        wt.mergeCommit = mergeCommit
+        wt.mergedAt = nowIso()
+        wt.conflictFiles = []
+      } else {
+        if (isRecord(wt)) { wt.status = 'merged'; wt.mergedAt = nowIso() }
+      }
+      task.mergedAt = nowIso()
+      task.archivedAt = nowIso()
+      task.queued = false
+      task.queueReason = null
+      touchTask(task)
+      persist()
+      let terminated = false
+      if (isRecord(pipe) && pipe.terminated !== true && typeof control?.action === 'function' && task.sessionId) {
+        const stop = await control.action(hub, task.sessionId, 'terminate', { reason: 'accepted and merged' }, exec)
+        if (stop?.ok === false) warnings.push(`pipeline terminate failed: ${stop.message ?? stop.code}`)
+        else terminated = true
+      }
+      if (isRecord(wt) && wt.mode === 'worktree') {
+        const cleanupWarnings = cleanupWorktree(task, { deleteBranch: true })
+        warnings.push(...cleanupWarnings)
+      } else if (isRecord(wt)) {
+        wt.cleaned = true
+        wt.cleanedAt = nowIso()
+      }
+      touchTask(task)
+      persist()
+      return { ok: true, taskId, workspaceId, merged: true, mergeCommit: mergeCommit ?? null, worktree: clone(task.worktree), terminated, warnings }
+    })
+    if (merged.ok === false) return fail(merged.code, merged.message, { details: merged.details, retryable: merged.retryable, hint: merged.hint })
+    const { ok: _ok, ...data } = merged
+    let downstream
+    try { downstream = await promoteWorkspace(hub, workspaceId, exec) } catch { downstream = { started: [], queued: [], failed: [] } }
+    return ok({ ...data, downstream })
+  }
+
+  const archiveTask = async (hub, taskId, args, exec) => {
+    const initial = state.tasks[taskId]
+    if (initial === undefined) return fail('NOT_FOUND', `task ${taskId} does not exist`)
+    const workspaceId = initial.workspaceId
+    const archived = await exclusive(workspaceId, async () => {
+      const task = state.tasks[taskId]
+      if (task.archivedAt && !task.mergedAt) return { ok: true, alreadyArchived: true, taskId, sessionId: task.sessionId ?? null }
+      if (task.mergedAt) return { ok: true, alreadyArchived: true, merged: true, taskId, sessionId: task.sessionId ?? null }
+      const warnings = []
+      const board = ensureBoard(workspaceId)
+      let terminated = false
+      if (task.sessionId && typeof control?.action === 'function') {
+        let pipe
+        try { await hub.sync(exec, { force: true }) } catch { /* inspect best effort */ }
+        pipe = pipeStatusOf(hub, task.sessionId)
+        if (isRecord(pipe) && pipe.terminated !== true) {
+          const stop = await control.action(hub, task.sessionId, 'terminate', { reason: textOf(args?.reason, 500) || 'archived from workspace board', interrupt: args?.interrupt !== false }, exec)
+          if (stop?.ok === false) return { ok: false, code: stop.code ?? 'PRECONDITION_FAILED', message: `pipeline terminate failed: ${stop.message ?? stop.code}` }
+          terminated = true
+        }
+      }
+      if (task.worktree !== undefined) {
+        const wtWarnings = archiveWorktree(task, 'archived')
+        warnings.push(...wtWarnings)
+      }
+      task.archivedAt = nowIso()
+      task.archiveReason = textOf(args?.reason, 500) || 'archived from workspace board'
+      task.queued = false
+      task.queueReason = null
+      task.starting = false
+      touchTask(task)
+      persist()
+      return { ok: true, taskId, workspaceId, archived: true, terminated, warnings, boardWipLimit: board.wipLimit }
+    })
+    if (archived.ok === false) return fail(archived.code, archived.message)
+    const { ok: _ok, ...data } = archived
+    let downstream
+    try { downstream = await promoteWorkspace(hub, workspaceId, exec) } catch { downstream = { started: [], queued: [], failed: [] } }
+    return ok({ ...data, downstream })
+  }
+
+  const archiveLegacy = async (hub, taskId, args, exec) => {
+    const rootId = taskId.slice('legacy:'.length)
+    const pipe = pipeStatusOf(hub, rootId)
+    if (!isRecord(pipe)) return fail('NOT_FOUND', `legacy pipeline ${rootId} is not present`)
+    if (pipe.terminated === true) return ok({ archived: true, legacy: true, sessionId: rootId, alreadyArchived: true })
+    if (typeof control?.action !== 'function') return fail('NOT_SUPPORTED', 'pipeline control is not mounted')
+    const result = await control.action(hub, rootId, 'terminate', { reason: textOf(args?.reason, 500) || 'archived from workspace board', interrupt: args?.interrupt !== false }, exec)
+    if (result?.ok === false) return fail(result.code ?? 'PRECONDITION_FAILED', `pipeline terminate failed: ${result.message ?? result.code}`)
+    return ok({ archived: true, legacy: true, sessionId: rootId, terminated: true })
+  }
+
+  const pauseAll = async (hub, workspaceId, args, exec, { auto = false } = {}) => {
+    const reason = textOf(args?.reason, 500) || (auto ? 'workspace budget exhausted' : 'paused from workspace board')
+    const interrupt = args?.interrupt === true || auto === true
+    const board = ensureBoard(workspaceId)
+    const paused = []
+    const warnings = []
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    for (const card of cards) {
+      if (!card.task.sessionId || card.legacy) continue
+      const pipe = card.pipe
+      if (!isRecord(pipe) || pipe.terminated === true || pipe.paused === true) continue
+      if (typeof control?.action !== 'function') continue
+      const result = await control.action(hub, card.task.sessionId, 'pause', { reason, interrupt }, exec)
+      if (result?.ok === false) warnings.push(`${card.task.taskId}: ${result.message ?? result.code}`)
+      else paused.push(card.task.sessionId)
+    }
+    board.paused = true
+    board.pausedAt = nowIso()
+    board.pausedBy = auto ? 'auto' : 'human'
+    board.pauseReason = reason
+    board.budgetPaused = auto === true
+    board.emergencyStopped = false
+    board.emergencyStoppedAt = null
+    touchBoard(board)
+    persist()
+    return { paused, warnings, pausedAt: board.pausedAt, pauseReason: reason, workspaceId, budgetPaused: board.budgetPaused }
+  }
+
+  const resumeAll = async (hub, workspaceId, args, exec) => {
+    const board = ensureBoard(workspaceId)
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    const budget = budgetStatus(board, cards)
+    if (budget.exceeded) {
+      return fail('PRECONDITION_FAILED', 'workspace budget is still exhausted; raise the budget or reset its usage before resuming', { details: { budget } })
+    }
+    const resumed = []
+    const warnings = []
+    for (const card of cards) {
+      if (!card.task.sessionId || card.legacy) continue
+      const pipe = card.pipe
+      if (!isRecord(pipe) || pipe.terminated === true || pipe.paused !== true) continue
+      if (typeof control?.action !== 'function') continue
+      const result = await control.action(hub, card.task.sessionId, 'resume', {}, exec)
+      if (result?.ok === false) warnings.push(`${card.task.taskId}: ${result.message ?? result.code}`)
+      else resumed.push(card.task.sessionId)
+    }
+    board.paused = false
+    board.pausedAt = null
+    board.pausedBy = null
+    board.pauseReason = null
+    board.emergencyStopped = false
+    board.emergencyStoppedAt = null
+    board.budgetPaused = false
+    touchBoard(board)
+    persist()
+    return { resumed, warnings, workspaceId }
+  }
+
+  const emergencyStop = async (hub, workspaceId, args, exec) => {
+    const board = ensureBoard(workspaceId)
+    const reason = textOf(args?.reason, 500) || 'emergency stop from workspace board'
+    const paused = []
+    const warnings = []
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    for (const card of cards) {
+      if (!card.task.sessionId || card.legacy) continue
+      const pipe = card.pipe
+      if (!isRecord(pipe) || pipe.terminated === true || pipe.paused === true) continue
+      if (typeof control?.action !== 'function') continue
+      const result = await control.action(hub, card.task.sessionId, 'pause', { reason, interrupt: true }, exec)
+      if (result?.ok === false) warnings.push(`${card.task.taskId}: ${result.message ?? result.code}`)
+      else paused.push(card.task.sessionId)
+    }
+    board.paused = true
+    board.pausedAt = nowIso()
+    board.pausedBy = 'human'
+    board.pauseReason = reason
+    board.emergencyStopped = true
+    board.emergencyStoppedAt = nowIso()
+    board.budgetPaused = false
+    touchBoard(board)
+    persist()
+    return { paused, warnings, emergencyStopped: true, pausedAt: board.pausedAt, pauseReason: reason, workspaceId }
+  }
+
+  // ── input / graph validation ───────────────────────────────────────────
+  const createTaskRecord = (spec, exec) => {
+    if (!isRecord(spec)) throw invalid('task_card create requires a spec object')
+    const workspaceId = String(spec.workspaceId ?? '').trim()
+    if (workspaceId === '') throw invalid('task_card create requires workspaceId')
+    if (workspaceOf(workspaceId) === undefined && workspaces().length > 0) throw Object.assign(new Error(`workspace ${workspaceId} is not registered`), { boardCode: 'NOT_FOUND' })
+    const board = ensureBoard(workspaceId)
+    const title = textOf(spec.title, MAX_TITLE)
+    if (title === '') throw invalid('task_card create requires a non-blank title')
+    const goal = textOf(spec.goal, MAX_TEXT)
+    if (goal === '') throw invalid('task_card create requires a non-blank goal')
+    const template = spec.template === undefined ? board.defaults.template : String(spec.template)
+    if (!TEMPLATES.includes(template)) throw invalid(`template must be one of ${TEMPLATES.join(', ')}`)
+    const mode = spec.mode === undefined ? board.defaults.mode : String(spec.mode)
+    if (!MODES.includes(mode)) throw invalid(`mode must be one of ${MODES.join(', ')}`)
+    const createdBy = spec.createdBy === undefined ? (isHuman(exec) ? 'human' : 'meta_orchestrator') : String(spec.createdBy)
+    if (createdBy !== 'human' && createdBy !== 'meta_orchestrator') throw invalid('createdBy must be "human" or "meta_orchestrator"')
+    const taskId = `task-${randomUUID().replace(/-/g, '').slice(0, 10)}`
+    const now = nowIso()
+    const task = {
+      taskId,
+      workspaceId,
+      title,
+      goal,
+      template,
+      mode,
+      role: spec.role !== undefined ? textOf(spec.role, 200) || undefined : board.defaults.role,
+      requires: spec.requires !== undefined ? stringsOf(spec.requires, 16, 120) : [...(board.defaults.requires ?? [])],
+      priority: spec.priority === undefined ? 0 : intOf(spec.priority, 0),
+      createdBy,
+      budget: spec.budget !== undefined ? normalizeTaskBudget(spec.budget) : clone(board.defaults.budget ?? {}),
+      modelRoutes: spec.modelRoutes !== undefined ? normalizeModelRoutes(spec.modelRoutes) : clone(board.defaults.modelRoutes ?? {}),
+      validateContract: {},
+      sessionId: null,
+      queued: false,
+      queueReason: null,
+      starting: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    state.tasks[taskId] = task
+    return task
+  }
+
+  const isHuman = exec => exec?.actor === 'human' || exec?.actor === 'local-operator' || (exec?.actor === undefined && exec?.humanVerified === true)
+
+  const updateTaskRecord = (task, patch, board) => {
+    if (!isRecord(patch)) throw invalid('task_card update requires a patch object')
+    if (task.legacy === true) throw rejected('legacy pipeline cards are read-only; they are derived from an existing pipeline')
+    const bound = Boolean(task.sessionId) || task.archivedAt !== undefined || task.mergedAt !== undefined
+    const allowed = bound ? ['title', 'priority'] : ['title', 'goal', 'template', 'mode', 'role', 'requires', 'priority', 'budget', 'modelRoutes']
+    const changed = []
+    for (const key of Object.keys(patch)) {
+      if (!allowed.includes(key)) {
+        if (['workspaceId', 'sessionId', 'queued', 'queueReason', 'createdBy', 'validateContract', 'worktree', 'mergedAt', 'archivedAt'].includes(key)) throw invalid(`field "${key}" is not editable`)
+        throw invalid(`unknown task field "${key}"${bound ? ' (configuration is frozen after start)' : ''}`)
+      }
+    }
+    if (patch.title !== undefined) {
+      const title = textOf(patch.title, MAX_TITLE)
+      if (title === '') throw invalid('title cannot be blank')
+      if (title !== task.title) { task.title = title; changed.push('title') }
+    }
+    if (patch.priority !== undefined) {
+      const priority = intOf(patch.priority, 0)
+      if (priority !== intOf(task.priority, 0)) { task.priority = priority; changed.push('priority') }
+    }
+    if (patch.goal !== undefined) {
+      const goal = textOf(patch.goal, MAX_TEXT)
+      if (goal === '') throw invalid('goal cannot be blank')
+      if (goal !== task.goal) { task.goal = goal; changed.push('goal') }
+    }
+    if (patch.template !== undefined) {
+      const template = String(patch.template)
+      if (!TEMPLATES.includes(template)) throw invalid(`template must be one of ${TEMPLATES.join(', ')}`)
+      if (template !== task.template) { task.template = template; changed.push('template') }
+    }
+    if (patch.mode !== undefined) {
+      const mode = String(patch.mode)
+      if (!MODES.includes(mode)) throw invalid(`mode must be one of ${MODES.join(', ')}`)
+      if (mode !== task.mode) { task.mode = mode; changed.push('mode') }
+    }
+    if (patch.role !== undefined) {
+      const role = textOf(patch.role, 200) || undefined
+      if (role !== task.role) { task.role = role; changed.push('role') }
+    }
+    if (patch.requires !== undefined) {
+      const requires = stringsOf(patch.requires, 16, 120)
+      if (JSON.stringify(requires) !== JSON.stringify(task.requires ?? [])) { task.requires = requires; changed.push('requires') }
+    }
+    if (patch.budget !== undefined) {
+      const budget = normalizeTaskBudget(patch.budget)
+      if (JSON.stringify(budget) !== JSON.stringify(task.budget ?? {})) { task.budget = budget; changed.push('budget') }
+    }
+    if (patch.modelRoutes !== undefined) {
+      const routes = normalizeModelRoutes(patch.modelRoutes)
+      if (JSON.stringify(routes) !== JSON.stringify(task.modelRoutes ?? {})) { task.modelRoutes = routes; changed.push('modelRoutes') }
+    }
+    if (changed.length > 0) { touchTask(task); persist() }
+    return { changed }
+  }
+
+  const edgeContractLockedError = edge => conflicted(`handoff contract is locked by ${edge.handoffContract?.lockedBy ?? 'another actor'}; unlock it before editing`, { edgeId: edge.edgeId, lockedBy: edge.handoffContract?.lockedBy ?? null })
+
+  const createEdgeRecord = async (spec, exec) => {
+    if (!isRecord(spec)) throw invalid('task_edge create requires a spec object')
+    const fromTaskId = String(spec.fromTaskId ?? '').trim()
+    const toTaskId = String(spec.toTaskId ?? '').trim()
+    if (fromTaskId === '' || toTaskId === '') throw invalid('task_edge create requires fromTaskId and toTaskId')
+    if (fromTaskId === toTaskId) throw invalid('a task cannot depend on itself')
+    const from = state.tasks[fromTaskId]
+    const to = state.tasks[toTaskId]
+    if (from === undefined) throw Object.assign(new Error(`task ${fromTaskId} does not exist`), { boardCode: 'NOT_FOUND' })
+    if (to === undefined) throw Object.assign(new Error(`task ${toTaskId} does not exist`), { boardCode: 'NOT_FOUND' })
+    const workspaceId = String(spec.workspaceId ?? from.workspaceId)
+    if (String(from.workspaceId) !== workspaceId || String(to.workspaceId) !== workspaceId) throw invalid('both tasks must belong to the same workspace')
+    if (edgeList(workspaceId).some(edge => edge.fromTaskId === fromTaskId && edge.toTaskId === toTaskId)) throw conflicted('dependency already exists', { fromTaskId, toTaskId })
+    // Cycle check: is `from` reachable from `to` by following existing edges?
+    const adjacency = new Map()
+    for (const edge of edgeList(workspaceId)) {
+      if (!adjacency.has(edge.fromTaskId)) adjacency.set(edge.fromTaskId, [])
+      adjacency.get(edge.fromTaskId).push(edge.toTaskId)
+    }
+    const stack = [toTaskId]
+    const seen = new Set()
+    while (stack.length > 0) {
+      const current = stack.pop()
+      if (current === fromTaskId) throw rejected('dependency cycle: adding this edge would make the graph cyclic', { fromTaskId, toTaskId })
+      if (seen.has(current)) continue
+      seen.add(current)
+      for (const next of adjacency.get(current) ?? []) stack.push(next)
+    }
+    const handoffContract = normalizeHandoffContract(spec.handoffContract, { deliverables: [], verifyCriteria: [] })
+    const edge = {
+      edgeId: `edge-${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      workspaceId,
+      fromTaskId,
+      toTaskId,
+      handoffContract,
+      createdBy: isHuman(exec) ? 'human' : 'meta_orchestrator',
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    }
+    state.edges[edge.edgeId] = edge
+    return edge
+  }
+
+  const updateEdgeRecord = (edge, patch) => {
+    if (!isRecord(patch)) throw invalid('task_edge update requires a patch object')
+    for (const key of Object.keys(patch)) {
+      if (key === 'handoffContract') continue
+      throw invalid(`field "${key}" is not editable on a task_edge`)
+    }
+    if (patch.handoffContract === undefined) throw invalid('task_edge update requires handoffContract')
+    const existing = edge.handoffContract ?? { deliverables: [], verifyCriteria: [] }
+    const locked = existing.lockedBy !== undefined
+    if (locked) throw edgeContractLockedError(edge)
+    edge.handoffContract = normalizeHandoffContract(patch.handoffContract, existing)
+    edge.updatedAt = nowIso()
+    return { changed: ['handoffContract'] }
+  }
+
+  // ── provider: workspace_board ──────────────────────────────────────────
+  const boardProvider = {
+    kind: 'workspace_board',
+    title: 'Workspace task board',
+    description: 'Workspace-level parallel task control: WIP limit, workspace budget (80% attention, 100% auto-pause), autopilot, inherited task defaults, pause/resume/emergency stop. One board per registered workspace.',
+    traits: ['Describable', 'Configurable', 'Container'],
+    actionSpecs: {
+      configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      promote_ready: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      emergency_stop_all: { risk: 'R3', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+    },
+    list(hub) {
+      const ids = workspaceList()
+      return ids.map(id => {
+        const board = ensureBoard(id)
+        const matter = boardMatter(hub, id, board)
+        return matter
+      })
+    },
+    get(hub, id) {
+      const workspaceId = String(id)
+      if (state.boards[workspaceId] === undefined && workspaces().length > 0 && workspaceOf(workspaceId) === undefined) return undefined
+      const board = ensureBoard(workspaceId)
+      return boardMatter(hub, workspaceId, board)
+    },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { wipLimit: { type: 'number' }, autopilot: { type: 'bool' }, workspaceBudget: { type: 'object' }, defaults: { type: 'object' }, resetBudgetUsed: { type: 'bool' } }, returns: 'result', compensate: 'none' },
+          promote_ready: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
+          pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
+          resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
+          emergency_stop_all: { risk: 'R3', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' } }, returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['ready', 'busy'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'configure', args: { wipLimit: 3, autopilot: false } }],
+      }
+    },
+    kindDescribe() {
+      return { reconcile: 'direct', actions: { configure: { risk: 'R1' }, promote_ready: { risk: 'R1' }, pause_all: { risk: 'R2' }, resume_all: { risk: 'R2' }, emergency_stop_all: { risk: 'R3', humanOnly: true } } }
+    },
+    async update(hub, m, patch, exec) {
+      try { return ok(await applyConfigure(hub, String(m.id), patch, exec)) } catch (error) { return boardError(error) }
+    },
+    actions: {
+      async configure(hub, m, args, exec) {
+        try { return ok(await applyConfigure(hub, String(m.id), args ?? {}, exec), { uri: m.uri }) } catch (error) { return boardError(error) }
+      },
+      async promote_ready(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          const result = await exclusive(workspaceId, () => promoteWorkspaceUnlocked(hub, workspaceId, exec))
+          return ok(result, { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async pause_all(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          const result = await exclusive(workspaceId, () => pauseAll(hub, workspaceId, args ?? {}, exec))
+          return ok(result, { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async resume_all(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          const result = await exclusive(workspaceId, async () => {
+            const outcome = await resumeAll(hub, workspaceId, args ?? {}, exec)
+            if (outcome?.ok === false) return outcome
+            return outcome
+          })
+          if (result?.ok === false) return result
+          let downstream
+          try { downstream = await promoteWorkspace(hub, workspaceId, exec) } catch { downstream = { started: [], queued: [], failed: [] } }
+          return ok({ ...result, downstream }, { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async emergency_stop_all(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          const result = await exclusive(workspaceId, () => emergencyStop(hub, workspaceId, args ?? {}, exec))
+          return ok(result, { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+    },
+  }
+
+  const boardError = error => {
+    if (error?.boardCode !== undefined) return fail(error.boardCode, String(error.message ?? error), error.details === undefined ? {} : { details: error.details, retryable: error.boardCode === 'CONFLICT' })
+    return fail('INTERNAL', String(error?.message ?? error))
+  }
+
+  // ── provider: task_card ────────────────────────────────────────────────
+  const taskCardProvider = {
+    kind: 'task_card',
+    title: 'Workspace task card',
+    description: 'One task on a workspace board: DAG node, inherited budget/model policy, optional git worktree, and the pipeline root session it launches. Explicit cards are configurable before start; existing top-level pipelines appear as derived read-only legacy cards.',
+    traits: ['Describable', 'Configurable'],
+    actionSpecs: {
+      start: { risk: 'R2', idempotent: false, allowedIn: ['ready', 'busy'], returns: 'result' },
+      // The idempotent accept/archive/terminate paths handle merged/archived
+      // tasks themselves, so keep them reachable on the retired lifecycle.
+      accept_and_merge: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy', 'retired'], returns: 'result' },
+      archive: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], returns: 'result' },
+      terminate: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], returns: 'result' },
+    },
+    list(hub) {
+      const out = []
+      for (const task of Object.values(state.tasks)) {
+        const board = ensureBoard(task.workspaceId)
+        const edges = edgeList(task.workspaceId)
+        const pipe = task.sessionId ? pipeStatusOf(hub, task.sessionId) : undefined
+        const deps = depsOf(task, edges)
+        const summary = taskSummary(task, pipe, deps, edges, board)
+        out.push(taskMatter({ task, summary }, board))
+      }
+      for (const root of legacyRoots(hub)) {
+        if (!validWorkspaceId(root.workspaceId)) continue
+        const bound = Object.values(state.tasks).some(task => task.sessionId === root.rootId)
+        if (bound) continue
+        const board = ensureBoard(root.workspaceId)
+        const legacy = legacyTaskOf(root, hub)
+        const deps = depsOf(legacy, [])
+        const summary = taskSummary(legacy, root.matter?.status ?? pipeStatusOf(hub, root.rootId), deps, [], board)
+        out.push(taskMatter({ task: legacy, summary }, board))
+      }
+      return out
+    },
+    get(hub, id) {
+      const taskId = String(id)
+      if (state.tasks[taskId] !== undefined) {
+        const task = state.tasks[taskId]
+        const board = ensureBoard(task.workspaceId)
+        const edges = edgeList(task.workspaceId)
+        const pipe = task.sessionId ? pipeStatusOf(hub, task.sessionId) : undefined
+        const summary = taskSummary(task, pipe, depsOf(task, edges), edges, board)
+        return taskMatter({ task, summary }, board)
+      }
+      if (taskId.startsWith('legacy:')) {
+        const rootId = taskId.slice('legacy:'.length)
+        const matter = pipeMatterOf(hub, rootId)
+        if (matter === undefined) return undefined
+        const workspaceId = matter.status?.workspaceId
+        if (!validWorkspaceId(workspaceId)) return undefined
+        const board = ensureBoard(workspaceId)
+        const legacy = legacyTaskOf({ rootId, matter }, hub)
+        const summary = taskSummary(legacy, matter.status, depsOf(legacy, []), [], board)
+        return taskMatter({ task: legacy, summary }, board)
+      }
+      return undefined
+    },
+    async describe(hub, id, m) {
+      const legacy = m.status?.legacy === true
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          start: { risk: 'R2', idempotent: false, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: { action: 'archive' } },
+          accept_and_merge: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: {}, returns: 'result', compensate: 'none' },
+          archive: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
+          terminate: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['ready', 'busy'] },
+        ...(legacy ? { note: 'Derived read-only card for an existing top-level pipeline; configuration fields are not editable.' } : {}),
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'start', args: {} }],
+      }
+    },
+    kindDescribe() {
+      return { reconcile: 'direct', actions: { start: { risk: 'R2' }, accept_and_merge: { risk: 'R2', humanOnly: true }, archive: { risk: 'R1' }, terminate: { risk: 'R1' } } }
+    },
+    async create(hub, spec, exec) {
+      try {
+        const task = createTaskRecord(spec ?? {}, exec)
+        const board = ensureBoard(task.workspaceId)
+        const edges = edgeList(task.workspaceId)
+        const summary = taskSummary(task, undefined, depsOf(task, edges), edges, board)
+        persist()
+        return ok({ uri: makeUri('task_card', task.taskId), taskId: task.taskId, status: summary }, { uri: makeUri('task_card', task.taskId) })
+      } catch (error) { return boardError(error) }
+    },
+    async update(hub, m, patch, exec) {
+      try {
+        const taskId = String(m.id)
+        const task = state.tasks[taskId]
+        if (task === undefined) throw rejected('legacy pipeline cards are read-only; they are derived from an existing pipeline')
+        const board = ensureBoard(task.workspaceId)
+        return ok(updateTaskRecord(task, patch, board))
+      } catch (error) { return boardError(error) }
+    },
+    async delete(hub, m, exec) {
+      try {
+        const taskId = String(m.id)
+        if (taskId.startsWith('legacy:')) throw rejected('legacy pipeline cards are read-only and cannot be deleted')
+        const task = state.tasks[taskId]
+        if (task === undefined) return ok({ deleted: false, reason: 'already absent' })
+        if (task.sessionId !== null && task.sessionId !== undefined) throw rejected('a task that has started cannot be deleted; archive it instead')
+        if (task.mergedAt || task.archivedAt) throw rejected('an archived task cannot be deleted')
+        const touchedUpstream = new Set(edgeList(task.workspaceId).filter(edge => edge.fromTaskId === taskId || edge.toTaskId === taskId).map(edge => edge.fromTaskId))
+        for (const [edgeId, edge] of Object.entries(state.edges)) {
+          if (edge.fromTaskId === taskId || edge.toTaskId === taskId) delete state.edges[edgeId]
+        }
+        delete state.tasks[taskId]
+        persist()
+        for (const upstreamId of touchedUpstream) {
+          if (upstreamId !== taskId && state.tasks[upstreamId] !== undefined) await syncValidateContract(hub, state.tasks[upstreamId].workspaceId, upstreamId, exec)
+        }
+        return ok({ deleted: true, taskId })
+      } catch (error) { return boardError(error) }
+    },
+    actions: {
+      async start(hub, m, args, exec) {
+        const taskId = String(m.id)
+        if (taskId.startsWith('legacy:')) {
+          const rootId = taskId.slice('legacy:'.length)
+          const pipe = pipeStatusOf(hub, rootId)
+          if (!isRecord(pipe)) return fail('NOT_FOUND', `legacy pipeline ${rootId} is not present`)
+          if (pipe.terminated === true || pipe.paused === true) return fail('PRECONDITION_FAILED', 'legacy pipeline is already paused or terminated')
+          return ok({ taskId, sessionId: rootId, legacy: true, alreadyStarted: true, message: 'legacy pipeline already has a root session' })
+        }
+        return startTaskPublic(hub, taskId, exec)
+      },
+      async accept_and_merge(hub, m, args, exec) {
+        const taskId = String(m.id)
+        if (taskId.startsWith('legacy:')) return archiveLegacy(hub, taskId, { reason: 'accepted (legacy pipeline)' }, exec)
+        return acceptAndMerge(hub, taskId, exec)
+      },
+      async archive(hub, m, args, exec) {
+        const taskId = String(m.id)
+        if (taskId.startsWith('legacy:')) return archiveLegacy(hub, taskId, args ?? {}, exec)
+        return archiveTask(hub, taskId, args ?? {}, exec)
+      },
+      async terminate(hub, m, args, exec) {
+        const taskId = String(m.id)
+        if (taskId.startsWith('legacy:')) return archiveLegacy(hub, taskId, args ?? {}, exec)
+        return archiveTask(hub, taskId, { ...(args ?? {}), reason: textOf(args?.reason, 500) || 'terminated from workspace board' }, exec)
+      },
+    },
+  }
+
+  // ── provider: task_edge ────────────────────────────────────────────────
+  const taskEdgeProvider = {
+    kind: 'task_edge',
+    title: 'Task dependency edge',
+    description: 'Directed dependency A → B carrying the handoff contract (deliverables, interface spec, verify criteria). B can start only when A is merged and accepted. The aggregate outgoing contracts are synced into A\'s VALIDATE contract while draft and at launch.',
+    traits: ['Describable', 'Configurable'],
+    actionSpecs: {
+      lock: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      unlock: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+    },
+    list(hub) {
+      return edgeList().map(edge => edgeMatter(edge))
+    },
+    get(hub, id) {
+      const edge = state.edges[String(id)]
+      return edge === undefined ? undefined : edgeMatter(edge)
+    },
+    async describe(hub, id, m) {
+      return {
+        version: '1.0.0',
+        reconcile: 'direct',
+        fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
+        actions: {
+          lock: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: { action: 'unlock' } },
+          unlock: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
+        },
+        lifecycle: { states: ['ready'] },
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'lock', args: {} }],
+      }
+    },
+    kindDescribe() {
+      return { reconcile: 'direct', actions: { lock: { risk: 'R1' }, unlock: { risk: 'R1' } } }
+    },
+    async create(hub, spec, exec) {
+      try {
+        const edge = await createEdgeRecord(spec ?? {}, exec)
+        persist()
+        const sync = await syncValidateContract(hub, edge.workspaceId, edge.fromTaskId, exec)
+        return ok({ uri: makeUri('task_edge', edge.edgeId), edgeId: edge.edgeId, contractSync: sync }, { uri: makeUri('task_edge', edge.edgeId) })
+      } catch (error) { return boardError(error) }
+    },
+    async update(hub, m, patch, exec) {
+      try {
+        const edge = state.edges[String(m.id)]
+        if (edge === undefined) throw Object.assign(new Error(`task_edge ${m.id} does not exist`), { boardCode: 'NOT_FOUND' })
+        const result = updateEdgeRecord(edge, patch)
+        persist()
+        const sync = await syncValidateContract(hub, edge.workspaceId, edge.fromTaskId, exec)
+        return ok({ ...result, contractSync: sync })
+      } catch (error) { return boardError(error) }
+    },
+    async delete(hub, m, exec) {
+      try {
+        const edge = state.edges[String(m.id)]
+        if (edge === undefined) return ok({ deleted: false, reason: 'already absent' })
+        delete state.edges[edge.edgeId]
+        persist()
+        const sync = await syncValidateContract(hub, edge.workspaceId, edge.fromTaskId, exec)
+        return ok({ deleted: true, edgeId: edge.edgeId, contractSync: sync })
+      } catch (error) { return boardError(error) }
+    },
+    actions: {
+      async lock(hub, m, args, exec) {
+        try {
+          const edge = state.edges[String(m.id)]
+          if (edge === undefined) return fail('NOT_FOUND', `task_edge ${m.id} does not exist`)
+          const existing = edge.handoffContract ?? (edge.handoffContract = { deliverables: [], verifyCriteria: [] })
+          if (existing.lockedBy !== undefined) return ok({ edgeId: edge.edgeId, locked: true, lockedBy: existing.lockedBy, lockedAt: existing.lockedAt ?? null, alreadyLocked: true }, { uri: m.uri })
+          existing.lockedBy = isHuman(exec) ? 'human' : 'meta_orchestrator'
+          existing.lockedAt = nowIso()
+          edge.updatedAt = nowIso()
+          persist()
+          return ok({ edgeId: edge.edgeId, locked: true, lockedBy: existing.lockedBy, lockedAt: existing.lockedAt }, { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async unlock(hub, m, args, exec) {
+        try {
+          const edge = state.edges[String(m.id)]
+          if (edge === undefined) return fail('NOT_FOUND', `task_edge ${m.id} does not exist`)
+          const existing = edge.handoffContract ?? { deliverables: [], verifyCriteria: [] }
+          if (existing.lockedBy === undefined) return ok({ edgeId: edge.edgeId, locked: false, alreadyUnlocked: true }, { uri: m.uri })
+          if (existing.lockedBy === 'human' && !isHuman(exec)) return fail('PERMISSION_DENIED', 'a contract locked by a human can only be unlocked by a human')
+          delete existing.lockedBy
+          delete existing.lockedAt
+          edge.updatedAt = nowIso()
+          persist()
+          return ok({ edgeId: edge.edgeId, locked: false }, { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+    },
+  }
+
+  const boardList = boardProvider.list
+  boardProvider.list = hub => {
+    const matters = boardList(hub)
+    // Best-effort background reconciliation: auto-pause at 100% workspace budget
+    // and auto-launch tasks whose dependencies just merged / slots just freed.
+    for (const matter of matters) {
+      const workspaceId = String(matter.id)
+      const board = ensureBoard(workspaceId)
+      const cards = cardsForWorkspace(hub, workspaceId, board)
+      const budget = budgetStatus(board, cards)
+      const hasExplicitPending = cards.some(card => !card.legacy && !card.task.sessionId && !card.task.mergedAt && !card.task.archivedAt)
+      if ((budget.exceeded && board.paused !== true) || (hasExplicitPending && board.paused !== true && (board.autopilot === true || cards.some(card => card.task.queued === true)))) {
+        scheduleReconcile(hub, workspaceId)
+      }
+    }
+    return matters
+  }
+
+  const providers = [boardProvider, taskCardProvider, taskEdgeProvider]
+  return {
+    providers,
+    flush() { return persist() },
+    dispose() {
+      runtime.disposing = true
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+      runtime.reconcileTimers.clear()
+      try { persist() } catch { /* best effort */ }
+    },
+  }
+}

@@ -44,6 +44,7 @@ import { registryProvider } from './src/providers/registry.js'
 import { executionsProvider } from './src/providers/executions.js'
 import { monitorProvider } from './src/providers/monitor.js'
 import { createPipelineProviders } from './src/providers/pipeline.js'
+import { createBoardProviders } from './src/providers/board.js'
 import { approvalsProvider } from './src/providers/approvals.js'
 import { createApprovalTracker } from './src/approvals.js'
 import { createDshEventBridge, eventsProvider } from './src/events.js'
@@ -296,6 +297,12 @@ function defaultPipelineStateFile() {
   return home.length > 0 ? join(home, 'programmatter', 'pipeline-state.json') : undefined
 }
 
+/** Workspace-level task board state beside the pipeline runtime state. */
+function defaultBoardStateFile() {
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  return home.length > 0 ? join(home, 'programmatter', 'workspace-board-state.json') : undefined
+}
+
 /**
  * Profile-level model routing matrix: role → route defaults, vision
  * capabilities and the per-1M price table. Kept outside business code so an
@@ -432,6 +439,14 @@ export function createBus(ctx, options = {}) {
       modelRouting: options.modelRouting
         ?? loadModelRouting(options.modelRoutingFile ?? defaultModelRoutingFile()),
     })
+    // Workspace-level parallel task board: `dsh/workspace_board`, `dsh/task_card`
+    // and `dsh/task_edge`; drives pipelines through the internal control surface.
+    const board = createBoardProviders(ctx, {
+      stateFile: options.workspaceBoardStateFile === null
+        ? undefined
+        : options.workspaceBoardStateFile ?? (options.registryFile === null ? undefined : defaultBoardStateFile()),
+      control: pipelines.control,
+    })
     const providers = [
       hubProvider(ctx, hub),
       toolsProvider(ctx),
@@ -462,9 +477,11 @@ export function createBus(ctx, options = {}) {
       monitorProvider(ctx),
       uiProvider(ctx, controls),
       ...pipelines.providers,
+      ...board.providers,
     ].filter(provider => provider !== undefined)
     const disposers = providers.map(provider => hub.registerProvider(provider))
     return () => {
+      try { board.dispose() } catch { /* teardown only */ }
       try { pipelines.dispose() } catch { /* teardown only */ }
       for (const dispose of disposers.reverse()) dispose()
     }

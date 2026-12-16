@@ -4,23 +4,24 @@
 
 ```text
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
-packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 32 类对象 Provider（含五阶段管道）+ 事件桥 + 投影 + Web 客户端
+packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 35 类对象 Provider（含五阶段管道与工作区任务板）+ 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
 site/            ProgramMatter 产品落地页（S03 / Dark Precision Engineering，静态、离线、无构建）
 DESIGN.md        S03 设计系统：token 契约、字体/间距/圆角/动效/焦点规则、组件清单与浏览器验证记录
-tests/           20 个离线套件、1419 项检查（conformance 78、client 478、控件 70、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、site 30 …）
+tests/           21 个离线套件、1491 项检查（conformance 78、client 513、控件 70、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、任务板 37、site 30 …）
 scripts/         一键测试入口
 ```
 
 ## 能力概览
 
 - **低延迟调和**：hub 的 Provider 调和改为**并发拉取 + 顺序应用**（总耗时=最慢 Provider 而非求和），并为低频 Provider 增加短 TTL 缓存（subagent 2s / plugin 3s / fs 1.5s）；`dsh/hub/self` 新增 R0 诊断动作 `sync_profile` 报告每个 Provider 的调和耗时（实测整次 sync 从 ~1000ms 降到 ~48ms，`select_model` 从 ~2s 降到 ~90ms）
-- **对象模型**：31 个 `kind`（hub/tool/skill/job/session/agent/approval/fs/plugin/schedule/goal/cwd/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/execution/monitor/ui/event/model/pipeline/pipe/artifact）
+- **对象模型**：35 个 `kind`（hub/tool/skill/job/session/model/event/agent/approval/fs/plugin/schedule/goal/cwd/workspace/permission/web/subagent/setting/command/mcp/team/pack/takeover/registry/execution/monitor/ui/pipeline/pipe/artifact/stage/workspace_board/task_card/task_edge）
 - **动词面**：`list query get describe relations create update delete invoke watch subscribe lease batch plan exec`（对外恒定 13 个 + 编排扩展）
 - **安全层**：actor×risk 矩阵、预算、互锁、审批桥、dryRun、TTL 租约、`real|replay|shadow` 绑定、幂等键、deadline；`humanOnly` 决定只能由人类面（owner 浏览器 / 本地控制台）做出
 - **投影面**：`pm` 工具（AI 入口）、MCP 12 工具、Console DSL（`pmctl` + 令牌鉴权的 `/pm-console`）、只读 HTTP/SSE（`/pm/status|objects|events`）、鉴权写回 RPC（`/pm-rpc/*`）
 - **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
 - **五阶段信息管道**：`dsh/pipeline/<root>` 把任务切成 `ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN` 五条泳道；智能体只能通过 `dsh/pipe` 互相提供信息（`send`/`deliver`，投递走 agent `inject` 不唤醒），推进自身工作（`advance` → queue prompt），回答外部提问（`dsh/approval`）；`dsh/stage` 把每条泳道暴露为可寻址对象（advance/provide/verdict 委托管道）；`dsh/artifact` 提供版本化工件，最终 `commit` 是 humanOnly 的 R2 动作。面板以五泳道管道为唯一主界面，共享聊天栏保留为唯一输入形态
+- **工作区级并行任务板（Workspace Board）**：新增 `dsh/workspace_board/<workspaceId>`、`dsh/task_card/<taskId>`、`dsh/task_edge/<edgeId>` 三类对象。每个工作区是一块带 WIP 上限、autopilot、默认配置继承与工作区总额预算（`maxCost`/`maxFreshTokens`，支持基线重置、80% attention/100% 自动暂停）的任务板；任务是 DAG 节点，依赖边携带交付契约（`deliverables`/`verifyCriteria`/`interfaceSpec` → 下游 `VALIDATE` 契约，启动后实时 `set_contract`，可锁定且人类锁只能由人类解锁，建边拒绝自环/重复/成环）。`start` 在 git 工作区用 `git worktree add -b pm/task-<id>` 隔离执行，非 git 路径降级为 `shared_fallback`；`accept_and_merge` 是 humanOnly R2 闸门（要求 VALIDATE `pass`、主工作树干净且在基线分支），合并冲突自动 `git merge --abort` 并留在 `human_review`，成功后终止管道、清理工作树并**自动续派下游**；`archive`/`terminate`/`delete` 与 `pause_all`/`resume_all`/`emergency_stop_all`（R3 humanOnly）覆盖人工控制。已有管道自动派生为只读 legacy 卡。面板默认保留五阶段视图，顶部 `Workspace board` / `Task lanes` 视图条切换；任务板六列（backlog/ready_queued/running/validating/human_review/archived）、卡片状态 chips/动作、内联详情、新建任务+依赖边、板设置、暂停/恢复/两段急停、离线/加载/空态；点击已启动卡片可钉住根会话下钻回五阶段管道（面包屑返回）。详见 [docs/workspace-board.md](./docs/workspace-board.md)
 - **阶段/角色模型路由 + 分项计量（Phase 1）**：profile `model-routing.json` 定义各阶段/角色（default/coding/frontend/art）默认模型、`supportsVision` 与每 1M input/output/cacheRead/cacheWrite 价格；recruit 按「显式 > 管道 `set_model_policy` > profile 矩阵 > 父模型」解析，经 `agentOptions` 只传 provider/model/reasoningEffort（绝不把累计预算塞进单次补全上限），frontend/art/vision 任务拒绝非视觉模型且不回退；`select_stage_model` 仅允许 idle。计量按 Host 的互斥桶拆分（input 为未缓存输入，cacheRead/cacheWrite 独立，reasoning 是 output 子集不重复计价），给出 fresh/cacheHit、每 session/stage/model 成本与 `costIncomplete`，预算新增 `maxCost` 并统一 80% attention/100% block；面板有模型 chip、分项金额与可展开分阶段/分模型明细。
 - **模型能力分类/等级与启动期冻结映射（Phase 2）**：`model-routing.json` 的模型可声明 `multimodal` 与 `modalities{image,voice,audio,video}`（旧 `supportsVision:true` 兼容为 image+multimodal，任一细化模态自动视为多模态），并按 `coding/reasoning/aesthetic/writing/planning/toolUse` 打 0–5 等级；`launch` 接受 `requirements{multimodal,modalities,grades}`，在启动时冻结 EXECUTE/VALIDATE 各角色最低要求与路由到 `state.modelRequirements`（模板等级默认在 profile 含等级数据时自动生效，显式 `requirements` 亦可启用），写入启动提示与成员 `modelAssignment` 并随状态持久化。`recruit`、自动续派、`select_stage_model`、`set_model_policy` 都必须证明满足当前冻结要求（角色默认/显式 `requires` 只做并集收紧）；显式或策略候选不达标直接 `PRECONDITION_FAILED`，绝不静默降级到 base/profile 路由。面板启动条提供要求面板（通用多模态 + 细分模态 + 等级下限 + 模板默认提示），策略表单展示冻结要求与能力目录的逐模型资格（✓/Missing），成员卡展示「要求 → 路由来源」。
 - **pipeline.launch 一键启动/续派**：默认交由 ORCHESTRATE 拆解（写目标、只补空模板契约、标记 `goalDispatchedAt`、结构化唤醒根会话，不偷跑 EXECUTE、无额外 advance）；可切 `direct` 仅招募一次 EXECUTE；启动时可携带模型最低要求并在 preflight 冻结各阶段映射，preflight 失败零写入、短锁防连点、成功后立即落盘。空链路收敛为单行启动条，全退役列内一键 `+ 续派执行体（带入 N 条未投递）`，spawn 成功后才标记消息已投递。
@@ -45,10 +46,11 @@ scripts/         一键测试入口
 # 依赖与工作区链接（无外部运行时依赖）
 pnpm install --offline        # 或 npm install
 
-# 全部离线测试（20 套）
+# 全部离线测试（21 套）
 node scripts/run-tests.mjs
 
-# 单个套件
+# 单个套件（含工作区任务板）
+node tests/pm.workspace-board.test.mjs
 node tests/pm.conformance.mjs
 
 # Console（CLI：先确认 Host 已激活，令牌文件在 $DSH_HOME/programmatter/console.token）
@@ -57,6 +59,7 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 # 也可以直接在 Web 界面：PM 状态条 →「控制台」→ 输入 status 回车
 # 全局面板：状态条「全局面板」按钮，或侧边栏的 PM 入口；面板里同样有 Console
 # 五阶段管道：状态条「管道」按钮 → 全局面板（编排 / 执行 / 工具 / 验证 / 人工）；次级界面（执行记录/控制台/概览）在面板工具栏菜单里以抽屉打开
+# 工作区任务板：全局面板顶部视图条切到 Workspace board；点已启动的任务卡可下钻回该任务的五阶段管道，点 Task lanes 返回未钉住的管道
 ```
 
 安装到 DSH：把 `packages/host` 以 `link:` 方式加入 profile 的依赖（包名 `@local/programmatter`），Loader 会读取 `dsh.bundle.patch` 与 `dsh.client` 并激活。运行时需要一个 Web profile 才有 `/pm-rpc` 与面板；headless 宿主只有工具与 MCP 面。
@@ -78,6 +81,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 - [S03 设计系统](./DESIGN.md)：Dark Precision Engineering 的 token、字体、间距、圆角、动效、可访问性与验证记录
 - [产品站点](./site/index.html)：落地页源码（Hero / 五泳道总线预览 / 架构 / 协议 / 证据）
 - [五阶段信息管道](./docs/pipeline-lanes.md)：五泳道职责、`pipeline/stage/pipe/artifact` 对象契约、面板唯一主界面与验收
+- [工作区并行任务板](./docs/workspace-board.md)：DAG 依赖、工作树隔离与合并闸门、配置继承/工作区预算/自动续派、面板二级下钻与 Phase 2 预留接口
 - [交付对照表](./docs/pipeline-delivery.md)：设计目标 → 实现 → 验证证据，含已知限制与快速验证命令
 - [多智能体泳道（历史）](./docs/multi-agent-lanes.md)：IDLE/RUN/APPROVE 状态机、`dsh/approval` 对象、决定追踪器与人机权限边界（v3 管道重构后仍作为决定追踪器/审批边界的设计记录）
 - [可观测性审计](./docs/observability-audit.md)：规范 §10.3 对照、可观测对象清单、差距
@@ -87,7 +91,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 
 ## 状态
 
-- 20/20 离线套件全绿：18 套共 1419 项检查（conformance 78/78、client 478/478、controls 70/70、registry 69/69、pipeline 292/292、journey 10/10、pack 65/65、console 57/57、lanes 50/50、observe 55/55、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8、site 30/30）+ 2 个冒烟套件。
+- 21/21 离线套件全绿：19 套共 1491 项检查（conformance 78/78、client 513/513、controls 70/70、registry 69/69、pipeline 292/292、journey 10/10、pack 65/65、console 57/57、lanes 50/50、observe 55/55、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8、workspace-board 37/37、site 30/30）+ 2 个冒烟套件。
 - S03 站点已在 Chromium 156 headless 实测 1440/1024/768/390/360 宽无横向溢出、焦点环 2px `rgb(124,136,245)`、移动菜单与减少动效行为正常；headless 环境无中文字体，中文用例呈 tofu（环境限制，非页面缺陷）；设计契约与截图记录见 DESIGN.md。
-- 线上验证：DSH Web profile 下 32 类对象（含 `dsh/pipeline|pipe|artifact|stage`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
+- 线上验证：DSH Web profile 下 35 类对象（含 `dsh/pipeline|pipe|artifact|stage` 与 `dsh/workspace_board|task_card|task_edge`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、工作区任务板视图条与六列任务板（含 legacy 只读卡与下钻）在 Chromium 实测、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

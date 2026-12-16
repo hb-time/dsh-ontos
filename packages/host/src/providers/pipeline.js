@@ -5231,8 +5231,64 @@ export function createPipelineProviders(ctx, options = {}) {
   }
   const pipeline = pipelineProvider(env)
   const pipe = pipeProvider(env)
+  /**
+   * Internal control surface for sibling providers (the workspace board) that
+   * drive pipeline actions for a root session without re-entering PM policy:
+   * the board action itself is already policy-checked, so nested calls run the
+   * pipeline handler directly. Not a PM object or a verb.
+   */
+  const control = {
+    status(hub, rootSessionId) {
+      const rootId = textOf(rootSessionId)
+      if (rootId === undefined) return undefined
+      try {
+        // Compute from live runtime state rather than the stored snapshot: the
+        // board lists cards in the same sync pass as the pipeline provider, so
+        // the store may still hold the previous pass's status (budget, verdict,
+        // paused). `pipeline.get` is derived, side-effect free and fresh.
+        const matter = pipeline.get(hub, rootId) ?? hub.store.get(makeUri('pipeline', rootId))
+        return matter?.status
+      } catch { return undefined }
+    },
+    matter(hub, rootSessionId) {
+      const rootId = textOf(rootSessionId)
+      if (rootId === undefined) return undefined
+      try { return pipeline.get(hub, rootId) ?? hub.store.get(makeUri('pipeline', rootId)) } catch { return undefined }
+    },
+    async action(hub, rootSessionId, action, args = {}, exec = {}) {
+      const rootId = textOf(rootSessionId)
+      if (rootId === undefined) return fail('INVALID_ARGUMENT', 'control.action requires a root session id')
+      const handler = pipeline.actions?.[action]
+      if (typeof handler !== 'function') {
+        return fail('NOT_SUPPORTED', `pipeline action "${action}" is not available`, { details: { available: Object.keys(pipeline.actions ?? {}) } })
+      }
+      let matter
+      try { matter = hub.store.get(makeUri('pipeline', rootId)) ?? pipeline.get(hub, rootId) } catch { /* fall through */ }
+      matter = matter ?? {
+        uri: makeUri('pipeline', rootId),
+        kind: 'dsh/pipeline',
+        id: rootId,
+        label: `pipeline ${rootId}`,
+        tags: ['pipeline'],
+        traits: ['Describable'],
+        spec: {},
+        status: {},
+        meta: meta('pipeline', { version: 1 }),
+        relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
+      }
+      try {
+        const outcome = await handler(hub, matter, args, exec)
+        if (outcome?.ok === true) await hub.sync(exec, { force: true }).catch(() => {})
+        return outcome
+      } catch (error) {
+        return fail('INTERNAL', String(error?.message ?? error))
+      }
+    },
+  }
   return {
     providers: [pipeline, pipe, artifactProvider(env), stageProvider(env, pipeline, pipe)],
+    /** Internal control surface used by the workspace board (not a PM verb). */
+    control,
     /** Test/diagnostic seam: feed one Host session event into the token meter. */
     recordSessionEvent,
     /** Absolute state path used by this runtime, or undefined for memory-only. */

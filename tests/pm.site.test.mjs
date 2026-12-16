@@ -246,18 +246,18 @@ const suiteFiles = readdirSync(join(root, 'tests')).filter(file => file.endsWith
 const suiteCount = suiteFiles.length
 const ledger = [...html.matchAll(/<dt>([^<]+)(?:<span>[^<]*<\/span>)?<\/dt>\s*<dd>([\d,]+)<\/dd>/g)]
   .map(match => ({ name: match[1].trim().replace(/&amp;/g, '&'), value: Number(match[2].replace(/,/g, '')) }))
-const ledgerGroups = ledger.filter(row => row.name !== '20 offline suites')
-const ledgerTotal = ledger.find(row => row.name === '20 offline suites')?.value
+const ledgerGroups = ledger.filter(row => row.name !== '21 offline suites')
+const ledgerTotal = ledger.find(row => row.name === '21 offline suites')?.value
 const ledgerSum = ledgerGroups.reduce((sum, row) => sum + row.value, 0)
-check('S22', suiteCount === 20
-  && /<span class="stat-value">1,419<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
-  && /<span class="evidence-number">1,419<\/span>/.test(html)
-  && ledgerTotal === 1419 && ledgerSum === 1419
+check('S22', suiteCount === 21
+  && /<span class="stat-value">1,491<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
+  && /<span class="evidence-number">1,491<\/span>/.test(html)
+  && ledgerTotal === 1491 && ledgerSum === 1491
   && ledgerGroups.length === 7
-  && ledger.find(row => row.name === 'Client & controls')?.value === 548
+  && ledger.find(row => row.name === 'Client & controls')?.value === 583
   && ledger.find(row => row.name === 'Pipeline & lanes')?.value === 342
-  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 266
-  && html.includes('20 offline suites') && !html.includes('1,386') && !html.includes('19 offline suites'),
+  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 303
+  && html.includes('21 offline suites') && !html.includes('1,419') && !html.includes('20 offline suites') && !html.includes('1,386'),
   `suite count ${suiteCount}, ledger ${ledgerSum} = total ${ledgerTotal}`)
 
 check('S23', /S03/.test(design) && /Dark Precision Engineering/.test(design)

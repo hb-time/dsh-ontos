@@ -4,7 +4,7 @@
 
 > 本文描述 `programmatter-pack` 这个 DSH 插件在**当前**代码上的真实结构，不是规范愿景。规范原文在 `packages/host/skills/programmatter/`，运行时行为以本文与代码为准。
 >
-> 版本：package.json 0.2.0 · 25 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 16 个离线测试套件。
+> 版本：package.json 0.2.0 · 35 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 21 个离线测试套件。
 
 ---
 
@@ -20,14 +20,15 @@ programmatter/
 │  │  └─ src/{core,store,runtime,policy,lease,intent,binding,control}.js
 │  ├─ host/                  # @local/programmatter：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
-│     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 五阶段管道的唯一全局面板 + 共享聊天 dock + 次级抽屉 + 控制台 + 后台调和循环）
+│     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 五阶段管道/工作区任务板全局面板 + 共享聊天 dock + 次级抽屉 + 控制台 + 后台调和循环）
 │     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor,approvals}.js
-│     ├─ src/providers/pipeline.js  # dsh/pipeline | dsh/pipe | dsh/artifact | dsh/stage（五阶段信息管道）
-│     ├─ src/providers/*.js  # 31 个对象种类的 Provider
+│     ├─ src/providers/pipeline.js  # dsh/pipeline | dsh/pipe | dsh/artifact | dsh/stage（五阶段信息管道）+ 管道控制面
+│     ├─ src/providers/board.js     # dsh/workspace_board | dsh/task_card | dsh/task_edge（工作区并行任务板）
+│     ├─ src/providers/*.js  # 其余 28 个对象种类的 Provider
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 20 个离线套件（1419 项检查，含 pm.pipeline.test.mjs 292 项、pm.journey.test.mjs 端到端 10 项）
+├─ tests/                    # 21 个离线套件（1491 项检查，含 pm.pipeline.test.mjs 292 项、pm.workspace-board.test.mjs 37 项、pm.journey.test.mjs 端到端 10 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -104,7 +105,7 @@ programmatter/
 | `monitor.js` | 160 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
 | `approvals.js` | ~300 | 待决决定追踪器：以 **`prepend`** 透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速（Web 远端 answerer 先注册且结算后不调用 `next()`，后注册的监听器会被饿死） |
 
-### 2.3 Provider（`packages/host/src/providers/`，共 32 个对象种类）
+### 2.3 Provider（`packages/host/src/providers/`，共 35 个对象种类）
 
 | 文件 | 种类 | 行数 |
 |---|---|---|
@@ -273,7 +274,7 @@ dsh/stage/<root>:<STAGE>     ← 阶段对象：state/count/sessions/contract/ve
 
 **HUMAN 阶段的决定追踪**：审批/提问仍由 `approvals.js` 追踪器投影为 `dsh/approval`，HUMAN 列按管道成员过滤展示。**APPROVE 曾永远为空**的根因与修复保留：DSH 的 `dsh-api-remotes` 在 Host 侧先注册转发监听器，把请求转给浏览器并在客户端回答后直接结算、**不再调用 `next()`**；PM tracker 晚注册会被饿死。修复为 tracker 以 `{ prepend: true }` 注册在最外层，先 `next()` 交给远端 answerer，再用 `Promise.race` 观察结果（`pm.lanes.test.mjs` L02c/L02d 回归）。
 
-**状态持久化**：阶段分配、目标/预算/终止、pipe 消息环与工件在变更后 120ms 防抖原子写入 `$DSH_HOME/programmatter/pipeline-state.json`（临时文件+rename），`dispose()` 强制 flush；激活时 best-effort 恢复，损坏/未来版本/非法字段一律忽略（`registryFile: null` 或 `pipelineStateFile: null` 时纯内存，测试用 `flush()` 同步落盘）。线上已验证 set_goal → 重载 → 恢复。
+**状态持久化**：阶段分配、目标/预算/终止、pipe 消息环与工件在变更后 120ms 防抖原子写入 `$DSH_HOME/programmatter/pipeline-state.json`（临时文件+rename），`dispose()` 强制 flush；激活时 best-effort 恢复，损坏/未来版本/非法字段一律忽略（`registryFile: null` 或 `pipelineStateFile: null` 时纯内存，测试用 `flush()` 同步落盘）。线上已验证 set_goal → 重载 → 恢复。工作区任务板状态独立存放在 `$DSH_HOME/programmatter/workspace-board-state.json`（`workspaceBoardStateFile: null` 纯内存），见 [workspace-board.md](../../docs/workspace-board.md)。
 
 **降级**：Host 没有 pipeline provider 时，客户端按 live agents 合成阶段（根会话 → ORCHESTRATE，其余 → EXECUTE），面板不空白；provider 侧若缺 `agents`/session controller，`advance` 返回 `NOT_SUPPORTED`，其余投影照常。
 
@@ -368,7 +369,7 @@ factory(require)
 
 ---
 
-## 9. 测试矩阵（20 套，离线；在模拟 Cordis 上下文上运行）
+## 9. 测试矩阵（21 套，离线；在模拟 Cordis 上下文上运行）
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
@@ -376,7 +377,7 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 478/478 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/预设预览、模型策略编辑徽章与目录对齐/填入待保存/应用到全部、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
+| `pm.client.test.mjs` | 513/513 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**工作区任务板二级面板（K290–K306：视图条、六列、卡片动作、内联详情、新建任务+依赖边、板设置、暂停/恢复/两段急停、预算/暂停横幅、依赖边锁、离线/空态、下钻钉住、Gantt 占位）**、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/预设预览、模型策略编辑徽章与目录对齐/填入待保存/应用到全部、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
@@ -389,6 +390,7 @@ factory(require)
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
 | `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
+| `pm.workspace-board.test.mjs` | 37/37 | 任务板/任务卡/依赖边对象与动作、DAG 环与重复拒绝、交付契约传播/锁定、Git 工作树隔离与合并/冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽/基线重置、暂停/恢复/急停、legacy 只读卡、持久化 |
 | `pm.site.test.mjs` | 30/30 | S03 站点：token/对比度契约、单一 CTA、容器与区段节奏、12/8/6 圆角、0/120/240/150ms 动效、2px 焦点环、禁止的 glow/渐变/玻璃、语义与锚点、5 泳道/代码 Tab 语义、风险矩阵、验证账本数字、DESIGN.md 一致性、JS 选择器 |
 | `pm.smoke.mjs` / `programmatter-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 

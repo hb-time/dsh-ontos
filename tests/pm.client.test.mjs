@@ -7461,6 +7461,381 @@ function makeLocaleFace(active) {
   check('K34c', /live.has\(id\) === false/.test(source) && /setResolved/.test(source),
     'optimistically hidden decisions are forgotten once the bus stops listing them')
 
+  // ── workspace board: level 1 of the panel, two-level drilldown ───────────
+  {
+    states.board = []
+    const A = 'task-aaaa1111', B = 'task-bbbb2222', C = 'task-cccc3333'
+    const D = 'task-dddd4444', E = 'task-eeee5555', LEG = 'legacy:legacy-root-1'
+    const boardCalls = []
+    const previousBoardFetch = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body)
+      boardCalls.push({ url, body })
+      if (body.verb === 'create' && body.args?.kind === 'dsh/task_card') {
+        return { ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK', data: { uri: 'pm://dsh/task_card/task-new', taskId: 'task-new' } } }) }
+      }
+      return { ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK', data: {} } }) }
+    }
+    const boardStatus = (patch = {}) => ({
+      workspaceId: 'ws-1', title: 'Alpha workspace', path: '/tmp/ws-1', wipLimit: 3, wipCount: 1, autopilot: false,
+      paused: false, emergencyStopped: false, budgetPaused: false,
+      columns: {}, taskIdsByColumn: { backlog: [A], ready_queued: [B], running: [C], validating: [LEG], human_review: [D], archived: [E] },
+      taskCount: 6, budget: { maxCost: 2, maxFreshTokens: 10000, costUsed: 0.5, freshTokensUsed: 1200, tokensUsed: 2000, exceeded: false, attention: false },
+      workspaceBudget: { maxCost: 2, maxFreshTokens: 10000 },
+      defaults: { template: 'coding', mode: 'orchestrate', role: null, requires: [], budget: {}, modelRoutes: [] },
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      ...patch,
+    })
+    const card = (id, patch = {}) => ({
+      uri: `pm://dsh/task_card/${id}`, kind: 'dsh/task_card', id,
+      status: {
+        taskId: id, workspaceId: 'ws-1', title: `Task ${id}`, goal: `Goal of ${id}`, column: 'backlog',
+        createdBy: 'human', priority: 0, template: 'coding', mode: 'orchestrate',
+        legacy: false, merged: false, archived: false, queued: false, queueReason: '',
+        validation: null, worktree: null, pipelineBudget: null, validateContract: {}, upstream: [], downstream: [],
+        ...patch,
+      },
+    })
+    const cards = [
+      card(A, { title: 'Build auth API', goal: 'POST /login returns a token', priority: 7 }),
+      card(B, { column: 'ready_queued', title: 'Build UI shell', queued: true, queueReason: 'wip' }),
+      card(C, { column: 'running', title: 'Running lane', sessionId: 's-run', rootSessionId: 's-run', worktree: { mode: 'worktree', branch: 'pm/task-cccc3333', status: 'clean' }, upstream: [{ edgeId: 'edge-1', taskId: A, title: 'Build auth API' }] }),
+      card(D, { column: 'human_review', title: 'Review lane', sessionId: 's-val', rootSessionId: 's-val', validation: { verdict: 'pass' }, validateContract: { output: 'token endpoint', acceptance: 'POST /login 200' } }),
+      card(E, { column: 'archived', title: 'Merged lane', sessionId: 's-done', rootSessionId: 's-done', merged: true, mergedAt: '2026-01-01T00:00:00.000Z', archived: true }),
+      card(LEG, { column: 'validating', title: 'Legacy pipeline', legacy: true, sessionId: 'root-1', rootSessionId: 'root-1' }),
+    ]
+    const edges = [{ uri: 'pm://dsh/task_edge/edge-1', kind: 'dsh/task_edge', id: 'edge-1', status: { edgeId: 'edge-1', workspaceId: 'ws-1', fromTaskId: A, toTaskId: C, locked: false, lockedBy: null } }]
+    const setBoard = (patch = {}, overrides = {}) => {
+      states.board[0] = {
+        value: {
+          boards: [{ uri: 'pm://dsh/workspace_board/ws-1', kind: 'dsh/workspace_board', id: 'ws-1', status: boardStatus(patch) }],
+          cards: overrides.cards ?? cards,
+          edges: overrides.edges ?? edges,
+        },
+        failed: false, error: '',
+      }
+    }
+    const boardElementOf = tree => findAll(tree, node => typeof node.type === 'function' && node.type.name === 'BoardTab')[0]
+    const renderBoardNow = () => {
+      const element = boardElementOf(renderPanel())
+      if (element === undefined) return undefined
+      current = states.board
+      hooks.reset()
+      return element.type(element.props)
+    }
+    const cardNode = (view, id) => findAll(view, node => node.props?.['data-pm-task-card'] === id)[0]
+    const actionKeysOf = (view, id) => findAll(cardNode(view, id), node => node.props?.['data-pm-card-action'] !== undefined)
+      .map(node => node.props['data-pm-card-action'])
+
+    // The panel still defaults to the pipeline view; the view bar offers both.
+    const firstPanel = renderPanel()
+    const firstViews = findAll(firstPanel, node => node.props?.['data-pm-view'] !== undefined)
+    check('K290', firstPanel.props['data-pm-main'] === 'pipeline'
+      && firstViews.map(node => node.props['data-pm-view']).join(',') === 'board,pipeline'
+      && firstViews[0].props['aria-pressed'] === 'false' && firstViews[1].props['aria-pressed'] === 'true'
+      && toolsElement(firstPanel) !== undefined && boardElementOf(firstPanel) === undefined
+      && findAll(firstPanel, node => node.props?.['data-pm-viewbar'] !== undefined).length === 1,
+      `main=${firstPanel.props['data-pm-main']} views=${firstViews.map(node => node.props['data-pm-view']).join(',')}`)
+    firstViews[0].props.onClick()
+    check('K290b', renderPanel().props['data-pm-main'] === 'board'
+      && boardElementOf(renderPanel()) !== undefined && toolsElement(renderPanel()) === undefined,
+      'switching to the board mounts BoardTab and unmounts ToolsTab')
+
+    // Board view: six columns, counts, header chips.
+    setBoard()
+    const boardView = renderBoardNow()
+    const colNodes = findAll(boardView, node => node.props?.['data-pm-board-column'] !== undefined)
+    check('K291', boardView.props['data-pm-board'] === 'ws-1'
+      && colNodes.length === 6 && colNodes.map(node => node.props['data-pm-board-column']).join(',') === 'backlog,ready_queued,running,validating,human_review,archived'
+      && colNodes.every(node => node.props['data-pm-board-count'] === '1')
+      && findAll(boardView, node => node.props?.['data-pm-board-colcount'] === '1').length === 6
+      && findAll(boardView, node => node.props?.['data-pm-task-card'] !== undefined).length === 6
+      && findAll(boardView, node => node.props?.['data-pm-board-wip'] === '1/3').length === 1
+      && /WIP 1\/3/.test(textOf(boardView)) && /Cost budget 0\.5\/2/.test(textOf(boardView))
+      && /Fresh token budget 1200\/10000/.test(textOf(boardView)),
+      `columns=${colNodes.map(node => node.props['data-pm-board-count']).join(',')}`)
+
+    // Cards reflect their state through actions and chips.
+    check('K292', /Build auth API/.test(textOf(cardNode(boardView, A))) && /P7/.test(textOf(cardNode(boardView, A)))
+      && cardNode(boardView, A).props['data-pm-task-created-by'] === 'human'
+      && actionKeysOf(boardView, A).join(',') === 'start,archive,delete,details'
+      && actionKeysOf(boardView, B).join(',') === 'start,archive,delete,details'
+      && /Queued · WIP limit/.test(textOf(cardNode(boardView, B)))
+      && actionKeysOf(boardView, C).join(',') === 'archive,terminate,details'
+      && findAll(cardNode(boardView, C), node => node.props?.['data-pm-task-branch'] === 'pm/task-cccc3333').length === 1
+      && actionKeysOf(boardView, D).join(',') === 'accept_and_merge,archive,terminate,details'
+      && /Validation passed/.test(textOf(cardNode(boardView, D)))
+      && actionKeysOf(boardView, E).join(',') === 'details' && /Merged/.test(textOf(cardNode(boardView, E)))
+      && actionKeysOf(boardView, LEG).join(',') === 'archive,terminate,details'
+      && /Legacy/.test(textOf(cardNode(boardView, LEG)))
+      && cardNode(boardView, LEG).props['aria-label'] !== undefined,
+      `A=${actionKeysOf(boardView, A)} C=${actionKeysOf(boardView, C)} D=${actionKeysOf(boardView, D)} LEG=${actionKeysOf(boardView, LEG)}`)
+
+    // Details toggle: inline panel shows goal, created-by, worktree and contract.
+    findAll(cardNode(boardView, D), node => node.props?.['data-pm-card-action'] === 'details')[0].props.onClick({ stopPropagation() {} })
+    const detailView = renderBoardNow()
+    const detail = findAll(detailView, node => node.props?.['data-pm-task-detail'] === D)[0]
+    check('K293', detail !== undefined
+      && /Goal of task-dddd4444/.test(textOf(detail)) && /Created by: human/.test(textOf(detail))
+      && /token endpoint/.test(textOf(detail)) && /POST \/login 200/.test(textOf(detail))
+      && findAll(detailView, node => node.props?.['data-pm-task-detail'] !== undefined).length === 1,
+      `detail=${textOf(detail)}`)
+    findAll(cardNode(detailView, D), node => node.props?.['data-pm-card-action'] === 'details')[0].props.onClick({ stopPropagation() {} })
+    check('K293b', findAll(renderBoardNow(), node => node.props?.['data-pm-task-detail'] !== undefined).length === 0,
+      'Details toggles the inline panel closed')
+
+    // Start and Accept & merge invoke the task actions on the selected card.
+    boardCalls.length = 0
+    findAll(cardNode(renderBoardNow(), A), node => node.props?.['data-pm-card-action'] === 'start')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const startCall = boardCalls.at(-1)?.body
+    const startedView = renderBoardNow()
+    check('K294', boardCalls.length === 1 && startCall.verb === 'invoke'
+      && startCall.args.uri === `pm://dsh/task_card/${A}` && startCall.args.action === 'start'
+      && JSON.stringify(startCall.args.args) === '{}'
+      && findAll(startedView, node => node.props?.['data-pm-board-note'] === 'ok').length === 1
+      && /Task started\./.test(textOf(startedView)),
+      `call=${JSON.stringify(startCall?.args)} note=${textOf(startedView).slice(0, 120)}`)
+    boardCalls.length = 0
+    findAll(cardNode(renderBoardNow(), D), node => node.props?.['data-pm-card-action'] === 'accept_and_merge')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    check('K294b', boardCalls.length === 1 && boardCalls[0].body.args.uri === `pm://dsh/task_card/${D}`
+      && boardCalls[0].body.args.action === 'accept_and_merge' && /Task accepted and merged\./.test(textOf(renderBoardNow())),
+      `action=${boardCalls[0]?.body.args.action}`)
+
+    // Settings: prefilled from the board, saved through configure.
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-settings'] !== undefined)[0].props.onClick()
+    let settingsView = renderBoardNow()
+    const settingsInput = key => findAll(settingsView, node => node.props?.['data-pm-board-input'] === key)[0]
+    const prefill = [settingsInput('wipLimit')?.props.value, settingsInput('maxCost')?.props.value, settingsInput('maxFreshTokens')?.props.value, settingsInput('autopilot')?.props.checked]
+    check('K295', prefill.join('|') === '3|2|10000|false'
+      && findAll(settingsView, node => node.props?.['data-pm-board-settings-form'] !== undefined).length === 1,
+      `settings=${prefill.join('|')}`)
+    settingsInput('wipLimit').props.onChange({ target: { value: '5' } })
+    settingsInput('maxCost').props.onChange({ target: { value: '4' } })
+    settingsInput('autopilot').props.onChange({ target: { checked: true } })
+    settingsView = renderBoardNow()
+    findAll(settingsView, node => node.props?.['data-pm-board-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const configCall = boardCalls.at(-1)?.body
+    const settingsAfter = renderBoardNow()
+    check('K295b', boardCalls.length === 1 && configCall.verb === 'invoke'
+      && configCall.args.uri === 'pm://dsh/workspace_board/ws-1' && configCall.args.action === 'configure'
+      && configCall.args.args.wipLimit === 5 && configCall.args.args.autopilot === true
+      && configCall.args.args.workspaceBudget.maxCost === 4 && configCall.args.args.workspaceBudget.maxFreshTokens === 10000
+      && /Board settings saved\./.test(textOf(settingsAfter))
+      && findAll(settingsAfter, node => node.props?.['data-pm-board-settings-form'] !== undefined).length === 0,
+      `configure=${JSON.stringify(configCall?.args)}`)
+
+    // New task: inheritance (no template/mode keys), priority and a dependency edge.
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-new'] !== undefined)[0].props.onClick()
+    let formView = renderBoardNow()
+    const formInput = key => findAll(formView, node => node.props?.['data-pm-board-input'] === key)[0]
+    check('K296', findAll(formView, node => node.props?.['data-pm-board-form'] !== undefined).length === 1
+      && formInput('title') !== undefined && formInput('goal') !== undefined
+      && formInput('priority')?.props.value === '5' && formInput('template')?.props.value === ''
+      && formInput('mode')?.props.value === ''
+      && findAll(formView, node => node.props?.['data-pm-board-dep'] !== undefined).map(node => node.props['data-pm-board-dep']).join(',') === [A, B, C, D].join(','),
+      `deps=${findAll(formView, node => node.props?.['data-pm-board-dep'] !== undefined).map(node => node.props['data-pm-board-dep']).join(',')}`)
+    formInput('title').props.onChange({ target: { value: 'Harden login' } })
+    formInput('goal').props.onChange({ target: { value: 'Rate limit POST /login' } })
+    formInput('priority').props.onChange({ target: { value: '9' } })
+    formView = renderBoardNow()
+    findAll(formView, node => node.props?.['data-pm-board-dep'] === A)[0].props.onChange({ target: { checked: true } })
+    formView = renderBoardNow()
+    check('K296b', findAll(formView, node => node.props?.['data-pm-board-dep'] === A)[0].props.checked === true,
+      'dependency checkbox toggles on')
+    boardCalls.length = 0
+    findAll(formView, node => node.props?.['data-pm-board-create'] !== undefined)[0].props.onClick()
+    await flush()
+    const createCall = boardCalls[0]?.body
+    const edgeCreateCall = boardCalls[1]?.body
+    const createdView = renderBoardNow()
+    check('K296c', boardCalls.length === 2 && createCall.verb === 'create' && createCall.args.kind === 'dsh/task_card'
+      && createCall.args.spec.workspaceId === 'ws-1' && createCall.args.spec.title === 'Harden login'
+      && createCall.args.spec.goal === 'Rate limit POST /login' && createCall.args.spec.priority === 9
+      && createCall.args.spec.template === undefined && createCall.args.spec.mode === undefined
+      && edgeCreateCall.verb === 'create' && edgeCreateCall.args.kind === 'dsh/task_edge'
+      && edgeCreateCall.args.spec.workspaceId === 'ws-1' && edgeCreateCall.args.spec.fromTaskId === A
+      && edgeCreateCall.args.spec.toTaskId === 'task-new'
+      && edgeCreateCall.args.spec.handoffContract.deliverables.length === 0
+      && edgeCreateCall.args.spec.handoffContract.verifyCriteria.length === 0
+      && /Task created\./.test(textOf(createdView))
+      && findAll(createdView, node => node.props?.['data-pm-board-form'] !== undefined).length === 0,
+      `calls=${boardCalls.map(call => `${call.body.verb}:${call.body.args?.kind ?? call.body.args?.action}`).join(',')}`)
+
+    // Empty create form is rejected client-side without calling the channel.
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-new'] !== undefined)[0].props.onClick()
+    const emptyForm = renderBoardNow()
+    findAll(emptyForm, node => node.props?.['data-pm-board-create'] !== undefined)[0].props.onClick()
+    await flush()
+    const emptyNote = findAll(renderBoardNow(), node => node.props?.['data-pm-board-note'] === 'error')[0]
+    check('K297', boardCalls.length === 0 && emptyNote !== undefined
+      && /Action failed: Title and goal are required\./.test(textOf(emptyNote)),
+      `note=${textOf(emptyNote)}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-new'] !== undefined)[0].props.onClick()
+
+    // Board actions: pause, resume, and a two-step emergency stop.
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-pause'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K298', boardCalls.length === 1 && boardCalls[0].body.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && boardCalls[0].body.args.action === 'pause_all'
+      && boardCalls[0].body.args.args.reason === 'paused from workspace board'
+      && /All tasks paused\./.test(textOf(renderBoardNow())),
+      `pause=${JSON.stringify(boardCalls[0]?.body.args)}`)
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-resume'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K298b', boardCalls.length === 1 && boardCalls[0].body.args.action === 'resume_all'
+      && /Tasks resumed\./.test(textOf(renderBoardNow())),
+      `resume=${JSON.stringify(boardCalls[0]?.body.args)}`)
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-stop'] !== undefined)[0].props.onClick()
+    await flush()
+    const armed = renderBoardNow()
+    const armedStop = findAll(armed, node => node.props?.['data-pm-board-stop'] !== undefined)[0]
+    const armedCalls = boardCalls.length
+    armedStop.props.onClick()
+    await flush()
+    check('K298c', armedCalls === 0 && armedStop.props['data-pm-board-stop'] === 'confirm'
+      && /Confirm stop/.test(textOf(armedStop))
+      && boardCalls.length === 1 && boardCalls[0].body.args.action === 'emergency_stop_all'
+      && boardCalls[0].body.args.args.reason === 'emergency stop from workspace board'
+      && /Emergency stop engaged\./.test(textOf(renderBoardNow())),
+      `stop=${JSON.stringify(boardCalls[0]?.body.args)}`)
+
+    // Paused, emergency and budget banners come from the board status.
+    setBoard({ paused: true, pauseReason: 'operator hold' })
+    const pausedView = renderBoardNow()
+    const pausedBanner = findAll(pausedView, node => node.props?.['data-pm-board-paused'] !== undefined)[0]
+    check('K299', pausedBanner !== undefined && pausedBanner.props['data-pm-board-paused'] === 'true'
+      && /Board is paused: operator hold/.test(textOf(pausedBanner)), `paused=${textOf(pausedBanner)}`)
+    setBoard({ paused: true, emergencyStopped: true, pauseReason: 'emergency stop from workspace board' })
+    const emergencyView = renderBoardNow()
+    const emergencyBanner = findAll(emergencyView, node => node.props?.['data-pm-board-paused'] !== undefined)[0]
+    check('K299b', emergencyBanner !== undefined && emergencyBanner.props['data-pm-board-paused'] === 'emergency'
+      && /Emergency stop is active: emergency stop from workspace board/.test(textOf(emergencyBanner)),
+      `emergency=${textOf(emergencyBanner)}`)
+    setBoard({ budget: { maxCost: 2, maxFreshTokens: 10000, costUsed: 2, freshTokensUsed: 1200, tokensUsed: 2000, exceeded: true, attention: true } })
+    const budgetView = renderBoardNow()
+    check('K299c', findAll(budgetView, node => node.props?.['data-pm-board-budget-exceeded'] === '1').length === 1
+      && /Workspace budget is exhausted — raise it or reset usage before starting more tasks\./.test(textOf(budgetView)),
+      'exhausted budget shows the banner')
+    setBoard()
+
+    // Dependency strip: edge label plus lock, unlock and delete actions.
+    const edgeView = renderBoardNow()
+    const edgeNodeOf = view => findAll(view, node => node.props?.['data-pm-edge'] === 'edge-1')[0]
+    check('K300', edgeNodeOf(edgeView) !== undefined
+      && /Build auth API → Running lane/.test(textOf(edgeNodeOf(edgeView)))
+      && edgeNodeOf(edgeView).props['data-pm-edge-locked'] === 'false'
+      && findAll(edgeNodeOf(edgeView), node => node.props?.['data-pm-edge-action'] === 'lock').length === 1,
+      `edge=${textOf(edgeNodeOf(edgeView))}`)
+    boardCalls.length = 0
+    findAll(edgeNodeOf(edgeView), node => node.props?.['data-pm-edge-action'] === 'lock')[0].props.onClick()
+    await flush()
+    check('K300b', boardCalls.length === 1 && boardCalls[0].body.args.uri === 'pm://dsh/task_edge/edge-1'
+      && boardCalls[0].body.args.action === 'lock',
+      `lock=${JSON.stringify(boardCalls[0]?.body.args)}`)
+    setBoard({}, { edges: [{ ...edges[0], status: { ...edges[0].status, locked: true, lockedBy: 'human' } }] })
+    const lockedView = renderBoardNow()
+    check('K300c', edgeNodeOf(lockedView).props['data-pm-edge-locked'] === 'true'
+      && findAll(edgeNodeOf(lockedView), node => node.props?.['data-pm-edge-locked-by'] !== undefined)[0]?.children?.[0] === '· human'
+      && /· human/.test(textOf(edgeNodeOf(lockedView)))
+      && findAll(edgeNodeOf(lockedView), node => node.props?.['data-pm-edge-action'] === 'unlock').length === 1,
+      `locked=${textOf(edgeNodeOf(lockedView))}`)
+    boardCalls.length = 0
+    findAll(edgeNodeOf(lockedView), node => node.props?.['data-pm-edge-action'] === 'unlock')[0].props.onClick()
+    await flush()
+    check('K300d', boardCalls.length === 1 && boardCalls[0].body.args.action === 'unlock',
+      `unlock=${JSON.stringify(boardCalls[0]?.body.args)}`)
+    boardCalls.length = 0
+    findAll(edgeNodeOf(renderBoardNow()), node => node.props?.['aria-label'] === 'Delete edge-1')[0].props.onClick()
+    await flush()
+    check('K300e', boardCalls.length === 1 && boardCalls[0].body.verb === 'delete'
+      && boardCalls[0].body.args.uri === 'pm://dsh/task_edge/edge-1',
+      `delete=${JSON.stringify(boardCalls[0]?.body.args)}`)
+    setBoard()
+
+    // Loading, offline and empty-workspace states.
+    states.board[0] = { value: null, failed: true, error: 'channel 401' }
+    const offlineView = renderBoardNow()
+    const offlineNode = findAll(offlineView, node => node.props?.role === 'alert')[0]
+    check('K301', offlineView.props['data-pm-board'] === 'none' && offlineNode !== undefined
+      && /Workspace board is unavailable: channel 401/.test(textOf(offlineNode)),
+      `offline=${textOf(offlineNode)}`)
+    states.board[0] = { value: null, failed: false, error: '' }
+    check('K301b', /Loading workspace board…/.test(textOf(renderBoardNow())),
+      'null value without failure renders the loading note')
+    states.board[0] = { value: { boards: [], cards: [], edges: [] }, failed: false, error: '' }
+    check('K301c', /No workspaces are registered yet\./.test(textOf(renderBoardNow())),
+      'no boards renders the empty note')
+    setBoard()
+
+    // Board CSS lives in the same single style node and uses tokens only.
+    const styleNodes = findAll(renderPanel(), node => node.type === 'style')
+    const boardCss = styleNodes.map(node => (node.children ?? []).join('')).join('\n')
+    check('K302', styleNodes.length === 1 && /\.pmv2-board\b/.test(boardCss) && /\.pmv2-board-col\b/.test(boardCss)
+      && /\.pmv2-board-card\b/.test(boardCss) && /@media \(max-width: 720px\)/.test(boardCss)
+      && !/#[0-9a-f]{3,6}\b/i.test(boardCss),
+      `board css chars=${boardCss.length}`)
+
+    // Clicking a started card drills into its five-lane pipeline, pinned.
+    const drilled = renderBoardNow()
+    cardNode(drilled, C).props.onClick({ stopPropagation() {} })
+    const level2 = renderPanel()
+    const lanesButton = findAll(level2, node => node.props?.['data-pm-view'] === 'pipeline')[0]
+    const pinnedTools = toolsElement(level2)
+    const crumb = findAll(level2, node => node.props?.['data-pm-drilldown'] !== undefined)[0]
+    check('K303', level2.props['data-pm-main'] === 'pipeline' && pinnedTools !== undefined
+      && pinnedTools.props.initialRoot === 's-run' && pinnedTools.props.initialWorkspace === 'ws-1'
+      && crumb !== undefined && crumb.props['data-pm-drilldown'] === 's-run' && /Task detail · s-run/.test(textOf(crumb))
+      && lanesButton.props['aria-pressed'] === 'false' && boardElementOf(level2) === undefined,
+      `root=${pinnedTools?.props.initialRoot} crumb=${textOf(crumb)}`)
+    lanesButton.props.onClick()
+    const cleared = renderPanel()
+    check('K303b', cleared.props['data-pm-main'] === 'pipeline'
+      && findAll(cleared, node => node.props?.['data-pm-drilldown'] !== undefined).length === 0
+      && toolsElement(cleared)?.props.initialRoot === undefined && toolsElement(cleared)?.props.initialWorkspace === undefined
+      && findAll(cleared, node => node.props?.['data-pm-view'] === 'pipeline')[0].props['aria-pressed'] === 'true',
+      'Task lanes clears the pin and returns to the unpinned pipeline')
+
+    // An unstarted card has no pipeline to drill into: click toggles details instead.
+    findAll(renderPanel(), node => node.props?.['data-pm-view'] === 'board')[0].props.onClick()
+    const backToBoard = renderPanel()
+    cardNode(renderBoardNow(), A).props.onClick({ stopPropagation() {} })
+    const stillBoard = renderPanel()
+    const inlineDetail = findAll(renderBoardNow(), node => node.props?.['data-pm-task-detail'] === A)[0]
+    check('K304', backToBoard.props['data-pm-main'] === 'board' && stillBoard.props['data-pm-main'] === 'board'
+      && inlineDetail !== undefined && /Goal POST \/login returns a token/.test(textOf(inlineDetail)),
+      `main=${stillBoard.props['data-pm-main']}`)
+
+    // Drawers hide the view bar without changing the main view.
+    panelStore.set('overview')
+    const drawerView = renderPanel()
+    check('K305', drawerView.props['data-pm-main'] === 'board'
+      && findAll(drawerView, node => node.props?.['data-pm-viewbar'] !== undefined).length === 0
+      && findAll(drawerView, node => node.props?.['data-pm-drawer'] !== undefined).length === 1,
+      'drawer hides the view bar and keeps the board main view')
+    panelStore.set('pipeline')
+    check('K305b', findAll(renderPanel(), node => node.props?.['data-pm-viewbar'] !== undefined).length === 1
+      && panelStore.get() === 'pipeline', 'closing the drawer restores the view bar')
+
+    // Phase-2 Gantt placeholder is visible but intentionally inert.
+    const gantt = findAll(renderBoardNow(), node => node.props?.['data-pm-board-gantt'] !== undefined)[0]
+    check('K306', gantt !== undefined && gantt.props['data-pm-board-gantt'] === 'planned'
+      && gantt.props.disabled === true && typeof gantt.props.title === 'string' && gantt.props.title.length > 0,
+      `gantt=${textOf(gantt)} title=${gantt?.props.title}`)
+
+    // Restore the pipeline main view and the recording channel for later blocks.
+    findAll(renderPanel(), node => node.props?.['data-pm-view'] === 'pipeline')[0].props.onClick()
+    globalThis.fetch = previousBoardFetch
+  }
+
   // ── FLIP mechanics (pure function, fake nodes) ────────────────────────────
   {
     const { flipCards, motionAllowed } = module.__test
