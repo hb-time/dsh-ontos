@@ -799,6 +799,89 @@ window.__ModuleLoader__.load({
       "board.col.validating": "Validating",
       "board.col.human_review": "Human review",
       "board.col.archived": "Archived",
+      "board.viewLanes": "Lanes",
+      "board.viewGantt": "Gantt",
+      "board.viewbar": "Board views",
+      "board.orchestrator": "Meta-Orchestrator",
+      "board.orchestratorOpen": "Orchestrator",
+      "board.orchestratorClose": "Close orchestrator",
+      "board.orchestratorGoal": "Goal for the orchestrator",
+      "board.orchestratorGoalPlaceholder": "Describe the outcome; the orchestrator decomposes it into task cards, dependencies and handoff contracts.",
+      "board.orchestratorSubmit": "Send to orchestrator",
+      "board.orchestratorSubmitting": "Sending…",
+      "board.orchestratorIdle": "No goal has been dispatched from this drawer yet.",
+      "board.orchestratorUnbound": "No orchestrator session is bound yet. Send a goal to bind one.",
+      "board.orchestratorModel": "Orchestrator model",
+      "board.orchestratorInherit": "Inherit from model routing",
+      "board.orchestratorProvider": "Provider",
+      "board.orchestratorModelId": "Model",
+      "board.orchestratorReasoning": "Reasoning effort",
+      "board.orchestratorRoute": "Route: {provider}/{model} ({source})",
+      "board.orchestratorStatus": "Orchestrator: {status}",
+      "board.orchestratorSession": "Session",
+      "board.orchestratorEvents": "Orchestrator events",
+      "board.orchestratorNoEvents": "No events recorded yet.",
+      "board.orchestratorEvent": "{kind}: {message}",
+      "board.orchestratorSuggestion": "Suggestion: {suggestion}",
+      "board.plan": "Orchestrator plan",
+      "board.planPending": "Orchestrator plan awaiting approval: {tasks} task cards · {edges} dependencies",
+      "board.planPlanning": "Orchestrator is decomposing the goal…",
+      "board.planApproved": "Plan approved: {tasks} task cards · {edges} dependencies",
+      "board.planAutoStarted": "Autopilot started the plan: {tasks} task cards · {edges} dependencies",
+      "board.planDismissed": "Plan dismissed by a human.",
+      "board.planRequested": "Goal sent to the orchestrator.",
+      "board.planApprovedMsg": "Plan approved and started.",
+      "board.planDismissedMsg": "Plan dismissed.",
+      "board.approve": "Approve & start",
+      "board.approving": "Approving…",
+      "board.dismiss": "Dismiss",
+      "board.dismissing": "Dismissing…",
+      "board.planSummary": "Tasks {tasks} · Dependencies {edges} · Max parallelism {parallel} · Critical path {path}",
+      "board.planRisks": "Risks",
+      "board.planCritical": "Critical path",
+      "board.planGateNote": "Meta-Orchestrator tasks start only after the plan is approved (or immediately under autopilot).",
+      "board.criticalPath": "Critical path: {path}",
+      "board.criticalPathEmpty": "none",
+      "board.ganttEmpty": "No tasks to plot.",
+      "board.ganttHint": "Drag a tail connector onto another task row to link or unlink a dependency; click an arrow to edit its handoff contract.",
+      "board.ganttZoom": "Time scale",
+      "board.ganttCompact": "Compact",
+      "board.ganttFine": "Fine",
+      "board.ganttNow": "Now",
+      "board.ganttLocate": "Locate now",
+      "board.ganttCritical": "Highlight critical path",
+      "board.ganttRows": "Gantt rows",
+      "board.ganttTaskLabel": "Task",
+      "board.ganttTimeline": "Timeline",
+      "board.ganttTail": "Drag to connect {title}",
+      "board.ganttEdgeHint": "Click to open the handoff contract",
+      "board.ganttSlot": "Planned · level {level}",
+      "board.ganttNoDeps": "No dependency contracts",
+      "board.ganttDependsOn": "After: {tasks}",
+      "board.ganttCriticalBadge": "critical",
+      "board.stageOrchestrate": "Orchestrate",
+      "board.stageExecute": "Execute",
+      "board.stageValidate": "Validate",
+      "board.stageHuman": "Human",
+      "board.stageArchived": "Archived",
+      "board.handoff": "Handoff contract",
+      "board.handoffDeliverables": "Deliverables (one per line)",
+      "board.handoffInterface": "Interface spec",
+      "board.handoffVerify": "Verify criteria (one per line)",
+      "board.handoffLock": "Lock contract",
+      "board.handoffUnlock": "Unlock contract",
+      "board.handoffSave": "Save contract",
+      "board.handoffSaving": "Saving…",
+      "board.handoffSaved": "Handoff contract saved.",
+      "board.handoffLocked": "Locked by {by}",
+      "board.handoffUnlocked": "Unlocked — editable by the orchestrator or a human",
+      "board.contractClose": "Close contract",
+      "board.contractDelete": "Delete dependency",
+      "board.contractDeleted": "Dependency edge deleted.",
+      "board.contractFrom": "From",
+      "board.contractTo": "To",
+      "board.ganttLinked": "Dependency edge created.",
+      "board.ganttUnlinked": "Dependency edge removed.",
     }
     const zh = {
       'dock.label': 'PM',
@@ -1577,6 +1660,89 @@ window.__ModuleLoader__.load({
       "board.col.validating": "验证中",
       "board.col.human_review": "人工审核",
       "board.col.archived": "已归档",
+      "board.viewLanes": "泳道看板",
+      "board.viewGantt": "甘特视图",
+      "board.viewbar": "看板视图",
+      "board.orchestrator": "总管",
+      "board.orchestratorOpen": "向总管下达目标",
+      "board.orchestratorClose": "关闭总管抽屉",
+      "board.orchestratorGoal": "交给总管的目标",
+      "board.orchestratorGoalPlaceholder": "描述期望结果；总管会把它拆成任务卡、依赖关系与交接契约。",
+      "board.orchestratorSubmit": "发送给总管",
+      "board.orchestratorSubmitting": "发送中…",
+      "board.orchestratorIdle": "还没有从这个抽屉下发过目标。",
+      "board.orchestratorUnbound": "尚未绑定总管会话。发送一个目标即可自动创建并绑定。",
+      "board.orchestratorModel": "总管模型",
+      "board.orchestratorInherit": "继承模型路由",
+      "board.orchestratorProvider": "Provider",
+      "board.orchestratorModelId": "模型",
+      "board.orchestratorReasoning": "推理强度",
+      "board.orchestratorRoute": "路由：{provider}/{model}（{source}）",
+      "board.orchestratorStatus": "总管状态：{status}",
+      "board.orchestratorSession": "会话",
+      "board.orchestratorEvents": "总管事件",
+      "board.orchestratorNoEvents": "还没有事件。",
+      "board.orchestratorEvent": "{kind}：{message}",
+      "board.orchestratorSuggestion": "建议：{suggestion}",
+      "board.plan": "总管方案",
+      "board.planPending": "总管方案待确认：{tasks} 张任务卡 · {edges} 条依赖",
+      "board.planPlanning": "总管正在拆解目标…",
+      "board.planApproved": "方案已批准：{tasks} 张任务卡 · {edges} 条依赖",
+      "board.planAutoStarted": "自动驾驶已启动方案：{tasks} 张任务卡 · {edges} 条依赖",
+      "board.planDismissed": "方案已被人工驳回。",
+      "board.planRequested": "目标已发送给总管。",
+      "board.planApprovedMsg": "方案已批准并启动。",
+      "board.planDismissedMsg": "方案已驳回。",
+      "board.approve": "批准启动",
+      "board.approving": "批准中…",
+      "board.dismiss": "驳回",
+      "board.dismissing": "驳回中…",
+      "board.planSummary": "任务 {tasks} · 依赖 {edges} · 最大并行度 {parallel} · 关键路径 {path}",
+      "board.planRisks": "风险",
+      "board.planCritical": "关键路径",
+      "board.planGateNote": "总管创建的任务只有在方案被批准后才会启动（自动驾驶模式则立即启动）。",
+      "board.criticalPath": "关键路径：{path}",
+      "board.criticalPathEmpty": "无",
+      "board.ganttEmpty": "没有可绘制的任务。",
+      "board.ganttHint": "把任务尾部连接点拖到另一任务行上可建立或删除依赖；点击箭头可编辑交接契约。",
+      "board.ganttZoom": "时间刻度",
+      "board.ganttCompact": "紧凑",
+      "board.ganttFine": "精细",
+      "board.ganttNow": "当前",
+      "board.ganttLocate": "定位当前时刻",
+      "board.ganttCritical": "高亮关键路径",
+      "board.ganttRows": "甘特行",
+      "board.ganttTaskLabel": "任务",
+      "board.ganttTimeline": "时间线",
+      "board.ganttTail": "拖动以连接 {title}",
+      "board.ganttEdgeHint": "点击编辑交接契约",
+      "board.ganttSlot": "计划中 · 层级 {level}",
+      "board.ganttNoDeps": "无依赖契约",
+      "board.ganttDependsOn": "前置：{tasks}",
+      "board.ganttCriticalBadge": "关键",
+      "board.stageOrchestrate": "编排",
+      "board.stageExecute": "执行",
+      "board.stageValidate": "验证",
+      "board.stageHuman": "人工",
+      "board.stageArchived": "归档",
+      "board.handoff": "交接契约",
+      "board.handoffDeliverables": "交付物（每行一项）",
+      "board.handoffInterface": "接口说明",
+      "board.handoffVerify": "验收标准（每行一项）",
+      "board.handoffLock": "锁定契约",
+      "board.handoffUnlock": "解锁契约",
+      "board.handoffSave": "保存契约",
+      "board.handoffSaving": "保存中…",
+      "board.handoffSaved": "交接契约已保存。",
+      "board.handoffLocked": "已由 {by} 锁定",
+      "board.handoffUnlocked": "未锁定 — 总管或人工可编辑",
+      "board.contractClose": "关闭契约抽屉",
+      "board.contractDelete": "删除依赖",
+      "board.contractDeleted": "依赖边已删除。",
+      "board.contractFrom": "上游",
+      "board.contractTo": "下游",
+      "board.ganttLinked": "已建立依赖边。",
+      "board.ganttUnlinked": "已删除依赖边。",
     }
 
     function asRecord(value) {
@@ -2995,9 +3161,69 @@ window.__ModuleLoader__.load({
 .pmv2-board-edges { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; padding-top: 4px; border-top: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
 .pmv2-board-edge { display: inline-flex; align-items: center; gap: 3px; padding: 2px 5px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-sm, 6px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); }
 .pmv2-board-edge .pmv2-board-btn { font-size: 9.5px; min-height: 19px; padding: 1px 4px; }
+.pmv2-board-viewbar { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-sm, 6px); }
+.pmv2-board-plan { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 8px; border: 1px solid var(--dsw-alias-brand-primary); border-radius: var(--dsw-radius-md, 8px); font-size: 11px; line-height: 1.4; color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-plan--pending { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-plan--auto_started, .pmv2-board-plan--approved { border-color: var(--dsw-alias-state-success-primary); }
+.pmv2-board-plan--dismissed { border-color: var(--dsw-alias-border-l2); color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-plan-risk { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-size: 10px; }
+.pmv2-board-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 40; width: 380px; max-width: 94vw; display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); border-left: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); box-shadow: var(--shadow-overlay, 0 8px 30px rgba(0, 0, 0, 0.25)); font-variant-numeric: tabular-nums; }
+.pmv2-board-drawerhead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.pmv2-board-drawertitle { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-drawerbody { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-drawerbody b { color: var(--ink-primary, var(--dsw-alias-label-primary)); font-weight: 600; }
+.pmv2-board-event { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-sm, 6px); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-size: 10.5px; line-height: 1.4; }
+.pmv2-gantt { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.pmv2-gantt-scroll { position: relative; flex: 1 1 auto; overflow: auto; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-lg, 12px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); }
+.pmv2-gantt-canvas { position: relative; min-width: 100%; }
+.pmv2-gantt-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; border-bottom: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); cursor: pointer; }
+.pmv2-gantt-row:hover { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
+.pmv2-gantt-row[data-pm-gantt-critical="true"] .pmv2-gantt-rowtitle { color: var(--dsw-alias-state-warn-primary); }
+.pmv2-gantt-label { position: sticky; left: 0; z-index: 3; display: flex; flex-direction: column; gap: 1px; justify-content: center; height: 100%; padding: 0 8px; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); border-right: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); box-sizing: border-box; overflow: hidden; }
+.pmv2-gantt-rowtitle { font-size: 11px; font-weight: 600; color: var(--ink-primary, var(--dsw-alias-label-primary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pmv2-gantt-rowmeta { display: flex; align-items: center; gap: 3px; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); white-space: nowrap; overflow: hidden; }
+.pmv2-gantt-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
+.pmv2-gantt-dot--human_review, .pmv2-gantt-dot--validating { background: var(--dsw-alias-state-warn-primary); }
+.pmv2-gantt-dot--archived { background: var(--border-strong, var(--dsw-alias-border-l2)); }
+.pmv2-gantt-dot--backlog, .pmv2-gantt-dot--ready_queued { background: var(--border-strong, var(--dsw-alias-border-l2)); }
+.pmv2-gantt-dot--running { background: var(--dsw-alias-state-success-primary); }
+.pmv2-gantt-bar { position: absolute; top: 50%; transform: translateY(-50%); height: 20px; display: flex; overflow: hidden; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); cursor: pointer; box-sizing: border-box; }
+.pmv2-gantt-bar:hover { border-color: var(--border-hover, var(--dsw-alias-border-l2)); }
+.pmv2-gantt-row[data-pm-gantt-critical="true"] .pmv2-gantt-bar { border-color: var(--dsw-alias-state-warn-primary); box-shadow: 0 0 0 1px var(--dsw-alias-state-warn-primary); }
+.pmv2-gantt-seg { height: 100%; min-width: 1px; }
+.pmv2-gantt-seg--orchestrate { background: var(--dsw-alias-state-info-primary, var(--dsw-alias-brand-primary)); }
+.pmv2-gantt-seg--execute { background: var(--dsw-alias-state-success-primary); }
+.pmv2-gantt-seg--validate { background: var(--dsw-alias-state-warn-primary); }
+.pmv2-gantt-seg--human { background: var(--dsw-alias-state-error-primary); }
+.pmv2-gantt-seg--archived { background: var(--border-strong, var(--dsw-alias-border-l2)); }
+.pmv2-gantt-slot { position: absolute; top: 50%; transform: translateY(-50%); height: 18px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px dashed var(--border-strong, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font-size: 9.5px; white-space: nowrap; cursor: pointer; box-sizing: border-box; }
+.pmv2-gantt-row[data-pm-gantt-critical="true"] .pmv2-gantt-slot { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
+.pmv2-gantt-nowline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--dsw-alias-state-error-primary); pointer-events: none; z-index: 2; }
+.pmv2-gantt-nowlabel { position: absolute; top: 1px; left: 3px; font-size: 9px; line-height: 1.2; color: var(--dsw-alias-state-error-primary); white-space: nowrap; }
+.pmv2-gantt-head { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); border-bottom: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); z-index: 1; }
+.pmv2-gantt-head > span { position: absolute; top: 0; line-height: 24px; padding: 0 8px; white-space: nowrap; }
+.pmv2-gantt-grid { position: absolute; pointer-events: none; background-image: linear-gradient(90deg, transparent 0, transparent 47px, var(--border-hairline, var(--dsw-alias-border-l1)) 47px, var(--border-hairline, var(--dsw-alias-border-l1)) 48px); background-repeat: no-repeat; }
+.pmv2-gantt-detailwrap { flex: 0 0 auto; padding: 0 2px; }
+.pmv2-board-btn--active { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
+.pmv2-gantt-svg { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+.pmv2-gantt-edge-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+.pmv2-gantt-edge-path { fill: none; stroke: var(--ink-secondary, var(--dsw-alias-label-secondary)); stroke-width: 1.4; pointer-events: none; }
+.pmv2-gantt-arrowhead { fill: var(--ink-secondary, var(--dsw-alias-label-secondary)); pointer-events: none; }
+.pmv2-gantt-edge:hover .pmv2-gantt-edge-path { stroke: var(--dsw-alias-brand-primary); stroke-width: 2; }
+.pmv2-gantt-edge:hover .pmv2-gantt-arrowhead { fill: var(--dsw-alias-brand-primary); }
+.pmv2-gantt-edge[data-pm-gantt-edge-selected="true"] .pmv2-gantt-edge-path { stroke: var(--dsw-alias-brand-primary); stroke-width: 2.2; }
+.pmv2-gantt-edge--critical .pmv2-gantt-edge-path { stroke: var(--dsw-alias-state-warn-primary); stroke-width: 2.2; }
+.pmv2-gantt-edge--critical .pmv2-gantt-arrowhead { fill: var(--dsw-alias-state-warn-primary); }
+.pmv2-gantt-tail { position: absolute; z-index: 4; width: 12px; height: 12px; border: 1.5px solid var(--dsw-alias-brand-primary); border-radius: 50%; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); cursor: crosshair; transform: translate(-50%, -50%); box-sizing: border-box; }
+.pmv2-gantt-tail:hover { background: var(--dsw-alias-brand-primary); }
+.pmv2-gantt-detail { display: flex; flex-wrap: wrap; gap: 5px 10px; padding: 5px 8px; margin: 0; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-md, 8px); font-size: 10.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-gantt-detail b { color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-gantt-bar[data-pm-gantt-critical="true"] { box-shadow: 0 0 0 1px var(--dsw-alias-state-warn-primary); }
+.pmv2-board-toast { font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
 @media (max-width: 720px) {
   .pmv2-board-col { min-width: 126px; }
   .pmv2-board-cols { scroll-snap-type: x proximity; }
+  .pmv2-board-drawer { width: 100vw; max-width: 100vw; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pmv2-board-card, .pmv2-board-btn { transition: none !important; }
@@ -11389,6 +11615,358 @@ window.__ModuleLoader__.load({
         return ''
       }
 
+      // ── Gantt / plan pure helpers (Phase 2) ─────────────────────────────────
+      // Everything below is a pure function of the workspace snapshot so the
+      // dual view (lanes | gantt) renders from one boardStatus + cards + edges.
+      const GANTT_STAGES = ['orchestrate', 'execute', 'validate', 'human', 'archived']
+      const GANTT_STAGE_LABELS = {
+        orchestrate: 'board.stageOrchestrate', execute: 'board.stageExecute',
+        validate: 'board.stageValidate', human: 'board.stageHuman', archived: 'board.stageArchived',
+      }
+
+      /** Parse an ISO timestamp or epoch-ms value into ms; undefined when absent/invalid. */
+      function isoMsOf(value) {
+        if (typeof value === 'number' && Number.isFinite(value)) return value
+        const text = asText(value)
+        if (text === undefined || text === '') return undefined
+        const ms = Date.parse(text)
+        return Number.isFinite(ms) ? ms : undefined
+      }
+
+      /** Split a textarea value into trimmed non-empty lines (for contract arrays). */
+      function boardLines(text) {
+        return String(text ?? '').split(/\r?\n/).map(line => line.trim()).filter(line => line !== '')
+      }
+
+      /** Render a list of [x,y] points with rounded orthogonal corners as an SVG path. */
+      function boardRoundedPath(points, radius = 6) {
+        if (!Array.isArray(points) || points.length === 0) return ''
+        const num = value => Math.round(value * 100) / 100
+        let d = `M ${num(points[0][0])} ${num(points[0][1])}`
+        for (let i = 1; i < points.length - 1; i++) {
+          const cur = points[i]
+          const prev = points[i - 1]
+          const next = points[i + 1]
+          const v1x = prev[0] - cur[0], v1y = prev[1] - cur[1]
+          const v2x = next[0] - cur[0], v2y = next[1] - cur[1]
+          const len1 = Math.hypot(v1x, v1y) || 1
+          const len2 = Math.hypot(v2x, v2y) || 1
+          const r = Math.min(radius, len1 / 2, len2 / 2)
+          const ax = cur[0] + (v1x / len1) * r, ay = cur[1] + (v1y / len1) * r
+          const bx = cur[0] + (v2x / len2) * r, by = cur[1] + (v2y / len2) * r
+          d += ` L ${num(ax)} ${num(ay)} Q ${num(cur[0])} ${num(cur[1])} ${num(bx)} ${num(by)}`
+        }
+        const last = points[points.length - 1]
+        d += ` L ${num(last[0])} ${num(last[1])}`
+        return d
+      }
+
+      /**
+       * Timeline segments for one card. Dimensions are real wall-clock markers:
+       * startedAt (start), validation.at (VALIDATE boundary), mergedAt / archivedAt
+       * (end) and `now` for in-flight tasks. Missing boundaries fall back to fixed
+       * fractions so every started bar still shows the five stage colours.
+       */
+      function boardStageSegments(card, now) {
+        const status = asRecord(asRecord(card).status)
+        const start = isoMsOf(status.startedAt)
+        if (start === undefined) return []
+        const mergedAt = isoMsOf(status.mergedAt)
+        const archivedAt = isoMsOf(status.archivedAt)
+        const worktree = asRecord(status.worktree)
+        const worktreeMerged = isoMsOf(worktree.mergedAt)
+        let end = mergedAt ?? worktreeMerged ?? archivedAt ?? now
+        if (!Number.isFinite(end) || end < start) end = start
+        const span = Math.max(1, end - start)
+        const validation = asRecord(status.validation)
+        const validateAt = isoMsOf(validation.at)
+        let cuts
+        if (validateAt !== undefined && validateAt > start && validateAt < end) {
+          const pre = validateAt - start
+          const post = end - validateAt
+          cuts = [
+            start, start + pre * 0.3, start + pre * 0.68, validateAt,
+            validateAt + post * 0.68, end,
+          ]
+        } else {
+          cuts = [
+            start, start + span * 0.18, start + span * 0.55,
+            start + span * 0.78, start + span * 0.92, end,
+          ]
+        }
+        return GANTT_STAGES.map((stage, index) => ({
+          stage, from: cuts[index], to: Math.max(cuts[index], cuts[index + 1]),
+        }))
+      }
+
+      /**
+       * Client-side DAG metrics: stable topological order (priority desc, then
+       * createdAt asc, then id), longest-path levels, max parallelism and the
+       * weighted critical path (weight = estimate > 0 ? estimate : 1).
+       */
+      function boardDagLayout(cards, edges) {
+        const list = []
+        for (const card of cards) {
+          const status = asRecord(asRecord(card).status)
+          const taskId = asText(status.taskId)
+          if (taskId === undefined) continue
+          const estimate = Number(status.estimate)
+          list.push({
+            taskId,
+            card,
+            status,
+            priority: Number(status.priority) || 0,
+            createdAt: asText(status.createdAt) ?? '',
+            estimate: Number.isFinite(estimate) && estimate > 0 ? estimate : 1,
+          })
+        }
+        const byId = new Map(list.map(entry => [entry.taskId, entry]))
+        const incoming = new Map(list.map(entry => [entry.taskId, []]))
+        const outgoing = new Map(list.map(entry => [entry.taskId, []]))
+        for (const edge of edges) {
+          const status = asRecord(asRecord(edge).status)
+          const from = asText(status.fromTaskId)
+          const to = asText(status.toTaskId)
+          if (from === undefined || to === undefined || from === to) continue
+          if (!byId.has(from) || !byId.has(to)) continue
+          outgoing.get(from).push(to)
+          incoming.get(to).push(from)
+        }
+        const cmp = (a, b) => (b.priority - a.priority)
+          || (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0)
+          || (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0)
+        const indegree = new Map(list.map(entry => [entry.taskId, incoming.get(entry.taskId).length]))
+        const ready = list.filter(entry => indegree.get(entry.taskId) === 0).sort(cmp)
+        const order = []
+        while (ready.length > 0) {
+          const entry = ready.shift()
+          order.push(entry.taskId)
+          for (const next of [...outgoing.get(entry.taskId)].sort((x, y) => cmp(byId.get(x), byId.get(y)))) {
+            indegree.set(next, indegree.get(next) - 1)
+            if (indegree.get(next) === 0) {
+              ready.push(byId.get(next))
+              ready.sort(cmp)
+            }
+          }
+        }
+        // Cycle-safe: append any unresolved tasks in deterministic order.
+        for (const entry of [...list].sort(cmp)) {
+          if (!order.includes(entry.taskId)) order.push(entry.taskId)
+        }
+        const levels = {}
+        for (const taskId of order) {
+          let level = 0
+          for (const pred of incoming.get(taskId)) {
+            if (levels[pred] !== undefined) level = Math.max(level, levels[pred] + 1)
+          }
+          levels[taskId] = level
+        }
+        const levelCounts = {}
+        for (const taskId of order) {
+          const level = levels[taskId] ?? 0
+          levelCounts[level] = (levelCounts[level] ?? 0) + 1
+        }
+        const maxParallelism = Math.max(0, ...Object.values(levelCounts))
+        // Longest weighted path in topological order.
+        const dp = {}
+        const pred = {}
+        const chainLen = {}
+        for (const taskId of order) {
+          const entry = byId.get(taskId)
+          let bestPred
+          let bestWeight = 0
+          for (const up of incoming.get(taskId)) {
+            const candidate = dp[up] ?? 0
+            if (candidate > bestWeight) { bestWeight = candidate; bestPred = up }
+          }
+          dp[taskId] = bestWeight + entry.estimate
+          pred[taskId] = bestPred
+          chainLen[taskId] = (bestPred === undefined ? 0 : chainLen[bestPred]) + 1
+        }
+        let endId
+        let bestTotal = 0
+        for (const taskId of order) {
+          if (dp[taskId] > bestTotal) { bestTotal = dp[taskId]; endId = taskId }
+        }
+        const taskIds = []
+        let cursor = endId
+        while (cursor !== undefined) {
+          taskIds.unshift(cursor)
+          cursor = pred[cursor]
+        }
+        return {
+          order, levels, maxParallelism,
+          criticalPath: { taskIds, totalWeight: bestTotal, length: taskIds.length },
+          criticalSet: new Set(taskIds),
+        }
+      }
+
+      /**
+       * Gantt layout: real started tasks are horizontal bars positioned by wall
+       * clock; backlog/queued/ready tasks become dashed planned slots placed to
+       * the right of their latest predecessor (topology level), never overlapping.
+       */
+      function ganttLayout(cards, edges, options = {}) {
+        const now = Number.isFinite(options.now) ? options.now : Date.now()
+        const zoom = options.zoom === 'fine' ? 'fine' : 'compact'
+        const highlight = options.highlightCritical === true
+        const labelWidth = zoom === 'fine' ? 230 : 190
+        const rowHeight = zoom === 'fine' ? 54 : 46
+        const chartWidth = zoom === 'fine' ? 900 : 560
+        const slotWidth = zoom === 'fine' ? 112 : 88
+        const gap = 16
+        const trackPad = 12
+        const trackX = labelWidth + trackPad
+        const dag = boardDagLayout(cards, edges)
+        const backend = asRecord(options.criticalPath)
+        const backendIds = asArray(backend.taskIds).map(String).filter(id => dag.order.includes(id))
+        const criticalPath = backendIds.length > 0
+          ? { taskIds: backendIds, totalWeight: Number(backend.totalWeight) || backendIds.length, length: Number(backend.length) || backendIds.length }
+          : dag.criticalPath
+        const criticalSet = new Set(criticalPath.taskIds)
+        const byId = new Map()
+        for (const card of cards) {
+          const status = asRecord(asRecord(card).status)
+          const taskId = asText(status.taskId)
+          if (taskId !== undefined) byId.set(taskId, { card, status })
+        }
+        const startedEntries = dag.order.map((taskId, index) => ({ taskId, index, entry: byId.get(taskId) }))
+        const startMs = new Map()
+        let tMin = Infinity
+        let tMax = -Infinity
+        for (const { taskId, entry } of startedEntries) {
+          const ms = isoMsOf(entry.status.startedAt)
+          if (ms === undefined) continue
+          startMs.set(taskId, ms)
+          tMin = Math.min(tMin, ms)
+          const end = isoMsOf(entry.status.mergedAt) ?? isoMsOf(entry.status.archivedAt)
+            ?? isoMsOf(asRecord(entry.status.worktree).mergedAt) ?? now
+          tMax = Math.max(tMax, end, ms)
+        }
+        const anyStarted = startMs.size > 0
+        const span = anyStarted ? Math.max(1, tMax - tMin) : 1
+        const xOfTime = ms => Math.max(0, Math.min(chartWidth, ((ms - tMin) / span) * chartWidth))
+        const incoming = new Map(dag.order.map(id => [id, []]))
+        for (const edge of edges) {
+          const status = asRecord(asRecord(edge).status)
+          const from = asText(status.fromTaskId)
+          const to = asText(status.toTaskId)
+          if (from !== undefined && to !== undefined && incoming.has(to) && byId.has(from)) incoming.get(to).push(from)
+        }
+        const geometry = new Map()
+        const rows = []
+        for (const { taskId, index, entry } of startedEntries) {
+          const status = entry.status
+          const column = asText(status.column) ?? 'backlog'
+          const title = asText(status.title) ?? taskId
+          const startedMs = startMs.get(taskId)
+          const role = asText(status.role) ?? ''
+          const modelRoutes = asArray(status.modelRoutes).map(route => asRecord(route))
+          const routeLabel = modelRoutes.length === 0 ? '' : `${asText(modelRoutes[0].provider) ?? ''}/${asText(modelRoutes[0].model) ?? ''}`
+          const worktree = asRecord(status.worktree)
+          const branch = asText(worktree.branch) ?? ''
+          let bar
+          let slot
+          let x
+          let width
+          if (startedMs !== undefined) {
+            const endIso = isoMsOf(status.mergedAt) ?? isoMsOf(status.archivedAt)
+              ?? isoMsOf(worktree.mergedAt) ?? now
+            const endMs = Math.max(startedMs, endIso)
+            x = xOfTime(startedMs)
+            width = Math.max(8, ((endMs - startedMs) / span) * chartWidth)
+            bar = { x, width, segments: boardStageSegments(entry.card, now) }
+          } else {
+            let latest = -1
+            for (const pred of incoming.get(taskId)) {
+              const geo = geometry.get(pred)
+              if (geo !== undefined) latest = Math.max(latest, geo.x + geo.width)
+            }
+            x = latest >= 0 ? latest + gap : 0
+            width = slotWidth
+            slot = { x, width, level: dag.levels[taskId] ?? 0 }
+          }
+          const centerY = index * rowHeight + rowHeight / 2
+          const geo = { x, width, endX: x + width, centerY, kind: bar === undefined ? 'slot' : 'bar', bar, slot }
+          geometry.set(taskId, geo)
+          rows.push({
+            taskId, index, title, column, started: startedMs !== undefined,
+            role, routeLabel, branch, card: entry.card, status,
+            level: dag.levels[taskId] ?? 0,
+            critical: highlight && criticalSet.has(taskId),
+            bar, slot,
+            x, width, centerY,
+          })
+        }
+        const maxEnd = rows.reduce((max, row) => Math.max(max, row.x + row.width), 0)
+        const totalTrack = Math.max(chartWidth + 24, maxEnd + 24)
+        const width = trackX + totalTrack
+        const headerHeight = 24
+        const height = headerHeight + rows.length * rowHeight + 6
+        const nowX = trackX + (anyStarted ? xOfTime(now) : 0)
+        // Build dependency arrows in the shared canvas coordinate space.
+        const outEdges = []
+        for (const edge of edges) {
+          const status = asRecord(asRecord(edge).status)
+          const edgeId = asText(status.edgeId) ?? asText(asRecord(edge).id) ?? ''
+          const from = asText(status.fromTaskId)
+          const to = asText(status.toTaskId)
+          if (from === undefined || to === undefined) continue
+          const src = geometry.get(from)
+          const dst = geometry.get(to)
+          if (src === undefined || dst === undefined) continue
+          const y1 = headerHeight + src.centerY
+          const y2 = headerHeight + dst.centerY
+          const x1 = trackX + src.endX + 4
+          const x2 = trackX + dst.x - 6
+          let bend
+          if (x2 >= x1 + 10) bend = x1 + Math.max(10, Math.min(42, (x2 - x1) / 2))
+          else bend = x1 + 16
+          const points = [[x1, y1], [bend, y1], [bend, y2], [x2, y2]]
+          const path = boardRoundedPath(points, 6)
+          const dir = x2 >= bend ? 1 : -1
+          const head = `M ${x2} ${y2} L ${x2 - 6 * dir} ${y2 - 4} L ${x2 - 6 * dir} ${y2 + 4} Z`
+          const contract = asRecord(edgeContractOf(edge))
+          const deliverables = asArray(contract.deliverables).map(String).filter(Boolean)
+          const verify = asArray(contract.verifyCriteria).map(String).filter(Boolean)
+          const iface = asText(contract.interfaceSpec) ?? ''
+          const parts = []
+          if (deliverables.length > 0) parts.push(`${translate('board.handoffDeliverables')}: ${deliverables.join(', ')}`)
+          if (iface !== '') parts.push(`${translate('board.handoffInterface')}: ${iface}`)
+          if (verify.length > 0) parts.push(`${translate('board.handoffVerify')}: ${verify.join(', ')}`)
+          outEdges.push({
+            edgeId, fromTaskId: from, toTaskId: to, raw: edge, status,
+            locked: status.locked === true, lockedBy: asText(status.lockedBy) ?? '',
+            critical: highlight && criticalSet.has(from) && criticalSet.has(to),
+            x1, y1, x2, y2, bend, path, head,
+            contractSummary: parts.join(' · '),
+            contract: { deliverables, verifyCriteria: verify, interfaceSpec: iface },
+          })
+        }
+        return {
+          zoom, now, rowHeight, labelWidth, trackX, chartWidth, width, height, headerHeight,
+          rows, edges: outEdges, criticalPath, criticalSet, nowX, nowY: headerHeight,
+          criticalText: criticalPath.taskIds.map(id => asText(byId.get(id)?.status.title) ?? id).join(' → '),
+        }
+      }
+
+      /** Read an edge's handoff contract: canonical spec field, with legacy status fallback. */
+      function edgeContractOf(edge) {
+        const spec = asRecord(asRecord(edge).spec)
+        if (spec.handoffContract !== undefined) return spec.handoffContract
+        return asRecord(asRecord(edge).status).handoffContract
+      }
+
+      /** Normalize an edge's handoffContract into editable drawer state. */
+      function boardContractDraft(edge) {
+        const contract = asRecord(edgeContractOf(edge))
+        return {
+          deliverables: asArray(contract.deliverables).map(String).join('\n'),
+          interfaceSpec: asText(contract.interfaceSpec) ?? '',
+          verifyCriteria: asArray(contract.verifyCriteria).map(String).join('\n'),
+        }
+      }
+
       /**
        * Workspace board (level 1 of the panel): task cards by column across the
        * selected workspace, with dependency, worktree, budget and pause state.
@@ -11433,7 +12011,17 @@ window.__ModuleLoader__.load({
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
         const [expanded, setExpanded] = ReactRef.useState('')
         const [settingsOpen, setSettingsOpen] = ReactRef.useState(false)
-        const [settings, setSettings] = ReactRef.useState({ wipLimit: '3', maxCost: '0', maxFreshTokens: '0', autopilot: false })
+        const [settings, setSettings] = ReactRef.useState({ wipLimit: '3', maxCost: '0', maxFreshTokens: '0', autopilot: false, metaProvider: '', metaModel: '', metaReasoning: '' })
+        const [boardView, setBoardView] = ReactRef.useState('lanes')
+        const [selectedEdgeId, setSelectedEdgeId] = ReactRef.useState('')
+        const [ganttZoom, setGanttZoom] = ReactRef.useState('compact')
+        const [highlightCritical, setHighlightCritical] = ReactRef.useState(false)
+        const [nowTick, setNowTick] = ReactRef.useState(0)
+        const [orchOpen, setOrchOpen] = ReactRef.useState(false)
+        const [orchGoal, setOrchGoal] = ReactRef.useState('')
+        const [contractDraft, setContractDraft] = ReactRef.useState(null)
+        const [dragSource, setDragSource] = ReactRef.useState('')
+        const ganttScrollRef = ReactRef.useRef(null)
         const workspaceOf = matter => asText(asRecord(asRecord(matter).status).workspaceId) ?? ''
         const chosen = boards.find(matter => workspaceOf(matter) === picked) ?? boards[0]
         const boardStatus = asRecord(asRecord(chosen).status)
@@ -11457,6 +12045,34 @@ window.__ModuleLoader__.load({
           return asText(asRecord(asRecord(found).status).title) ?? id
         }
         const cardUriOf = card => asText(asRecord(card).uri) ?? `pm://dsh/task_card/${encodeURIComponent(asText(asRecord(asRecord(card).status).taskId) ?? '')}`
+        const edgeIdOf = edge => asText(asRecord(asRecord(edge).status).edgeId) ?? asText(asRecord(edge).id) ?? ''
+        const edgeUriOf = edge => asText(asRecord(edge).uri) ?? `pm://dsh/task_edge/${encodeURIComponent(edgeIdOf(edge))}`
+        const metaOrchestrator = asRecord(boardStatus.metaOrchestrator)
+        const plan = asRecord(boardStatus.plan)
+        const planStatus = asText(plan.status) ?? ''
+        const planPending = planStatus === 'pending'
+        const planSummary = asRecord(plan.summary)
+        const orchestratorEvents = asArray(boardStatus.orchestratorEvents).map(asRecord)
+        const selectedEdge = edges.find(edge => edgeIdOf(edge) === selectedEdgeId)
+        const nowMs = Date.now() + nowTick * 0
+        const gantt = boardView === 'gantt' ? ganttLayout(cards, edges, { now: nowMs, zoom: ganttZoom, highlightCritical, criticalPath: boardStatus.criticalPath }) : null
+        const ganttNowX = gantt === null ? 0 : gantt.nowX
+        const orchRoute = asRecord(metaOrchestrator.model)
+        const orchRouteText = asText(orchRoute.provider) === undefined ? '' : translate('board.orchestratorRoute', { provider: asText(orchRoute.provider) ?? '?', model: asText(orchRoute.model) ?? '?', source: asText(orchRoute.source) ?? 'default' })
+        const orchStatusText = translate('board.orchestratorStatus', { status: asText(metaOrchestrator.status) ?? 'unbound' })
+        const planPathText = ganttLayout(cards, edges, { now: nowMs, zoom: 'compact' }).criticalText
+        const planPathLabel = planPathText === '' ? translate('board.criticalPathEmpty') : planPathText
+        const planTaskCount = Number(plan.taskCount ?? asArray(plan.taskIds).length) || 0
+        const planEdgeCount = Number(plan.edgeCount ?? asArray(plan.edgeIds).length) || 0
+        const planParallel = Number(plan.maxParallelism ?? planSummary.maxParallelism ?? boardStatus.maxParallelism) || 0
+        const planSummaryText = translate('board.planSummary', { tasks: String(planTaskCount), edges: String(planEdgeCount), parallel: String(planParallel), path: planPathLabel })
+        const planRisks = asArray(planSummary.risks ?? plan.risks).map(String).filter(Boolean)
+        const planBannerText = planStatus === 'pending' ? translate('board.planPending', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
+          : planStatus === 'planning' ? translate('board.planPlanning')
+          : planStatus === 'approved' ? translate('board.planApproved', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
+          : planStatus === 'auto_started' ? translate('board.planAutoStarted', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
+          : planStatus === 'dismissed' ? translate('board.planDismissed')
+          : planStatus
 
         const run = async (key, successKey, invoke) => {
           if (busy !== '') return false
@@ -11481,7 +12097,80 @@ window.__ModuleLoader__.load({
         const invokeUri = (uri, action, args, key, successKey) => run(key, successKey, () => callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri, action, args: args ?? {} } }))
         const boardAction = (action, args, successKey) => invokeUri(boardUri, action, args, action, successKey)
         const deleteTask = card => run('delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: cardUriOf(card) } }))
-        const deleteEdge = edge => run('edge-delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: asText(asRecord(edge).uri) ?? '' } }))
+        const deleteEdge = edge => run('edge-delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(edge) } }))
+
+        const closeContract = () => { setSelectedEdgeId(''); setContractDraft(null) }
+        const openContract = edge => {
+          setSelectedEdgeId(edgeIdOf(edge))
+          setContractDraft(boardContractDraft(edge))
+          setOrchOpen(false)
+        }
+        const saveContract = async () => {
+          if (selectedEdge === undefined || contractDraft === null) return
+          await run('contract-save', 'board.handoffSaved', () => callHost(ctx, 'pm/verb', {
+            verb: 'update',
+            args: {
+              uri: edgeUriOf(selectedEdge),
+              spec: {
+                handoffContract: {
+                  deliverables: boardLines(contractDraft.deliverables),
+                  interfaceSpec: String(contractDraft.interfaceSpec ?? '').trim(),
+                  verifyCriteria: boardLines(contractDraft.verifyCriteria),
+                },
+              },
+            },
+          }))
+        }
+        const toggleContractLock = async () => {
+          if (selectedEdge === undefined) return
+          const locked = asRecord(asRecord(selectedEdge).status).locked === true
+          await invokeUri(edgeUriOf(selectedEdge), locked ? 'unlock' : 'lock', {}, 'contract-lock', 'board.saved')
+        }
+        const deleteContractEdge = async () => {
+          if (selectedEdge === undefined) return
+          const done = await run('contract-delete', 'board.contractDeleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(selectedEdge) } }))
+          if (done === true) { setSelectedEdgeId(''); setContractDraft(null) }
+        }
+        const requestPlan = async () => {
+          const goal = orchGoal.trim()
+          if (goal === '') {
+            setNote({ text: translate('board.errorPrefix', { message: translate('board.orchestratorGoal') }), error: true })
+            return
+          }
+          const done = await run('request_plan', 'board.planRequested', () => callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri: boardUri, action: 'request_plan', args: { goal } } }))
+          if (done === true) setOrchGoal('')
+        }
+        const approvePlan = () => boardAction('approve_plan', {}, 'board.planApprovedMsg')
+        const dismissPlan = () => boardAction('dismiss_plan', {}, 'board.planDismissedMsg')
+        const dropOnGanttRow = async (event, toTaskId) => {
+          event?.preventDefault?.()
+          let fromTaskId = dragSource
+          if (fromTaskId === '') {
+            try { fromTaskId = String(event?.dataTransfer?.getData?.('text/plain') ?? '') } catch { fromTaskId = '' }
+          }
+          setDragSource('')
+          if (fromTaskId === '' || fromTaskId === toTaskId) return
+          const existing = edges.find(edge => {
+            const st = asRecord(asRecord(edge).status)
+            return asText(st.fromTaskId) === fromTaskId && asText(st.toTaskId) === toTaskId
+          })
+          if (existing !== undefined) {
+            const done = await run('gantt-unlink', 'board.ganttUnlinked', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(existing) } }))
+            if (done === true && selectedEdgeId === edgeIdOf(existing)) closeContract()
+            return
+          }
+          await run('gantt-link', 'board.ganttLinked', () => callHost(ctx, 'pm/verb', {
+            verb: 'create',
+            args: { kind: 'dsh/task_edge', spec: { workspaceId, fromTaskId, toTaskId, handoffContract: { deliverables: [], verifyCriteria: [], interfaceSpec: '' } } },
+          }))
+        }
+        const locateNow = () => {
+          setNowTick(tick => tick + 1)
+          const scroller = ganttScrollRef.current
+          if (scroller !== null && scroller !== undefined && typeof scroller.scrollTo === 'function') {
+            scroller.scrollTo({ left: Math.max(0, ganttNowX - 160), behavior: 'smooth' })
+          }
+        }
 
         const createTask = async () => {
           if (busy !== '') return
@@ -11531,20 +12220,28 @@ window.__ModuleLoader__.load({
 
         const openSettings = () => {
           const budgetConfig = asRecord(boardStatus.workspaceBudget)
+          const override = asRecord(metaOrchestrator.overrideModel)
           setSettings({
             wipLimit: String(wipLimit || 3),
             maxCost: String(Number(budgetConfig.maxCost ?? budget.maxCost) || 0),
             maxFreshTokens: String(Number(budgetConfig.maxFreshTokens ?? budget.maxFreshTokens) || 0),
             autopilot: boardStatus.autopilot === true,
+            metaProvider: asText(override.provider) ?? '',
+            metaModel: asText(override.model) ?? '',
+            metaReasoning: asText(override.reasoningEffort) ?? '',
           })
           setSettingsOpen(true)
           setFormOpen(false)
         }
         const saveSettings = async () => {
+          const provider = settings.metaProvider.trim()
+          const model = settings.metaModel.trim()
+          const reasoning = settings.metaReasoning.trim()
           const ok = await boardAction('configure', {
             wipLimit: Math.max(1, Math.min(32, Number(settings.wipLimit) || 1)),
             workspaceBudget: { maxCost: Math.max(0, Number(settings.maxCost) || 0), maxFreshTokens: Math.max(0, Number(settings.maxFreshTokens) || 0) },
             autopilot: settings.autopilot === true,
+            metaOrchestratorModel: provider !== '' && model !== '' ? { provider, model, ...(reasoning === '' ? {} : { reasoningEffort: reasoning }) } : null,
           }, 'board.configured')
           if (ok === true) setSettingsOpen(false)
         }
@@ -11562,6 +12259,32 @@ window.__ModuleLoader__.load({
           disabled: busy !== '' || disabled === true,
           onClick: event => { event?.stopPropagation?.(); onClick() },
         }, label)
+
+        const renderTaskDetail = (status, taskId) => {
+          const legacy = status.legacy === true
+          const merged = status.merged === true
+          const archived = status.archived === true
+          const verdict = asText(asRecord(status.validation).verdict)
+          const worktree = asRecord(status.worktree)
+          const createdBy = asText(status.createdBy) ?? 'human'
+          const upstream = asArray(status.upstream).map(entry => asRecord(entry))
+          const downstream = asArray(status.downstream).map(entry => asRecord(entry))
+          const labelOf = entry => asText(entry.title) ?? asText(entry.taskId) ?? '?'
+          const contract = asRecord(status.validateContract)
+          const contractLines = ['output', 'acceptance', 'input'].map(name => asText(contract[name])).filter(line => line !== undefined && line !== '')
+          const conflictFiles = asArray(worktree.conflictFiles).map(String)
+          const worktreeMode = asText(worktree.mode) ?? ''
+          return h('div', { key: 'detail', className: 'pmv2-board-detail', 'data-pm-task-detail': taskId, onClick: event => event?.stopPropagation?.() }, [
+            h('span', { key: 'goal' }, [h('b', { key: 'b' }, translate('board.goal')), ` ${asText(status.goal) ?? translate('board.noGoal')}`]),
+            h('span', { key: 'created' }, `${translate('board.createdBy')}: ${createdBy}`),
+            asText(status.estimate) === undefined ? null : h('span', { key: 'estimate', 'data-pm-task-estimate': String(status.estimate) }, `${translate('board.estimate')}: ${status.estimate}`),
+            upstream.length === 0 ? null : h('span', { key: 'up', 'data-pm-task-upstream': '1' }, [h('b', { key: 'b' }, `${translate('board.upstream')}:`), ` ${upstream.map(labelOf).join(', ')}`]),
+            downstream.length === 0 ? null : h('span', { key: 'down', 'data-pm-task-downstream': '1' }, [h('b', { key: 'b' }, `${translate('board.downstream')}:`), ` ${downstream.map(labelOf).join(', ')}`]),
+            worktreeMode === '' ? null : h('span', { key: 'wt', 'data-pm-task-worktree': worktreeMode }, [h('b', { key: 'b' }, `${translate('board.worktree')}:`), ` ${worktreeMode === 'worktree' ? `${translate('board.branch')} ${asText(worktree.branch) ?? '?'}` : translate('board.sharedFallback')}${asText(worktree.status) === undefined ? '' : ` · ${asText(worktree.status)}`}`]),
+            conflictFiles.length === 0 ? null : h('span', { key: 'cf', 'data-pm-task-conflict-files': '1' }, `⚠ ${conflictFiles.join(', ')}`),
+            contractLines.length === 0 ? null : h('span', { key: 'contract', 'data-pm-task-contract': '1' }, [h('b', { key: 'b' }, `${translate('board.contract')}:`), ` ${contractLines.join(' · ')}`]),
+          ].filter(Boolean))
+        }
 
         const renderCard = card => {
           const status = asRecord(asRecord(card).status)
@@ -11621,21 +12344,7 @@ window.__ModuleLoader__.load({
           if (asText(worktree.status) === 'conflict') {
             chips.push(h('span', { key: 'conflict', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-conflict': '1' }, translate('board.conflict')))
           }
-          const upstream = asArray(status.upstream).map(entry => asRecord(entry))
-          const downstream = asArray(status.downstream).map(entry => asRecord(entry))
-          const labelOf = entry => asText(entry.title) ?? asText(entry.taskId) ?? '?'
-          const contract = asRecord(status.validateContract)
-          const contractLines = ['output', 'acceptance', 'input'].map(name => asText(contract[name])).filter(line => line !== undefined && line !== '')
-          const conflictFiles = asArray(worktree.conflictFiles).map(String)
-          const detail = !isOpen ? null : h('div', { key: 'detail', className: 'pmv2-board-detail', 'data-pm-task-detail': taskId, onClick: event => event?.stopPropagation?.() }, [
-            h('span', { key: 'goal' }, [h('b', { key: 'b' }, translate('board.goal')), ` ${asText(status.goal) ?? translate('board.noGoal')}`]),
-            h('span', { key: 'created' }, `${translate('board.createdBy')}: ${createdBy}`),
-            upstream.length === 0 ? null : h('span', { key: 'up', 'data-pm-task-upstream': '1' }, [h('b', { key: 'b' }, `${translate('board.upstream')}:`), ` ${upstream.map(labelOf).join(', ')}`]),
-            downstream.length === 0 ? null : h('span', { key: 'down', 'data-pm-task-downstream': '1' }, [h('b', { key: 'b' }, `${translate('board.downstream')}:`), ` ${downstream.map(labelOf).join(', ')}`]),
-            worktreeMode === '' ? null : h('span', { key: 'wt', 'data-pm-task-worktree': worktreeMode }, [h('b', { key: 'b' }, `${translate('board.worktree')}:`), ` ${worktreeMode === 'worktree' ? `${translate('board.branch')} ${asText(worktree.branch) ?? '?'}` : translate('board.sharedFallback')}${asText(worktree.status) === undefined ? '' : ` · ${asText(worktree.status)}`}`]),
-            conflictFiles.length === 0 ? null : h('span', { key: 'cf', 'data-pm-task-conflict-files': '1' }, `⚠ ${conflictFiles.join(', ')}`),
-            contractLines.length === 0 ? null : h('span', { key: 'contract', 'data-pm-task-contract': '1' }, [h('b', { key: 'b' }, `${translate('board.contract')}:`), ` ${contractLines.join(' · ')}`]),
-          ].filter(Boolean))
+          const detail = !isOpen ? null : renderTaskDetail(status, taskId)
           return h('article', {
             key: taskId, 'data-pm-task-card': taskId, 'data-pm-column': column,
             'data-pm-task-created-by': createdBy,
@@ -11687,6 +12396,218 @@ window.__ModuleLoader__.load({
           }),
         ])
 
+        const renderGantt = () => {
+          if (gantt === null) return null
+          const tools = h('div', { key: 'gantt-tools', className: 'pmv2-board-toolbar', 'data-pm-gantt-toolbar': '1' }, [
+            h('div', { key: 'zoom', className: 'pmv2-board-viewbar', 'data-pm-gantt-zoombar': '1', role: 'group', 'aria-label': translate('board.ganttZoom') }, [
+              h('button', { key: 'compact', type: 'button', className: 'pmv2-board-btn', 'data-pm-gantt-zoom': 'compact', 'aria-pressed': ganttZoom === 'compact' ? 'true' : 'false', onClick: () => setGanttZoom('compact') }, translate('board.ganttCompact')),
+              h('button', { key: 'fine', type: 'button', className: 'pmv2-board-btn', 'data-pm-gantt-zoom': 'fine', 'aria-pressed': ganttZoom === 'fine' ? 'true' : 'false', onClick: () => setGanttZoom('fine') }, translate('board.ganttFine')),
+            ]),
+            h('button', { key: 'critical', type: 'button', className: `pmv2-board-btn${highlightCritical ? ' pmv2-board-btn--active' : ''}`, 'data-pm-gantt-critical-toggle': '1', 'aria-pressed': highlightCritical ? 'true' : 'false', onClick: () => setHighlightCritical(value => !value) }, translate('board.ganttCritical')),
+            h('button', { key: 'locate', type: 'button', className: 'pmv2-board-btn', 'data-pm-gantt-locate': '1', onClick: locateNow }, translate('board.ganttLocate')),
+            h('span', { key: 'path', className: 'pmv2-board-chip', 'data-pm-gantt-critical-path': '1', title: gantt.criticalText }, `${translate('board.criticalPath', { path: gantt.criticalText === '' ? translate('board.criticalPathEmpty') : gantt.criticalText })}`),
+            h('span', { key: 'hint', className: 'pmv2-board-msg', 'data-pm-gantt-hint': '1' }, translate('board.ganttHint')),
+          ])
+          if (gantt.rows.length === 0) {
+            return h('div', { key: 'gantt', className: 'pmv2-gantt', 'data-pm-gantt': 'empty', 'data-pm-gantt-zoom-level': gantt.zoom }, [
+              tools,
+              h('p', { key: 'empty', className: 'pmv2-board-msg' }, translate('board.ganttEmpty')),
+            ])
+          }
+          const rowNodes = gantt.rows.map(row => {
+            const openRow = event => {
+              event?.stopPropagation?.()
+              const rootId = asText(row.status.rootSessionId) ?? asText(row.status.sessionId)
+              if (rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(row.card); return }
+              setExpanded(current => current === row.taskId ? '' : row.taskId)
+            }
+            const rowBar = row.bar === undefined ? null : (() => {
+              const segments = row.bar.segments
+              const total = Math.max(1, segments[segments.length - 1].to - segments[0].from)
+              return h('div', {
+                key: 'bar', className: 'pmv2-gantt-bar', 'data-pm-gantt-bar': row.taskId,
+                'data-pm-gantt-critical': row.critical ? 'true' : 'false',
+                style: { left: gantt.trackX + row.bar.x, width: row.bar.width },
+                title: `${row.title} · ${translate('board.ganttCritical')}`,
+                onClick: event => { event?.stopPropagation?.(); openRow(event) },
+              }, segments.map(seg => h('span', {
+                key: seg.stage, className: `pmv2-gantt-seg pmv2-gantt-seg--${seg.stage}`, 'data-pm-gantt-seg': seg.stage,
+                title: translate(GANTT_STAGE_LABELS[seg.stage] ?? 'board.stageExecute'),
+                style: { width: `${(Math.max(0, seg.to - seg.from) / total) * 100}%` },
+              })))
+            })()
+            const rowSlot = row.slot === undefined ? null : h('div', {
+              key: 'slot', className: 'pmv2-gantt-slot', 'data-pm-gantt-slot': row.taskId,
+              'data-pm-gantt-slot-level': String(row.slot.level),
+              style: { left: gantt.trackX + row.slot.x, width: row.slot.width },
+              title: translate('board.ganttSlot', { level: String(row.slot.level) }),
+              onClick: event => { event?.stopPropagation?.(); openRow(event) },
+            }, translate('board.ganttSlot', { level: String(row.slot.level) }))
+            const rowTail = row.started === true ? h('div', {
+              key: 'tail', className: 'pmv2-gantt-tail', 'data-pm-gantt-tail': row.taskId,
+              title: translate('board.ganttTail', { title: row.title }), draggable: true,
+              style: { left: gantt.trackX + row.x + row.width, top: gantt.headerHeight + row.centerY },
+              onClick: event => { event?.stopPropagation?.() },
+              onDragStart: event => {
+                setDragSource(row.taskId)
+                try {
+                  event?.dataTransfer?.setData?.('text/plain', row.taskId)
+                  if (event?.dataTransfer !== undefined) event.dataTransfer.effectAllowed = 'link'
+                } catch { /* ignore */ }
+              },
+            }) : null
+            return h('div', {
+              key: row.taskId, className: 'pmv2-gantt-row', 'data-pm-gantt-row': row.taskId,
+              'data-pm-gantt-column': row.column,
+              'data-pm-gantt-started': row.started ? 'true' : 'false',
+              'data-pm-gantt-critical': row.critical ? 'true' : 'false',
+              style: { top: gantt.headerHeight + row.index * gantt.rowHeight, height: gantt.rowHeight },
+              onClick: openRow,
+              onDragOver: event => { event?.preventDefault?.(); if (event?.dataTransfer !== undefined) event.dataTransfer.dropEffect = 'link' },
+              onDrop: event => { dropOnGanttRow(event, row.taskId) },
+            }, [
+              h('div', { key: 'label', className: 'pmv2-gantt-label', 'data-pm-gantt-label': '1', style: { width: gantt.labelWidth } }, [
+                h('span', { key: 'title', className: 'pmv2-gantt-rowtitle', title: row.title }, row.title),
+                h('span', { key: 'meta', className: 'pmv2-gantt-rowmeta' }, [
+                  h('span', { key: 'dot', className: `pmv2-gantt-dot pmv2-gantt-dot--${row.column}` }),
+                  h('span', { key: 'col', 'data-pm-gantt-col': row.column }, translate(`board.col.${row.column}`)),
+                  row.routeLabel === '' ? null : h('span', { key: 'route', 'data-pm-gantt-route': '1' }, row.routeLabel),
+                  row.branch === '' ? null : h('span', { key: 'branch', 'data-pm-gantt-branch': row.branch, title: row.branch }, `⎇ ${row.branch}`),
+                  row.critical ? h('span', { key: 'crit', className: 'pmv2-board-chip pmv2-board-chip--warn', 'data-pm-gantt-critical-badge': '1' }, translate('board.ganttCriticalBadge')) : null,
+                ].filter(Boolean)),
+              ]),
+              rowBar, rowSlot, rowTail,
+            ].filter(Boolean))
+          })
+          const edgeNodes = gantt.edges.map(edge => h('g', {
+            key: edge.edgeId,
+            className: `pmv2-gantt-edge${edge.critical ? ' pmv2-gantt-edge--critical' : ''}${edge.edgeId === selectedEdgeId ? ' pmv2-gantt-edge--selected' : ''}`,
+            'data-pm-gantt-edge': edge.edgeId, 'data-pm-gantt-edge-from': edge.fromTaskId, 'data-pm-gantt-edge-to': edge.toTaskId,
+            'data-pm-gantt-edge-critical': edge.critical ? 'true' : 'false',
+            'data-pm-gantt-edge-locked': edge.locked ? 'true' : 'false',
+            'data-pm-gantt-edge-selected': edge.edgeId === selectedEdgeId ? 'true' : 'false',
+            onClick: event => { event?.stopPropagation?.(); openContract(edge.raw) },
+          }, [
+            h('title', { key: 'title' }, `${titleOf(edge.fromTaskId)} → ${titleOf(edge.toTaskId)} · ${edge.contractSummary === '' ? translate('board.ganttNoDeps') : edge.contractSummary} · ${edge.locked ? translate('board.handoffLocked', { by: edge.lockedBy || '?' }) : translate('board.handoffUnlocked')} · ${translate('board.ganttEdgeHint')}`),
+            h('path', { key: 'hit', className: 'pmv2-gantt-edge-hit', d: edge.path }),
+            h('path', { key: 'path', className: 'pmv2-gantt-edge-path', d: edge.path }),
+            h('path', { key: 'head', className: 'pmv2-gantt-arrowhead', d: edge.head }),
+          ]))
+          const canvas = h('div', { key: 'canvas', className: 'pmv2-gantt-canvas', 'data-pm-gantt-canvas': '1', style: { width: gantt.width, height: gantt.height } }, [
+            h('div', { key: 'head', className: 'pmv2-gantt-head', style: { height: gantt.headerHeight } }, [
+              h('span', { key: 'label', style: { width: gantt.labelWidth } }, translate('board.ganttTaskLabel')),
+              h('span', { key: 'tl', 'data-pm-gantt-timeline': '1', style: { left: gantt.trackX } }, translate('board.ganttTimeline')),
+            ]),
+            h('div', { key: 'grid', className: 'pmv2-gantt-grid', 'data-pm-gantt-grid': '1', style: { left: gantt.trackX, top: gantt.headerHeight, width: Math.max(0, gantt.width - gantt.trackX), height: Math.max(0, gantt.height - gantt.headerHeight) } }),
+            h('div', { key: 'now', className: 'pmv2-gantt-nowline', 'data-pm-gantt-now': '1', style: { left: gantt.nowX, top: 0, height: gantt.height } }, [
+              h('span', { key: 'label', className: 'pmv2-gantt-nowlabel' }, translate('board.ganttNow')),
+            ]),
+            ...rowNodes,
+            h('svg', { key: 'svg', className: 'pmv2-gantt-svg', width: gantt.width, height: gantt.height, viewBox: `0 0 ${gantt.width} ${gantt.height}`, 'aria-label': translate('board.ganttRows') }, edgeNodes),
+          ])
+          const detailRow = expanded === '' ? undefined : gantt.rows.find(row => row.taskId === expanded)
+          return h('div', { key: 'gantt', className: `pmv2-gantt pmv2-gantt--${gantt.zoom}`, 'data-pm-gantt': 'true', 'data-pm-gantt-zoom-level': gantt.zoom }, [
+            tools,
+            detailRow === undefined ? null : h('div', { key: 'detail', className: 'pmv2-gantt-detailwrap' }, renderTaskDetail(detailRow.status, detailRow.taskId)),
+            h('div', { key: 'scroll', className: 'pmv2-gantt-scroll', ref: ganttScrollRef, 'data-pm-gantt-scroll': '1' }, canvas),
+          ].filter(Boolean))
+        }
+
+        const renderContractDrawer = () => {
+          if (selectedEdge === undefined || contractDraft === null) return null
+          const edgeStatus = asRecord(asRecord(selectedEdge).status)
+          const locked = edgeStatus.locked === true
+          const lockedBy = asText(edgeStatus.lockedBy) ?? ''
+          const fromTitle = titleOf(asText(edgeStatus.fromTaskId) ?? '')
+          const toTitle = titleOf(asText(edgeStatus.toTaskId) ?? '')
+          const setField = (key, value) => setContractDraft(current => ({ ...(current ?? { deliverables: '', interfaceSpec: '', verifyCriteria: '' }), [key]: value }))
+          return h('div', { key: 'contract', className: 'pmv2-board-drawer', 'data-pm-contract-drawer': '1', role: 'dialog', 'aria-label': translate('board.handoff') }, [
+            h('div', { key: 'head', className: 'pmv2-board-drawerhead' }, [
+              h('h3', { key: 't' }, translate('board.handoff')),
+              h('span', { key: 'edge', className: 'pmv2-board-chip', 'data-pm-contract-edge': edgeIdOf(selectedEdge) }, `${fromTitle} → ${toTitle}`),
+              h('button', { key: 'x', type: 'button', className: 'pmv2-board-btn', 'data-pm-contract-close': '1', 'aria-label': translate('board.contractClose'), onClick: closeContract }, '×'),
+            ]),
+            h('div', { key: 'lock', className: `pmv2-board-chip${locked ? ' pmv2-board-chip--warn' : ''}`, 'data-pm-contract-locked': locked ? 'true' : 'false' }, locked ? translate('board.handoffLocked', { by: lockedBy || '?' }) : translate('board.handoffUnlocked')),
+            h('label', { key: 'deliverables', className: 'pmv2-board-field' }, [
+              h('span', { key: 'l' }, translate('board.handoffDeliverables')),
+              h('textarea', { key: 'i', className: 'pmv2-board-input', rows: 3, 'data-pm-contract-input': 'deliverables', value: contractDraft.deliverables, disabled: locked, onChange: event => setField('deliverables', String(event?.target?.value ?? '')) }),
+            ]),
+            h('label', { key: 'interface', className: 'pmv2-board-field' }, [
+              h('span', { key: 'l' }, translate('board.handoffInterface')),
+              h('input', { key: 'i', className: 'pmv2-board-input', type: 'text', 'data-pm-contract-input': 'interfaceSpec', value: contractDraft.interfaceSpec, disabled: locked, onChange: event => setField('interfaceSpec', String(event?.target?.value ?? '')) }),
+            ]),
+            h('label', { key: 'verify', className: 'pmv2-board-field' }, [
+              h('span', { key: 'l' }, translate('board.handoffVerify')),
+              h('textarea', { key: 'i', className: 'pmv2-board-input', rows: 3, 'data-pm-contract-input': 'verifyCriteria', value: contractDraft.verifyCriteria, disabled: locked, onChange: event => setField('verifyCriteria', String(event?.target?.value ?? '')) }),
+            ]),
+            h('div', { key: 'actions', className: 'pmv2-board-toolbar' }, [
+              h('button', { key: 'save', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-contract-save': '1', disabled: busy !== '' || locked, onClick: saveContract }, translate(busy === 'contract-save' ? 'board.handoffSaving' : 'board.handoffSave')),
+              h('button', { key: 'lock', type: 'button', className: 'pmv2-board-btn', 'data-pm-contract-lock': locked ? 'unlock' : 'lock', disabled: busy !== '', onClick: toggleContractLock }, translate(locked ? 'board.handoffUnlock' : 'board.handoffLock')),
+              h('button', { key: 'del', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--danger', 'data-pm-contract-delete': '1', disabled: busy !== '', onClick: deleteContractEdge }, translate('board.contractDelete')),
+            ]),
+          ])
+        }
+
+        const renderOrchestratorDrawer = () => {
+          if (orchOpen !== true) return null
+          const status = asText(metaOrchestrator.status) ?? 'unbound'
+          const bound = metaOrchestrator.bound === true
+          const sessionId = asText(metaOrchestrator.sessionId) ?? ''
+          const lastError = asText(metaOrchestrator.lastError) ?? ''
+          const lastGoal = asText(metaOrchestrator.lastGoal) ?? ''
+          return h('div', { key: 'orch', className: 'pmv2-board-drawer', 'data-pm-orchestrator-drawer': '1', role: 'dialog', 'aria-label': translate('board.orchestrator') }, [
+            h('div', { key: 'head', className: 'pmv2-board-drawerhead' }, [
+              h('h3', { key: 't' }, translate('board.orchestrator')),
+              h('span', { key: 'status', className: 'pmv2-board-chip', 'data-pm-orchestrator-status': status }, orchStatusText),
+              h('button', { key: 'x', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-close': '1', 'aria-label': translate('board.orchestratorClose'), onClick: () => setOrchOpen(false) }, '×'),
+            ]),
+            orchRouteText === '' ? null : h('div', { key: 'route', className: 'pmv2-board-chip', 'data-pm-orchestrator-route': '1' }, orchRouteText),
+            bound ? h('div', { key: 'session', className: 'pmv2-board-msg', 'data-pm-orchestrator-session': sessionId }, `${translate('board.orchestratorSession')}: ${sessionId}`) : h('p', { key: 'unbound', className: 'pmv2-board-msg', 'data-pm-orchestrator-unbound': '1' }, translate('board.orchestratorUnbound')),
+            lastGoal === '' ? null : h('div', { key: 'lastgoal', className: 'pmv2-board-msg', 'data-pm-orchestrator-last-goal': '1' }, `${translate('board.orchestratorGoal')}: ${lastGoal}`),
+            lastError === '' ? null : h('p', { key: 'err', className: 'pmv2-board-msg pmv2-board-msg--error', 'data-pm-orchestrator-error': '1', role: 'alert' }, lastError),
+            bound && lastGoal === '' && planStatus === '' ? h('p', { key: 'idle', className: 'pmv2-board-msg', 'data-pm-orchestrator-idle': '1' }, translate('board.orchestratorIdle')) : null,
+            h('label', { key: 'goal', className: 'pmv2-board-field' }, [
+              h('span', { key: 'l' }, translate('board.orchestratorGoal')),
+              h('textarea', { key: 'i', className: 'pmv2-board-input', rows: 3, 'data-pm-orchestrator-goal': '1', value: orchGoal, placeholder: translate('board.orchestratorGoalPlaceholder'), onChange: event => setOrchGoal(String(event?.target?.value ?? '')) }),
+            ]),
+            h('div', { key: 'submit-row', className: 'pmv2-board-toolbar' }, [
+              h('button', { key: 'submit', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-orchestrator-submit': '1', disabled: busy !== '', onClick: requestPlan }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : 'board.orchestratorSubmit')),
+            ]),
+            planStatus === '' ? null : h('div', { key: 'plan', className: `pmv2-board-plan pmv2-board-plan--${planStatus}`, 'data-pm-orchestrator-plan': planStatus }, [
+              h('span', { key: 'title', className: 'pmv2-board-planlabel' }, translate('board.plan')),
+              h('span', { key: 'text', 'data-pm-orchestrator-plan-text': '1' }, planBannerText),
+              planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
+                ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-orchestrator-plan-summary': '1' }, planSummaryText)
+                : null,
+              planRisks.length === 0 ? null : h('span', { key: 'risks', 'data-pm-orchestrator-plan-risks': '1' }, `${translate('board.planRisks')}: ${planRisks.join(' · ')}`),
+            ].filter(Boolean)),
+            h('div', { key: 'events-head', className: 'pmv2-board-msg' }, translate('board.orchestratorEvents')),
+            orchestratorEvents.length === 0
+              ? h('p', { key: 'noevents', className: 'pmv2-board-msg', 'data-pm-orchestrator-no-events': '1' }, translate('board.orchestratorNoEvents'))
+              : h('div', { key: 'events', className: 'pmv2-board-events', 'data-pm-orchestrator-events': '1' }, orchestratorEvents.map((event, index) => {
+                const eventId = asText(event.eventId) ?? String(index)
+                const kind = asText(event.kind) ?? 'event'
+                const suggestion = asText(event.suggestion)
+                return h('div', { key: eventId, className: 'pmv2-board-event', 'data-pm-orchestrator-event': eventId, 'data-pm-orchestrator-event-kind': kind }, [
+                  h('span', { key: 'kind', className: 'pmv2-board-chip pmv2-board-chip--warn' }, kind),
+                  h('span', { key: 'msg', className: 'pmv2-board-eventmsg' }, asText(event.message) ?? ''),
+                  suggestion === undefined ? null : h('span', { key: 'sug', className: 'pmv2-board-msg', 'data-pm-orchestrator-suggestion': eventId }, translate('board.orchestratorSuggestion', { suggestion })),
+                ].filter(Boolean))
+              })),
+          ].filter(Boolean))
+        }
+
+        const planBanner = planStatus === '' ? null : h('div', { key: 'plan-banner', className: `pmv2-board-plan pmv2-board-plan--${planStatus}`, 'data-pm-board-plan': planStatus, role: 'status' }, [
+          h('span', { key: 'label', className: 'pmv2-board-planlabel', 'data-pm-board-plan-text': '1' }, planBannerText),
+          planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
+            ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-board-plan-summary': '1' }, planSummaryText)
+            : null,
+          planStatus === 'pending' ? h('button', { key: 'dismiss', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-dismiss': '1', disabled: busy !== '', onClick: dismissPlan }, translate(busy === 'dismiss_plan' ? 'board.dismissing' : 'board.dismiss')) : null,
+          planStatus === 'pending' ? h('button', { key: 'approve', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-approve': '1', disabled: busy !== '', onClick: approvePlan }, translate(busy === 'approve_plan' ? 'board.approving' : 'board.approve')) : null,
+          planRisks.length === 0 ? null : h('span', { key: 'risks', className: 'pmv2-board-msg', 'data-pm-board-plan-risks': '1' }, `${translate('board.planRisks')}: ${planRisks.join(' · ')}`),
+          planStatus === 'pending' ? h('span', { key: 'gate', className: 'pmv2-board-msg', 'data-pm-board-plan-gate': '1' }, translate('board.planGateNote')) : null,
+        ].filter(Boolean))
+
         if (boards.length === 0) {
           return h('div', { key: 'board', className: 'pmv2-board', 'data-pm-board': 'none' }, [
             loaded.failed ? h('p', { key: 'off', role: 'alert', className: 'pmv2-board-msg pmv2-board-msg--error' }, translate('board.offline', { message: loaded.error === '' ? '?' : loaded.error })) : null,
@@ -11714,10 +12635,15 @@ window.__ModuleLoader__.load({
           paused ? h('div', { key: 'banner', className: 'pmv2-board-banner', 'data-pm-board-paused': emergencyStopped ? 'emergency' : 'true', role: 'status' },
             emergencyStopped ? translate('board.emergencyBanner', { reason: pausedReason }) : translate('board.pausedBanner', { reason: pausedReason })) : null,
           budget.exceeded === true ? h('div', { key: 'budget-banner', className: 'pmv2-board-banner', 'data-pm-board-budget-exceeded': '1', role: 'status' }, translate('board.budgetExceeded')) : null,
+          planBanner,
           h('div', { key: 'toolbar', className: 'pmv2-board-toolbar' }, [
+            h('div', { key: 'views', className: 'pmv2-board-viewbar', 'data-pm-board-viewbar': '1', role: 'group', 'aria-label': translate('board.viewbar') }, [
+              h('button', { key: 'lanes', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-view': 'lanes', 'aria-pressed': boardView === 'lanes' ? 'true' : 'false', onClick: () => setBoardView('lanes') }, translate('board.viewLanes')),
+              h('button', { key: 'gantt', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-view': 'gantt', 'aria-pressed': boardView === 'gantt' ? 'true' : 'false', onClick: () => setBoardView('gantt') }, translate('board.viewGantt')),
+            ]),
+            h('button', { key: 'orch', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-open': '1', 'aria-pressed': orchOpen ? 'true' : 'false', onClick: () => { setOrchOpen(open => !open); setSelectedEdgeId(''); setContractDraft(null) } }, translate('board.orchestratorOpen')),
             h('button', { key: 'new', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-new': '1', disabled: busy !== '', onClick: () => { setFormOpen(open => !open); setSettingsOpen(false) } }, translate('board.newTask')),
             h('button', { key: 'settings', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-settings': '1', disabled: busy !== '', onClick: openSettings }, translate('board.settings')),
-            h('button', { key: 'gantt', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-gantt': 'planned', disabled: true, title: translate('board.ganttPlanned') }, translate('board.gantt')),
             h('button', { key: 'promote', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-promote': '1', disabled: busy !== '', onClick: () => { boardAction('promote_ready', {}, 'board.promoted') } }, translate('board.promote')),
             h('button', { key: 'pause', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-pause': '1', disabled: busy !== '', onClick: () => { boardAction('pause_all', { reason: 'paused from workspace board' }, 'board.paused') } }, translate('board.pauseAll')),
             h('button', { key: 'resume', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-resume': '1', disabled: busy !== '', onClick: () => { boardAction('resume_all', {}, 'board.resumed') } }, translate('board.resumeAll')),
@@ -11782,13 +12708,21 @@ window.__ModuleLoader__.load({
               h('input', { key: 'input', type: 'checkbox', 'data-pm-board-input': 'autopilot', checked: settings.autopilot === true, onChange: event => setSettings(current => ({ ...current, autopilot: event?.target?.checked === true })) }),
               translate('board.autopilot'),
             ]),
+            h('div', { key: 'orch-model', className: 'pmv2-board-formrow', 'data-pm-board-settings-orchestrator': '1' }, [
+              h('span', { key: 'title', className: 'pmv2-board-fieldtitle' }, translate('board.orchestratorModel')),
+              field('metaProvider', translate('board.orchestratorProvider'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.metaProvider, placeholder: translate('board.orchestratorInherit'), style: { width: 140 }, 'data-pm-board-input': 'metaProvider', onChange: event => setSettings(current => ({ ...current, metaProvider: String(event?.target?.value ?? '') })) })),
+              field('metaModel', translate('board.orchestratorModelId'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.metaModel, placeholder: translate('board.orchestratorInherit'), style: { width: 180 }, 'data-pm-board-input': 'metaModel', onChange: event => setSettings(current => ({ ...current, metaModel: String(event?.target?.value ?? '') })) })),
+              field('metaReasoning', translate('board.orchestratorReasoning'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.metaReasoning, style: { width: 120 }, 'data-pm-board-input': 'metaReasoning', onChange: event => setSettings(current => ({ ...current, metaReasoning: String(event?.target?.value ?? '') })) })),
+            ]),
             h('div', { key: 'actions', className: 'pmv2-board-toolbar' }, [
               h('button', { key: 'save', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-save': '1', disabled: busy !== '', onClick: () => { saveSettings() } }, translate(busy === 'configure' ? 'board.saving' : 'board.save')),
               h('button', { key: 'cancel', type: 'button', className: 'pmv2-board-btn', disabled: busy !== '', onClick: () => setSettingsOpen(false) }, translate('board.cancel')),
             ]),
           ]) : null,
-          renderColumns(),
-          renderEdges(),
+          boardView === 'gantt' ? renderGantt() : renderColumns(),
+          boardView === 'lanes' ? renderEdges() : null,
+          renderContractDrawer(),
+          renderOrchestratorDrawer(),
         ].filter(Boolean))
       }
 

@@ -271,7 +271,7 @@ profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **21 套、1491 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **21 套、1529 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 21 套全跑，逐套打印一行摘要
@@ -281,7 +281,7 @@ node tests/pm.conformance.mjs         # 单套
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
 | `pm.conformance.mjs` | 78/78 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
-| `pm.client.test.mjs` | 513/513 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/模板预览、模型策略编辑徽章与目录对齐/一键填入/应用到全部、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
+| `pm.client.test.mjs` | 537/537 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/模板预览、模型策略编辑徽章与目录对齐/一键填入/应用到全部、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断 |
 | `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
@@ -296,7 +296,7 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
-| `pm.workspace-board.test.mjs` | 37/37 | 任务板/任务卡/依赖边对象与动作、DAG 依赖与环拒绝、交付契约同步/锁定、Git 工作树隔离与合并冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡、持久化 |
+| `pm.workspace-board.test.mjs` | 51/51 | 任务板/任务卡/依赖边对象与动作、DAG 依赖与环拒绝、交付契约同步/锁定、Git 工作树隔离与合并冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡与元编排历史会话排除、持久化，以及 Phase 2 元编排计划/模型覆盖/预算/事件回流、Gantt 指标与契约同步 |
 | `pm.site.test.mjs` | 30/30 | S03 落地页（`site/`）：token 契约与对比度、Hero/容器/区段节奏、单一 CTA、圆角/成立材质、动效、焦点环、禁用装饰、语义与锚点、5 泳道与代码 Tab、风险矩阵、证据数字、DESIGN.md 一致性 |
 | `pm.smoke.mjs` / `programmatter-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 

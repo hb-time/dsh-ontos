@@ -8,7 +8,7 @@ packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 35 
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
 site/            ProgramMatter 产品落地页（S03 / Dark Precision Engineering，静态、离线、无构建）
 DESIGN.md        S03 设计系统：token 契约、字体/间距/圆角/动效/焦点规则、组件清单与浏览器验证记录
-tests/           21 个离线套件、1491 项检查（conformance 78、client 513、控件 70、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、任务板 37、site 30 …）
+tests/           21 个离线套件、1529 项检查（conformance 78、client 537、控件 70、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、任务板 51、site 30 …）
 scripts/         一键测试入口
 ```
 
@@ -81,7 +81,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 - [S03 设计系统](./DESIGN.md)：Dark Precision Engineering 的 token、字体、间距、圆角、动效、可访问性与验证记录
 - [产品站点](./site/index.html)：落地页源码（Hero / 五泳道总线预览 / 架构 / 协议 / 证据）
 - [五阶段信息管道](./docs/pipeline-lanes.md)：五泳道职责、`pipeline/stage/pipe/artifact` 对象契约、面板唯一主界面与验收
-- [工作区并行任务板](./docs/workspace-board.md)：DAG 依赖、工作树隔离与合并闸门、配置继承/工作区预算/自动续派、面板二级下钻与 Phase 2 预留接口
+- [工作区并行任务板](./docs/workspace-board.md)：DAG 依赖、工作树隔离与合并闸门、配置继承/工作区预算/自动续派、元编排计划/Gantt/契约抽屉、面板二级下钻
 - [交付对照表](./docs/pipeline-delivery.md)：设计目标 → 实现 → 验证证据，含已知限制与快速验证命令
 - [多智能体泳道（历史）](./docs/multi-agent-lanes.md)：IDLE/RUN/APPROVE 状态机、`dsh/approval` 对象、决定追踪器与人机权限边界（v3 管道重构后仍作为决定追踪器/审批边界的设计记录）
 - [可观测性审计](./docs/observability-audit.md)：规范 §10.3 对照、可观测对象清单、差距
@@ -91,7 +91,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 
 ## 状态
 
-- 21/21 离线套件全绿：19 套共 1491 项检查（conformance 78/78、client 513/513、controls 70/70、registry 69/69、pipeline 292/292、journey 10/10、pack 65/65、console 57/57、lanes 50/50、observe 55/55、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8、workspace-board 37/37、site 30/30）+ 2 个冒烟套件。
+- 21/21 离线套件全绿：19 套共 1529 项检查（conformance 78/78、client 537/537、controls 70/70、registry 69/69、pipeline 292/292、journey 10/10、pack 65/65、console 57/57、lanes 50/50、observe 55/55、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8、workspace-board 51/51、site 30/30）+ 2 个冒烟套件。
 - S03 站点已在 Chromium 156 headless 实测 1440/1024/768/390/360 宽无横向溢出、焦点环 2px `rgb(124,136,245)`、移动菜单与减少动效行为正常；headless 环境无中文字体，中文用例呈 tofu（环境限制，非页面缺陷）；设计契约与截图记录见 DESIGN.md。
 - 线上验证：DSH Web profile 下 35 类对象（含 `dsh/pipeline|pipe|artifact|stage` 与 `dsh/workspace_board|task_card|task_edge`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、工作区任务板视图条与六列任务板（含 legacy 只读卡与下钻）在 Chromium 实测、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。

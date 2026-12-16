@@ -432,20 +432,24 @@ export function createBus(ctx, options = {}) {
     // Pipeline lanes: `dsh/pipeline`, `dsh/pipe`, `dsh/artifact` and `dsh/stage`
     // share one runtime (stage assignments, message rings, artifacts) persisted beside
     // the registry; `pipelineStateFile: null` keeps it memory-only (tests).
+    const modelRouting = options.modelRouting
+      ?? loadModelRouting(options.modelRoutingFile ?? defaultModelRoutingFile())
     const pipelines = createPipelineProviders(ctx, {
       stateFile: options.pipelineStateFile === null
         ? undefined
         : options.pipelineStateFile ?? (options.registryFile === null ? undefined : defaultPipelineStateFile()),
-      modelRouting: options.modelRouting
-        ?? loadModelRouting(options.modelRoutingFile ?? defaultModelRoutingFile()),
+      modelRouting,
     })
     // Workspace-level parallel task board: `dsh/workspace_board`, `dsh/task_card`
     // and `dsh/task_edge`; drives pipelines through the internal control surface.
+    // Shares the routing matrix so the meta-orchestrator route and its usage cost
+    // resolve exactly like pipeline stages.
     const board = createBoardProviders(ctx, {
       stateFile: options.workspaceBoardStateFile === null
         ? undefined
         : options.workspaceBoardStateFile ?? (options.registryFile === null ? undefined : defaultBoardStateFile()),
       control: pipelines.control,
+      modelRouting,
     })
     const providers = [
       hubProvider(ctx, hub),

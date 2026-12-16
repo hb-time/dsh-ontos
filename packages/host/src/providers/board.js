@@ -24,6 +24,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { normalizeModelRouting, sessionUsageOf } from './pipeline.js'
 
 const STAGES = ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']
 const TEMPLATES = ['coding', 'frontend', 'research']
@@ -166,6 +167,162 @@ function contractPatchOf(edges) {
   return patch
 }
 
+/**
+ * Topological schedule metrics for a task DAG (pure): Kahn's algorithm in
+ * declaration order, longest-path levels, maximum parallelism and the critical
+ * path (DAG longest path where each task's weight is its `estimate`, default
+ * 1). Cycles never hang: unprocessed nodes are appended in declaration order.
+ */
+export function dagMetrics(tasks, edges) {
+  const list = (Array.isArray(tasks) ? tasks : []).filter(isRecord)
+  const idOf = task => String(task.taskId ?? '')
+  const index = new Map()
+  const entries = []
+  for (const task of list) {
+    const id = idOf(task)
+    if (id === '' || index.has(id)) continue
+    index.set(id, entries.length)
+    const estimate = Number(task.estimate)
+    entries.push({
+      id,
+      weight: Number.isFinite(estimate) && estimate > 0 ? estimate : 1,
+      deps: [],
+      out: [],
+    })
+  }
+  for (const edge of Array.isArray(edges) ? edges : []) {
+    if (!isRecord(edge)) continue
+    const from = String(edge.fromTaskId ?? '')
+    const to = String(edge.toTaskId ?? '')
+    if (!index.has(from) || !index.has(to) || from === to) continue
+    const fromEntry = entries[index.get(from)]
+    const toEntry = entries[index.get(to)]
+    if (fromEntry.out.includes(toEntry)) continue
+    fromEntry.out.push(toEntry)
+    toEntry.deps.push(fromEntry)
+  }
+  const byIndex = (a, b) => index.get(a.id) - index.get(b.id)
+  const order = []
+  const level = new Map()
+  const dist = new Map()
+  const parent = new Map()
+  const ready = entries.filter(entry => entry.deps.length === 0).sort(byIndex)
+  for (const entry of ready) {
+    level.set(entry.id, 0)
+    dist.set(entry.id, entry.weight)
+    parent.set(entry.id, null)
+  }
+  while (ready.length > 0) {
+    ready.sort(byIndex)
+    const entry = ready.shift()
+    if (order.includes(entry.id)) continue
+    order.push(entry.id)
+    for (const next of entry.out) {
+      const candidate = (level.get(entry.id) ?? 0) + 1
+      if ((level.get(next.id) ?? -1) < candidate) level.set(next.id, candidate)
+      const nextDist = (dist.get(entry.id) ?? 0) + next.weight
+      if ((dist.get(next.id) ?? -1) < nextDist) {
+        dist.set(next.id, nextDist)
+        parent.set(next.id, entry.id)
+      }
+      const remaining = next.deps.filter(dep => !order.includes(dep.id))
+      if (remaining.length === 0 && !ready.includes(next) && !order.includes(next.id)) ready.push(next)
+    }
+  }
+  // Cycle-safe fallback: append any unprocessed entries in declaration order.
+  for (const entry of entries) {
+    if (order.includes(entry.id)) continue
+    order.push(entry.id)
+    if (!level.has(entry.id)) level.set(entry.id, 0)
+    if (!dist.has(entry.id)) { dist.set(entry.id, entry.weight); parent.set(entry.id, null) }
+  }
+  let maxParallelism = entries.length > 0 ? 1 : 0
+  const counts = new Map()
+  for (const entry of entries) {
+    const lv = level.get(entry.id) ?? 0
+    counts.set(lv, (counts.get(lv) ?? 0) + 1)
+    if ((counts.get(lv) ?? 0) > maxParallelism) maxParallelism = counts.get(lv)
+  }
+  let endId = null
+  let best = -1
+  for (const entry of entries) {
+    const value = dist.get(entry.id) ?? 0
+    if (value > best) { best = value; endId = entry.id }
+  }
+  const path = []
+  const seen = new Set()
+  for (let cursor = endId; cursor !== null && cursor !== undefined && !seen.has(cursor); cursor = parent.get(cursor) ?? null) {
+    seen.add(cursor)
+    path.unshift(cursor)
+  }
+  return {
+    order,
+    levels: Object.fromEntries(entries.map(entry => [entry.id, level.get(entry.id) ?? 0])),
+    maxParallelism,
+    criticalPath: { taskIds: path, totalWeight: round6(path.length > 0 ? best : 0), length: path.length },
+  }
+}
+
+/** Critical path only (convenience pure helper over `dagMetrics`). */
+export function criticalPath(tasks, edges) {
+  return dagMetrics(tasks, edges).criticalPath
+}
+
+/**
+ * Resolve the meta-orchestrator model route from a normalized routing config:
+ * explicit workspace override → `roles.ORCHESTRATE[0]` → highest
+ * `grades.planning` model → null (inherit). Pure.
+ */
+export function orchestratorRoute(routing, override = null) {
+  if (isRecord(override)) {
+    const provider = textOf(override.provider, 120)
+    const model = textOf(override.model, 200)
+    if (provider !== '' && model !== '') {
+      const effort = textOf(override.reasoningEffort, 40)
+      return { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }), source: 'override' }
+    }
+  }
+  const config = isRecord(routing) ? routing : {}
+  const roleRoute = config.roles?.ORCHESTRATE?.[0]
+  if (isRecord(roleRoute) && textOf(roleRoute.provider, 120) !== '' && textOf(roleRoute.model, 200) !== '') {
+    const effort = textOf(roleRoute.reasoningEffort, 40)
+    return { provider: textOf(roleRoute.provider, 120), model: textOf(roleRoute.model, 200), ...(effort === '' ? {} : { reasoningEffort: effort }), source: 'default' }
+  }
+  let best = null
+  let bestScore = 0
+  for (const key of Object.keys(config.models ?? {}).sort()) {
+    const entry = config.models[key]
+    if (!isRecord(entry)) continue
+    const planning = Number(entry.grades?.planning)
+    if (!Number.isFinite(planning) || planning <= 0) continue
+    if (planning > bestScore) {
+      bestScore = planning
+      best = { provider: entry.provider, model: entry.model }
+    }
+  }
+  if (best !== null && textOf(best.provider, 120) !== '' && textOf(best.model, 200) !== '') {
+    return { provider: textOf(best.provider, 120), model: textOf(best.model, 200), source: 'default' }
+  }
+  return null
+}
+
+function cleanOrchestratorModel(input) {
+  if (input === null || input === false) return null
+  if (!isRecord(input)) throw invalid('metaOrchestratorModel must be an object or null')
+  for (const key of Object.keys(input)) {
+    if (!['provider', 'model', 'reasoningEffort'].includes(key)) throw invalid(`unknown metaOrchestratorModel field "${key}"`)
+  }
+  const provider = textOf(input.provider, 120)
+  const model = textOf(input.model, 200)
+  if (provider === '' || model === '') throw invalid('metaOrchestratorModel requires non-blank provider and model')
+  const effort = textOf(input.reasoningEffort, 40)
+  return { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }) }
+}
+
+const contractIsEmpty = contract => textOf(contract?.interfaceSpec, 4000) === ''
+  && !(Array.isArray(contract?.deliverables) && contract.deliverables.length > 0)
+  && !(Array.isArray(contract?.verifyCriteria) && contract.verifyCriteria.length > 0)
+
 function emptyState() {
   return { version: 1, boards: {}, tasks: {}, edges: {}, updatedAt: nowIso() }
 }
@@ -240,6 +397,9 @@ export function createBoardProviders(ctx, options = {}) {
   }
   const registry = service('workspaceRegistry')
   const controller = service('sessionController') ?? service('sessions')
+  const sessionsService = service('sessions')
+  const agentsService = service('agents')
+  const modelRouting = normalizeModelRouting(options.modelRouting)
   const control = options.control ?? options.pipelines?.control
   const store = openBoardState(options.stateFile === null ? undefined : options.stateFile)
   const state = store.state
@@ -291,6 +451,14 @@ export function createBoardProviders(ctx, options = {}) {
         emergencyStopped: false,
         emergencyStoppedAt: null,
         budgetPaused: false,
+        metaOrchestratorSessionId: null,
+        orchestratorSessions: [],
+        metaOrchestratorModel: null,
+        metaOrchestratorLastGoal: null,
+        metaOrchestratorLastRequestAt: null,
+        metaOrchestratorLastError: null,
+        plan: null,
+        orchestratorEvents: [],
         createdAt: nowIso(),
         updatedAt: nowIso(),
       }
@@ -302,6 +470,19 @@ export function createBoardProviders(ctx, options = {}) {
     if (!Number.isInteger(board.wipLimit) || board.wipLimit < 1) board.wipLimit = DEFAULT_WIP
     board.wipLimit = Math.min(MAX_WIP, board.wipLimit)
     board.autopilot = board.autopilot === true
+    if (typeof board.metaOrchestratorSessionId !== 'string' || board.metaOrchestratorSessionId === '') board.metaOrchestratorSessionId = null
+    board.orchestratorSessions = Array.isArray(board.orchestratorSessions)
+      ? [...new Set(board.orchestratorSessions.filter(id => typeof id === 'string' && id !== ''))]
+      : []
+    if (board.metaOrchestratorSessionId !== null && !board.orchestratorSessions.includes(board.metaOrchestratorSessionId)) {
+      board.orchestratorSessions.push(board.metaOrchestratorSessionId)
+    }
+    try { board.metaOrchestratorModel = cleanOrchestratorModel(board.metaOrchestratorModel ?? null) } catch { board.metaOrchestratorModel = null }
+    if (typeof board.metaOrchestratorLastGoal !== 'string') board.metaOrchestratorLastGoal = null
+    if (typeof board.metaOrchestratorLastRequestAt !== 'string') board.metaOrchestratorLastRequestAt = null
+    if (typeof board.metaOrchestratorLastError !== 'string') board.metaOrchestratorLastError = null
+    if (!isRecord(board.plan)) board.plan = null
+    if (!Array.isArray(board.orchestratorEvents)) board.orchestratorEvents = []
     return board
   }
   const taskList = (workspaceId = undefined) => Object.values(state.tasks).filter(task => workspaceId === undefined || task.workspaceId === workspaceId)
@@ -412,10 +593,23 @@ export function createBoardProviders(ctx, options = {}) {
     return roots
   }
 
+  // A workspace's Meta-Orchestrator session is a top-level control session;
+  // like task root sessions it must never be projected as a legacy pipeline card.
+  const orchestratorSessionIds = () => new Set(
+    Object.values(state.boards)
+      .flatMap(board => [
+        board?.metaOrchestratorSessionId,
+        ...(Array.isArray(board?.orchestratorSessions) ? board.orchestratorSessions : []),
+      ])
+      .filter(id => typeof id === 'string' && id.length > 0)
+      .map(String),
+  )
+
   const legacyMatters = (hub, workspaceId) => {
     const bound = new Set(Object.values(state.tasks).map(task => task.sessionId).filter(Boolean).map(String))
+    const orchestrators = orchestratorSessionIds()
     return legacyRoots(hub)
-      .filter(root => !bound.has(root.rootId))
+      .filter(root => !bound.has(root.rootId) && !orchestrators.has(root.rootId))
       .filter(root => workspaceId === undefined ? true : String(root.workspaceId) === String(workspaceId))
   }
 
@@ -486,6 +680,10 @@ export function createBoardProviders(ctx, options = {}) {
       pipelineUri: task.sessionId ? makeUri('pipeline', task.sessionId) : null,
       priority: intOf(task.priority, 0),
       createdBy: task.createdBy ?? 'human',
+      estimate: Number(task.estimate) || 0,
+      planId: task.planId ?? null,
+      planApproved: task.planApproved === true,
+      launchError: task.launchError ?? null,
       template: task.template ?? board?.defaults?.template ?? 'coding',
       mode: task.mode ?? board?.defaults?.mode ?? 'orchestrate',
       role: task.role ?? null,
@@ -517,6 +715,25 @@ export function createBoardProviders(ctx, options = {}) {
     }
   }
 
+  const orchestratorUsageOf = board => {
+    const sessionId = board?.metaOrchestratorSessionId
+    const empty = { sessionId: typeof sessionId === 'string' && sessionId !== '' ? sessionId : null, tokensUsed: 0, freshTokensUsed: 0, costUsed: 0, costIncomplete: false }
+    if (empty.sessionId === null || typeof sessionsService?.get !== 'function') return empty
+    let session
+    try { session = sessionsService.get(sessionId) } catch { session = undefined }
+    if (session === undefined || session === null) return empty
+    try {
+      const usage = sessionUsageOf(session, modelRouting)
+      return {
+        sessionId,
+        tokensUsed: Number(usage.tokensUsed) || 0,
+        freshTokensUsed: Number(usage.freshTokensUsed) || 0,
+        costUsed: Number(usage.costUsed) || 0,
+        costIncomplete: usage.costIncomplete === true,
+      }
+    } catch { return empty }
+  }
+
   const budgetStatus = (board, cards) => {
     let costUsed = 0
     let freshTokensUsed = 0
@@ -532,6 +749,13 @@ export function createBoardProviders(ctx, options = {}) {
       if (b.costIncomplete === true) costIncomplete = true
       if (Number(b.costUsed) > 0) anyPriced = true
     }
+    // The meta-orchestrator's own session usage is part of the workspace ledger.
+    const orchestrator = orchestratorUsageOf(board)
+    costUsed += orchestrator.costUsed
+    freshTokensUsed += orchestrator.freshTokensUsed
+    tokensUsed += orchestrator.tokensUsed
+    if (orchestrator.costIncomplete) costIncomplete = true
+    if (orchestrator.costUsed > 0) anyPriced = true
     const baseline = board.budgetBaseline ?? zero()
     const usedCost = round6(Math.max(0, costUsed - (Number(baseline.costUsed) || 0)))
     const usedFresh = Math.max(0, freshTokensUsed - (Number(baseline.freshTokensUsed) || 0))
@@ -555,6 +779,7 @@ export function createBoardProviders(ctx, options = {}) {
       attention: maxCost > 0 && usedCost >= maxCost * 0.8 && !costExceeded,
       remainingCost: maxCost > 0 ? round6(Math.max(0, maxCost - usedCost)) : null,
       remainingFreshTokens: maxFreshTokens > 0 ? Math.max(0, maxFreshTokens - usedFresh) : null,
+      orchestrator: clone(orchestrator),
     }
   }
 
@@ -613,6 +838,9 @@ export function createBoardProviders(ctx, options = {}) {
       `Task: ${task.title}`,
       `Goal: ${task.goal}`,
     ]
+    if (task.worktree?.mode === 'worktree' && task.worktree.path) {
+      lines.push(`Worktree: ${task.worktree.path} (branch ${task.worktree.branch ?? 'unknown'}). Work and commit only inside this isolated worktree; use repository-relative paths and never write to the workspace base checkout or another task's worktree.`)
+    }
     if (task.role) lines.push(`Role: ${task.role}`)
     if (edges.length === 0) {
       lines.push('', 'No upstream task dependencies. Start from a clean workspace state.')
@@ -811,6 +1039,14 @@ export function createBoardProviders(ctx, options = {}) {
         task.archiveReason = `launch configuration failed: ${configError}`
         touchTask(task)
         persist()
+        await recordOrchestratorEvent(hub, board, {
+          key: `launch_failed:${task.taskId}:config:${configError}`,
+          kind: 'launch_failed',
+          taskId: task.taskId,
+          title: task.title,
+          message: `pipeline configuration failed: ${configError}`,
+          suggestion: 'Inspect the task budget, model routes and VALIDATE contract configuration, then fix them and create a replacement or retry the task.',
+        }, { notify: shouldNotifyOrchestrator(board), exec })
         return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: `pipeline configuration failed: ${configError}`, sessionId, warnings }
       }
       let launchArgs = {
@@ -838,6 +1074,14 @@ export function createBoardProviders(ctx, options = {}) {
         task.archiveReason = `pipeline launch failed: ${task.launchError}`
         touchTask(task)
         persist()
+        await recordOrchestratorEvent(hub, board, {
+          key: `launch_failed:${task.taskId}:${task.launchError}`,
+          kind: 'launch_failed',
+          taskId: task.taskId,
+          title: task.title,
+          message: `pipeline launch failed: ${task.launchError}`,
+          suggestion: 'Diagnose why the pipeline launch was refused and create a repair task or adjust dependencies before retrying.',
+        }, { notify: shouldNotifyOrchestrator(board), exec })
         return { kind: 'failed', taskId: task.taskId, code: launchResult.code ?? 'PRECONDITION_FAILED', message: `pipeline launch failed: ${task.launchError}`, sessionId, warnings }
       }
       launched = true
@@ -869,6 +1113,8 @@ export function createBoardProviders(ctx, options = {}) {
       // paused, with the reason that is holding it.
       for (const task of taskList(workspaceId)) {
         if (task.sessionId || task.mergedAt || task.archivedAt) continue
+        if (only !== undefined && only.size > 0 && !only.has(task.taskId)) continue
+        if (task.planId && task.planApproved !== true) continue
         const deps = depsOf(task, edgeList(workspaceId))
         if (!deps.allDone) continue
         const reason = budget.exceeded ? 'budget' : 'paused'
@@ -876,6 +1122,7 @@ export function createBoardProviders(ctx, options = {}) {
           task.queued = true
           task.queueReason = reason
           touchTask(task)
+          queued.push({ taskId: task.taskId, reason })
         }
       }
       persist()
@@ -886,10 +1133,11 @@ export function createBoardProviders(ctx, options = {}) {
       .sort((a, b) => (intOf(b.priority, 0) - intOf(a.priority, 0)) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
     for (const task of sorted) {
       if (only !== undefined && only.size > 0 && !only.has(task.taskId)) continue
+      if (task.planId && task.planApproved !== true) continue
       const edges = edgeList(workspaceId)
       const deps = depsOf(task, edges)
       if (!deps.allDone) continue
-      const eligible = board.autopilot === true || task.queued === true || deps.incoming.length > 0
+      const eligible = board.autopilot === true || task.queued === true || deps.incoming.length > 0 || task.planApproved === true
       if (!eligible) continue
       const result = await beginStart(hub, workspaceId, task, { auto: true, exec })
       if (result.kind === 'started') started.push(result)
@@ -921,6 +1169,22 @@ export function createBoardProviders(ctx, options = {}) {
       taskIdsByColumn[column].push(card.task.taskId)
     }
     const budget = budgetStatus(board, cards)
+    const plan = planSummary(board)
+    const metrics = dagMetrics(taskList(workspaceId), edgeList(workspaceId))
+    const route = orchestratorRoute(modelRouting, board.metaOrchestratorModel)
+    const sessionId = board.metaOrchestratorSessionId ?? null
+    const planRecord = isRecord(board.plan) ? board.plan : null
+    const metaStatus = sessionId === null
+      ? 'unbound'
+      : planRecord?.status === 'planning'
+        ? 'planning'
+        : planRecord?.status === 'pending'
+          ? 'awaiting_approval'
+          : planRecord?.status === 'approved' || planRecord?.status === 'auto_started'
+            ? 'running'
+            : board.metaOrchestratorLastError
+              ? 'error'
+              : 'ready'
     return {
       workspaceId,
       title: workspaceOf(workspaceId)?.title ?? workspaceId,
@@ -943,6 +1207,23 @@ export function createBoardProviders(ctx, options = {}) {
       budget,
       defaults: clone(board.defaults),
       workspaceBudget: { ...board.workspaceBudget },
+      plan,
+      metaOrchestrator: {
+        sessionId,
+        bound: sessionId !== null,
+        status: metaStatus,
+        model: route === null ? null : { provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }), source: route.source },
+        routeSource: route?.source ?? null,
+        overrideModel: board.metaOrchestratorModel === null || board.metaOrchestratorModel === undefined ? null : clone(board.metaOrchestratorModel),
+        lastGoal: board.metaOrchestratorLastGoal ?? null,
+        lastRequestAt: board.metaOrchestratorLastRequestAt ?? null,
+        lastError: board.metaOrchestratorLastError ?? null,
+        usage: orchestratorUsageOf(board),
+      },
+      orchestratorEvents: clone(board.orchestratorEvents ?? []),
+      criticalPath: metrics.criticalPath,
+      maxParallelism: metrics.maxParallelism,
+      dagOrder: metrics.order,
       updatedAt: board.updatedAt ?? null,
       createdAt: board.createdAt ?? null,
     }
@@ -955,6 +1236,8 @@ export function createBoardProviders(ctx, options = {}) {
     defaults: clone(board.defaults),
     workspaceBudget: { ...board.workspaceBudget },
     budgetBaseline: clone(board.budgetBaseline),
+    metaOrchestratorSessionId: board.metaOrchestratorSessionId ?? null,
+    metaOrchestratorModel: board.metaOrchestratorModel === null || board.metaOrchestratorModel === undefined ? null : clone(board.metaOrchestratorModel),
   })
 
   const boardMatter = (hub, workspaceId, board = ensureBoard(workspaceId)) => {
@@ -982,6 +1265,7 @@ export function createBoardProviders(ctx, options = {}) {
     role: task.role ?? board.defaults.role,
     requires: task.requires ?? board.defaults.requires ?? [],
     priority: intOf(task.priority, 0),
+    estimate: Number(task.estimate) || 0,
     createdBy: task.createdBy ?? 'human',
     budget: task.budget ?? board.defaults.budget ?? {},
     modelRoutes: task.modelRoutes ?? board.defaults.modelRoutes ?? {},
@@ -1077,6 +1361,26 @@ export function createBoardProviders(ctx, options = {}) {
       board.defaults = next
       changed.push('defaults')
     }
+    if (patch.metaOrchestratorSessionId !== undefined) {
+      const raw = patch.metaOrchestratorSessionId
+      let next = null
+      if (raw !== null && raw !== false && raw !== '') {
+        if (typeof raw !== 'string') throw invalid('metaOrchestratorSessionId must be a non-empty string or null')
+        next = textOf(raw, 200)
+        if (next === '') throw invalid('metaOrchestratorSessionId must be a non-empty string or null')
+      }
+      if ((board.metaOrchestratorSessionId ?? null) !== next) {
+        const previous = board.metaOrchestratorSessionId
+        if (typeof previous === 'string' && previous !== '' && !board.orchestratorSessions.includes(previous)) board.orchestratorSessions.push(previous)
+        board.metaOrchestratorSessionId = next
+        if (next !== null && !board.orchestratorSessions.includes(next)) board.orchestratorSessions.push(next)
+        changed.push('metaOrchestratorSessionId')
+      }
+    }
+    if (patch.metaOrchestratorModel !== undefined) {
+      const next = cleanOrchestratorModel(patch.metaOrchestratorModel)
+      if (JSON.stringify(next) !== JSON.stringify(board.metaOrchestratorModel ?? null)) { board.metaOrchestratorModel = next; changed.push('metaOrchestratorModel') }
+    }
     if (patch.resetBudgetUsed === true) {
       const cards = cardsForWorkspace(hub, workspaceId, board)
       let costUsed = 0
@@ -1087,6 +1391,9 @@ export function createBoardProviders(ctx, options = {}) {
         costUsed += Number(b.costUsed) || 0
         freshTokensUsed += Number(b.freshTokensUsed) || 0
       }
+      const orchestrator = orchestratorUsageOf(board)
+      costUsed += orchestrator.costUsed
+      freshTokensUsed += orchestrator.freshTokensUsed
       board.budgetBaseline = { costUsed: round6(costUsed), freshTokensUsed: Math.max(0, freshTokensUsed) }
       changed.push('budgetBaseline')
     }
@@ -1130,7 +1437,41 @@ export function createBoardProviders(ctx, options = {}) {
       const pipe = pipeStatusOf(hub, task.sessionId)
       if (pipe?.terminated === true) return { ok: false, code: 'PRECONDITION_FAILED', message: 'the pipeline is already terminated; the task is archived and cannot be merged' }
       if (isRecord(pipe) && pipe.validation?.verdict !== 'pass') {
-        return { ok: false, code: 'PRECONDITION_FAILED', message: 'validation has not passed yet; accept_and_merge requires a VALIDATE verdict of "pass"', details: { verdict: pipe.validation?.verdict ?? null } }
+        const verdict = pipe.validation?.verdict ?? null
+        const round = Math.max(0, intOf(pipe.validation?.round, 0))
+        if (verdict === 'send_back') {
+          await recordOrchestratorEvent(hub, board, {
+            key: `validation_failed:${taskId}:${round}`,
+            kind: 'validation_failed',
+            taskId,
+            title: task.title,
+            message: `VALIDATE sent the task back on round ${round || 1}${pipe.validation?.note ? `: ${textOf(pipe.validation.note, 500)}` : ''}`,
+            suggestion: 'Review the failed validation and add a repair task or rework plan; accept_and_merge stays a human-only decision.',
+            ...(round > 0 ? { round } : {}),
+          }, { notify: shouldNotifyOrchestrator(board), exec })
+          if (round >= 2) {
+            await recordOrchestratorEvent(hub, board, {
+              key: `rework_needed:${taskId}:${round}`,
+              kind: 'rework_needed',
+              taskId,
+              title: task.title,
+              message: `task is on rework round ${round}; repeated send-backs suggest the approach needs adjustment`,
+              suggestion: 'Suggest corrective tasks, a tighter handoff contract or a re-scoped dependency before the next accepted merge.',
+              round,
+            }, { notify: shouldNotifyOrchestrator(board), exec })
+          }
+        } else if (round >= 2) {
+          await recordOrchestratorEvent(hub, board, {
+            key: `rework_needed:${taskId}:${round}`,
+            kind: 'rework_needed',
+            taskId,
+            title: task.title,
+            message: `task is on rework round ${round}; repeated send-backs suggest the approach needs adjustment`,
+            suggestion: 'Suggest corrective tasks, a tighter handoff contract or a re-scoped dependency before the next accepted merge.',
+            round,
+          }, { notify: shouldNotifyOrchestrator(board), exec })
+        }
+        return { ok: false, code: 'PRECONDITION_FAILED', message: 'validation has not passed yet; accept_and_merge requires a VALIDATE verdict of "pass"', details: { verdict } }
       }
       const warnings = []
       const wt = task.worktree
@@ -1157,6 +1498,14 @@ export function createBoardProviders(ctx, options = {}) {
           wt.lastConflictAt = nowIso()
           touchTask(task)
           persist()
+          await recordOrchestratorEvent(hub, board, {
+            key: `merge_conflict:${taskId}:${wt.mergeAttempts}:${wt.lastConflictAt}`,
+            kind: 'merge_conflict',
+            taskId,
+            title: task.title,
+            message: `merge of ${wt.branch} into ${wt.baseBranch} conflicted${conflictFiles.length > 0 ? ` (${conflictFiles.slice(0, 12).join(', ')})` : ''}; the merge was aborted`,
+            suggestion: 'Create a repair task for the conflicting change or adjust dependencies so the merge can be retried; a human still presses accept_and_merge.',
+          }, { notify: shouldNotifyOrchestrator(board), exec })
           return {
             ok: false,
             code: 'CONFLICT',
@@ -1341,6 +1690,291 @@ export function createBoardProviders(ctx, options = {}) {
     return { paused, warnings, emergencyStopped: true, pausedAt: board.pausedAt, pauseReason: reason, workspaceId }
   }
 
+  // ── meta-orchestrator planning / events ────────────────────────────────
+  const planSummary = board => {
+    if (!isRecord(board?.plan)) return null
+    const plan = board.plan
+    const tasks = (Array.isArray(plan.taskIds) ? plan.taskIds : []).map(id => state.tasks[id]).filter(Boolean)
+    const ids = new Set(tasks.map(task => task.taskId))
+    const edges = edgeList(board.workspaceId).filter(edge => ids.has(edge.fromTaskId) && ids.has(edge.toTaskId))
+    const metrics = dagMetrics(tasks, edges)
+    return {
+      ...clone(plan),
+      pending: plan.status === 'pending',
+      taskCount: tasks.length,
+      edgeCount: edges.length,
+      maxParallelism: metrics.maxParallelism,
+      criticalPath: metrics.criticalPath,
+    }
+  }
+
+  const markPlanApproved = board => {
+    const plan = board.plan
+    if (!isRecord(plan)) return
+    for (const taskId of Array.isArray(plan.taskIds) ? plan.taskIds : []) {
+      const task = state.tasks[taskId]
+      if (task === undefined) continue
+      if (task.planApproved !== true) { task.planApproved = true; touchTask(task) }
+    }
+  }
+
+  const orchestratorPrompt = (workspaceId, board, plan) => {
+    const workspace = workspaceOf(workspaceId)
+    return [
+      '[Workspace Meta-Orchestrator]',
+      `Workspace: ${workspaceId} (${workspace?.title ?? workspaceId})`,
+      `Path: ${workspace?.path ?? 'unknown'}`,
+      `Plan: ${plan.planId}`,
+      `Goal: ${plan.goal}`,
+      `Execution mode: ${board.autopilot === true ? 'autopilot (submit_plan starts the first wave immediately)' : 'pending human approval (submit_plan parks the plan for approval)'}`,
+      '',
+      'You are the workspace Meta-Orchestrator. You do not edit business code and you do not run tasks yourself. Use only the `pm` tool to plan the workspace board.',
+      'Task isolation: each task card executes in its own isolated git worktree of this workspace. Write every task goal with repository-relative paths only; never include the workspace base checkout absolute path in a task goal (agents follow literal paths and would bypass their worktrees).',
+      'Required steps:',
+      '1. Inspect the existing board with `pm({verb:"list",kind:"dsh/task_card",view:"full",limit:200})` and `pm({verb:"list",kind:"dsh/task_edge",view:"full",limit:200})`.',
+      '2. Create backlog task cards with `pm({verb:"create",kind:"dsh/task_card",spec:{workspaceId:"<id>",title:"<semantic name>",goal:"<verifiable outcome>",template:"coding|frontend|research",mode:"orchestrate|direct",role:"<role>",priority:<int>,estimate:<number>,requires:[...],createdBy:"meta_orchestrator"}})` and capture each `data.id`.',
+      '3. For every strong ordering dependency create an edge with `pm({verb:"create",kind:"dsh/task_edge",spec:{workspaceId:"<id>",fromTaskId:"<A>",toTaskId:"<B>",handoffContract:{deliverables:["..."],interfaceSpec:"...",verifyCriteria:["..."]}}})` and capture each `data.id` as the edge id. Dependency cycles are rejected.',
+      '4. Lock every dependency edge you created with `pm({verb:"invoke",uri:"pm://dsh/task_edge/<edgeId>",action:"lock",args:{}})`; submit_plan rejects unlocked or empty handoff contracts.',
+      `5. Finish with \`pm({verb:"invoke",uri:"pm://dsh/workspace_board/${workspaceId}",action:"submit_plan",args:{}})\`.`,
+      '6. Reply with an overview: task count, maximum parallelism, the critical path (A → B → C) and the main risks.',
+      '',
+      'Forbidden (humanOnly or irreversible; never call): start, accept_and_merge, archive, terminate, emergency_stop_all, approve_plan, dismiss_plan. Do not use `pm` for anything outside this plan.',
+    ].join('\n').slice(0, 12000)
+  }
+
+  const shouldNotifyOrchestrator = board => {
+    if (typeof board?.metaOrchestratorSessionId !== 'string' || board.metaOrchestratorSessionId === '') return false
+    if (board.autopilot === true) return true
+    return board.plan?.status === 'approved' || board.plan?.status === 'auto_started'
+  }
+
+  const notifyOrchestrator = async (board, record) => {
+    const sessionId = board.metaOrchestratorSessionId
+    if (typeof sessionId !== 'string' || sessionId === '' || typeof controller?.prompt !== 'function') return false
+    const text = [
+      '[Workspace orchestrator event]',
+      `Event: ${record.kind}`,
+      `Task: ${record.title ?? 'unknown'} (${record.taskId ?? 'n/a'})`,
+      `Detail: ${record.message}`,
+      `Suggestion: ${record.suggestion}`,
+      '',
+      'Review this event and reply with concise advice or board adjustments. You may create repair task cards (createdBy:"meta_orchestrator") or dependency edges via the pm tool; never call humanOnly actions (accept_and_merge, emergency_stop_all, approve_plan, dismiss_plan).',
+    ].join('\n').slice(0, 12000)
+    try {
+      await controller.prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
+      record.notifiedAt = nowIso()
+      return true
+    } catch (error) {
+      record.notifyError = String(error?.message ?? error).slice(0, 500)
+      return false
+    }
+  }
+
+  const recordOrchestratorEvent = async (hub, board, event, { notify = false, exec = {} } = {}) => {
+    const key = event.key ?? `${event.kind}:${event.taskId ?? ''}:${event.round ?? ''}`
+    const existing = (board.orchestratorEvents ?? []).find(record => record.key === key)
+    if (existing !== undefined) return existing
+    const record = {
+      eventId: `evt-${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      key,
+      kind: event.kind,
+      taskId: event.taskId ?? null,
+      title: event.title ?? null,
+      message: event.message ?? '',
+      suggestion: event.suggestion ?? '',
+      ...(event.round === undefined ? {} : { round: event.round }),
+      at: nowIso(),
+      notifiedAt: null,
+    }
+    board.orchestratorEvents = [...(board.orchestratorEvents ?? []), record].slice(-50)
+    touchBoard(board)
+    persist()
+    if (notify === true) {
+      await notifyOrchestrator(board, record)
+      persist()
+    }
+    return record
+  }
+
+  const requestPlan = async (hub, workspaceId, args, exec) => {
+    const goal = textOf(args?.goal, 4000)
+    if (goal === '') throw invalid('request_plan requires a non-empty goal')
+    const board = ensureBoard(workspaceId)
+    if (isRecord(board.plan) && board.plan.status === 'planning') throw conflicted('orchestrator is already preparing a plan for this workspace')
+    if (isRecord(board.plan) && board.plan.status === 'pending') throw rejected('a plan is waiting for approval; approve or dismiss it before requesting another')
+    const warnings = []
+    let sessionId = board.metaOrchestratorSessionId
+    if (typeof sessionId !== 'string' || sessionId === '') {
+      const previous = board.metaOrchestratorSessionId
+      if (typeof previous === 'string' && previous !== '' && !board.orchestratorSessions.includes(previous)) board.orchestratorSessions.push(previous)
+      if (typeof controller?.create !== 'function') throw rejected('session controller is not mounted')
+      const workspace = workspaceOf(workspaceId)
+      let created
+      try { created = await controller.create({ cwd: workspace?.path }) } catch (error) {
+        throw rejected(`orchestrator session creation failed: ${String(error?.message ?? error)}`)
+      }
+      sessionId = textOf(created?.sessionId ?? created?.id ?? created?.value?.sessionId, 200)
+      if (sessionId === '') throw rejected('orchestrator session creation returned no session id')
+      board.metaOrchestratorSessionId = sessionId
+      if (!board.orchestratorSessions.includes(sessionId)) board.orchestratorSessions.push(sessionId)
+      const workspaceObject = workspaceOf(workspaceId)
+      if (workspaceObject?.attachSession !== undefined) {
+        try { await workspaceObject.attachSession(sessionId) } catch (error) { warnings.push(`workspace attach failed: ${String(error?.message ?? error)}`) }
+      }
+      try { await hub.sync(exec, { force: true }) } catch { /* best effort */ }
+    }
+    const route = orchestratorRoute(modelRouting, board.metaOrchestratorModel)
+    if (route !== null) {
+      const agent = agentsService?.get?.(sessionId)
+      if (agent?.model !== undefined && typeof agent.model.select === 'function') {
+        try {
+          agent.model.select({ provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }) })
+        } catch (error) { warnings.push(`orchestrator model select failed: ${String(error?.message ?? error)}`) }
+      } else if (agentsService?.get !== undefined) {
+        warnings.push(`orchestrator agent ${sessionId} does not expose model selection`)
+      }
+    }
+    const plan = {
+      planId: `plan-${randomUUID().replace(/-/g, '').slice(0, 10)}`,
+      status: 'planning',
+      goal,
+      requestedBy: isHuman(exec) ? 'human' : 'meta_orchestrator',
+      requestedAt: nowIso(),
+      submittedAt: null,
+      decidedAt: null,
+      decidedBy: null,
+      taskIds: [],
+      edgeIds: [],
+      summary: null,
+    }
+    board.plan = plan
+    board.metaOrchestratorLastGoal = goal
+    board.metaOrchestratorLastRequestAt = nowIso()
+    board.metaOrchestratorLastError = null
+    touchBoard(board)
+    persist()
+    try {
+      await controller.prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, plan) }] }, new AbortController().signal)
+    } catch (error) {
+      const message = String(error?.message ?? error)
+      plan.status = 'failed'
+      plan.decidedAt = nowIso()
+      plan.decidedBy = 'system'
+      board.metaOrchestratorLastError = message.slice(0, 500)
+      touchBoard(board)
+      persist()
+      throw rejected(`orchestrator prompt failed: ${message}`)
+    }
+    persist()
+    return {
+      planId: plan.planId,
+      status: 'planning',
+      sessionId,
+      goal,
+      modelRoute: route === null ? null : { provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }), source: route.source },
+      warnings,
+    }
+  }
+
+  const submitPlan = async (hub, workspaceId, args, exec) => {
+    const board = ensureBoard(workspaceId)
+    const plan = board.plan
+    if (!isRecord(plan)) throw rejected('no planning session is active; call request_plan first')
+    if (plan.status === 'approved' || plan.status === 'auto_started') {
+      return { alreadySubmitted: true, plan: planSummary(board), downstream: { started: [], queued: [], failed: [] } }
+    }
+    if (plan.status === 'dismissed' || plan.status === 'failed') throw rejected(`the current plan was ${plan.status}; request a new plan`)
+    if (plan.status !== 'planning' && plan.status !== 'pending') throw rejected(`plan is not accepting submissions (status: ${plan.status})`)
+    const tasks = (Array.isArray(plan.taskIds) ? plan.taskIds : []).map(id => state.tasks[id]).filter(Boolean)
+    if (tasks.length === 0) throw rejected('no task cards have been created for this plan')
+    const planTaskIds = new Set(tasks.map(task => task.taskId))
+    const workspaceEdges = edgeList(workspaceId)
+    const planEdges = workspaceEdges.filter(edge => planTaskIds.has(edge.fromTaskId) && planTaskIds.has(edge.toTaskId))
+    const trackedEdges = workspaceEdges.filter(edge => (plan.edgeIds ?? []).includes(edge.edgeId) || (edge.createdBy === 'meta_orchestrator' && (planTaskIds.has(edge.fromTaskId) || planTaskIds.has(edge.toTaskId))))
+    const unlocked = []
+    const empty = []
+    for (const edge of trackedEdges) {
+      const contract = edge.handoffContract ?? {}
+      if (contract.lockedBy === undefined) unlocked.push(edge.edgeId)
+      else if (contractIsEmpty(contract)) empty.push(edge.edgeId)
+    }
+    if (unlocked.length > 0) throw rejected(`handoff contract for edge ${unlocked[0]} is not locked; lock every orchestrator edge before submitting`, { unlocked, empty })
+    if (empty.length > 0) throw rejected(`handoff contract for edge ${empty[0]} is empty; fill deliverables, interfaceSpec or verifyCriteria before submitting`, { unlocked, empty })
+    const metrics = dagMetrics(tasks, planEdges)
+    const risks = []
+    for (const edge of planEdges) {
+      const contract = edge.handoffContract ?? {}
+      if (!(Array.isArray(contract.verifyCriteria) && contract.verifyCriteria.length > 0)) risks.push(`edge ${edge.edgeId} has no verifyCriteria`)
+      if (contractIsEmpty({ ...contract, verifyCriteria: [] }) && !(Array.isArray(contract.deliverables) && contract.deliverables.length > 0)) risks.push(`edge ${edge.edgeId} declares no deliverables or interfaceSpec`)
+    }
+    if (tasks.length > 1 && metrics.maxParallelism <= 1) risks.push('no parallel branches detected (maximum parallelism is 1)')
+    const lockedContracts = trackedEdges.filter(edge => edge.handoffContract?.lockedBy !== undefined && !contractIsEmpty(edge.handoffContract)).length
+    const summary = {
+      taskCount: tasks.length,
+      edgeCount: planEdges.length,
+      maxParallelism: metrics.maxParallelism,
+      criticalPath: metrics.criticalPath,
+      criticalPathLabels: metrics.criticalPath.taskIds.map(id => state.tasks[id]?.title ?? id),
+      risks,
+      lockedContracts,
+      totalContracts: trackedEdges.length,
+      wipLimit: board.wipLimit,
+      autopilot: board.autopilot === true,
+    }
+    plan.summary = summary
+    plan.submittedAt = nowIso()
+    touchBoard(board)
+    if (board.autopilot === true) {
+      plan.status = 'auto_started'
+      plan.decidedAt = nowIso()
+      plan.decidedBy = 'auto'
+      markPlanApproved(board)
+      touchBoard(board)
+      persist()
+      const downstream = await promoteWorkspaceUnlocked(hub, workspaceId, exec, { only: new Set(tasks.map(task => task.taskId)) })
+      const result = planSummary(board)
+      return { ...result, plan: result, autoStarted: true, downstream }
+    }
+    plan.status = 'pending'
+    touchBoard(board)
+    persist()
+    const result = planSummary(board)
+    return { ...result, plan: result, autoStarted: false, downstream: { started: [], queued: [], failed: [] } }
+  }
+
+  const approvePlan = async (hub, workspaceId, args, exec) => {
+    const board = ensureBoard(workspaceId)
+    const plan = board.plan
+    if (!isRecord(plan)) throw rejected('no plan is waiting for approval')
+    if (plan.status === 'approved' || plan.status === 'auto_started') {
+      return { alreadyApproved: true, plan: planSummary(board), downstream: { started: [], queued: [], failed: [] } }
+    }
+    if (plan.status !== 'pending') throw rejected(`plan is not pending approval (status: ${plan.status})`)
+    plan.status = 'approved'
+    plan.decidedAt = nowIso()
+    plan.decidedBy = 'human'
+    markPlanApproved(board)
+    touchBoard(board)
+    persist()
+    const taskIds = (Array.isArray(plan.taskIds) ? plan.taskIds : []).filter(id => state.tasks[id] !== undefined)
+    const downstream = await promoteWorkspaceUnlocked(hub, workspaceId, exec, { only: new Set(taskIds) })
+    return { approved: true, plan: planSummary(board), downstream }
+  }
+
+  const dismissPlan = async (hub, workspaceId, args, exec) => {
+    const board = ensureBoard(workspaceId)
+    const plan = board.plan
+    if (!isRecord(plan)) throw rejected('no plan is active for this workspace')
+    if (plan.status === 'dismissed') return { dismissed: true, alreadyDismissed: true, plan: planSummary(board) }
+    if (plan.status !== 'pending' && plan.status !== 'planning') throw rejected(`plan cannot be dismissed from status "${plan.status}"`)
+    plan.status = 'dismissed'
+    plan.decidedAt = nowIso()
+    plan.decidedBy = 'human'
+    touchBoard(board)
+    persist()
+    return { dismissed: true, plan: planSummary(board) }
+  }
+
   // ── input / graph validation ───────────────────────────────────────────
   const createTaskRecord = (spec, exec) => {
     if (!isRecord(spec)) throw invalid('task_card create requires a spec object')
@@ -1358,6 +1992,8 @@ export function createBoardProviders(ctx, options = {}) {
     if (!MODES.includes(mode)) throw invalid(`mode must be one of ${MODES.join(', ')}`)
     const createdBy = spec.createdBy === undefined ? (isHuman(exec) ? 'human' : 'meta_orchestrator') : String(spec.createdBy)
     if (createdBy !== 'human' && createdBy !== 'meta_orchestrator') throw invalid('createdBy must be "human" or "meta_orchestrator"')
+    const estimate = spec.estimate === undefined ? 0 : Number(spec.estimate)
+    if (!Number.isFinite(estimate) || estimate < 0) throw invalid('estimate must be a non-negative number')
     const taskId = `task-${randomUUID().replace(/-/g, '').slice(0, 10)}`
     const now = nowIso()
     const task = {
@@ -1370,6 +2006,7 @@ export function createBoardProviders(ctx, options = {}) {
       role: spec.role !== undefined ? textOf(spec.role, 200) || undefined : board.defaults.role,
       requires: spec.requires !== undefined ? stringsOf(spec.requires, 16, 120) : [...(board.defaults.requires ?? [])],
       priority: spec.priority === undefined ? 0 : intOf(spec.priority, 0),
+      estimate,
       createdBy,
       budget: spec.budget !== undefined ? normalizeTaskBudget(spec.budget) : clone(board.defaults.budget ?? {}),
       modelRoutes: spec.modelRoutes !== undefined ? normalizeModelRoutes(spec.modelRoutes) : clone(board.defaults.modelRoutes ?? {}),
@@ -1381,6 +2018,14 @@ export function createBoardProviders(ctx, options = {}) {
       createdAt: now,
       updatedAt: now,
     }
+    const plan = board.plan
+    if (createdBy === 'meta_orchestrator' && isRecord(plan) && plan.status === 'planning') {
+      task.planId = plan.planId
+      task.planApproved = false
+      if (!Array.isArray(plan.taskIds)) plan.taskIds = []
+      if (!plan.taskIds.includes(taskId)) plan.taskIds.push(taskId)
+      touchBoard(board)
+    }
     state.tasks[taskId] = task
     return task
   }
@@ -1391,7 +2036,7 @@ export function createBoardProviders(ctx, options = {}) {
     if (!isRecord(patch)) throw invalid('task_card update requires a patch object')
     if (task.legacy === true) throw rejected('legacy pipeline cards are read-only; they are derived from an existing pipeline')
     const bound = Boolean(task.sessionId) || task.archivedAt !== undefined || task.mergedAt !== undefined
-    const allowed = bound ? ['title', 'priority'] : ['title', 'goal', 'template', 'mode', 'role', 'requires', 'priority', 'budget', 'modelRoutes']
+    const allowed = bound ? ['title', 'priority'] : ['title', 'goal', 'template', 'mode', 'role', 'requires', 'priority', 'estimate', 'budget', 'modelRoutes']
     const changed = []
     for (const key of Object.keys(patch)) {
       if (!allowed.includes(key)) {
@@ -1407,6 +2052,11 @@ export function createBoardProviders(ctx, options = {}) {
     if (patch.priority !== undefined) {
       const priority = intOf(patch.priority, 0)
       if (priority !== intOf(task.priority, 0)) { task.priority = priority; changed.push('priority') }
+    }
+    if (patch.estimate !== undefined) {
+      const estimate = Number(patch.estimate)
+      if (!Number.isFinite(estimate) || estimate < 0) throw invalid('estimate must be a non-negative number')
+      if (estimate !== (Number(task.estimate) || 0)) { task.estimate = estimate; changed.push('estimate') }
     }
     if (patch.goal !== undefined) {
       const goal = textOf(patch.goal, MAX_TEXT)
@@ -1485,6 +2135,15 @@ export function createBoardProviders(ctx, options = {}) {
       updatedAt: nowIso(),
     }
     state.edges[edge.edgeId] = edge
+    const board = ensureBoard(workspaceId)
+    if (edge.createdBy === 'meta_orchestrator' && isRecord(board.plan) && board.plan.status === 'planning') {
+      const plan = board.plan
+      if (from.planId === plan.planId && to.planId === plan.planId) {
+        if (!Array.isArray(plan.edgeIds)) plan.edgeIds = []
+        if (!plan.edgeIds.includes(edge.edgeId)) plan.edgeIds.push(edge.edgeId)
+        touchBoard(board)
+      }
+    }
     return edge
   }
 
@@ -1506,6 +2165,7 @@ export function createBoardProviders(ctx, options = {}) {
   // ── provider: workspace_board ──────────────────────────────────────────
   const boardProvider = {
     kind: 'workspace_board',
+    exact: true,
     title: 'Workspace task board',
     description: 'Workspace-level parallel task control: WIP limit, workspace budget (80% attention, 100% auto-pause), autopilot, inherited task defaults, pause/resume/emergency stop. One board per registered workspace.',
     traits: ['Describable', 'Configurable', 'Container'],
@@ -1515,6 +2175,10 @@ export function createBoardProviders(ctx, options = {}) {
       pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
       resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
       emergency_stop_all: { risk: 'R3', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      request_plan: { risk: 'R1', idempotent: false, allowedIn: ['ready'], returns: 'result' },
+      submit_plan: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      approve_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      dismiss_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
     },
     list(hub) {
       const ids = workspaceList()
@@ -1536,18 +2200,22 @@ export function createBoardProviders(ctx, options = {}) {
         reconcile: 'direct',
         fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
         actions: {
-          configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { wipLimit: { type: 'number' }, autopilot: { type: 'bool' }, workspaceBudget: { type: 'object' }, defaults: { type: 'object' }, resetBudgetUsed: { type: 'bool' } }, returns: 'result', compensate: 'none' },
+          configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { wipLimit: { type: 'number' }, autopilot: { type: 'bool' }, workspaceBudget: { type: 'object' }, defaults: { type: 'object' }, resetBudgetUsed: { type: 'bool' }, metaOrchestratorSessionId: { type: 'string' }, metaOrchestratorModel: { type: 'object' } }, returns: 'result', compensate: 'none' },
           promote_ready: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
           pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
           emergency_stop_all: { risk: 'R3', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' } }, returns: 'result', compensate: 'none' },
+          request_plan: { risk: 'R1', idempotent: false, allowedIn: ['ready'], args: { goal: { type: 'string' } }, returns: 'result', compensate: 'none' },
+          submit_plan: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
+          approve_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
+          dismiss_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
         },
         lifecycle: { states: ['ready', 'busy'] },
         examples: [{ verb: 'invoke', uri: m.uri, action: 'configure', args: { wipLimit: 3, autopilot: false } }],
       }
     },
     kindDescribe() {
-      return { reconcile: 'direct', actions: { configure: { risk: 'R1' }, promote_ready: { risk: 'R1' }, pause_all: { risk: 'R2' }, resume_all: { risk: 'R2' }, emergency_stop_all: { risk: 'R3', humanOnly: true } } }
+      return { reconcile: 'direct', actions: { configure: { risk: 'R1' }, promote_ready: { risk: 'R1' }, pause_all: { risk: 'R2' }, resume_all: { risk: 'R2' }, emergency_stop_all: { risk: 'R3', humanOnly: true }, request_plan: { risk: 'R1' }, submit_plan: { risk: 'R1' }, approve_plan: { risk: 'R2', humanOnly: true }, dismiss_plan: { risk: 'R2', humanOnly: true } } }
     },
     async update(hub, m, patch, exec) {
       try { return ok(await applyConfigure(hub, String(m.id), patch, exec)) } catch (error) { return boardError(error) }
@@ -1591,6 +2259,30 @@ export function createBoardProviders(ctx, options = {}) {
           return ok(result, { uri: m.uri })
         } catch (error) { return boardError(error) }
       },
+      async request_plan(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          return ok(await exclusive(workspaceId, () => requestPlan(hub, workspaceId, args ?? {}, exec)), { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async submit_plan(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          return ok(await exclusive(workspaceId, () => submitPlan(hub, workspaceId, args ?? {}, exec)), { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async approve_plan(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          return ok(await exclusive(workspaceId, () => approvePlan(hub, workspaceId, args ?? {}, exec)), { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async dismiss_plan(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          return ok(await exclusive(workspaceId, () => dismissPlan(hub, workspaceId, args ?? {}, exec)), { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
     },
   }
 
@@ -1602,6 +2294,7 @@ export function createBoardProviders(ctx, options = {}) {
   // ── provider: task_card ────────────────────────────────────────────────
   const taskCardProvider = {
     kind: 'task_card',
+    exact: true,
     title: 'Workspace task card',
     description: 'One task on a workspace board: DAG node, inherited budget/model policy, optional git worktree, and the pipeline root session it launches. Explicit cards are configurable before start; existing top-level pipelines appear as derived read-only legacy cards.',
     traits: ['Describable', 'Configurable'],
@@ -1623,8 +2316,10 @@ export function createBoardProviders(ctx, options = {}) {
         const summary = taskSummary(task, pipe, deps, edges, board)
         out.push(taskMatter({ task, summary }, board))
       }
+      const orchestrators = orchestratorSessionIds()
       for (const root of legacyRoots(hub)) {
         if (!validWorkspaceId(root.workspaceId)) continue
+        if (orchestrators.has(root.rootId)) continue
         const bound = Object.values(state.tasks).some(task => task.sessionId === root.rootId)
         if (bound) continue
         const board = ensureBoard(root.workspaceId)
@@ -1647,6 +2342,7 @@ export function createBoardProviders(ctx, options = {}) {
       }
       if (taskId.startsWith('legacy:')) {
         const rootId = taskId.slice('legacy:'.length)
+        if (orchestratorSessionIds().has(rootId)) return undefined
         const matter = pipeMatterOf(hub, rootId)
         if (matter === undefined) return undefined
         const workspaceId = matter.status?.workspaceId
@@ -1750,6 +2446,7 @@ export function createBoardProviders(ctx, options = {}) {
   // ── provider: task_edge ────────────────────────────────────────────────
   const taskEdgeProvider = {
     kind: 'task_edge',
+    exact: true,
     title: 'Task dependency edge',
     description: 'Directed dependency A → B carrying the handoff contract (deliverables, interface spec, verify criteria). B can start only when A is merged and accepted. The aggregate outgoing contracts are synced into A\'s VALIDATE contract while draft and at launch.',
     traits: ['Describable', 'Configurable'],

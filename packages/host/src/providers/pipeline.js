@@ -823,7 +823,7 @@ function finitePrice(value) {
  * test fixture, and defaults are empty so an unconfigured host simply keeps
  * inheriting the parent Agent's model.
  */
-function normalizeModelRouting(raw) {
+export function normalizeModelRouting(raw) {
   const config = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const models = {}
   if (config.models !== null && typeof config.models === 'object' && !Array.isArray(config.models)) {
@@ -1114,6 +1114,49 @@ function costOfByModel(routing, byModel) {
     unpricedRoutes: unpriced,
     pricedRoutes: priced,
     currency,
+  }
+}
+
+/**
+ * Standalone usage scan for a single (non-pipeline) session such as the
+ * workspace meta-orchestrator: same buckets and cost semantics as the pipeline
+ * meter, read from the session event log in one pass. Used by the workspace
+ * board so the orchestrator's own consumption counts toward its budget ledger.
+ */
+export function sessionUsageOf(session, routing) {
+  const totals = emptyUsageTotals()
+  const byModel = {}
+  try {
+    if (session !== undefined && session !== null) {
+      const end = Number.isFinite(Number(session.seq)) ? Math.max(0, Math.trunc(Number(session.seq))) : 0
+      const events = typeof session.snapshotEvents === 'function'
+        ? (session.snapshotEvents(0, end) ?? [])
+        : (Array.isArray(session.events) ? session.events : [])
+      for (const event of events) {
+        if (event?.type !== 'assistant/message') continue
+        const usage = usageOfRecord(event.data?.usage ?? event.usage)
+        if (usage.valid !== true || usage.total <= 0) continue
+        addUsageTotals(totals, usage)
+        const route = routeOfMessage(event)
+        if (route !== undefined) {
+          const key = routeKeyOf(route.provider, route.model)
+          addUsageTotals(byModel[key] ?? (byModel[key] = emptyUsageTotals()), usage)
+        }
+      }
+    }
+  } catch { /* unreadable session meters zero */ }
+  const cost = costOfByModel(routing, byModel)
+  const derived = derivedUsage(totals)
+  return {
+    ...derived,
+    tokensUsed: derived.total,
+    freshTokensUsed: derived.fresh,
+    costUsed: cost.cost,
+    costIncomplete: cost.costIncomplete,
+    pricedRoutes: cost.pricedRoutes,
+    unpricedRoutes: cost.unpricedRoutes,
+    currency: cost.currency,
+    byModel,
   }
 }
 
@@ -2845,9 +2888,10 @@ function launchPromptText(state, goal, templateKey, contractsFilled, instruction
     '- 依据任务选择 role：coding / frontend / art；前端与视觉任务用 frontend 并要求 vision 能力，不得降级到无视觉模型。',
     '- EXECUTE 子会话是单轮隔离交付体：首轮收到阶段契约 + 子任务 + 相关路径/工件；结束前用 provide 或结构化总结写清改动文件、验证命令与结果、遗留风险。',
     '- 收到 EXECUTE 的交付摘要后，必须另起独立只读 VALIDATE 子会话验收（不得用 EXECUTE 自审）；输出 verdict=pass 交 HUMAN，或 verdict=send_back 附可执行缺陷清单。',
+    '- 验收结论必须通过 PM 工具调用 pm://dsh/pipeline/<rootSessionId> 的 verdict 动作落库（args: {verdict:"pass"|"send_back", note}）；仅在回复里写 verdict=pass 不会推进阶段，也不要把结论只当口头报告等待人工。',
     '- send_back 或 EXECUTE 全员退役时，使用 recruit({stage:"EXECUTE", drainPipe:true, instruction:缺陷清单}) 一键续派；它会自动递增轮次 R2/R3、带入未投递消息并生成带轮次的语义名。',
     '- recruit 的 startActivation 已经发送首轮 prompt；严禁在 recruit 后再叠加 advance。advance 只用于仍 live 的常驻会话。',
-    '- 验证通过后交给 HUMAN；不要绕过 HUMAN 的人工闸门，也不要自动终止流水线。',
+    '- 验证通过后交给 HUMAN；不要绕过 HUMAN 的人工闸门，也不要自动终止流水线。HUMAN 以 VERDICT 落库为 pass 后进入 HUMAN 列为准，等待人工 accept_and_merge；不要自行合并或终止。',
     '- 本次 launch 已下发目标；不要再让用户重复点击“推进”才能启动。',
   )
   const modelPlan = state.modelRequirements

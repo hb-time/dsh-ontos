@@ -18,11 +18,23 @@
 
 | 动作 | 风险 | 语义 |
 |---|---|---|
-| `configure` | R1 | 修改 `wipLimit`（1–32）、`autopilot`、`defaults{template,mode,role,requires,budget,modelRoutes}`、`workspaceBudget{maxCost,maxFreshTokens}`、`resetBudgetUsed`（把当前已用设为基线）；`update` 动词同语义 |
+| `configure` | R1 | 修改 `wipLimit`（1–32）、`autopilot`、`defaults{template,mode,role,requires,budget,modelRoutes}`、`workspaceBudget{maxCost,maxFreshTokens}`、`metaOrchestratorSessionId`（绑定/清空元编排会话）、`metaOrchestratorModel{provider,model,reasoningEffort?}|null`（显式覆盖元编排模型）、`resetBudgetUsed`（把当前已用设为基线）；`update` 动词同语义 |
 | `promote_ready` | R1 | 按优先级（高→低）、创建时间排序，启动依赖已全部满足且（autopilot 或已排队或有上游的）未开始任务；受 WIP、暂停、预算闸门约束 |
 | `pause_all` | R2 | 暂停板并暂停所有已启动管道（可带 `interrupt:true`），新建任务进入排队 |
 | `resume_all` | R2 | 预算仍超限时拒绝（`PRECONDITION_FAILED`）；否则恢复板与已暂停管道并续派 |
 | `emergency_stop_all` | R3 **humanOnly** | 暂停所有已启动管道并标记 `emergencyStopped`，只能由人类面触发 |
+| `request_plan` | R1 | 把目标交给元编排器（按板级模型路由覆盖/默认模型）：绑定或复用元编排会话、必要时绑定工作区、写目标提示，状态 `planning`；已有 `planning` 或 `pending` 计划时拒绝 |
+| `submit_plan` | R1 | 元编排器提交计划：校验至少有一张任务卡、所有元编排边已锁定且交接契约非空；汇总任务/依赖/最大并行度/关键路径/风险；`autopilot=true` 直接 `auto_started` 并启动首波，否则进入 `pending` 等人工批准 |
+| `approve_plan` | R2 **humanOnly** | 人工批准 `pending` 计划 → `approved`，标记计划内任务 `planApproved` 并按 WIP/预算/依赖启动首波；非 pending 拒绝，已批准幂等返回 `alreadyApproved` |
+| `dismiss_plan` | R2 **humanOnly** | 人工驳回 `pending` 计划并保留板状态；已驳回幂等返回 `alreadyDismissed`；驳回后可发起新计划（旧计划任务保留为普通卡） |
+
+### 元编排计划与事件
+
+- **计划生命周期**：`request_plan` → 元编排会话用 `pm` 工具创建 `dsh/task_card`（`createdBy:'meta_orchestrator'`、`goal` 只写仓库相对路径）与 `dsh/task_edge`（`handoffContract{deliverables,interfaceSpec,verifyCriteria}`），逐条 `lock` 边 → `submit_plan` → `pending`（人工 `approve_plan`/`dismiss_plan`）或 `autopilot` 直接 `auto_started`。`submit_plan` 拒绝未锁定边和空契约；计划摘要包含 `taskCount/edgeCount/maxParallelism/criticalPath/criticalPathLabels/risks/lockedContracts/totalContracts/wipLimit/autopilot`。
+- **元编排模型路由**：`configure.metaOrchestratorModel` 或默认模型经 `orchestratorRoute(routing, override)` 解析；覆盖必须存在于 profile 模型路由表，否则报错；`request_plan` 通过 `agent.model.select` 绑定到元编排会话，状态里同时暴露 `metaOrchestrator{model,routeSource,overrideModel}` 与 `orchestratorRoute`。
+- **事件回流**：板在 `launch_failed`、`validation_failed`、`rework_needed`（send_back 后第 2 轮起额外记录）、`merge_conflict` 时写 `orchestratorEvents`（按 `key` 去重、最多保留 50 条）；`shouldNotifyOrchestrator` 为真（autopilot 或已批准计划）时通过 `controller.prompt` 把事件发给元编排会话，让 Meta-Orchestrator 给出建议或创建修复卡/边；它不得调用 humanOnly 动作。
+- **预算**：元编排会话的 `sessionUsageOf` 计入 `budgetStatus`（`orchestrator` 明细 + `budget.orchestrator`），与任务管道一起受 `maxCost`/`maxFreshTokens` 上限约束；`resetBudgetUsed` 把当前已用设为基线。
+- **历史元编排会话**：`orchestratorSessions` 记录当前与历史元编排会话，`orchestratorSessionIds()` 联合排除这些会话，旧/被替换的元编排顶层管道永不派生为 legacy 任务卡。
 
 ### 任务卡动作
 
@@ -51,8 +63,8 @@ backlog        新建且依赖未满足，或未启动的普通任务
 ready_queued   依赖已全部合并，且未启动（排队原因：WIP 上限 / 暂停 / 预算）
 running        已启动管道尚未产出 VALIDATE verdict（或失败）
 validating     校验中（VERDICT 未出且管道未归档）
-human_review   VALIDATE verdict=fail 或合并冲突（可直接 accept_and_merge 重试/归档）
-archived       已合并（merged）或已归档（archived）
+human_review   等人工确认：VALIDATE verdict=pass、HUMAN 有待决、管道 paused、health=blocked（R2 审批/决策等待）或合并冲突；可 accept_and_merge/archive 或处理审批
+archived       已合并（merged）或已归档（archived）；accept_and_merge 成功后管道终止也在此列
 ```
 
 任务卡在 `accept_and_merge` 成功后同时处于 `merged=true, archived=true`（`archived` 列），下游从此满足前置条件。`wipCount` 只统计 `running + validating`。
@@ -67,10 +79,12 @@ archived       已合并（merged）或已归档（archived）
 - 合并产生冲突时 abort，记录 `wt.status='conflict'`、`conflictFiles`、`mergeAttempts`，任务进入 `human_review`，不归档、不续派。
 
 每个任务启动时把继承的配置（`template/mode/role/requires/budget/modelRoutes`）解析成管道配置：`set_budget`、按阶段 `set_model_policy`、`set_contract(VALIDATE)`，再 `launch`（`template` 默认来自板级 `defaults`，任务自身字段覆盖；`mode` 默认 `defaults.mode ?? 'orchestrate'`）。下游启动时把上游合并提交的 `git show --stat` 摘要、VALIDATE note 与交付契约写入启动 handoff 指令。
+- handoff 指令包含显式隔离提示：`Worktree: <path> (branch <branch>). Work and commit only inside this isolated worktree; use repository-relative paths and never write to the workspace base checkout or another task's worktree.`；元编排提示也要求任务 `goal` 只写仓库相对路径、禁止写工作区绝对路径。
+- 管道启动提示要求根编排者收到 EXECUTE 交付后另起独立只读 VALIDATE，并**通过 PM 调用 `pm://dsh/pipeline/<rootSessionId>` 的 `verdict` 动作落库**（`{verdict:"pass"|"send_back", note}`）；只在回复中写 `verdict=pass` 不会推进阶段。
 
 ## 4. 配置继承、WIP 与工作区预算
 
-- 任务 `create` 时标题/目标为空拒绝；`template`/`mode` 省略时继承板级 `defaults`；`createdBy` 由执行者自动判定（人类面 → `human`，其余 → `meta_orchestrator`），也可显式传入（Phase 2 预留接口，目前用于展示）。
+- 任务 `create` 时标题/目标为空拒绝；`template`/`mode` 省略时继承板级 `defaults`；`createdBy` 由执行者自动判定（人类面 → `human`，其余 → `meta_orchestrator`），也可显式传入；面板用于展示来源并区分元编排器创建的计划任务。
 - 任务与板均可设置 `budget{maxCost,maxFreshTokens,...}`；板级 `workspaceBudget` 是**整个工作区**的总额：`budgetStatus` 汇总所有任务管道的 `costUsed`/`freshTokensUsed`（扣除 `resetBudgetUsed` 建立的基线），`>=` 上限即 `exceeded`，到达 80% 置 `attention`。超限时 `beginStart` 自动暂停已启动管道并拒绝人工启动（任务排入 `ready_queued`，原因 `budget`），`resume_all` 被拒绝，直到提高预算或 `resetBudgetUsed`。
 - WIP：`wipCount >= wipLimit` 时新任务排入 `ready_queued`（`queueReason:'wip_limit'`），任一任务合并/归档后 `promoteWorkspace` 自动按优先级续派。
 - 自动续派（`scheduleReconcile`，30ms 去抖，可按选项关闭 `autoReconcile:false`）：`accept_and_merge` / `archive` / `terminate` / 满额恢复后触发，只启动 `autopilot===true`、已排队或存在上游依赖的就绪任务。`promote_ready` 动作可供人类显式触发。
@@ -79,44 +93,48 @@ archived       已合并（merged）或已归档（archived）
 
 - 所有板级写动作在 `control` 的互斥锁内执行（`lock: 'workspace:<id>'` 语义），并发启动不会超卖 WIP 或重复启动同一任务。
 - 状态文件：`$DSH_HOME/programmatter/workspace-board-state.json`（`options.workspaceBoardStateFile` 可覆盖；`stateFile: null` 为纯内存）。测试中可完全在内存运行。
-- 板上暂停/急停状态、WIP、预算基线、任务/边均持久化；进程重启后 `promote_ready` / `resume_all` 可继续。
+- 板上暂停/急停状态、WIP、预算基线、任务/边、元编排会话/模型覆盖/历史会话/计划/事件均持久化；进程重启后 `promote_ready` / `resume_all` 可继续。
+- `dsh/workspace_board`、`dsh/task_card`、`dsh/task_edge` 使用 `exact: true` 注册，避免 provider 状态残留旧卡/旧边；旧元编排会话由 `orchestratorSessions` 历史排除，不进入 legacy 卡。
 - 幂等：`accept_and_merge`、`archive`、`terminate` 对已完成任务返回 `alreadyMerged` / `alreadyArchived` 而不报错；`idempotencyKey` 仍由核心运行时统一处理。
 
-## 6. 面板二级下钻（Web UI）
+## 6. 面板（Web UI）
 
-`packages/host/client.js` 的新面板（S03 暗色体系）：
+`packages/host/client.js` 的 `BoardTab`（S03 暗色体系；样式在 `BOARD_CSS`，与 `MOTION_CSS` 共用同一 `<style>` 节点，全部使用主题 token，无十六进制色值、无 `repeating-linear-gradient`）：
 
 ```text
 Workspace board  [ws-1 ▾]  WIP 1/3 · Cost budget 0.5/2 · Fresh token budget 1200/10000
-[New task] [Settings] [Gantt (planned)] [Promote ready] [Pause all] [Resume all] [Emergency stop]
- paused banner / budget-exceeded banner
- backlog(1) │ ready_queued(0) │ running(1) │ validating(0) │ human_review(0) │ archived(2)
- task cards:  #id  title  P7  chips (legacy/merged/queued/verdict/worktree/conflict)
-              actions: Start · Accept & merge · Archive · Terminate · Delete · Details
- dependency strip: from → to  [Lock/Unlock] [×]
+[Lanes] [Gantt] [Orchestrator]  [New task] [Settings] [Promote ready] [Pause all] [Resume all] [Emergency stop]
+plan banner: [pending] Orchestrator plan awaiting approval: 4 task cards · 5 dependencies
+             [Tasks 4 · Dependencies 5 · Max parallelism 2 · Critical path A → B → C] [Dismiss] [Approve & start]
+             [Risks …] [gate note]        (approved / auto_started / planning / dismissed 同理)
+paused banner / budget-exceeded banner
+lanes: backlog(1) │ ready_queued(0) │ running(1) │ validating(0) │ human_review(0) │ archived(2)
+gantt: task rows + 5-stage timeline bars + dependency SVG arrows + now line + critical path
+drawers: Orchestrator · Handoff contract
 ```
 
-- 面板顶部视图条：`Workspace board` | `Task lanes`；全局面板默认仍打开既有五阶段 `pipeline` 视图（既有客户端测试保持不变），点 `Workspace board` 切到任务板。点卡片（已启动/有根会话）进入二级视图：原五阶段管道面板被钉住到该任务的根会话（`initialRoot`/`initialWorkspace` 透传给既有 `ToolsTab`），视图条显示 `→ Task detail · <sessionId>` 面包屑；点 `Task lanes` 清除钉住回到未钉住的五阶段面板；点 `Workspace board` 回到任务板。
-- 卡片行内 `Details` 展开内联详情（目标、创建者、上游/下游、工作树分支与状态、冲突文件、VALIDATE 契约）。
-- `New task` 内联表单：标题/目标必填，优先级默认 5，模板与模式留空即继承板级默认；依赖勾选器只列未归档、未合并、非 legacy 的任务；提交后若选择了依赖，自动创建 `task_card` 再逐一创建 `task_edge`（空 handoffContract）。
-- `Settings` 内联表单：WIP 上限（1–32）、`maxCost`、`maxFreshTokens`、`autopilot` 开关，读取自板 `status`，保存走 `configure`。
-- `Emergency stop` 两段点击（先 `Emergency stop` → 变 `Confirm stop`，再点才发 `emergency_stop_all`）；`Pause all` / `Resume all` 单次点击。
-- 离线/加载/空态：`Workspace board is unavailable: <message>` / `Loading workspace board…` / `No workspaces are registered yet.`；所有错误以 `role=status` 的内联提示呈现（`Action failed: <message>`）。
-- 请求全部走既有 `/pm-rpc` 通道（`pm/verb` list 与 create/invoke/delete），不新增 HTTP 路由、不改变 `/pm/status` 脱敏契约。
-- 板样式 `BOARD_CSS` 与 `MOTION_CSS` 共用同一 `<style>` 节点，全部用 S03 token；`@media (max-width: 720px)` 下每列保持 `min-width: 140px`，六列在列容器内横向滚动（`overflow-x: auto`），页面本身无横向溢出。
+- **面板视图与视图条**：全局面板仍是 `Workspace board` | `Task lanes` 两条顶层视图；任务板内部再分 `Lanes`（六列任务板）与 `Gantt`（时间线 DAG），由 `[data-pm-board-view="lanes"|"gantt"]` 切换并保留 `aria-pressed`。`[data-pm-orchestrator-open]` 打开元编排抽屉。切换只改本地状态，不丢已选工作区、展开详情或缩放/关键路径开关。
+- **计划横幅**（`[data-pm-board-plan=<status>]`，`status ∈ planning|pending|approved|auto_started|dismissed`）：`planning` 显示「Orchestrator is decomposing the goal…」；`pending` 显示 `Orchestrator plan awaiting approval: {tasks} task cards · {edges} dependencies`、摘要 chip（`Tasks N · Dependencies M · Max parallelism K · Critical path …`）、风险列表、人工闸门说明，以及 `[data-pm-board-dismiss]` 与 `[data-pm-board-approve]`；`approved` / `auto_started` 显示对应文案与摘要；`dismissed` 只显示已驳回。批准/驳回分别调用 `approve_plan` / `dismiss_plan`，成功后 `board.planApprovedMsg` / `board.planDismissedMsg` 并整板刷新。等待审批时卡片尚未启动，批准后首波按 WIP/预算/依赖启动。
+- **Lanes 六列**：`backlog` / `ready_queued` / `running` / `validating` / `human_review` / `archived` 计数与卡片；卡片带状态 chip、legacy 标记、排队原因、合并/归档、worktree 分支/状态、冲突文件、VALIDATE 契约、优先级与模型路由；动作 `start` / `accept_and_merge`（humanOnly）/ `archive` / `terminate` / `delete`，`Details` 展开内联详情（目标、创建者、估算、上游/下游、工作树、冲突文件、`validateContract`）。已有管道派生只读 legacy 卡；元编排会话及其历史会话永不作为 legacy 卡出现。
+- **依赖边条**：边列表 `from → to` + `Lock/Unlock` + `×`；锁标记 `human` / `meta_orchestrator`；`×` 删除边并刷新；与契约抽屉共用 `hub.update`/`delete`。
+- **构造与设置**：`New task` 表单（标题/目标必填，优先级、模板、模式、依赖多选）；`Settings` 表单含 WIP 上限、`maxCost`、`maxFreshTokens`、`autopilot` 与元编排模型覆盖（`Provider` / `Model` / `Reasoning` 输入，占位提示「继承默认」；从 `metaOrchestrator.overrideModel` 预填）。保存调用 `configure {wipLimit, workspaceBudget, autopilot, metaOrchestratorModel}`；`provider` 与 `model` 均非空才发送 `{provider, model, reasoningEffort?}`，否则发送 `null` 清除覆盖、回退 profile 默认路由。`Pause all` / `Resume all` 单击；`Emergency stop` 两段确认（先 `Emergency stop`，变 `Confirm stop` 再点才发 `emergency_stop_all`）。
+- **Gantt 视图**（`[data-pm-gantt="true"]`，空态 `[data-pm-gantt="empty"]`）：
+  - 布局由纯函数 `boardDagLayout(cards, edges)` + `ganttLayout(...)` 计算：Kahn 拓扑分层、优先级高→低/创建时间早→晚/ID 升序稳定排序；权重 `estimate > 0 ? estimate : 1`；关键路径 = 最长加权路径（`criticalPath{taskIds,totalWeight,length}`），最大并行度来自同层任务数。时间轴覆盖最早 `startedAt` 至 `max(now, validation.at, mergedAt, archivedAt)`。
+  - 已启动任务绘制 `[data-pm-gantt-bar=<taskId>]`，恒分 5 段 `[data-pm-gantt-seg=orchestrate|execute|validate|human|archived]`（阶段边界由 `startedAt`/`validation.at`/`mergedAt`/`archivedAt`/now 推导，宽度按比例）；未启动任务绘制虚线槽 `[data-pm-gantt-slot=<taskId>][data-pm-gantt-slot-level]`（对齐前驱末端 + 16px 或 0，按拓扑层排布）。行 `[data-pm-gantt-row=<taskId>][data-pm-gantt-column][data-pm-gantt-started][data-pm-gantt-critical]` 显示标题、列 dot/名称、模型路由 chip、分支 chip、关键路径徽章；点击未启动行展/收详情，已启动行沿用 `onOpenTask` 钉住根会话下钻到五阶段面板。
+  - 依赖边绘制为带圆角的 SVG 正交箭头（`[data-pm-gantt-edge=<edgeId>]` 带 `data-pm-gantt-edge-from/to/critical/locked/selected`、子元素 `.pmv2-gantt-edge-hit` / `.pmv2-gantt-edge-path` / `.pmv2-gantt-arrowhead`）；`<title>` 为 `from → to · 契约摘要或 ganttNoDeps · 锁定状态 · 提示`。点击命中路径打开契约抽屉。关键边仅在关键路径开关打开且两端均在关键路径集合时加粗高亮。
+  - 对已启动行拖拽尾柄 `[data-pm-gantt-tail=<taskId>]` 到另一任务行 `[data-pm-gantt-row]`：若已存在同向边则删除该边（`board.ganttUnlinked`），否则创建 `dsh/task_edge`（空 `handoffContract`，`board.ganttLinked`）；drop 后刷新板。
+  - 工具栏：`[data-pm-gantt-zoombar]` 中 `[data-pm-gantt-zoom="compact"|"fine"]` 切换 46px/560px 与 54px/900px 布局；`[data-pm-gantt-critical-toggle]` 默认关闭，打开后高亮关键路径行与边；`[data-pm-gantt-locate]` 把滚动容器定位到当前时刻（`nowX - 160`）；`[data-pm-gantt-critical-path]` 显示 `Critical path: A → B → …`（为空时 `No critical path`）；`[data-pm-gantt-now]` 与 `[data-pm-gantt-nowlabel]` 标出当前时刻，`[data-pm-gantt-timeline]` 是时间线标题。Gantt 画布在 `.pmv2-gantt-scroll` 容器内横向滚动，页面本身不横向溢出；1440×900 下 `overflowX=0`。
+- **Handoff 契约抽屉**（`[data-pm-contract-drawer]`，`role=dialog`）：点击 Gantt 依赖边或边条区域打开；头部 `[data-pm-contract-edge]` 显示 `from → to`，`[data-pm-contract-close]` × 关闭；锁定状态 chip `[data-pm-contract-locked="true|false"]`（`Locked by meta_orchestrator` / `Unlocked`）。字段 `[data-pm-contract-input="deliverables"|"interfaceSpec"|"verifyCriteria"]` 从边 `spec.handoffContract` 预填（缺省回退旧 `status.handoffContract`，即 `edgeContractOf`），`deliverables`/`verifyCriteria` 一行一条、`interfaceSpec` 单行；`locked` 时全部 `disabled`。`[data-pm-contract-save]` 调用 hub `update` 写回 `spec.handoffContract`（trim/分行）并刷新；`[data-pm-contract-lock="unlock"|"lock"]` 调边 `unlock`/`lock` 动作；`[data-pm-contract-delete]` 删除该边并关闭抽屉；打开契约抽屉会关闭元编排抽屉，反之亦然。
+- **Meta-Orchestrator 抽屉**（`[data-pm-orchestrator-drawer]`，`role=dialog`）：头部状态 chip `[data-pm-orchestrator-status=<unbound|planning|awaiting_approval|running|error …>]`、关闭 `[data-pm-orchestrator-close]`；路由 chip `[data-pm-orchestrator-route]`（`Route: provider/model (override|default)`，来自 `metaOrchestrator.model`）；已绑定显示 `[data-pm-orchestrator-session=<sessionId>]`，否则 `[data-pm-orchestrator-unbound]`；显示上次目标 `[data-pm-orchestrator-last-goal]`、错误 `[data-pm-orchestrator-error]`、空闲提示 `[data-pm-orchestrator-idle]`；目标文本域 `[data-pm-orchestrator-goal]` + 提交 `[data-pm-orchestrator-submit]`（空目标在客户端即报错；提交调用 `request_plan {goal}`，成功后清空输入并刷新）；计划块 `[data-pm-orchestrator-plan=<status>]` 含 `[data-pm-orchestrator-plan-text]`、摘要 `[data-pm-orchestrator-plan-summary]`、风险 `[data-pm-orchestrator-plan-risks]`；事件区 `[data-pm-orchestrator-events]` 每条 `[data-pm-orchestrator-event=<eventId>][data-pm-orchestrator-event-kind=<kind>]` 带消息与可选 `[data-pm-orchestrator-suggestion=<eventId>]`，无事件时显示 `[data-pm-orchestrator-no-events]`。
+- **错误与空态**：请求全部走既有 `/pm-rpc` 通道（`pm/verb` list/invoke/update/delete），不新增 HTTP 路由、不改变 `/pm/status` 脱敏契约；错误以 `role=status` 的内联提示呈现（`Action failed: <message>`）；离线/加载/空态与 Phase 1 相同（`Workspace board is unavailable` / `Loading workspace board…` / `No workspaces are registered yet.`）。仅 token CSS、单 style 节点、`@media (max-width: 720px)` 六列最小宽 140px 在列容器内横滚。
 
-## 7. Phase 2 预留接口
+## 7. 验证
 
-- `createdBy: 'human' | 'meta_orchestrator'` 已落在任务 spec/status 与卡片 `data-pm-task-created-by` 上，供后续元编排器来源区分。
-- `Gantt` 按钮已在工具栏渲染为 `disabled` 占位（`data-pm-board-gantt="planned"`，title `Gantt view is planned for Phase 2`），不发起任何请求。
-- `lock`/`unlock` 的锁定者值已区分 `human` 与 `meta_orchestrator`，人类锁只能由人类解锁的逻辑先于元编排器落地。
-
-## 8. 验证
-
-- `tests/pm.workspace-board.test.mjs`（37/37 项，B01–B36…）：对象/动作 schema、DAG 环与重复拒绝、契约传播与锁定、worktree 隔离与合并冲突、共享回退、WIP/自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡、持久化、并发幂等。
-- `tests/pm.client.test.mjs` K290–K306（35 项）：默认任务板视图条、六列计数、卡片状态与动作集合、内联详情、开始/接收合并、设置预填与保存、新建任务 + 依赖边原子两请求、空表单校验、暂停/恢复/两段急停、暂停/急停/预算横幅、依赖边锁定/解锁/删除、离线/加载/空态、仅 token CSS、点击卡片钉住五阶段下钻、未启动卡片点击仅展开详情、抽屉隐藏视图条、Gantt 占位。
-- 全量：`node scripts/run-tests.mjs` → **21/21 套件、1,491 项检查**（client 513、pipeline 292、workspace-board 37、site 30 等）。
-- 线上 DSH Web（`/pm/status` 35 类对象，含 `dsh/workspace_board|task_card|task_edge`）Chromium 实测：`Workspace board`/`Task lanes` 视图条切换、六列计数与 legacy 只读卡渲染、`Details` 内联展开/收起、`Settings` 与 `New task` 表单开合、`Gantt` 禁用占位；点击 running legacy 卡下钻到该根会话五阶段面板（`→ Task detail · session-…` 面包屑）、`Task lanes` 清除钉住。1440×900 无横向溢出；390×844 页面无溢出、列容器内横滚（实测 `data-pm-board-workspace` 仅 4 个真实工作区，不产生 `null` 板）。
+- `tests/pm.workspace-board.test.mjs`（**51/51**，B01–B50）：对象/动作 schema、DAG 环与重复拒绝、契约传播与锁定、worktree 隔离与合并冲突、共享回退、WIP/自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡与历史元编排会话排除、持久化/并发幂等、Phase 2 元编排（`dagMetrics`/`criticalPath`/`orchestratorRoute`、配置覆盖与绑定、`request_plan`、计划 DAG/环守卫、`submit_plan` 锁边与空契约拒绝及 `validateContract` 同步、`pending→approve`/autopilot 自动启动、WIP/优先级与 `accept_and_merge` 自动续派、`dismiss`/新计划作用域、orchestrator 用量/预算/重置、`launch_failed`/`validation_failed`/`rework_needed`/`merge_conflict` 事件与去重）。
+- `tests/pm.client.test.mjs`（**537/537**）：Phase 1 K290–K305 覆盖视图条/六列/卡片/详情/开始与合并/设置/新建任务+依赖边/校验/暂停恢复急停/横幅/边锁/离线空态/仅 token CSS/钉住下钻/未启动展开；Phase 2 K306–K312b 覆盖双视图切换、Gantt 行/五段时间条/虚线槽/尾柄/时间线/now 线/路由与分支（K307）、fine 缩放 54px 与 locate（K307b）、关键路径行与边高亮及计数（K307c）、展开/收起与视图状态保留（K307d/e）、契约抽屉打开/预填含 `spec.handoffContract`（K308/K308g）/保存/锁定禁用/解锁/删除/关闭（K308b–f）、未绑定编排抽屉与空目标拒绝（K309）、`request_plan` 调用与目标清空（K309c）、pending 横幅文本/摘要/风险/事件/状态/路由（K310）、驳回与批准调用（K310b）、抽屉关闭（K310c）、设置覆盖预填与保存（K311/K311b/K311c 含清空为 `null`）、Gantt 拖尾建边（K312）与删边（K312b）。
+- 全量：`node scripts/run-tests.mjs` → **21/21 套件、1,529 项检查**（client 537、pipeline 292、workspace-board 51、site 30 等）；`site/index.html` 与 `tests/pm.site.test.mjs` S22 的统计口径同步更新（1,529 / Client & controls 607 / Other suites 317）。
+- 线上 DSH Web（`/pm/status` 35 类对象，含 `dsh/workspace_board|task_card|task_edge`）Chromium 实测：1440×900 下选中 `PM E2E`（临时验证工作区 `/tmp/pm-phase2-e2e`，路由覆盖 `opencode-go-2/deepseek-v4.1-flash`，验证后已清理），由真实元编排器根据复合适配目标（两个独立并行模块 + 组合模块 + E2E，4 卡 5 边）生成计划：待批准横幅显示 4 卡/5 依赖、摘要 `Tasks 4 · Dependencies 5 · Max parallelism 2 · Critical path …`；点击 `Approve & start` 后状态转 `approved`、首波两卡启动并依次经 EXECUTE/VALIDATE/HUMAN 验收合并、下游续派，最终进入归档；Gantt 显示行/时间条/槽/5 条边，关键路径开关命中 3 行与 3 边，契约抽屉对锁定边正确预填交付物/接口/验收并显示 `Locked by meta_orchestrator`，元编排抽屉显示真实状态/路由/会话/目标/计划/事件；旧元编排会话不再显示为 legacy 卡（legacyCount 0）；Lanes 六列、设置、新建/暂停/恢复/急停、离线空态与移动宽度布局沿用 Phase 1 实测。
+- 线上限制说明：真实 R2 `recruit` 审批在 E2E 中由人工通过 `dsh/approval` 的 `question`（选推荐项）与 `tool`（批准）动作放行；`accept_and_merge` 由人工在面板/`pm` 面触发；`accept_and_merge` 要求主工作树无未提交改动，任务代理在隔离 worktree 提交（验证中曾出现代理跟随绝对路径写主仓库的隔离失败，已通过 `instructionFor`/`orchestratorPrompt` 强化隔离与相对路径约束并重载验证）。
 
 ## 9. 范围说明
 

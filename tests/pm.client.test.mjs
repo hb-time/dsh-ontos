@@ -7825,11 +7825,282 @@ function makeLocaleFace(active) {
     check('K305b', findAll(renderPanel(), node => node.props?.['data-pm-viewbar'] !== undefined).length === 1
       && panelStore.get() === 'pipeline', 'closing the drawer restores the view bar')
 
-    // Phase-2 Gantt placeholder is visible but intentionally inert.
-    const gantt = findAll(renderBoardNow(), node => node.props?.['data-pm-board-gantt'] !== undefined)[0]
-    check('K306', gantt !== undefined && gantt.props['data-pm-board-gantt'] === 'planned'
-      && gantt.props.disabled === true && typeof gantt.props.title === 'string' && gantt.props.title.length > 0,
-      `gantt=${textOf(gantt)} title=${gantt?.props.title}`)
+    // Phase-2 dual view: the board offers [Lanes | Gantt] plus the orchestrator drawer entry.
+    const laneSwitch = renderBoardNow()
+    const laneButton = findAll(laneSwitch, node => node.props?.['data-pm-board-view'] === 'lanes')[0]
+    const ganttButton = findAll(laneSwitch, node => node.props?.['data-pm-board-view'] === 'gantt')[0]
+    const orchButton = findAll(laneSwitch, node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0]
+    check('K306', laneButton !== undefined && laneButton.props['aria-pressed'] === 'true'
+      && ganttButton !== undefined && ganttButton.props['aria-pressed'] === 'false'
+      && orchButton !== undefined && orchButton.props['aria-pressed'] === 'false'
+      && findAll(laneSwitch, node => node.props?.['data-pm-board-viewbar'] !== undefined).length === 1
+      && findAll(laneSwitch, node => node.props?.['data-pm-board-gantt'] !== undefined).length === 0,
+      `lanes=${laneButton?.props['aria-pressed']} gantt=${ganttButton?.props['aria-pressed']}`)
+
+    // Gantt view: started cards get 5-segment bars; backlog cards get dashed planned slots.
+    const ganttCards = cards.map(entry => {
+      const status = entry.status
+      if (status.taskId === C) return { ...entry, status: { ...status, startedAt: '2026-01-01T00:00:00.000Z', role: 'coding', modelRoutes: [{ provider: 'open', model: 'v4' }] } }
+      if (status.taskId === E) return { ...entry, status: { ...status, startedAt: '2026-01-01T00:00:00.000Z', archivedAt: '2026-01-01T00:05:00.000Z' } }
+      return entry
+    })
+    setBoard({}, { cards: ganttCards })
+    const beforeSwitch = renderBoardNow()
+    findAll(beforeSwitch, node => node.props?.['data-pm-board-view'] === 'gantt')[0].props.onClick()
+    const ganttView = renderBoardNow()
+    const ganttRoot = findAll(ganttView, node => node.props?.['data-pm-gantt'] === 'true')[0]
+    const ganttRows = findAll(ganttView, node => node.props?.['data-pm-gantt-row'] !== undefined)
+    const rowOf = (view, id) => findAll(view, node => node.props?.['data-pm-gantt-row'] === id)[0]
+    const ganttRowC = rowOf(ganttView, C)
+    const ganttRowA = rowOf(ganttView, A)
+    check('K307', ganttRoot !== undefined && /pmv2-gantt--compact/.test(String(ganttRoot.props.className))
+      && findAll(ganttView, node => node.props?.['data-pm-board-column'] !== undefined).length === 0
+      && findAll(ganttView, node => node.props?.['data-pm-board-view'] === 'gantt')[0].props['aria-pressed'] === 'true'
+      && ganttRows.length === 6 && ganttRows[0].props['data-pm-gantt-row'] === A
+      && ganttRowC.props['data-pm-gantt-started'] === 'true' && ganttRowA.props['data-pm-gantt-started'] === 'false'
+      && findAll(ganttRowC, node => node.props?.['data-pm-gantt-bar'] === C).length === 1
+      && findAll(ganttRowC, node => node.props?.['data-pm-gantt-seg'] !== undefined).map(node => node.props['data-pm-gantt-seg']).join(',') === 'orchestrate,execute,validate,human,archived'
+      && findAll(ganttRowA, node => node.props?.['data-pm-gantt-slot'] === A).length === 1
+      && findAll(ganttView, node => node.props?.['data-pm-gantt-now'] === '1').length === 1
+      && findAll(ganttView, node => node.props?.['data-pm-gantt-timeline'] === '1').length === 1
+      && findAll(ganttView, node => node.props?.['data-pm-gantt-tail'] === C).length === 1
+      && /open\/v4/.test(textOf(ganttRowC)) && /pm\/task-cccc3333/.test(textOf(ganttRowC)),
+      `rows=${ganttRows.map(node => node.props['data-pm-gantt-row']).join(',')} segs=${findAll(ganttRowC, node => node.props?.['data-pm-gantt-seg'] !== undefined).map(node => node.props['data-pm-gantt-seg']).join(',')}`)
+
+    // Zoom compact/fine, now locate and row height/label width change.
+    findAll(ganttView, node => node.props?.['data-pm-gantt-zoom'] === 'fine')[0].props.onClick()
+    const fineView = renderBoardNow()
+    const fineRoot = findAll(fineView, node => node.props?.['data-pm-gantt'] === 'true')[0]
+    const fineRowA = rowOf(fineView, A)
+    findAll(fineView, node => node.props?.['data-pm-gantt-locate'] !== undefined)[0].props.onClick()
+    check('K307b', fineRoot !== undefined && /pmv2-gantt--fine/.test(String(fineRoot.props.className))
+      && fineRoot.props['data-pm-gantt-zoom-level'] === 'fine'
+      && findAll(fineView, node => node.props?.['data-pm-gantt-zoom'] === 'fine')[0].props['aria-pressed'] === 'true'
+      && fineRowA.props.style?.height === 54
+      && findAll(fineRowA, node => node.props?.['data-pm-gantt-label'] !== undefined).length === 1,
+      `height=${fineRowA?.props.style?.height}`)
+
+    // Critical-path toggle highlights the Longest-Path rows and edges.
+    findAll(fineView, node => node.props?.['data-pm-gantt-critical-toggle'] !== undefined)[0].props.onClick()
+    const criticalView = renderBoardNow()
+    const criticalEdge = findAll(criticalView, node => node.props?.['data-pm-gantt-edge'] === 'edge-1')[0]
+    check('K307c', rowOf(criticalView, A).props['data-pm-gantt-critical'] === 'true'
+      && rowOf(criticalView, C).props['data-pm-gantt-critical'] === 'true'
+      && rowOf(criticalView, B).props['data-pm-gantt-critical'] !== 'true'
+      && criticalEdge !== undefined && criticalEdge.props['data-pm-gantt-edge-critical'] === 'true'
+      && findAll(criticalView, node => node.props?.['data-pm-gantt-critical-toggle'] !== undefined)[0].props['aria-pressed'] === 'true'
+      && /Build auth API → Running lane/.test(textOf(findAll(criticalEdge, node => node.type === 'title')[0])),
+      `A=${rowOf(criticalView, A).props['data-pm-gantt-critical']} edge=${criticalEdge?.props['data-pm-gantt-edge-critical']}`)
+
+    // Row click toggles details; switching lanes<->gantt retains selection, zoom and highlight.
+    rowOf(criticalView, A).props.onClick({ stopPropagation() {} })
+    const closedDetail = renderBoardNow()
+    check('K307d', findAll(closedDetail, node => node.props?.['data-pm-task-detail'] === A).length === 0,
+      'clicking the unstarted row toggles the inline detail closed')
+    rowOf(renderBoardNow(), A).props.onClick({ stopPropagation() {} })
+    const reopened = renderBoardNow()
+    findAll(reopened, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick()
+    const lanesAgain = renderBoardNow()
+    check('K307e', findAll(lanesAgain, node => node.props?.['data-pm-board-column'] !== undefined).length === 6
+      && findAll(lanesAgain, node => node.props?.['data-pm-task-detail'] === A).length === 1
+      && findAll(lanesAgain, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props['aria-pressed'] === 'true',
+      'lanes view restores with the expanded task retained')
+    findAll(lanesAgain, node => node.props?.['data-pm-board-view'] === 'gantt')[0].props.onClick()
+    const ganttAgain = renderBoardNow()
+    check('K307f', /pmv2-gantt--fine/.test(String(findAll(ganttAgain, node => node.props?.['data-pm-gantt'] === 'true')[0].props.className))
+      && findAll(ganttAgain, node => node.props?.['data-pm-gantt-critical-toggle'] !== undefined)[0].props['aria-pressed'] === 'true'
+      && findAll(ganttAgain, node => node.props?.['data-pm-task-detail'] === A).length === 1,
+      'gantt view restores with zoom, highlight and detail retained')
+
+    // Edge arrow click opens the shared handoff-contract drawer; edit + save.
+    const arrow = findAll(ganttAgain, node => node.props?.['data-pm-gantt-edge'] === 'edge-1')[0]
+    arrow.props.onClick({ stopPropagation() {} })
+    const contractOpen = renderBoardNow()
+    const contractDrawer = findAll(contractOpen, node => node.props?.['data-pm-contract-drawer'] !== undefined)[0]
+    check('K308', contractDrawer !== undefined && /Build auth API → Running lane/.test(textOf(contractDrawer))
+      && findAll(contractDrawer, node => node.props?.['data-pm-contract-locked'] === 'false').length === 1
+      && findAll(contractDrawer, node => node.props?.['data-pm-contract-save'] !== undefined).length === 1,
+      `drawer=${textOf(contractDrawer)?.slice(0, 70)}`)
+    boardCalls.length = 0
+    const contractInput = (view, name) => findAll(view, node => node.props?.['data-pm-contract-input'] === name)[0]
+    contractInput(contractDrawer, 'deliverables').props.onChange({ target: { value: 'token endpoint\nrefresh token' } })
+    contractInput(contractDrawer, 'interfaceSpec').props.onChange({ target: { value: ' POST /login ' } })
+    contractInput(contractDrawer, 'verifyCriteria').props.onChange({ target: { value: '200 + token\nrefresh works' } })
+    const filledContract = renderBoardNow()
+    findAll(filledContract, node => node.props?.['data-pm-contract-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const saveCall = boardCalls.find(call => call.body.verb === 'update')?.body
+    check('K308b', saveCall !== undefined && saveCall.args.uri === 'pm://dsh/task_edge/edge-1'
+      && JSON.stringify(saveCall.args.spec.handoffContract) === JSON.stringify({ deliverables: ['token endpoint', 'refresh token'], interfaceSpec: 'POST /login', verifyCriteria: ['200 + token', 'refresh works'] })
+      && /Handoff contract saved\./.test(textOf(renderBoardNow())),
+      `contract=${JSON.stringify(saveCall?.args.spec.handoffContract)}`)
+    // Contract prefills from the canonical edge spec (backend edge matters keep handoffContract in spec).
+    setBoard({}, { cards: ganttCards, edges: [{ ...edges[0], spec: { workspaceId: 'ws-1', fromTaskId: A, toTaskId: C, handoffContract: { deliverables: ['spec token endpoint'], interfaceSpec: 'POST /spec', verifyCriteria: ['spec 200'] } } }] })
+    const specEdgeView = renderBoardNow()
+    const specEdgeNode = findAll(specEdgeView, node => node.props?.['data-pm-gantt-edge'] === 'edge-1')[0]
+    specEdgeNode.props.onClick({ stopPropagation() {} })
+    const specContract = renderBoardNow()
+    const specInput = name => findAll(specContract, node => node.props?.['data-pm-contract-input'] === name)[0]
+    check('K308g', specInput('deliverables')?.props.value === 'spec token endpoint'
+      && specInput('interfaceSpec')?.props.value === 'POST /spec'
+      && specInput('verifyCriteria')?.props.value === 'spec 200'
+      && /Deliverables \(one per line\): spec token endpoint/.test(textOf(findAll(specEdgeNode, node => node.type === 'title')[0])),
+      `vals=${findAll(specContract, node => node.props?.['data-pm-contract-input'] !== undefined).map(node => node.props.value).join('|')}`)
+    // Locked edges disable edits/save and offer Unlock.
+    boardCalls.length = 0
+    setBoard({}, { cards: ganttCards, edges: [{ ...edges[0], status: { ...edges[0].status, locked: true, lockedBy: 'human' } }] })
+    const lockedEdgeView = renderBoardNow()
+    const lockedLock = findAll(lockedEdgeView, node => node.props?.['data-pm-contract-lock'] !== undefined)[0]
+    const lockedInputs = findAll(lockedEdgeView, node => node.props?.['data-pm-contract-input'] !== undefined)
+    check('K308c', lockedLock !== undefined && lockedLock.props['data-pm-contract-lock'] === 'unlock'
+      && lockedInputs.length === 3 && lockedInputs.every(node => node.props.disabled === true)
+      && findAll(lockedEdgeView, node => node.props?.['data-pm-contract-save'] !== undefined)[0].props.disabled === true
+      && /Locked by human/.test(textOf(findAll(lockedEdgeView, node => node.props?.['data-pm-contract-locked'] === 'true')[0])),
+      `lock=${lockedLock?.props['data-pm-contract-lock']}`)
+    lockedLock.props.onClick()
+    await flush()
+    const unlockedNote = renderBoardNow()
+    check('K308d', boardCalls.some(call => call.body.verb === 'invoke' && call.body.args.uri === 'pm://dsh/task_edge/edge-1' && call.body.args.action === 'unlock')
+      && /Saved\./.test(textOf(unlockedNote)),
+      `calls=${JSON.stringify(boardCalls.map(call => call.body.args?.action ?? call.body.verb))} text=${textOf(unlockedNote).slice(0, 120)}`)
+    setBoard({}, { cards: ganttCards, edges })
+    const unlockedView = renderBoardNow()
+    findAll(unlockedView, node => node.props?.['data-pm-contract-close'] !== undefined)[0].props.onClick()
+    check('K308e', findAll(renderBoardNow(), node => node.props?.['data-pm-contract-drawer'] !== undefined).length === 0,
+      'closing the contract drawer clears the selection')
+    findAll(renderBoardNow(), node => node.props?.['data-pm-gantt-edge'] === 'edge-1')[0].props.onClick({ stopPropagation() {} })
+    const deleteView = renderBoardNow()
+    boardCalls.length = 0
+    findAll(deleteView, node => node.props?.['data-pm-contract-delete'] !== undefined)[0].props.onClick()
+    await flush()
+    check('K308f', boardCalls.some(call => call.body.verb === 'delete' && call.body.args.uri === 'pm://dsh/task_edge/edge-1')
+      && findAll(renderBoardNow(), node => node.props?.['data-pm-contract-drawer'] !== undefined).length === 0
+      && /Dependency edge deleted\./.test(textOf(renderBoardNow())),
+      `delete=${JSON.stringify(boardCalls.at(-1)?.body)}`)
+
+    // Orchestrator drawer: bind request, validation and plan submit.
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    const orchUnbound = renderBoardNow()
+    check('K309', findAll(orchUnbound, node => node.props?.['data-pm-orchestrator-drawer'] !== undefined).length === 1
+      && findAll(orchUnbound, node => node.props?.['data-pm-orchestrator-status'] === 'unbound').length === 1
+      && findAll(orchUnbound, node => node.props?.['data-pm-orchestrator-unbound'] !== undefined).length === 1
+      && findAll(orchUnbound, node => node.props?.['data-pm-orchestrator-no-events'] !== undefined).length === 1
+      && findAll(orchUnbound, node => node.props?.['data-pm-orchestrator-goal'] !== undefined).length === 1,
+      `status=${findAll(orchUnbound, node => node.props?.['data-pm-orchestrator-status'] !== undefined)[0]?.props['data-pm-orchestrator-status']}`)
+    findAll(orchUnbound, node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0].props.onClick()
+    const emptyGoalView = renderBoardNow()
+    check('K309b', boardCalls.length === 0
+      && findAll(emptyGoalView, node => node.props?.['data-pm-board-note'] === 'error').length === 1,
+      'empty goal is rejected client-side without a host call')
+    findAll(emptyGoalView, node => node.props?.['data-pm-orchestrator-goal'] !== undefined)[0].props.onChange({ target: { value: 'Ship OAuth' } })
+    const filledGoalView = renderBoardNow()
+    findAll(filledGoalView, node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0].props.onClick()
+    await flush()
+    const planCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'request_plan')?.body
+    check('K309c', planCall !== undefined && planCall.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && planCall.args.action === 'request_plan' && planCall.args.args.goal === 'Ship OAuth'
+      && /Goal sent to the orchestrator\./.test(textOf(renderBoardNow()))
+      && findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-goal'] !== undefined)[0].props.value === '',
+      `call=${JSON.stringify(planCall?.args)}`)
+
+    // Pending plan banner, risk list, approve/dismiss and advisory events render in the drawer.
+    setBoard({
+      plan: { planId: 'plan-1', status: 'pending', goal: 'Ship OAuth', taskIds: [A, B], edgeIds: ['edge-1'], taskCount: 2, edgeCount: 1, maxParallelism: 2, summary: { risks: ['Running lane lacks verify criteria'] } },
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'awaiting_approval', model: { provider: 'open', model: 'v4', source: 'default' }, overrideModel: null, lastGoal: 'Ship OAuth', lastRequestAt: '2026-01-01T00:00:00.000Z', lastError: null },
+      orchestratorEvents: [{ eventId: 'evt-1', kind: 'merge_conflict', taskId: C, title: 'Running lane', message: 'merge of pm/task-cccc3333 conflicted', suggestion: 'split shared files', at: '2026-01-01T00:01:00.000Z', notifiedAt: '2026-01-01T00:01:01.000Z' }],
+    }, { cards: ganttCards })
+    const planView = renderBoardNow()
+    const banner = findAll(planView, node => node.props?.['data-pm-board-plan'] === 'pending')[0]
+    const eventNode = findAll(planView, node => node.props?.['data-pm-orchestrator-event'] === 'evt-1')[0]
+    check('K310', banner !== undefined && /Orchestrator plan awaiting approval: 2 task cards · 1 dependencies/.test(textOf(banner))
+      && /Tasks 2 · Dependencies 1 · Max parallelism 2/.test(textOf(banner))
+      && /Risks: Running lane lacks verify criteria/.test(textOf(banner))
+      && findAll(banner, node => node.props?.['data-pm-board-approve'] !== undefined).length === 1
+      && findAll(banner, node => node.props?.['data-pm-board-dismiss'] !== undefined).length === 1
+      && eventNode !== undefined && /merge_conflict/.test(textOf(eventNode)) && /split shared files/.test(textOf(eventNode))
+      && findAll(planView, node => node.props?.['data-pm-orchestrator-status'] === 'awaiting_approval').length === 1
+      && /open\/v4/.test(textOf(findAll(planView, node => node.props?.['data-pm-orchestrator-route'] !== undefined)[0])),
+      `banner=${textOf(banner)}`)
+    boardCalls.length = 0
+    findAll(planView, node => node.props?.['data-pm-board-dismiss'] !== undefined)[0].props.onClick()
+    await flush()
+    const dismissCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'dismiss_plan')?.body
+    boardCalls.length = 0
+    const afterDismiss = renderBoardNow()
+    findAll(afterDismiss, node => node.props?.['data-pm-board-approve'] !== undefined)[0].props.onClick()
+    await flush()
+    const approveCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'approve_plan')?.body
+    check('K310b', dismissCall !== undefined && dismissCall.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && approveCall !== undefined && approveCall.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && /Plan approved and started\./.test(textOf(renderBoardNow())),
+      `dismiss=${dismissCall?.args.action} approve=${approveCall?.args.action} text=${textOf(renderBoardNow()).slice(0, 120)}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
+    check('K310c', findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-drawer'] !== undefined).length === 0,
+      'orchestrator drawer closes')
+
+    // Settings: orchestrator model override prefills and round-trips through configure.
+    setBoard({
+      plan: { planId: 'plan-1', status: 'approved', taskIds: [A, B], taskCount: 2, edgeCount: 1, summary: {} },
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'running', model: { provider: 'open', model: 'v4', reasoningEffort: 'high', source: 'override' }, overrideModel: { provider: 'open', model: 'v4', reasoningEffort: 'high' } },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-settings'] !== undefined)[0].props.onClick()
+    const modelSettingsView = renderBoardNow()
+    const modelInput = name => findAll(modelSettingsView, node => node.props?.['data-pm-board-input'] === name)[0]
+    check('K311', modelInput('metaProvider').props.value === 'open'
+      && modelInput('metaModel').props.value === 'v4' && modelInput('metaReasoning').props.value === 'high',
+      `model=${modelInput('metaProvider').props.value}/${modelInput('metaModel').props.value}/${modelInput('metaReasoning').props.value}`)
+    modelInput('metaModel').props.onChange({ target: { value: 'v4-mini' } })
+    modelInput('metaReasoning').props.onChange({ target: { value: '' } })
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const configureCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'configure')?.body
+    check('K311b', configureCall !== undefined && configureCall.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && JSON.stringify(configureCall.args.args.metaOrchestratorModel) === JSON.stringify({ provider: 'open', model: 'v4-mini' })
+      && configureCall.args.args.wipLimit === 3
+      && JSON.stringify(configureCall.args.args.workspaceBudget) === JSON.stringify({ maxCost: 2, maxFreshTokens: 10000 })
+      && /Board settings saved\./.test(textOf(renderBoardNow())),
+      `spec=${JSON.stringify(configureCall?.args.args)}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-settings'] !== undefined)[0].props.onClick()
+    const blankSettings = renderBoardNow()
+    findAll(blankSettings, node => node.props?.['data-pm-board-input'] === 'metaProvider')[0].props.onChange({ target: { value: '' } })
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const clearedCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'configure')?.body
+    check('K311c', clearedCall !== undefined && clearedCall.args.args.metaOrchestratorModel === null,
+      `model=${JSON.stringify(clearedCall?.args.args.metaOrchestratorModel)}`)
+
+    // Drag from a started task's tail connector to a row creates a dependency edge.
+    const F = 'task-ffff6666'
+    const Fcard = card(F, { title: 'New task', goal: 'New goal', column: 'backlog' })
+    const dragCards = ganttCards.concat([Fcard])
+    setBoard({ taskIdsByColumn: { backlog: [A, F], ready_queued: [B], running: [C], validating: [LEG], human_review: [D], archived: [E] }, taskCount: 7 }, { cards: dragCards, edges })
+    const dragView = renderBoardNow()
+    findAll(dragView, node => node.props?.['data-pm-gantt-tail'] === C)[0].props.onDragStart({ dataTransfer: { setData() {}, effectAllowed: '' } })
+    boardCalls.length = 0
+    const dropView = renderBoardNow()
+    rowOf(dropView, F).props.onDrop({ preventDefault() {}, dataTransfer: { getData: () => '' } })
+    await flush()
+    const linkCall = boardCalls.find(call => call.body.verb === 'create')?.body
+    check('K312', linkCall !== undefined && linkCall.args.kind === 'dsh/task_edge'
+      && linkCall.args.spec.workspaceId === 'ws-1' && linkCall.args.spec.fromTaskId === C && linkCall.args.spec.toTaskId === F
+      && /Dependency edge created\./.test(textOf(renderBoardNow())),
+      `link=${JSON.stringify(linkCall?.args.spec)}`)
+    // Dragging onto an existing edge removes it instead of creating a duplicate.
+    const startedA = ganttCards.map(entry => entry.status.taskId === A
+      ? { ...entry, status: { ...entry.status, startedAt: '2026-01-01T00:00:00.000Z' } } : entry)
+    setBoard({}, { cards: startedA, edges })
+    const unlinkView = renderBoardNow()
+    findAll(unlinkView, node => node.props?.['data-pm-gantt-tail'] === A)[0].props.onDragStart({ dataTransfer: { setData() {}, effectAllowed: '' } })
+    boardCalls.length = 0
+    rowOf(renderBoardNow(), C).props.onDrop({ preventDefault() {}, dataTransfer: { getData: () => '' } })
+    await flush()
+    check('K312b', boardCalls.some(call => call.body.verb === 'delete' && call.body.args.uri === 'pm://dsh/task_edge/edge-1')
+      && /Dependency edge removed\./.test(textOf(renderBoardNow())),
+      `unlink=${JSON.stringify(boardCalls.at(-1)?.body)}`)
 
     // Restore the pipeline main view and the recording channel for later blocks.
     findAll(renderPanel(), node => node.props?.['data-pm-view'] === 'pipeline')[0].props.onClick()

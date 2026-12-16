@@ -1,7 +1,13 @@
 // Offline end-to-end smoke test for the DSH ProgramMatter projection.
 // Uses a mock Cordis context, so no running Harness is required.
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
+// Keep the smoke run hermetic: the host reads its ledger/state under DSH_HOME,
+// and must never depend on (or pollute) the operator's live ~/.dsh data.
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-smoke-'))
 const BUNDLE = '/opt/dsh/Basic/programmatter/packages/host'
 
 const toolMap = new Map()

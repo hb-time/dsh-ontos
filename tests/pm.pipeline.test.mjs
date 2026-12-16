@@ -2793,6 +2793,7 @@ const MODEL_ROUTING_FIXTURE = {
     && /Ship the launch feature/.test(prompt) && /EXECUTE/.test(prompt)
     && /父子编排协议/.test(prompt) && /title/.test(prompt)
     && /send_back/.test(prompt) && /drainPipe/.test(prompt)
+    && /verdict 动作/.test(prompt) && /pm:\/\/dsh\/pipeline\/\<rootSessionId\>/.test(prompt)
     && subagents.activations.length === 0 && status.lastAdvancedAt === null,
     JSON.stringify({ data: launched.data, status: { goal: status.goal, contracts: status.contracts, dispatched: status.goalDispatchedAt }, calls: controller.calls.length, activations: subagents.activations.length }))
   scenario.dispose()

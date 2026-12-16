@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { makeUri, meta } from '../packages/core/src/core.js'
 import { PmHub } from '../packages/core/src/runtime.js'
 import { createPipelineProviders } from '../packages/host/src/providers/pipeline.js'
-import { createBoardProviders } from '../packages/host/src/providers/board.js'
+import { createBoardProviders, criticalPath, dagMetrics, orchestratorRoute } from '../packages/host/src/providers/board.js'
 
 const results = []
 function check(id, condition, detail = '') {
@@ -93,10 +93,16 @@ function promptTextOf(request) {
   return ''
 }
 
-function assistantEvent({ inputTokens = 0, outputTokens = 0, totalTokens } = {}) {
+function assistantEvent({ inputTokens = 0, outputTokens = 0, totalTokens, source } = {}) {
   const usage = { inputTokens, outputTokens }
   if (totalTokens !== undefined) usage.totalTokens = totalTokens
-  return { type: 'assistant/message', data: { usage } }
+  return {
+    type: 'assistant/message',
+    data: {
+      usage,
+      ...(source === undefined ? {} : { message: { source } }),
+    },
+  }
 }
 
 // ── git helpers (throwaway repos only) ──────────────────────────────────────
@@ -157,6 +163,7 @@ function createHarness({ repoPath, workspaceId = 'ws-1', workspaceTitle = 'Demo 
   const prompts = []
   const cancels = []
   const attached = []
+  const modelSelections = []
   const agentStubs = new Map()
   const sessions = new Map()
   const eventLists = new Map()
@@ -165,7 +172,7 @@ function createHarness({ repoPath, workspaceId = 'ws-1', workspaceTitle = 'Demo 
   const addSession = (id, { title, cwd, workspaceId: wsId, lane = 'IDLE', events = [], origin, parentSession } = {}) => {
     sessions.set(id, { title: title ?? id, cwd, workspaceId: wsId })
     eventLists.set(id, [...events])
-    agentStubs.set(id, { id, inject() {}, model: { current() { return undefined }, select() {} } })
+    agentStubs.set(id, { id, inject() {}, model: { current() { return undefined }, select(route) { modelSelections.push({ sessionId: id, route }) } } })
     const tree = {
       ...(origin === undefined ? {} : { origin }),
       ...(parentSession === undefined ? {} : { parentSession }),
@@ -246,12 +253,13 @@ function createHarness({ repoPath, workspaceId = 'ws-1', workspaceTitle = 'Demo 
   hubRef.hub = hub
   hub.store.upsert(workspaceMatter(workspaceId, workspaceTitle, repoPath, []))
 
-  const pipelines = createPipelineProviders(ctx, { stateFile: undefined })
+  const pipelines = createPipelineProviders(ctx, { stateFile: undefined, modelRouting: boardOptions.modelRouting })
   const board = createBoardProviders(ctx, {
     stateFile: boardOptions.stateFile === undefined ? null : boardOptions.stateFile,
     worktreeRoot,
     control: pipelines.control,
     autoReconcile: false,
+    modelRouting: boardOptions.modelRouting,
   })
   for (const provider of [...pipelines.providers, ...board.providers]) hub.registerProvider(provider)
 
@@ -259,7 +267,7 @@ function createHarness({ repoPath, workspaceId = 'ws-1', workspaceTitle = 'Demo 
 
   return {
     root, worktreeRoot, hub, pipelines, board, workspaceId, workspaceTitle, repoPath,
-    created, prompts, cancels, attached, sessions, eventLists,
+    created, prompts, cancels, attached, modelSelections, sessions, eventLists,
     addSession,
     pushEvents(sessionId, events) {
       if (!eventLists.has(sessionId)) eventLists.set(sessionId, [])
@@ -550,7 +558,9 @@ async function passValidation(h, taskId, note = 'looks good') {
   // B14: instruction in the first prompt carries the task handoff frame
   const promptText = promptTextOf(promptA)
   check('B14', promptText.includes('[Workspace board handoff]') && promptText.includes('Build login API')
-    && promptText.includes('No upstream task dependencies'),
+    && promptText.includes('No upstream task dependencies')
+    && promptText.includes(`Worktree: ${wtPath} (branch ${branchA})`)
+    && promptText.includes('repository-relative paths') && promptText.includes('never write to the workspace base checkout'),
   promptText.slice(0, 160).replace(/\n/g, ' | '))
 
   // B15: frozen configuration after start; edits only on title/priority
@@ -1044,6 +1054,604 @@ async function passValidation(h, taskId, note = 'looks good') {
     && JSON.stringify(cardA?.validateContract).includes('contract'),
   JSON.stringify({ wip: board?.wipLimit, cards: [cardA?.title, cardB?.title], edges: edges.length, rawKeys: Object.keys(raw ?? {}), boardIds, poisonCard }))
   h2.dispose()
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 8. Phase 2: meta-orchestrator planning, autopilot, workspace ledger + events
+// ═════════════════════════════════════════════════════════════════════════════
+
+const ROUTING = {
+  version: 1,
+  currency: 'USD',
+  models: {
+    'acme::planner-1': {
+      grades: { planning: 5, coding: 5, reasoning: 5 },
+      pricing: { input: 10, output: 20, cacheRead: 1, cacheWrite: 12.5 },
+    },
+    'acme::planner-2': { grades: { planning: 4, coding: 5, reasoning: 5 } },
+    'other::worker-1': { grades: { coding: 5, reasoning: 5, planning: 1 } },
+    'meta::orchestrator-x': { grades: { planning: 5, coding: 5, reasoning: 5 }, pricing: { input: 2, output: 4 } },
+  },
+  roles: {
+    ORCHESTRATE: [{ provider: 'acme', model: 'planner-1' }],
+    EXECUTE: [{ provider: 'other', model: 'worker-1' }],
+    VALIDATE: [{ provider: 'acme', model: 'planner-2' }],
+  },
+}
+
+const FULL_HANDOFF = {
+  deliverables: ['auth handler', 'POST /login route'],
+  interfaceSpec: 'POST /login {user,pass} -> {token}',
+  verifyCriteria: ['returns 401 on a wrong password'],
+}
+
+const approx = (value, expected, tolerance = 1e-9) => Math.abs(Number(value) - expected) <= tolerance
+
+async function validateTask(h, taskId, verdict, note, tag = verdict) {
+  const sessionId = (await h.cardStatus(taskId))?.sessionId
+  const validatorId = `validator-${taskId}-${tag}`
+  await h.addSession(validatorId, { title: `Validator ${tag}` })
+  const assigned = await h.pipelineAction(sessionId, 'assign', { stage: 'VALIDATE', sessionId: validatorId })
+  const recorded = await h.pipelineAction(sessionId, 'verdict', { verdict, note })
+  return { assigned, recorded, validatorId }
+}
+
+function boardList(h, limit = 50) {
+  return h.hub.list({ kind: 'dsh/workspace_board', view: 'full', limit })
+}
+
+{
+  // B37: DAG metrics + critical path pure helper (Longest Path over estimate weights)
+  const tasks = [
+    { taskId: 'a', estimate: 3 },
+    { taskId: 'b', estimate: 2 },
+    { taskId: 'c' },
+    { taskId: 'd', estimate: 4 },
+  ]
+  const edges = [
+    { fromTaskId: 'a', toTaskId: 'c' },
+    { fromTaskId: 'b', toTaskId: 'c' },
+    { fromTaskId: 'c', toTaskId: 'd' },
+  ]
+  const metrics = dagMetrics(tasks, edges)
+  const path = criticalPath(tasks, edges)
+  const empty = dagMetrics([], [])
+  const twoRoots = dagMetrics([{ taskId: 'p' }, { taskId: 'q' }], [])
+  const selfLoop = dagMetrics([{ taskId: 's', estimate: 2 }], [{ fromTaskId: 's', toTaskId: 's' }])
+  const cyclic = dagMetrics([{ taskId: 'x' }, { taskId: 'y' }], [{ fromTaskId: 'x', toTaskId: 'y' }, { fromTaskId: 'y', toTaskId: 'x' }])
+  const unknownEdges = dagMetrics([{ taskId: 'm' }], [{ fromTaskId: 'm', toTaskId: 'ghost' }, { fromTaskId: 'm', toTaskId: 'm' }])
+  check('B37', metrics.order.join(',') === 'a,b,c,d'
+    && metrics.levels.a === 0 && metrics.levels.b === 0 && metrics.levels.c === 1 && metrics.levels.d === 2
+    && metrics.maxParallelism === 2
+    && metrics.criticalPath.taskIds.join(',') === 'a,c,d'
+    && metrics.criticalPath.totalWeight === 8 && metrics.criticalPath.length === 3
+    && path.taskIds.join(',') === 'a,c,d'
+    && empty.maxParallelism === 0 && empty.order.length === 0 && empty.criticalPath.length === 0
+    && twoRoots.maxParallelism === 2 && twoRoots.criticalPath.taskIds.join(',') === 'p' && twoRoots.criticalPath.totalWeight === 1
+    && selfLoop.criticalPath.taskIds.join(',') === 's'
+    && cyclic.order.length === 2
+    && unknownEdges.order.join(',') === 'm' && unknownEdges.criticalPath.length === 1,
+  JSON.stringify({ order: metrics.order, levels: metrics.levels, maxParallelism: metrics.maxParallelism, criticalPath: metrics.criticalPath, cyclic: cyclic.order }))
+  h37Dispose: {
+    // no harness in this block
+  }
+
+  // B38: meta-orchestrator route resolution (override → roles.ORCHESTRATE[0] → best planning grade → null)
+  const norm = {
+    currency: 'USD',
+    models: {
+      'acme::planner-1': { provider: 'acme', model: 'planner-1', grades: { planning: 4 } },
+      'acme::planner-2': { provider: 'acme', model: 'planner-2', grades: { planning: 5 } },
+      'other::worker': { provider: 'other', model: 'worker', grades: { coding: 5 } },
+    },
+    roles: { ORCHESTRATE: [{ provider: 'acme', model: 'planner-1', reasoningEffort: 'high' }] },
+  }
+  const override = orchestratorRoute(norm, { provider: 'meta', model: 'orchestrator-x', reasoningEffort: 'medium' })
+  const fallback = orchestratorRoute(norm, null)
+  const grades = orchestratorRoute({ models: norm.models, roles: {} }, null)
+  const none = orchestratorRoute({ models: { 'x::y': { provider: 'x', model: 'y', grades: { coding: 5 } } }, roles: {} }, null)
+  const nothing = orchestratorRoute(undefined, undefined)
+  const invalidOverride = orchestratorRoute(norm, { provider: 'meta', model: '' })
+  check('B38', override?.source === 'override' && override?.provider === 'meta' && override?.model === 'orchestrator-x' && override?.reasoningEffort === 'medium'
+    && fallback?.source === 'default' && fallback?.provider === 'acme' && fallback?.model === 'planner-1' && fallback?.reasoningEffort === 'high'
+    && grades?.provider === 'acme' && grades?.model === 'planner-2' && grades?.source === 'default'
+    && none === null && nothing === null
+    && invalidOverride?.provider === 'acme' && invalidOverride?.model === 'planner-1',
+  JSON.stringify({ override, fallback, grades, none, invalidOverride }))
+}
+
+{
+  // B39–B43: request_plan, orchestrator task/edge creation, contract lock gate,
+  // and the default human-approval flow.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.addSession('orch-explicit', { title: 'Explicit orchestrator' })
+
+  const conf1 = await h.configure({ metaOrchestratorModel: { provider: 'acme', model: 'planner-2', reasoningEffort: 'high' } })
+  const st1 = await h.boardStatus()
+  const badModel = await h.configure({ metaOrchestratorModel: { provider: '', model: 'm' } })
+  const badField = await h.configure({ metaOrchestratorModel: { provider: 'acme', model: 'planner-1', extra: true } })
+  const badSession = await h.configure({ metaOrchestratorSessionId: 42 })
+  const conf2 = await h.configure({ metaOrchestratorModel: null, metaOrchestratorSessionId: 'orch-explicit' })
+  const st2 = await h.boardStatus()
+  const spec2 = (await h.hub.get(makeUri('workspace_board', 'ws-1'), { view: 'full' }))?.data?.spec
+  check('B39', conf1.ok === true && conf1.data.changed.includes('metaOrchestratorModel')
+    && st1?.metaOrchestrator?.bound === false && st1?.metaOrchestrator?.status === 'unbound'
+    && st1?.metaOrchestrator?.model?.source === 'override' && st1?.metaOrchestrator?.model?.provider === 'acme'
+    && st1?.metaOrchestrator?.model?.model === 'planner-2' && st1?.metaOrchestrator?.model?.reasoningEffort === 'high'
+    && st1?.metaOrchestrator?.routeSource === 'override'
+    && st1?.metaOrchestrator?.overrideModel?.model === 'planner-2'
+    && badModel.ok === false && badModel.code === 'INVALID_ARGUMENT'
+    && badField.ok === false && badField.code === 'INVALID_ARGUMENT'
+    && badSession.ok === false && badSession.code === 'INVALID_ARGUMENT'
+    && conf2.ok === true && conf2.data.changed.includes('metaOrchestratorSessionId') && conf2.data.changed.includes('metaOrchestratorModel')
+    && st2?.metaOrchestrator?.bound === true && st2?.metaOrchestrator?.sessionId === 'orch-explicit'
+    && st2?.metaOrchestrator?.status === 'ready'
+    && st2?.metaOrchestrator?.model?.source === 'default' && st2?.metaOrchestrator?.model?.provider === 'acme'
+    && st2?.metaOrchestrator?.model?.model === 'planner-1' && st2?.metaOrchestrator?.overrideModel === null
+    && spec2?.metaOrchestratorSessionId === 'orch-explicit' && spec2?.metaOrchestratorModel === null,
+  JSON.stringify({ c1: conf1.data?.changed, m1: st1?.metaOrchestrator, bad: [badModel.code, badField.code, badSession.code], m2: st2?.metaOrchestrator, spec2 }))
+
+  // clear the explicit binding before B40 to exercise automatic session creation
+  await h.configure({ metaOrchestratorSessionId: null })
+
+  // B40: request_plan creates/binds the orchestrator session, selects the route and prompts
+  const badGoal = await h.boardAction('request_plan', { goal: '   ' })
+  const req = await h.boardAction('request_plan', { goal: 'Ship the login feature' })
+  const s40 = await h.boardStatus()
+  const prompt40 = h.prompts[0]
+  const promptText40 = promptTextOf(prompt40)
+  const again = await h.boardAction('request_plan', { goal: 'Another goal' })
+  check('B40', badGoal.ok === false && badGoal.code === 'INVALID_ARGUMENT'
+    && req.ok === true && /^plan-[0-9a-f]{10}$/.test(req.data.planId)
+    && req.data.status === 'planning' && req.data.goal === 'Ship the login feature'
+    && req.data.modelRoute?.provider === 'acme' && req.data.modelRoute?.model === 'planner-1' && req.data.modelRoute?.source === 'default'
+    && h.created.length === 1 && h.created[0].sessionId === req.data.sessionId && h.created[0].cwd === repoPath
+    && h.attached.includes(req.data.sessionId)
+    && h.modelSelections.length === 1 && h.modelSelections[0].sessionId === req.data.sessionId
+    && h.modelSelections[0].route?.provider === 'acme' && h.modelSelections[0].route?.model === 'planner-1'
+    && h.prompts.length === 1 && prompt40.sessionId === req.data.sessionId
+    && promptText40.includes('[Workspace Meta-Orchestrator]')
+    && promptText40.includes('Workspace: ws-1') && promptText40.includes('Goal: Ship the login feature')
+    && promptText40.includes('Task isolation') && promptText40.includes('repository-relative paths')
+    && promptText40.includes('never include the workspace base checkout absolute path')
+    && promptText40.includes('pending human approval') && promptText40.includes('submit_plan')
+    && promptText40.includes('Forbidden') && promptText40.includes('accept_and_merge')
+    && s40?.plan?.planId === req.data.planId && s40?.plan?.status === 'planning' && s40?.plan?.pending === false
+    && s40?.metaOrchestrator?.bound === true && s40?.metaOrchestrator?.sessionId === req.data.sessionId
+    && s40?.metaOrchestrator?.status === 'planning' && s40?.metaOrchestrator?.lastGoal === 'Ship the login feature'
+    && s40?.metaOrchestrator?.model?.provider === 'acme' && s40?.metaOrchestrator?.model?.source === 'default'
+    && again.ok === false && again.code === 'CONFLICT' && /already preparing a plan/i.test(again.message ?? ''),
+  JSON.stringify({ req: req.data, created: h.created.length, attached: h.attached, promptHead: promptText40.slice(0, 90), again: again.code, meta: s40?.metaOrchestrator?.status }))
+
+  // B41: orchestrator builds the DAG (cards + edges); plan tracking, aggregates and cycle guards
+  const aRes = await h.createTask({ title: 'Build auth API', goal: 'POST /login returns a token', priority: 5, estimate: 3 }, AI)
+  const bRes = await h.createTask({ title: 'Build session store', goal: 'persist tokens per user', priority: 1, estimate: 2 }, AI)
+  const cRes = await h.createTask({ title: 'Integrate auth flow', goal: 'login page calls auth API', priority: 0, estimate: 1 }, AI)
+  const aId = aRes.data.id
+  const bId = bRes.data.id
+  const cId = cRes.data.id
+  const e1Res = await h.createEdge(aId, cId, FULL_HANDOFF, AI)
+  const e1Id = e1Res.data?.id
+  const aCard = await h.cardStatus(aId)
+  const bCard = await h.cardStatus(bId)
+  const cCard = await h.cardStatus(cId)
+  const aContract = (await h.cardStatus(aId))?.validateContract
+  const planTask = await h.boardStatus()
+  const cycle = await h.createEdge(cId, aId, FULL_HANDOFF, AI)
+  const duplicate = await h.createEdge(aId, cId, FULL_HANDOFF, AI)
+  const selfEdge = await h.createEdge(aId, aId, {}, AI)
+  const aiAccept = await h.acceptMerge(aId, AI)
+  const aiApprove = await h.boardAction('approve_plan', {}, AI)
+  const aiEmergency = await h.boardAction('emergency_stop_all', {}, AI)
+  check('B41', aRes.ok === true && bRes.ok === true && cRes.ok === true
+    && aCard?.createdBy === 'meta_orchestrator' && bCard?.createdBy === 'meta_orchestrator' && cCard?.createdBy === 'meta_orchestrator'
+    && aCard?.planId === req.data.planId && aCard?.planApproved === false && aCard?.column === 'backlog'
+    && aCard?.estimate === 3 && bCard?.estimate === 2 && cCard?.estimate === 1
+    && e1Res.ok === true && /^edge-[0-9a-f]{10}$/.test(e1Id ?? '')
+    && aContract?.output?.includes('auth handler') && aContract?.output?.includes('POST /login route')
+    && aContract?.acceptance?.includes('returns 401 on a wrong password')
+    && aContract?.input?.includes('POST /login {user,pass} -> {token}')
+    && Object.keys(cCard?.validateContract ?? {}).length === 0
+    && planTask?.plan?.taskIds?.length === 3 && planTask?.plan?.edgeIds?.includes(e1Id)
+    && planTask?.dagOrder?.length === 3
+    && planTask?.criticalPath?.taskIds?.join(',') === [aId, cId].join(',')
+    && planTask?.criticalPath?.totalWeight === 4 && planTask?.maxParallelism === 2
+    && cycle.ok === false && cycle.code === 'PRECONDITION_FAILED' && /dependency cycle/i.test(cycle.message ?? '')
+    && duplicate.ok === false && duplicate.code === 'CONFLICT'
+    && selfEdge.ok === false && selfEdge.code === 'INVALID_ARGUMENT'
+    && aiAccept.ok === false && aiAccept.code === 'PERMISSION_DENIED'
+    && aiApprove.ok === false && aiApprove.code === 'PERMISSION_DENIED'
+    && aiEmergency.ok === false && aiEmergency.code === 'PERMISSION_DENIED',
+  JSON.stringify({ aCard: [aCard?.createdBy, aCard?.planId, aCard?.estimate, aCard?.column], e1: e1Id, contract: aContract, cContract: cCard?.validateContract, plan: planTask?.plan?.taskIds, cycle: [cycle.code, cycle.message], dup: duplicate.code, self: selfEdge.code, ai: [aiAccept.code, aiApprove.code, aiEmergency.code] }))
+
+  // B42: submit_plan enforces locked, non-empty contracts; locking + contract edits sync upstream
+  const e2Res = await h.createEdge(bId, cId, {}, AI)
+  const e2Id = e2Res.data?.id
+  const unlockedSubmit = await h.boardAction('submit_plan', {}, AI)
+  const lock1 = await h.invoke(h.edgeUri(e1Id), 'lock', {}, AI)
+  const lock2 = await h.invoke(h.edgeUri(e2Id), 'lock', {}, AI)
+  const emptySubmit = await h.boardAction('submit_plan', {}, AI)
+  const unlock2 = await h.invoke(h.edgeUri(e2Id), 'unlock', {}, AI)
+  const contractPatch = await h.hub.update(h.edgeUri(e2Id), {
+    handoffContract: {
+      deliverables: ['session store module'],
+      interfaceSpec: 'issue tokens via session store',
+      verifyCriteria: ['token validated on each request'],
+    },
+  }, AI)
+  const relock2 = await h.invoke(h.edgeUri(e2Id), 'lock', {}, AI)
+  const aCard2 = await h.cardStatus(aId)
+  const bCard2 = await h.cardStatus(bId)
+  const cCard2 = await h.cardStatus(cId)
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const afterSubmit = await h.boardStatus()
+  check('B42', unlockedSubmit.ok === false && unlockedSubmit.code === 'PRECONDITION_FAILED'
+    && /is not locked/i.test(unlockedSubmit.message ?? '')
+    && Array.isArray(unlockedSubmit.details?.unlocked) && unlockedSubmit.details.unlocked.includes(e1Id) && unlockedSubmit.details.unlocked.includes(e2Id)
+    && lock1.ok === true && lock1.data?.lockedBy === 'meta_orchestrator'
+    && lock2.ok === true && lock2.data?.lockedBy === 'meta_orchestrator'
+    && emptySubmit.ok === false && emptySubmit.code === 'PRECONDITION_FAILED'
+    && /is empty/i.test(emptySubmit.message ?? '')
+    && Array.isArray(emptySubmit.details?.empty) && emptySubmit.details.empty.join(',') === e2Id
+    && unlock2.ok === true && unlock2.data?.locked === false
+    && contractPatch.ok === true && contractPatch.data?.changed?.includes('handoffContract')
+    && relock2.ok === true && relock2.data?.lockedBy === 'meta_orchestrator'
+    && aCard2?.validateContract?.output?.includes('auth handler') && aCard2?.validateContract?.output?.includes('POST /login route')
+    && aCard2?.validateContract?.output?.includes('session store module') === false
+    && bCard2?.validateContract?.acceptance?.includes('token validated on each request')
+    && bCard2?.validateContract?.output?.includes('session store module')
+    && bCard2?.validateContract?.input?.includes('issue tokens via session store')
+    && Object.keys(cCard2?.validateContract ?? {}).length === 0
+    && submit.ok === true && submit.data?.pending === true && submit.data?.autoStarted === false
+    && submit.data?.plan?.status === 'pending'
+    && h.created.length === 1
+    && afterSubmit?.metaOrchestrator?.status === 'awaiting_approval'
+    && afterSubmit?.orchestratorEvents?.length === 0,
+  JSON.stringify({ unlocked: unlockedSubmit.details, lock: [lock1.data?.lockedBy, lock2.data?.lockedBy, lock1.code, lock2.code], empty: emptySubmit.details, unlock: unlock2.data, patch: contractPatch.data?.changed ?? contractPatch.data, contractA: aCard2?.validateContract, contractB: bCard2?.validateContract, submit: submit.data?.plan?.status, events: afterSubmit?.orchestratorEvents?.length }))
+
+  // B43: default mode parks the plan; a human approves; approved plan starts dependency-ready roots by priority
+  const plan43 = afterSubmit?.plan
+  const aiApprove43 = await h.boardAction('approve_plan', {}, AI)
+  const aiDismiss43 = await h.boardAction('dismiss_plan', {}, AI)
+  const approve = await h.boardAction('approve_plan', {}, HUMAN)
+  const afterApprove = await h.boardStatus()
+  const aAfter = await h.cardStatus(aId)
+  const bAfter = await h.cardStatus(bId)
+  const cAfter = await h.cardStatus(cId)
+  const approveAgain = await h.boardAction('approve_plan', {}, HUMAN)
+  const lateDismiss = await h.boardAction('dismiss_plan', {}, HUMAN)
+  check('B43', plan43?.pending === true && plan43?.summary?.taskCount === 3 && plan43?.summary?.edgeCount === 2
+    && plan43?.summary?.maxParallelism === 2
+    && plan43?.summary?.criticalPath?.taskIds?.join(',') === [aId, cId].join(',')
+    && plan43?.summary?.criticalPath?.totalWeight === 4
+    && plan43?.summary?.risks?.length === 0
+    && plan43?.summary?.lockedContracts === 2 && plan43?.summary?.totalContracts === 2
+    && plan43?.summary?.wipLimit === 3 && plan43?.summary?.autopilot === false
+    && plan43?.criticalPath?.taskIds?.join(',') === [aId, cId].join(',')
+    && plan43?.taskCount === 3 && plan43?.edgeCount === 2
+    && aiApprove43.ok === false && aiApprove43.code === 'PERMISSION_DENIED'
+    && aiDismiss43.ok === false && aiDismiss43.code === 'PERMISSION_DENIED'
+    && approve.ok === true && approve.data?.approved === true
+    && approve.data?.plan?.status === 'approved' && approve.data?.plan?.pending === false
+    && approve.data?.plan?.decidedBy === 'human'
+    && approve.data?.downstream?.started?.length === 2 && approve.data?.downstream?.queued?.length === 0
+    && approve.data?.downstream?.failed?.length === 0
+    && approve.data?.downstream?.started?.map(item => item.taskId).join(',') === [aId, bId].join(',')
+    && h.created.length === 3
+    && aAfter?.column === 'running' && aAfter?.sessionId !== null && aAfter?.planApproved === true
+    && bAfter?.column === 'running' && bAfter?.sessionId !== null
+    && cAfter?.column === 'backlog' && cAfter?.sessionId === null && cAfter?.planApproved === true
+    && afterApprove?.plan?.status === 'approved' && afterApprove?.metaOrchestrator?.status === 'running'
+    && afterApprove?.columns?.running === 2 && afterApprove?.columns?.backlog === 1
+    && approveAgain.ok === true && approveAgain.data?.alreadyApproved === true && approveAgain.data?.downstream?.started?.length === 0
+    && lateDismiss.ok === false && lateDismiss.code === 'PRECONDITION_FAILED'
+    && h.prompts.filter(prompt => promptTextOf(prompt).includes('[Workspace Meta-Orchestrator]')).length === 1,
+  JSON.stringify({ summary: plan43?.summary, approve: [approve.data?.plan?.status, approve.data?.downstream?.started?.map(i => i.taskId)], after: { a: aAfter?.column, b: bAfter?.column, c: cAfter?.column }, created: h.created.length, again: approveAgain.data?.alreadyApproved, lateDismiss: lateDismiss.code }))
+  h.dispose()
+}
+
+{
+  // B44: autopilot starts dependency-ready roots as soon as the plan is submitted
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.configure({ autopilot: true })
+  const req = await h.boardAction('request_plan', { goal: 'Ship autopilot release' })
+  const r1 = (await h.createTask({ title: 'Parallel branch A', goal: 'A result', priority: 1, estimate: 4 }, AI)).data.id
+  const r2 = (await h.createTask({ title: 'Parallel branch B', goal: 'B result', priority: 9, estimate: 2 }, AI)).data.id
+  const d = (await h.createTask({ title: 'Merge branches', goal: 'combined result', priority: 0, estimate: 1 }, AI)).data.id
+  const e1 = (await h.createEdge(r1, d, FULL_HANDOFF, AI)).data.id
+  const e2 = (await h.createEdge(r2, d, FULL_HANDOFF, AI)).data.id
+  await h.invoke(h.edgeUri(e1), 'lock', {}, AI)
+  await h.invoke(h.edgeUri(e2), 'lock', {}, AI)
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const st = await h.boardStatus()
+  const c1 = await h.cardStatus(r1)
+  const c2 = await h.cardStatus(r2)
+  const cd = await h.cardStatus(d)
+  check('B44', req.ok === true && submit.ok === true && submit.data?.autoStarted === true
+    && submit.data?.plan?.status === 'auto_started' && submit.data?.plan?.pending === false
+    && submit.data?.plan?.decidedBy === 'auto'
+    && submit.data?.downstream?.started?.length === 2
+    && submit.data?.downstream?.started?.map(item => item.taskId).join(',') === [r2, r1].join(',')
+    && submit.data?.plan?.summary?.criticalPath?.taskIds?.join(',') === [r1, d].join(',')
+    && submit.data?.plan?.summary?.criticalPath?.totalWeight === 5
+    && h.created.length === 3
+    && c1?.column === 'running' && c1?.sessionId !== null
+    && c2?.column === 'running' && c2?.sessionId !== null
+    && cd?.column === 'backlog' && cd?.sessionId === null && cd?.planApproved === true
+    && st?.columns?.running === 2 && st?.columns?.backlog === 1
+    && st?.metaOrchestrator?.status === 'running' && st?.plan?.status === 'auto_started'
+    && h.prompts.filter(prompt => promptTextOf(prompt).includes('[Workspace Meta-Orchestrator]')).length === 1,
+  JSON.stringify({ started: submit.data?.downstream?.started?.map(i => i.taskId), cp: submit.data?.plan?.summary?.criticalPath, created: h.created.length, cols: st?.columns, meta: st?.metaOrchestrator?.status }))
+  h.dispose()
+}
+
+{
+  // B45: human approval respects wipLimit + priority; accept_and_merge auto-starts the queued successor
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.configure({ wipLimit: 1 })
+  await h.boardAction('request_plan', { goal: 'Ship wip-limited release' })
+  const p1 = (await h.createTask({ title: 'Auth API', goal: 'POST /login works', priority: 9, estimate: 2 }, AI)).data.id
+  const p2 = (await h.createTask({ title: 'Session store', goal: 'persist tokens', priority: 5, estimate: 2 }, AI)).data.id
+  const p3 = (await h.createTask({ title: 'Integrate UI', goal: 'login page uses API', priority: 0, estimate: 1 }, AI)).data.id
+  const edge = (await h.createEdge(p1, p3, FULL_HANDOFF, AI)).data.id
+  await h.invoke(h.edgeUri(edge), 'lock', {}, AI)
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const approve = await h.boardAction('approve_plan', {}, HUMAN)
+  const s45 = await h.boardStatus()
+  const dbg45 = { cols: s45?.columns, wip: [s45?.wipCount, s45?.wipLimit], ids: s45?.taskIdsByColumn, cards: (await h.cards()).map(c => [c.id, c.status?.taskId, c.status?.column, c.status?.legacy, c.status?.queued, c.status?.queueReason, c.status?.title]), downstream: approve.data?.downstream }
+  const c1 = await h.cardStatus(p1)
+  const c2 = await h.cardStatus(p2)
+  const c3 = await h.cardStatus(p3)
+  const merges = await validateTask(h, p1, 'pass', 'API reviewed', 'pass')
+  const accepted = await h.acceptMerge(p1)
+  const s45b = await h.boardStatus()
+  const c2After = await h.cardStatus(p2)
+  const c3After = await h.cardStatus(p3)
+  const c1After = await h.cardStatus(p1)
+  check('B45', submit.ok === true && submit.data?.pending === true
+    && approve.ok === true && approve.data?.approved === true
+    && approve.data?.downstream?.started?.length === 1 && approve.data?.downstream?.started?.[0]?.taskId === p1
+    && approve.data?.downstream?.queued?.length === 1 && approve.data?.downstream?.queued?.[0]?.taskId === p2
+    && approve.data?.downstream?.failed?.length === 0
+    && s45?.wipCount === 1 && s45?.columns?.running === 1 && s45?.columns?.ready_queued === 1 && s45?.columns?.backlog === 1
+    && c1?.column === 'running' && c2?.column === 'ready_queued' && c2?.queued === true && c2?.queueReason === 'wip_limit' && c2?.sessionId === null
+    && c3?.column === 'backlog' && c3?.queued === false && c3?.sessionId === null
+    && merges.recorded.ok === true && accepted.ok === true && accepted.data?.merged === true
+    && accepted.data?.downstream?.started?.length === 1 && accepted.data?.downstream?.started?.[0]?.taskId === p2
+    && accepted.data?.downstream?.queued?.length === 1 && accepted.data?.downstream?.queued?.[0]?.taskId === p3
+    && c1After?.column === 'archived' && c1After?.merged === true
+    && c2After?.column === 'running' && c2After?.sessionId !== null && c2After?.queued === false
+    && c3After?.column === 'ready_queued' && c3After?.queued === true && c3After?.queueReason === 'wip_limit' && c3After?.sessionId === null
+    && s45b?.wipCount === 1 && s45b?.columns?.running === 1 && s45b?.columns?.ready_queued === 1 && s45b?.columns?.backlog === 0
+    && h.created.length === 3,
+  JSON.stringify({ approve: { started: approve.data?.downstream?.started?.map(i => i.taskId), queued: approve.data?.downstream?.queued }, cols: s45?.columns, accept: { started: accepted.data?.downstream?.started?.map(i => i.taskId), queued: accepted.data?.downstream?.queued }, after: { p2: c2After?.column, p3: [c3After?.column, c3After?.queueReason] }, created: h.created.length }))
+  h.dispose()
+}
+
+{
+  // B46: dismiss_plan parks the plan; a new plan can be requested and only its cards are approved
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.boardAction('request_plan', { goal: 'First draft' })
+  const t1 = (await h.createTask({ title: 'Draft card', goal: 'first attempt', priority: 5 }, AI)).data.id
+  const submit1 = await h.boardAction('submit_plan', {}, AI)
+  const dismissed = await h.boardAction('dismiss_plan', {}, HUMAN)
+  const dismissedAgain = await h.boardAction('dismiss_plan', {}, HUMAN)
+  const approveAfterDismiss = await h.boardAction('approve_plan', {}, HUMAN)
+  const submitAfterDismiss = await h.boardAction('submit_plan', {}, AI)
+  const stDismissed = await h.boardStatus()
+  const req2 = await h.boardAction('request_plan', { goal: 'Second plan' })
+  const t2 = (await h.createTask({ title: 'Second card', goal: 'second attempt', priority: 7 }, AI)).data.id
+  const submit2 = await h.boardAction('submit_plan', {}, AI)
+  const approve2 = await h.boardAction('approve_plan', {}, HUMAN)
+  const c1 = await h.cardStatus(t1)
+  const c2 = await h.cardStatus(t2)
+  check('B46', submit1.ok === true && submit1.data?.pending === true && t1 !== t2
+    && dismissed.ok === true && dismissed.data?.dismissed === true && dismissed.data?.plan?.status === 'dismissed'
+    && dismissed.data?.plan?.decidedBy === 'human'
+    && dismissedAgain.ok === true && dismissedAgain.data?.alreadyDismissed === true
+    && stDismissed?.plan?.status === 'dismissed' && stDismissed?.plan?.pending === false
+    && approveAfterDismiss.ok === false && approveAfterDismiss.code === 'PRECONDITION_FAILED'
+    && /not pending approval/i.test(approveAfterDismiss.message ?? '')
+    && submitAfterDismiss.ok === false && submitAfterDismiss.code === 'PRECONDITION_FAILED' && /dismissed/i.test(submitAfterDismiss.message ?? '')
+    && req2.ok === true && req2.data?.planId !== submit1.data?.plan?.planId && req2.data?.status === 'planning'
+    && submit2.ok === true && submit2.data?.pending === true
+    && submit2.data?.plan?.taskIds?.join(',') === t2
+    && approve2.ok === true && approve2.data?.downstream?.started?.length === 1 && approve2.data?.downstream?.started?.[0]?.taskId === t2
+    && c1?.column === 'backlog' && c1?.planApproved === false && c1?.sessionId === null
+    && c2?.column === 'running' && c2?.planApproved === true && c2?.planId === req2.data.planId
+    && h.created.length === 2,
+  JSON.stringify({ submit1: submit1.data?.plan?.status, dismissed: dismissed.data?.plan?.status, again: dismissedAgain.data?.alreadyDismissed, approveAfter: approveAfterDismiss.code, submitAfter: submitAfterDismiss.message, req2: req2.data?.status, approve2: approve2.data?.downstream?.started?.map(i => i.taskId), c1: [c1?.column, c1?.planApproved], c2: [c2?.column, c2?.planId === req2.data?.planId], created: h.created.length }))
+  h.dispose()
+}
+
+{
+  // B47–B48: orchestrator usage counts toward the workspace ledger (and can exhaust it),
+  // budget reset/recovery starts queued tasks, and validation/rework events reach the orchestrator.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.configure({ autopilot: true, workspaceBudget: { maxCost: 0.001, maxFreshTokens: 100 } })
+  const req = await h.boardAction('request_plan', { goal: 'Compound demand with orchestrator cost' })
+  const orchId = req.data.sessionId
+
+  // B47 part 1: orchestrator event usage alone exceeds the tiny workspace budget
+  h.pushEvents(orchId, [assistantEvent({ inputTokens: 100, outputTokens: 50, source: { provider: 'acme', model: 'planner-1' } })])
+  const u1 = await h.boardStatus()
+  const pRes = await h.createTask({ title: 'Prep payload', goal: 'prepare payload', priority: 2, estimate: 1 }, AI)
+  const qRes = await h.createTask({ title: 'Prep schema', goal: 'prepare schema', priority: 1, estimate: 1 }, AI)
+  const pId = pRes.data.id
+  const qId = qRes.data.id
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const createdAfterSubmit = h.created.length
+  const pausedStatus = await h.boardStatus()
+  const cp = await h.cardStatus(pId)
+  const cq = await h.cardStatus(qId)
+  const raised = await h.configure({ workspaceBudget: { maxCost: 2, maxFreshTokens: 100000 }, resetBudgetUsed: true })
+  const resumed = await h.boardAction('resume_all', {}, HUMAN)
+  const running = await h.boardStatus()
+  h.pushEvents(orchId, [assistantEvent({ inputTokens: 200, outputTokens: 0, source: { provider: 'acme', model: 'planner-1' } })])
+  const u2 = await h.boardStatus()
+  check('B47', u1?.budget?.costUsed === 0.002 && u1?.budget?.freshTokensUsed === 150
+    && u1?.budget?.orchestrator?.costUsed === 0.002 && u1?.budget?.orchestrator?.freshTokensUsed === 150
+    && u1?.budget?.costExceeded === true && u1?.budget?.tokensExceeded === true && u1?.budget?.exceeded === true
+    && u1?.metaOrchestrator?.usage?.costUsed === 0.002 && u1?.metaOrchestrator?.usage?.freshTokensUsed === 150
+    && submit.ok === true && submit.data?.autoStarted === true
+    && submit.data?.downstream?.started?.length === 0 && submit.data?.downstream?.queued?.length === 2
+    && submit.data?.downstream?.queued?.map(item => item.taskId).sort().join(',') === [pId, qId].sort().join(',')
+    && submit.data?.downstream?.queued?.every(item => item.reason === 'budget')
+    && pausedStatus?.paused === true && pausedStatus?.pausedBy === 'auto' && pausedStatus?.budgetPaused === true
+    && pausedStatus?.pauseReason === 'workspace budget exhausted'
+    && pausedStatus?.plan?.status === 'auto_started' && pausedStatus?.plan?.pending === false
+    && cp?.column === 'ready_queued' && cp?.queued === true && cp?.queueReason === 'budget' && cp?.sessionId === null
+    && cq?.column === 'ready_queued' && cq?.queued === true && cq?.queueReason === 'budget' && cq?.sessionId === null
+    && createdAfterSubmit === 1
+    && raised.ok === true && raised.data?.changed?.includes('budgetBaseline')
+    && resumed.ok === true && resumed.data?.downstream?.started?.length === 2
+    && running?.paused === false && running?.budgetPaused === false && running?.budget?.costUsed === 0
+    && running?.budget?.freshTokensUsed === 0
+    && running?.budget?.baseline?.costUsed === 0.002 && running?.budget?.baseline?.freshTokensUsed === 150
+    && running?.budget?.orchestrator?.costUsed === 0.002 && running?.budget?.orchestrator?.freshTokensUsed === 150
+    && running?.columns?.running === 2
+    && u2?.budget?.costUsed === 0.002 && u2?.budget?.freshTokensUsed === 200
+    && u2?.budget?.orchestrator?.costUsed === 0.004 && u2?.budget?.orchestrator?.freshTokensUsed === 350
+    && u2?.metaOrchestrator?.usage?.freshTokensUsed === 350,
+  JSON.stringify({ u1: { cost: u1?.budget?.costUsed, fresh: u1?.budget?.freshTokensUsed, orch: u1?.budget?.orchestrator, exceeded: u1?.budget?.exceeded }, submit: submit.data?.downstream, paused: [pausedStatus?.paused, pausedStatus?.pausedBy, pausedStatus?.budgetPaused], created: h.created.length, resumed: resumed.data?.downstream?.started?.map(i => i.taskId), running: { paused: running?.paused, cost: running?.budget?.costUsed, fresh: running?.budget?.freshTokensUsed, base: running?.budget?.baseline, cols: running?.columns }, u2: { cost: u2?.budget?.costUsed, fresh: u2?.budget?.freshTokensUsed, orch: u2?.budget?.orchestrator } }))
+
+  // B48: send_back events are notified and deduplicated; round 2 adds rework_needed; pass then merges
+  const promptsBefore = h.prompts.length
+  await validateTask(h, pId, 'send_back', 'missing error cases', 'sb1')
+  const earlyAccept = await h.acceptMerge(pId)
+  const ev1 = await h.boardStatus()
+  const promptsAfterAccept = h.prompts.length
+  const eventPrompt1 = h.prompts.at(-1)
+  const earlyAgain = await h.acceptMerge(pId)
+  const ev2 = await h.boardStatus()
+  const promptsAfterFirst = h.prompts.length
+  await validateTask(h, pId, 'send_back', 'still missing error cases', 'sb2')
+  const secondAccept = await h.acceptMerge(pId)
+  const ev3 = await h.boardStatus()
+  const events3 = ev3?.orchestratorEvents ?? []
+  const eventPrompt2 = h.prompts.at(-1)
+  const passRes = await validateTask(h, pId, 'pass', 'error cases covered', 'pass')
+  const merged = await h.acceptMerge(pId)
+  const afterMerge = await h.boardStatus()
+  const pAfter = await h.cardStatus(pId)
+  check('B48', earlyAccept.ok === false && earlyAccept.code === 'PRECONDITION_FAILED'
+    && earlyAccept.details?.verdict === 'send_back'
+    && ev1?.orchestratorEvents?.length === 1
+    && ev1.orchestratorEvents[0].kind === 'validation_failed' && ev1.orchestratorEvents[0].taskId === pId
+    && ev1.orchestratorEvents[0].round === 1
+    && ev1.orchestratorEvents[0].message.includes('missing error cases')
+    && ev1.orchestratorEvents[0].message.includes('round 1')
+    && ev1.orchestratorEvents[0].notifiedAt !== null && ev1.orchestratorEvents[0].notifyError === undefined
+    && ev1.orchestratorEvents[0].key === `validation_failed:${pId}:1`
+    && promptsAfterAccept === promptsBefore + 1
+    && promptTextOf(eventPrompt1).includes('[Workspace orchestrator event]')
+    && promptTextOf(eventPrompt1).includes('validation_failed') && promptTextOf(eventPrompt1).includes('Prep payload')
+    && promptTextOf(eventPrompt1).includes('missing error cases')
+    && earlyAgain.ok === false && earlyAgain.code === 'PRECONDITION_FAILED'
+    && ev2?.orchestratorEvents?.length === 1 && promptsAfterFirst === promptsAfterAccept
+    && secondAccept.ok === false && secondAccept.code === 'PRECONDITION_FAILED'
+    && events3.length === 3
+    && events3.map(record => record.kind).sort().join(',') === ['rework_needed', 'validation_failed', 'validation_failed'].sort().join(',')
+    && events3.find(record => record.kind === 'validation_failed' && record.round === 2)?.key === `validation_failed:${pId}:2`
+    && events3.find(record => record.kind === 'rework_needed')?.round === 2
+    && events3.find(record => record.kind === 'rework_needed')?.message.includes('rework round 2')
+    && events3.every(record => record.notifiedAt !== null)
+    && h.prompts.length === promptsBefore + 3
+    && promptTextOf(eventPrompt2).includes('rework_needed')
+    && passRes.recorded.ok === true && merged.ok === true && merged.data?.merged === true
+    && pAfter?.column === 'archived' && pAfter?.merged === true
+    && afterMerge?.orchestratorEvents?.length === 3
+    && afterMerge?.metaOrchestrator?.sessionId === orchId,
+  JSON.stringify({ early: [earlyAccept.code, earlyAccept.details, earlyAccept.message], events1: ev1?.orchestratorEvents?.map(r => [r.kind, r.round, r.key, r.notifiedAt !== null]), again: ev2?.orchestratorEvents?.length, prompts: h.prompts.length - promptsBefore, events3: events3.map(r => [r.kind, r.round, r.key]), merged: [merged.ok, merged.data?.merged], pAfter: pAfter?.column }))
+  h.dispose()
+}
+
+{
+  // B49: a merge conflict notifies the orchestrator with the conflicting files
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  commitFile(repoPath, 'shared.txt', 'base\n', 'add shared file')
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.configure({ autopilot: true })
+  await h.boardAction('request_plan', { goal: 'Ship conflicting branches' })
+  const aId = (await h.createTask({ title: 'Branch A', goal: 'edit shared', priority: 2, estimate: 2 }, AI)).data.id
+  const bId = (await h.createTask({ title: 'Branch B', goal: 'independent work', priority: 1, estimate: 1 }, AI)).data.id
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const wtA = join(h.worktreeRoot, 'ws-1', aId)
+  commitFile(wtA, 'shared.txt', 'branch change\n', 'branch edits shared')
+  commitFile(repoPath, 'shared.txt', 'main change\n', 'main edits shared')
+  await validateTask(h, aId, 'pass', 'branch reviewed', 'pass')
+  const promptsBefore = h.prompts.length
+  const conflict = await h.acceptMerge(aId)
+  const st = await h.boardStatus()
+  const events = st?.orchestratorEvents ?? []
+  const card = await h.cardStatus(aId)
+  const prompt = h.prompts.at(-1)
+  check('B49', submit.ok === true && submit.data?.autoStarted === true && submit.data?.downstream?.started?.length === 2
+    && events.length === 1 && events[0].kind === 'merge_conflict' && events[0].taskId === aId
+    && events[0].message.includes('conflicted') && events[0].message.includes('shared.txt')
+    && events[0].message.includes('pm/task-')
+    && events[0].notifiedAt !== null
+    && /^merge_conflict:/.test(events[0].key)
+    && h.prompts.length === promptsBefore + 1
+    && promptTextOf(prompt).includes('[Workspace orchestrator event]')
+    && promptTextOf(prompt).includes('merge_conflict') && promptTextOf(prompt).includes('Branch A')
+    && conflict.ok === false && conflict.code === 'CONFLICT' && conflict.retryable === false
+    && conflict.details?.conflictFiles?.includes('shared.txt')
+    && /conflicted/i.test(conflict.message ?? '') && /Resolve the conflict manually/i.test(conflict.hint ?? '')
+    && card?.column === 'human_review' && card?.worktree?.status === 'conflict'
+    && card?.worktree?.conflictFiles?.includes('shared.txt')
+    && git(repoPath, ['status', '--porcelain']) === ''
+    && git(repoPath, ['branch', '--list', `pm/task-${aId}`]).trim().length > 0,
+  JSON.stringify({ started: submit.data?.downstream?.started?.length, events: events.map(r => [r.kind, r.message, r.key]), prompts: h.prompts.length - promptsBefore, conflict: [conflict.code, conflict.retryable, conflict.details], wt: card?.worktree?.status, column: card?.column }))
+  h.dispose()
+}
+
+{
+  // B50: orchestrator session history — binding/replacing the orchestrator never
+  // turns an older or newly replaced orchestrator session into a legacy card.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  h.addSession('orch-old', { title: 'Old orchestrator', workspaceId: 'ws-1', lane: 'IDLE' })
+  const launched = await h.pipelineAction('orch-old', 'launch', { goal: 'Old orchestrator goal', mode: 'orchestrate', template: 'coding' })
+  const before = (await h.cards()).filter(matter => matter.status?.legacy === true)
+  await h.configure({ metaOrchestratorSessionId: 'orch-old' })
+  const bound = (await h.cards()).filter(matter => matter.status?.legacy === true)
+  const stBound = await h.boardStatus()
+  await h.configure({ metaOrchestratorSessionId: 'orch-new' })
+  const replaced = (await h.cards()).filter(matter => matter.status?.legacy === true)
+  const stReplaced = await h.boardStatus()
+  await h.configure({ metaOrchestratorSessionId: null })
+  const unbound = (await h.cards()).filter(matter => matter.status?.legacy === true)
+  const stUnbound = await h.boardStatus()
+  const again = await h.configure({ metaOrchestratorSessionId: 'orch-new' })
+  const stAgain = await h.boardStatus()
+  check('B50', launched.ok === true
+    && before.length === 1 && before[0].id === 'legacy:orch-old'
+    && bound.length === 0
+    && stBound?.metaOrchestrator?.bound === true && stBound?.metaOrchestrator?.sessionId === 'orch-old'
+    && replaced.length === 0 && stReplaced?.metaOrchestrator?.sessionId === 'orch-new'
+    && unbound.length === 0 && stUnbound?.metaOrchestrator?.bound === false
+    && again.ok === true && stAgain?.metaOrchestrator?.sessionId === 'orch-new'
+    && stAgain?.legacyTaskCount === 0,
+  JSON.stringify({
+    launched: launched.ok, before: before.map(m => m.id),
+    bound: bound.map(m => m.id), replaced: replaced.map(m => m.id), unbound: unbound.map(m => m.id),
+    ms: [stBound?.metaOrchestrator?.sessionId, stReplaced?.metaOrchestrator?.sessionId, stUnbound?.metaOrchestrator?.bound, stAgain?.metaOrchestrator?.sessionId],
+    legacyCount: stAgain?.legacyTaskCount,
+  }))
+  h.dispose()
 }
 
 // ── cleanup + summary ───────────────────────────────────────────────────────

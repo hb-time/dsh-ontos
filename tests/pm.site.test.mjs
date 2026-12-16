@@ -250,13 +250,13 @@ const ledgerGroups = ledger.filter(row => row.name !== '21 offline suites')
 const ledgerTotal = ledger.find(row => row.name === '21 offline suites')?.value
 const ledgerSum = ledgerGroups.reduce((sum, row) => sum + row.value, 0)
 check('S22', suiteCount === 21
-  && /<span class="stat-value">1,491<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
-  && /<span class="evidence-number">1,491<\/span>/.test(html)
-  && ledgerTotal === 1491 && ledgerSum === 1491
+  && /<span class="stat-value">1,529<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
+  && /<span class="evidence-number">1,529<\/span>/.test(html)
+  && ledgerTotal === 1529 && ledgerSum === 1529
   && ledgerGroups.length === 7
-  && ledger.find(row => row.name === 'Client & controls')?.value === 583
+  && ledger.find(row => row.name === 'Client & controls')?.value === 607
   && ledger.find(row => row.name === 'Pipeline & lanes')?.value === 342
-  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 303
+  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 317
   && html.includes('21 offline suites') && !html.includes('1,419') && !html.includes('20 offline suites') && !html.includes('1,386'),
   `suite count ${suiteCount}, ledger ${ledgerSum} = total ${ledgerTotal}`)
 
