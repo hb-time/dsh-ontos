@@ -50,6 +50,28 @@ const validWorkspaceId = value => typeof value === 'string' && value !== '' && v
 const zero = () => ({ costUsed: 0, freshTokensUsed: 0 })
 const round6 = value => Math.round((Number(value) || 0) * 1e6) / 1e6
 
+// Derived legacy cards used to print the whole pipeline goal as their title on
+// the board. Keep the full goal in `status.goal`, but give the card a compact
+// human title: a 《title》 mention when present, otherwise a cleaned first
+// sentence capped at 22 characters.
+const LEGACY_TITLE_MAX = 22
+const legacyCardTitle = (goal, fallback) => {
+  const raw = textOf(goal, 4000)
+  if (raw === '') return fallback
+  const book = raw.match(/《\s*([^》]{1,80}?)\s*》/)
+  if (book !== null && book[1].trim() !== '') return textOf(book[1].replace(/\s+/g, ' '), LEGACY_TITLE_MAX + 4)
+  const firstLine = raw.split(/\r?\n/).map(line => line.trim()).find(line => line !== '') ?? ''
+  const sentence = firstLine.split(/[。！？!?]|(?<=\.)\s/)[0] ?? firstLine
+  const cleaned = sentence
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/^[-*+]\s*/, '')
+    .replace(/[`*_>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (cleaned === '') return fallback
+  return cleaned.length > LEGACY_TITLE_MAX ? `${cleaned.slice(0, LEGACY_TITLE_MAX)}…` : cleaned
+}
+
 const DURATION_MS_MAX = 30 * 24 * 60 * 60 * 1000
 
 const cleanTimeoutMs = value => {
@@ -700,12 +722,16 @@ export function createBoardProviders(ctx, options = {}) {
 
   const legacyTaskOf = (root, hub) => {
     const pipe = root.matter?.status ?? pipeStatusOf(hub, root.rootId)
+    const explicit = textOf(pipe?.title, 200)
+    const goal = textOf(pipe?.goal, MAX_TEXT)
     return {
       taskId: `legacy:${root.rootId}`,
       rootSessionId: root.rootId,
       sessionId: root.rootId,
       workspaceId: root.workspaceId,
-      title: textOf(pipe?.goal, 200) || `Pipeline ${root.rootId}`,
+      title: explicit !== '' && explicit !== goal
+        ? explicit
+        : legacyCardTitle(goal, `Pipeline ${root.rootId}`),
       goal: pipe?.goal ?? '',
       template: pipe?.template ?? 'coding',
       mode: pipe?.mode ?? 'orchestrate',
@@ -752,6 +778,10 @@ export function createBoardProviders(ctx, options = {}) {
     const activeStage = pipe?.stages ? STAGES.find(stage => pipe.stages[stage]?.state === 'running')
       ?? (pipe.validation?.verdict === 'pass' ? 'HUMAN' : undefined)
       : undefined
+    const runningStages = pipe?.stages ? STAGES.filter(stage => pipe.stages[stage]?.state === 'running').length : 0
+    const activeMemberCount = task.sessionId && !task.mergedAt && !task.archivedAt
+      ? Math.max(1, runningStages)
+      : (task.starting === true ? 1 : 0)
     return {
       taskId: task.taskId,
       workspaceId: task.workspaceId,
@@ -781,6 +811,7 @@ export function createBoardProviders(ctx, options = {}) {
       paused: pipe?.paused === true,
       stageStates: pipe?.stages === undefined ? null : Object.fromEntries(STAGES.map(stage => [stage, pipe.stages[stage]?.state ?? 'idle'])),
       activeStage: activeStage ?? null,
+      activeMemberCount,
       validation: pipe?.validation ?? null,
       pipelineBudget: pipe?.budget ?? null,
       worktree: task.worktree ?? null,

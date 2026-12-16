@@ -1964,6 +1964,36 @@ function boardList(h, limit = 50) {
   h.dispose()
 }
 
+{
+  // B59: legacy cards clean long prompt goals into a short title while keeping
+  // the full goal, and task summaries expose an active member count.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath })
+  const longGoal = '请实现《蘑菇冒险 · Mushroom Quest》的关卡编辑器，并补齐地图导入、图层管理和触发器的全部细节'
+  h.addSession('legacy-title', { title: longGoal, workspaceId: 'ws-1', lane: 'IDLE' })
+  await h.hub.sync({}, { force: true })
+  const launched = await h.pipelineAction('legacy-title', 'launch', { goal: longGoal, mode: 'orchestrate', template: 'coding' })
+  const listed = (await h.cards()).filter(matter => matter.id === 'legacy:legacy-title')
+  const legacyStatus = listed[0]?.status
+  const created = await h.createTask({ title: 'Member count task', goal: 'Count active members' })
+  const taskId = created.ok ? created.data?.id : undefined
+  const started = taskId === undefined ? undefined : await h.startTask(taskId)
+  const startedStatus = taskId === undefined ? undefined : await h.cardStatus(taskId)
+  const summary = JSON.stringify({
+    launched: launched.ok, title: legacyStatus?.title, goalLength: legacyStatus?.goal?.length,
+    memberCount: startedStatus?.activeMemberCount, started: started?.ok, column: startedStatus?.column,
+  })
+  check('B59', launched.ok === true && listed.length === 1
+    && legacyStatus?.title === '蘑菇冒险 · Mushroom Quest'
+    && legacyStatus?.goal === longGoal
+    && legacyStatus?.activeMemberCount === 1
+    && started?.ok === true && startedStatus?.column === 'running'
+    && startedStatus?.activeMemberCount === 1,
+  summary)
+  h.dispose()
+}
+
 // ── cleanup + summary ───────────────────────────────────────────────────────
 for (const dir of tempRoots) {
   try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ }

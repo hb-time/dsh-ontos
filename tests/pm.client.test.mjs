@@ -470,11 +470,13 @@ function makeLocaleFace(active) {
     return tree
   }
   const toolsElement = tree => findAll(tree, node => typeof node.type === 'function' && node.type.name === 'ToolsTab')[0]
+  const boardElementOf = tree => findAll(tree, node => typeof node.type === 'function' && node.type.name === 'BoardTab')[0]
   const renderTools = () => {
     const element = toolsElement(renderPanel())
+    if (element === undefined) return undefined
     current = states.tools
     hooks.reset()
-    return element.type({})
+    return element.type(element.props ?? {})
   }
   // Card click now opens the transcript drawer only. Tests that need the
   // bottom dock must focus explicitly through the inspector's open action.
@@ -489,9 +491,11 @@ function makeLocaleFace(active) {
   const overview = renderPanel()
   const tabButtons = findAll(overview, node => node.props?.['data-pm-tab-button'] !== undefined)
   check('K19', overview.props['data-pm-panel'] === 'global' && overview.props['data-pm-tab'] === 'overview'
-    && overview.props['data-pm-main'] === 'pipeline'
+    && overview.props['data-pm-main'] === 'board'
     && tabButtons.length === 0
-    && findAll(overview, node => node.props?.['data-pm-drawer'] === 'overview').length === 1,
+    && findAll(overview, node => node.props?.['data-pm-drawer'] === 'overview').length === 1
+    && boardElementOf(overview) !== undefined
+    && findAll(overview, node => node.props?.['data-pm-viewbar'] !== undefined).length === 0,
     `tab=${overview.props['data-pm-tab']} main=${overview.props['data-pm-main']} tabButtons=${tabButtons.length}`)
   check('K19b', showPanel(ctx, 'tools') === true && selected.at(-1) === 'programmatter' && panelStore.get() === 'pipeline',
     'the dock shortcut opens the pipeline (the old tools tab is aliased)')
@@ -7497,9 +7501,9 @@ function makeLocaleFace(active) {
       },
     })
     const cards = [
-      card(A, { title: 'Build auth API', goal: 'POST /login returns a token', priority: 7 }),
+      card(A, { title: 'Build auth API', goal: 'POST /login returns a token', priority: 7, downstream: [{ edgeId: 'edge-1', taskId: C, title: 'Running lane', lockedBy: null }] }),
       card(B, { column: 'ready_queued', title: 'Build UI shell', queued: true, queueReason: 'wip' }),
-      card(C, { column: 'running', title: 'Running lane', sessionId: 's-run', rootSessionId: 's-run', worktree: { mode: 'worktree', branch: 'pm/task-cccc3333', status: 'clean' }, upstream: [{ edgeId: 'edge-1', taskId: A, title: 'Build auth API' }] }),
+      card(C, { column: 'running', title: 'Running lane', sessionId: 's-run', rootSessionId: 's-run', worktree: { mode: 'worktree', branch: 'pm/task-cccc3333', status: 'clean' }, upstream: [{ edgeId: 'edge-1', taskId: A, title: 'Build auth API' }], pipelineBudget: { costUsed: 1.236, freshTokensUsed: 1200, costIncomplete: false } }),
       card(D, { column: 'human_review', title: 'Review lane', sessionId: 's-val', rootSessionId: 's-val', validation: { verdict: 'pass' }, validateContract: { output: 'token endpoint', acceptance: 'POST /login 200' } }),
       card(E, { column: 'archived', title: 'Merged lane', sessionId: 's-done', rootSessionId: 's-done', merged: true, mergedAt: '2026-01-01T00:00:00.000Z', archived: true }),
       card(LEG, { column: 'validating', title: 'Legacy pipeline', legacy: true, sessionId: 'root-1', rootSessionId: 'root-1' }),
@@ -7515,7 +7519,6 @@ function makeLocaleFace(active) {
         failed: false, error: '',
       }
     }
-    const boardElementOf = tree => findAll(tree, node => typeof node.type === 'function' && node.type.name === 'BoardTab')[0]
     const renderBoardNow = () => {
       const element = boardElementOf(renderPanel())
       if (element === undefined) return undefined
@@ -7527,62 +7530,75 @@ function makeLocaleFace(active) {
     const actionKeysOf = (view, id) => findAll(cardNode(view, id), node => node.props?.['data-pm-card-action'] !== undefined)
       .map(node => node.props['data-pm-card-action'])
 
-    // The panel still defaults to the pipeline view; the view bar offers both.
+    // The panel defaults to the board now; the pipeline is level 2 (drilldown
+    // or the dock shortcut). The single-row board topbar replaces the old
+    // global view bar.
     const firstPanel = renderPanel()
-    const firstViews = findAll(firstPanel, node => node.props?.['data-pm-view'] !== undefined)
     check('K290', firstPanel.props['data-pm-main'] === 'pipeline'
-      && firstViews.map(node => node.props['data-pm-view']).join(',') === 'board,pipeline'
-      && firstViews[0].props['aria-pressed'] === 'false' && firstViews[1].props['aria-pressed'] === 'true'
+      && findAll(firstPanel, node => node.props?.['data-pm-viewbar'] !== undefined).length === 0
       && toolsElement(firstPanel) !== undefined && boardElementOf(firstPanel) === undefined
-      && findAll(firstPanel, node => node.props?.['data-pm-viewbar'] !== undefined).length === 1,
-      `main=${firstPanel.props['data-pm-main']} views=${firstViews.map(node => node.props['data-pm-view']).join(',')}`)
-    firstViews[0].props.onClick()
+      && typeof firstPanel.props.onKeyDown === 'function',
+      `main=${firstPanel.props['data-pm-main']}`)
+    // Ctrl+K opens the quick switcher; the board row returns to level 1.
+    firstPanel.props.onKeyDown({ key: 'k', ctrlKey: true, preventDefault() {}, stopPropagation() {} })
+    await flush()
+    const palettePanel = renderPanel()
+    const paletteBoardRow = findAll(palettePanel, node => node.props?.['data-pm-palette-item'] === 'view:board')[0]
+    check('K290a', paletteBoardRow !== undefined, 'Ctrl+K opens the palette with a board view row')
+    paletteBoardRow?.props.onClick()
     check('K290b', renderPanel().props['data-pm-main'] === 'board'
       && boardElementOf(renderPanel()) !== undefined && toolsElement(renderPanel()) === undefined,
       'switching to the board mounts BoardTab and unmounts ToolsTab')
 
-    // Board view: six columns, counts, header chips.
+    // Board view: five full-height lanes, ready queue grouped into backlog,
+    // and the single-row topbar with formatted metrics.
     setBoard()
     const boardView = renderBoardNow()
     const colNodes = findAll(boardView, node => node.props?.['data-pm-board-column'] !== undefined)
+    const backlogCol = colNodes.find(node => node.props['data-pm-board-column'] === 'backlog')
     check('K291', boardView.props['data-pm-board'] === 'ws-1'
-      && colNodes.length === 6 && colNodes.map(node => node.props['data-pm-board-column']).join(',') === 'backlog,ready_queued,running,validating,human_review,archived'
-      && colNodes.every(node => node.props['data-pm-board-count'] === '1')
-      && findAll(boardView, node => node.props?.['data-pm-board-colcount'] === '1').length === 6
+      && colNodes.length === 5 && colNodes.map(node => node.props['data-pm-board-column']).join(',') === 'backlog,running,validating,human_review,archived'
+      && colNodes.map(node => node.props['data-pm-board-count']).join(',') === '2,1,1,1,1'
+      && findAll(boardView, node => node.props?.['data-pm-board-colcount'] !== undefined).map(node => node.props['data-pm-board-colcount']).join(',') === '2,1,1,1,1'
       && findAll(boardView, node => node.props?.['data-pm-task-card'] !== undefined).length === 6
       && findAll(boardView, node => node.props?.['data-pm-board-wip'] === '1/3').length === 1
-      && /WIP 1\/3/.test(textOf(boardView)) && /Cost budget 0\.5\/2/.test(textOf(boardView))
-      && /Fresh token budget 1200\/10000/.test(textOf(boardView)),
-      `columns=${colNodes.map(node => node.props['data-pm-board-count']).join(',')}`)
+      && findAll(backlogCol, node => node.props?.['data-pm-board-ready-group'] === '1').length === 1
+      && findAll(backlogCol, node => node.props?.['data-pm-board-promote'] === '1').length === 1
+      && cardNode(boardView, A) !== undefined && cardNode(boardView, B) !== undefined
+      && /Concurrency 1\/3/.test(textOf(boardView)) && /\$0\.50 \/ \$2\.00/.test(textOf(boardView))
+      && /1\.2K new/.test(textOf(boardView))
+      && findAll(boardView, node => node.props?.['data-pm-board-budget-capsule'] === '1').length === 1,
+      `columns=${colNodes.map(node => node.props['data-pm-board-count']).join(',')} text=${textOf(boardView).slice(0, 260)}`)
 
     // Cards reflect their state through actions and chips.
     check('K292', /Build auth API/.test(textOf(cardNode(boardView, A))) && /P7/.test(textOf(cardNode(boardView, A)))
       && cardNode(boardView, A).props['data-pm-task-created-by'] === 'human'
-      && actionKeysOf(boardView, A).join(',') === 'start,archive,delete,details'
-      && actionKeysOf(boardView, B).join(',') === 'start,archive,delete,details'
+      && actionKeysOf(boardView, A).join(',') === 'start,archive,delete'
+      && actionKeysOf(boardView, B).join(',') === 'archive,delete'
       && /Queued · WIP limit/.test(textOf(cardNode(boardView, B)))
-      && actionKeysOf(boardView, C).join(',') === 'archive,terminate,details'
+      && actionKeysOf(boardView, C).join(',') === 'archive,terminate'
       && findAll(cardNode(boardView, C), node => node.props?.['data-pm-task-branch'] === 'pm/task-cccc3333').length === 1
-      && actionKeysOf(boardView, D).join(',') === 'accept_and_merge,archive,terminate,details'
+      && actionKeysOf(boardView, D).join(',') === 'accept_and_merge,archive,terminate'
       && /Validation passed/.test(textOf(cardNode(boardView, D)))
-      && actionKeysOf(boardView, E).join(',') === 'details' && /Merged/.test(textOf(cardNode(boardView, E)))
-      && actionKeysOf(boardView, LEG).join(',') === 'archive,terminate,details'
+      && actionKeysOf(boardView, E).join(',') === '' && /Merged/.test(textOf(cardNode(boardView, E)))
+      && actionKeysOf(boardView, LEG).join(',') === 'archive,terminate'
       && /Legacy/.test(textOf(cardNode(boardView, LEG)))
       && cardNode(boardView, LEG).props['aria-label'] !== undefined,
       `A=${actionKeysOf(boardView, A)} C=${actionKeysOf(boardView, C)} D=${actionKeysOf(boardView, D)} LEG=${actionKeysOf(boardView, LEG)}`)
 
-    // Details toggle: inline panel shows goal, created-by, worktree and contract.
-    findAll(cardNode(boardView, D), node => node.props?.['data-pm-card-action'] === 'details')[0].props.onClick({ stopPropagation() {} })
+    // Draft cards open the right-side edit drawer; Escape closes it.
+    cardNode(boardView, A).props.onClick({ stopPropagation() {} })
     const detailView = renderBoardNow()
-    const detail = findAll(detailView, node => node.props?.['data-pm-task-detail'] === D)[0]
-    check('K293', detail !== undefined
-      && /Goal of task-dddd4444/.test(textOf(detail)) && /Created by: human/.test(textOf(detail))
-      && /token endpoint/.test(textOf(detail)) && /POST \/login 200/.test(textOf(detail))
-      && findAll(detailView, node => node.props?.['data-pm-task-detail'] !== undefined).length === 1,
-      `detail=${textOf(detail)}`)
-    findAll(cardNode(detailView, D), node => node.props?.['data-pm-card-action'] === 'details')[0].props.onClick({ stopPropagation() {} })
-    check('K293b', findAll(renderBoardNow(), node => node.props?.['data-pm-task-detail'] !== undefined).length === 0,
-      'Details toggles the inline panel closed')
+    const draftDrawer = findAll(detailView, node => node.props?.['data-pm-draft-drawer'] === A)[0]
+    check('K293', draftDrawer !== undefined
+      && findAll(draftDrawer, node => node.props?.['data-pm-draft-input'] === 'goal')[0]?.props.value === 'POST /login returns a token'
+      && findAll(draftDrawer, node => node.props?.['data-pm-draft-input'] === 'title')[0]?.props.value === 'Build auth API'
+      && findAll(draftDrawer, node => node.props?.['data-pm-draft-dep'] !== undefined).length === 3
+      && findAll(draftDrawer, node => node.props?.['data-pm-draft-save'] !== undefined).length === 1,
+      `draft=${findAll(draftDrawer, node => node.props?.['data-pm-draft-input'] !== undefined).map(node => `${node.props['data-pm-draft-input']}=${node.props.value}`).join('|')} deps=${findAll(draftDrawer, node => node.props?.['data-pm-draft-dep'] !== undefined).length}`)
+    detailView.props.onKeyDown({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} })
+    check('K293b', findAll(renderBoardNow(), node => node.props?.['data-pm-draft-drawer'] !== undefined).length === 0,
+      'Escape closes the draft drawer')
 
     // Start and Accept & merge invoke the task actions on the selected card.
     boardCalls.length = 0
@@ -7688,8 +7704,14 @@ function makeLocaleFace(active) {
       && /All tasks paused\./.test(textOf(renderBoardNow())),
       `pause=${JSON.stringify(boardCalls[0]?.body.args)}`)
     boardCalls.length = 0
-    findAll(renderBoardNow(), node => node.props?.['data-pm-board-resume'] !== undefined)[0].props.onClick()
+    setBoard({ paused: true, pauseReason: 'paused from workspace board' })
+    const pausedActionView = renderBoardNow()
+    check('K298a', findAll(pausedActionView, node => node.props?.['data-pm-board-pause'] !== undefined).length === 0
+      && findAll(pausedActionView, node => node.props?.['data-pm-board-resume'] !== undefined).length === 1,
+      'the pause/resume control is a single state toggle')
+    findAll(pausedActionView, node => node.props?.['data-pm-board-resume'] !== undefined)[0].props.onClick()
     await flush()
+    setBoard()
     check('K298b', boardCalls.length === 1 && boardCalls[0].body.args.action === 'resume_all'
       && /Tasks resumed\./.test(textOf(renderBoardNow())),
       `resume=${JSON.stringify(boardCalls[0]?.body.args)}`)
@@ -7789,46 +7811,53 @@ function makeLocaleFace(active) {
       && !/#[0-9a-f]{3,6}\b/i.test(boardCss),
       `board css chars=${boardCss.length}`)
 
-    // Clicking a started card drills into its five-lane pipeline, pinned.
+    // Clicking a started card drills into its five-lane pipeline, pinned,
+    // with a breadcrumb back to the workspace board.
     const drilled = renderBoardNow()
     cardNode(drilled, C).props.onClick({ stopPropagation() {} })
     const level2 = renderPanel()
-    const lanesButton = findAll(level2, node => node.props?.['data-pm-view'] === 'pipeline')[0]
     const pinnedTools = toolsElement(level2)
-    const crumb = findAll(level2, node => node.props?.['data-pm-drilldown'] !== undefined)[0]
+    const toolsTree = renderTools()
+    const backButton = findAll(toolsTree, node => node.props?.['data-pm-back-board'] !== undefined)[0]
+    const backWs = findAll(toolsTree, node => node.props?.['data-pm-back-workspace'] !== undefined)[0]
+    const backTask = findAll(toolsTree, node => node.props?.['data-pm-back-task'] !== undefined)[0]
+    const backBranch = findAll(toolsTree, node => node.props?.['data-pm-back-branch'] !== undefined)[0]
     check('K303', level2.props['data-pm-main'] === 'pipeline' && pinnedTools !== undefined
       && pinnedTools.props.initialRoot === 's-run' && pinnedTools.props.initialWorkspace === 'ws-1'
-      && crumb !== undefined && crumb.props['data-pm-drilldown'] === 's-run' && /Task detail · s-run/.test(textOf(crumb))
-      && lanesButton.props['aria-pressed'] === 'false' && boardElementOf(level2) === undefined,
-      `root=${pinnedTools?.props.initialRoot} crumb=${textOf(crumb)}`)
-    lanesButton.props.onClick()
+      && backButton !== undefined && /Alpha workspace/.test(textOf(backWs))
+      && /Running lane/.test(textOf(backTask)) && backBranch?.props['data-pm-back-branch'] === 'pm/task-cccc3333'
+      && /pm\/task-cccc/.test(textOf(backBranch)) && boardElementOf(level2) === undefined,
+      `root=${pinnedTools?.props.initialRoot} back=${textOf(backButton)}`)
+    backButton.props.onClick()
     const cleared = renderPanel()
-    check('K303b', cleared.props['data-pm-main'] === 'pipeline'
-      && findAll(cleared, node => node.props?.['data-pm-drilldown'] !== undefined).length === 0
-      && toolsElement(cleared)?.props.initialRoot === undefined && toolsElement(cleared)?.props.initialWorkspace === undefined
-      && findAll(cleared, node => node.props?.['data-pm-view'] === 'pipeline')[0].props['aria-pressed'] === 'true',
-      'Task lanes clears the pin and returns to the unpinned pipeline')
+    check('K303b', cleared.props['data-pm-main'] === 'board'
+      && findAll(cleared, node => node.props?.['data-pm-back-board'] !== undefined).length === 0
+      && toolsElement(cleared) === undefined && boardElementOf(cleared) !== undefined,
+      'the breadcrumb returns to the workspace board')
 
-    // An unstarted card has no pipeline to drill into: click toggles details instead.
-    findAll(renderPanel(), node => node.props?.['data-pm-view'] === 'board')[0].props.onClick()
-    const backToBoard = renderPanel()
+    // An unstarted card has no pipeline to drill into: click opens the draft
+    // drawer (goal, template, dependencies and contracts editable).
     cardNode(renderBoardNow(), A).props.onClick({ stopPropagation() {} })
     const stillBoard = renderPanel()
-    const inlineDetail = findAll(renderBoardNow(), node => node.props?.['data-pm-task-detail'] === A)[0]
-    check('K304', backToBoard.props['data-pm-main'] === 'board' && stillBoard.props['data-pm-main'] === 'board'
-      && inlineDetail !== undefined && /Goal POST \/login returns a token/.test(textOf(inlineDetail)),
-      `main=${stillBoard.props['data-pm-main']}`)
+    const draftNode = findAll(renderBoardNow(), node => node.props?.['data-pm-draft-drawer'] === A)[0]
+    check('K304', stillBoard.props['data-pm-main'] === 'board' && draftNode !== undefined
+      && findAll(draftNode, node => node.props?.['data-pm-draft-input'] === 'goal')[0]?.props.value === 'POST /login returns a token'
+      && findAll(draftNode, node => node.props?.['data-pm-draft-start'] !== undefined).length === 1,
+      `main=${stillBoard.props['data-pm-main']} draft=${draftNode === undefined ? 'none' : textOf(draftNode).slice(0, 140)}`)
+    renderBoardNow().props.onKeyDown({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} })
 
-    // Drawers hide the view bar without changing the main view.
+    // Secondary drawers overlay the board; closing one does not change the
+    // main view.
     panelStore.set('overview')
     const drawerView = renderPanel()
     check('K305', drawerView.props['data-pm-main'] === 'board'
-      && findAll(drawerView, node => node.props?.['data-pm-viewbar'] !== undefined).length === 0
       && findAll(drawerView, node => node.props?.['data-pm-drawer'] !== undefined).length === 1,
-      'drawer hides the view bar and keeps the board main view')
+      'drawer overlays the board main view')
     panelStore.set('pipeline')
-    check('K305b', findAll(renderPanel(), node => node.props?.['data-pm-viewbar'] !== undefined).length === 1
-      && panelStore.get() === 'pipeline', 'closing the drawer restores the view bar')
+    const closedDrawer = renderPanel()
+    check('K305b', closedDrawer.props['data-pm-main'] === 'board'
+      && findAll(closedDrawer, node => node.props?.['data-pm-drawer'] !== undefined).length === 0
+      && panelStore.get() === 'pipeline', 'closing the drawer keeps the board main view')
 
     // Phase-2 dual view: the board offers [Lanes | Gantt] plus the orchestrator drawer entry.
     const laneSwitch = renderBoardNow()
@@ -7897,25 +7926,25 @@ function makeLocaleFace(active) {
       && /Build auth API → Running lane/.test(textOf(findAll(criticalEdge, node => node.type === 'title')[0])),
       `A=${rowOf(criticalView, A).props['data-pm-gantt-critical']} edge=${criticalEdge?.props['data-pm-gantt-edge-critical']}`)
 
-    // Row click toggles details; switching lanes<->gantt retains selection, zoom and highlight.
+    // Row click opens the draft drawer for an unstarted task; switching
+    // lanes<->gantt retains zoom and highlight (no inline detail row anymore).
     rowOf(criticalView, A).props.onClick({ stopPropagation() {} })
-    const closedDetail = renderBoardNow()
-    check('K307d', findAll(closedDetail, node => node.props?.['data-pm-task-detail'] === A).length === 0,
-      'clicking the unstarted row toggles the inline detail closed')
-    rowOf(renderBoardNow(), A).props.onClick({ stopPropagation() {} })
-    const reopened = renderBoardNow()
-    findAll(reopened, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick()
+    const draftFromGantt = renderBoardNow()
+    check('K307d', findAll(draftFromGantt, node => node.props?.['data-pm-draft-drawer'] === A).length === 1
+      && findAll(draftFromGantt, node => node.props?.['data-pm-draft-input'] === 'goal')[0]?.props.value === 'POST /login returns a token',
+      'clicking the unstarted row opens its draft drawer')
+    draftFromGantt.props.onKeyDown({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick()
     const lanesAgain = renderBoardNow()
-    check('K307e', findAll(lanesAgain, node => node.props?.['data-pm-board-column'] !== undefined).length === 6
-      && findAll(lanesAgain, node => node.props?.['data-pm-task-detail'] === A).length === 1
+    check('K307e', findAll(lanesAgain, node => node.props?.['data-pm-board-column'] !== undefined).length === 5
+      && findAll(lanesAgain, node => node.props?.['data-pm-draft-drawer'] !== undefined).length === 0
       && findAll(lanesAgain, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props['aria-pressed'] === 'true',
-      'lanes view restores with the expanded task retained')
+      'lanes view restores after the drawer closes with 5 lanes')
     findAll(lanesAgain, node => node.props?.['data-pm-board-view'] === 'gantt')[0].props.onClick()
     const ganttAgain = renderBoardNow()
     check('K307f', /pmv2-gantt--fine/.test(String(findAll(ganttAgain, node => node.props?.['data-pm-gantt'] === 'true')[0].props.className))
-      && findAll(ganttAgain, node => node.props?.['data-pm-gantt-critical-toggle'] !== undefined)[0].props['aria-pressed'] === 'true'
-      && findAll(ganttAgain, node => node.props?.['data-pm-task-detail'] === A).length === 1,
-      'gantt view restores with zoom, highlight and detail retained')
+      && findAll(ganttAgain, node => node.props?.['data-pm-gantt-critical-toggle'] !== undefined)[0].props['aria-pressed'] === 'true',
+      'gantt view restores with zoom and highlight retained')
 
     // Edge arrow click opens the shared handoff-contract drawer; edit + save.
     const arrow = findAll(ganttAgain, node => node.props?.['data-pm-gantt-edge'] === 'edge-1')[0]
@@ -8236,10 +8265,12 @@ function makeLocaleFace(active) {
     const uxPrefs = module.__test
     uxPrefs.resetUiPrefs()
     const uxDefaults = uxPrefs.readUiPrefs()
+    const asRecordOfPrefs = value => value !== null && typeof value === 'object' && !Array.isArray(value)
     check('K314', uxPrefs.UI_PREFS_KEY === 'programmatter.uiPrefs.v1'
-      && uxDefaults.mainView === 'pipeline' && uxDefaults.workspaceId === ''
+      && uxDefaults.mainView === 'board' && uxDefaults.workspaceId === ''
       && uxDefaults.boardView === 'lanes' && uxDefaults.ganttZoom === 'compact'
-      && uxDefaults.highlightCritical === false,
+      && uxDefaults.highlightCritical === false && uxDefaults.archivedOpen === true
+      && uxDefaults.scrollLeft === 0 && asRecordOfPrefs(uxDefaults.laneScroll),
       `defaults=${JSON.stringify(uxDefaults)}`)
     const uxWritten = uxPrefs.writeUiPrefs({ mainView: 'board', workspaceId: 'ws-1', boardView: 'gantt', ganttZoom: 'fine', highlightCritical: true })
     const uxRead = uxPrefs.readUiPrefs()
@@ -8250,13 +8281,13 @@ function makeLocaleFace(active) {
     uxStorage.set(uxPrefs.UI_PREFS_KEY, '{not valid json')
     const uxCorrupt = uxPrefs.readUiPrefs()
     uxPrefs.resetUiPrefs()
-    check('K314c', uxCorrupt.mainView === 'pipeline' && uxCorrupt.boardView === 'lanes'
+    check('K314c', uxCorrupt.mainView === 'board' && uxCorrupt.boardView === 'lanes'
       && uxStorage.has(uxPrefs.UI_PREFS_KEY) === false,
       `corrupt=${JSON.stringify(uxCorrupt)}`)
     uxPrefs.writeUiPrefs({ mainView: 'board', workspaceId: 'ws-1', boardView: 'gantt', ganttZoom: 'fine', highlightCritical: true })
 
     // A fresh BoardTab mount reads the saved workspace, view, zoom and critical toggle.
-    const resetBoardTabState = () => { for (let slot = 2; slot <= 21; slot += 1) delete states.board[slot] }
+    const resetBoardTabState = () => { for (let slot = 2; slot <= 28; slot += 1) delete states.board[slot] }
     setBoard({
       paused: false, timePaused: false, pausedBy: null, pauseReason: null,
       timePolicy: { defaultTimeoutMs: 0, defaultDeadlineAt: null, deadlineAt: null, pauseOnTimeout: true },
@@ -8345,13 +8376,22 @@ function makeLocaleFace(active) {
       time: { deadlineAt: null, deadlinePassed: false, remainingMs: null, overdue: [], timedOut: [] },
     }, { cards, edges })
     const actionOf = (tree, id, key) => findAll(cardNode(tree, id), node => node.props?.['data-pm-card-action'] === key)[0]
+    const menuOf = (tree, id) => findAll(cardNode(tree, id), node => node.props?.['data-pm-card-menu'] === id)[0]
+    const moreOf = (tree, id) => findAll(cardNode(tree, id), node => node.props?.['data-pm-card-menu-toggle'] === id)[0]
     boardCalls.length = 0
-    actionOf(renderBoardNow(), A, 'delete').props.onClick()
+    const initialMenus = renderBoardNow()
+    moreOf(initialMenus, A).props.onClick({ stopPropagation() {} })
+    const openedMenu = renderBoardNow()
+    const menuOpened = menuOf(openedMenu, A)?.props.hidden === false && menuOf(openedMenu, B)?.props.hidden === true
+      && actionOf(openedMenu, A, 'archive') !== undefined && actionOf(openedMenu, A, 'delete') !== undefined
+    actionOf(openedMenu, A, 'delete').props.onClick()
     const armedAView = renderBoardNow()
     const armedABtn = actionOf(armedAView, A, 'delete')
     const armedFirstOk = boardCalls.length === 0 && armedABtn?.props['data-pm-card-action-armed'] === 'true'
-      && /Confirm delete\?/.test(textOf(armedABtn))
-    actionOf(armedAView, B, 'delete').props.onClick()
+      && /Confirm delete task/.test(textOf(armedABtn))
+    moreOf(armedAView, B).props.onClick({ stopPropagation() {} })
+    const openedB = renderBoardNow()
+    actionOf(openedB, B, 'delete').props.onClick()
     const armedBView = renderBoardNow()
     const switchedArmed = actionOf(armedBView, A, 'delete')?.props['data-pm-card-action-armed'] === 'false'
       && actionOf(armedBView, B, 'delete')?.props['data-pm-card-action-armed'] === 'true'
@@ -8359,13 +8399,14 @@ function makeLocaleFace(active) {
     const cancelledDelete = renderBoardNow()
     const cancelledOk = boardCalls.length === 0
       && findAll(cancelledDelete, node => node.props?.['data-pm-card-action-armed'] === 'true').length === 0
-    actionOf(cancelledDelete, B, 'delete').props.onClick()
+    moreOf(cancelledDelete, B).props.onClick({ stopPropagation() {} })
+    actionOf(renderBoardNow(), B, 'delete').props.onClick()
     actionOf(renderBoardNow(), B, 'delete').props.onClick()
     await flush()
-    check('K316', armedFirstOk && switchedArmed && cancelledOk
+    check('K316', menuOpened && armedFirstOk && switchedArmed && cancelledOk
       && boardCalls.some(call => call.body.verb === 'delete' && call.body.args.uri === 'pm://dsh/task_card/task-bbbb2222')
       && /Task deleted\./.test(textOf(renderBoardNow())),
-      `armed=${armedFirstOk} switched=${switchedArmed} cancelled=${cancelledOk} calls=${JSON.stringify(boardCalls.map(call => call.body.args?.uri))}`)
+      `menu=${menuOpened} armed=${armedFirstOk} switched=${switchedArmed} cancelled=${cancelledOk} calls=${JSON.stringify(boardCalls.map(call => call.body.args?.uri))}`)
 
     // Quick-jump palette: keyboard toggle, list loading, filtering, views,
     // workspace jump with a fresh BoardTab mount, and task focus.
@@ -8387,7 +8428,11 @@ function makeLocaleFace(active) {
       return boardFetchBeforePalette(url, init)
     }
     const openPaletteViaButton = async () => {
-      findAll(renderPanel(), node => node.props?.['data-pm-palette-open'] === '1')[0].props.onClick()
+      const panel = renderPanel()
+      const button = boardElementOf(panel) === undefined ? undefined
+        : findAll(renderBoardNow(), node => node.props?.['data-pm-palette-open'] === '1')[0]
+      if (button !== undefined) button.props.onClick()
+      else panel.props.onKeyDown({ key: 'k', ctrlKey: true, preventDefault() {}, stopPropagation() {} })
       await flush()
       await flush()
       return renderPanel()
@@ -8397,7 +8442,7 @@ function makeLocaleFace(active) {
     const paletteOptionIds = paletteOptionNodes.map(node => node.props['data-pm-palette-item'])
     const workspaceOption = paletteOptionNodes.find(node => node.props['data-pm-palette-item'] === 'ws:ws-1')
     const runningTaskOption = paletteOptionNodes.find(node => node.props['data-pm-palette-item'] === 'task:task-cccc3333')
-    const paletteButton = findAll(renderPanel(), node => node.props?.['data-pm-palette-open'] === '1')[0]
+    const paletteButton = findAll(renderBoardNow(), node => node.props?.['data-pm-palette-open'] === '1')[0]
     check('K317', findAll(paletteView, node => node.props?.['data-pm-palette'] === '1').length === 1
       && paletteOptionIds.join(',') === `view:board,view:pipeline,ws:ws-1,task:${A},task:${B},task:${C}`
       && workspaceOption !== undefined && /Workspace · ws-1/.test(textOf(workspaceOption))
@@ -8406,7 +8451,7 @@ function makeLocaleFace(active) {
       && paletteCalls.length === 2
       && paletteCalls.some(call => call.body.args.kind === 'dsh/workspace_board' && call.body.args.limit === 50 && call.body.args.view === 'full')
       && paletteCalls.some(call => call.body.args.kind === 'dsh/task_card' && call.body.args.limit === 200 && call.body.args.view === 'full')
-      && /Quick jump/.test(textOf(paletteButton)),
+      && paletteButton !== undefined && /Quick jump/.test(String(paletteButton.props.title)),
       `ids=${paletteOptionIds.join(',')} calls=${JSON.stringify(paletteCalls.map(call => call.body.args))}`)
 
     // Palette keyboard: arrows move the active option, Escape and Ctrl+K close it.
@@ -8442,8 +8487,9 @@ function makeLocaleFace(active) {
     check('K318b', filteredIds.join(',') === `task:${C}`
       && afterTaskEnter.props['data-pm-main'] === 'pipeline'
       && findAll(afterTaskEnter, node => node.props?.['data-pm-palette'] === '1').length === 0
-      && findAll(afterTaskEnter, node => node.props?.['data-pm-drilldown'] === 's-run').length === 1,
-      `ids=${filteredIds.join(',')} main=${afterTaskEnter.props['data-pm-main']} crumb=${findAll(afterTaskEnter, node => node.props?.['data-pm-drilldown']).map(node => node.props['data-pm-drilldown']).join(',')}`)
+      && toolsElement(afterTaskEnter)?.props.initialRoot === 's-run'
+      && toolsElement(afterTaskEnter)?.props.breadcrumb?.taskId === C,
+      `ids=${filteredIds.join(',')} main=${afterTaskEnter.props['data-pm-main']} root=${toolsElement(afterTaskEnter)?.props.initialRoot}`)
 
     // Workspace jump: goBoard writes prefs and remounts the board on the saved workspace.
     uxPrefs.writeUiPrefs({ boardView: 'lanes', ganttZoom: 'compact', highlightCritical: false })
@@ -8492,12 +8538,265 @@ function makeLocaleFace(active) {
       && findAll(renderPanel(), node => node.props?.['data-pm-palette'] === '1').length === 0,
       `error=${textOf(paletteError)}`)
 
+
+    // ── Precision reformat: metrics, cleaned titles/IDs, five lanes, cards ──
+    setBoard()
+    const fmt = module.__test
+    const tfmt = module.__test.translate
+    const bSpend = fmt.budgetMetrics({ maxCost: 20, costUsed: 5.551295, maxFreshTokens: 20000000, freshTokensUsed: 10486922, costIncomplete: false, anyPriced: true }, tfmt)
+    const bFree = fmt.budgetMetrics({ maxCost: 0, costUsed: 5.551295, maxFreshTokens: 0, freshTokensUsed: 10486922, costIncomplete: false, anyPriced: true }, tfmt)
+    const bUnpriced = fmt.budgetMetrics({ maxCost: 10, costUsed: 0, costIncomplete: true, anyPriced: false }, tfmt)
+    const bPartial = fmt.budgetMetrics({ maxCost: 10, costUsed: 1.234, costIncomplete: true, anyPriced: true }, tfmt)
+    check('K321', fmt.formatMoney(5.551295) === '5.55' && fmt.formatMoney(0) === '0.00'
+      && fmt.formatCompact(10486922) === '10.5M' && fmt.formatCompact(1200) === '1.2K' && fmt.formatCompact(999) === '999'
+      && bSpend.costText === '$5.55 / $20.00' && bSpend.freshText === '10.5M new' && Math.abs(bSpend.ratio - 0.5243461) < 1e-6
+      && bFree.costText === '$5.55 · no cap' && bFree.freshText === '10.5M new'
+      && bUnpriced.allUnpriced === true && bUnpriced.priceText === 'Unpriced' && bUnpriced.costText === 'Unpriced / $10.00'
+      && bPartial.allUnpriced === false && bPartial.costText === '$1.23* / $10.00'
+      && !/5\.551295|10486922/.test([bSpend.costText, bSpend.freshText, bFree.costText].join('|')),
+      `spend=${bSpend.costText}/${bSpend.freshText} free=${bFree.costText} unpriced=${bUnpriced.costText} partial=${bPartial.costText}`)
+
+    check('K322', fmt.cleanTaskTitle({ goal: '请实现《蘑菇冒险 · Mushroom Quest》的关卡编辑器，并补齐地图导入、图层管理和触发器的全部细节' }) === '蘑菇冒险 · Mushroom Quest'
+      && fmt.cleanTaskTitle({ title: '  Explicit   title ', goal: 'ignored goal' }) === 'Explicit title'
+      && fmt.cleanTaskTitle({ goal: 'First sentence here. Second sentence should stay out of the title' }) === 'First sentence here'
+      && fmt.cleanTaskTitle({ goal: '# Refactor the authentication API\n\nSecond paragraph' }) === 'Refactor the authentic…'
+      && fmt.cleanTaskTitle({ goal: 'Build the onboarding checklist for teams with many details and a long tail' }) === 'Build the onboarding c…'
+      && fmt.cleanTaskTitle({}) === tfmt('board.untitled')
+      && fmt.shortIdOf('legacy:session-abc123def') === 'abc123'
+      && fmt.shortIdOf('task-aaaa1111') === 'aaaa11'
+      && fmt.shortIdOf('legacy:legacy-root-1') === 'legacy'
+      && fmt.shortBranchOf({ worktree: { branch: 'pm/task-cccc3333' } }, tfmt) === 'pm/task-cccc'
+      && fmt.shortBranchOf({}, tfmt) === tfmt('board.noIsolation')
+      && fmt.stageTextOf({ column: 'running' }, tfmt) === 'Execute'
+      && fmt.stageTextOf({ column: 'validating' }, tfmt) === 'Validate'
+      && fmt.stageTextOf({ column: 'human_review' }, tfmt) === 'Human'
+      && fmt.stageTextOf({ activeStage: 'ORCHESTRATE', column: 'running' }, tfmt) === 'Orchestrate'
+      && fmt.stageTextOf({ column: 'backlog' }, tfmt) === 'Idle'
+      && fmt.activeMembersOf({ sessionId: 's' }) === 1
+      && fmt.activeMembersOf({ sessionId: 's', stageStates: { EXECUTE: { state: 'running' }, VALIDATE: { state: 'running' } } }) === 2
+      && fmt.activeMembersOf({ activeMemberCount: 0, sessionId: 's' }) === 0
+      && fmt.activeMembersOf({ sessionId: 's', merged: true }) === 0
+      && fmt.conflictFilesOf({ worktree: { conflictFiles: ['a.ts', 'b.ts'] } }).join(',') === 'a.ts,b.ts'
+      && fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 1.234, freshTokensUsed: 2000 } }, tfmt) === '$1.23 · 2K new'
+      && fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 0, freshTokensUsed: 0, costIncomplete: true } }, tfmt) === 'Unpriced'
+      && /\.pmv2-board-cardtitle[^}]*line-clamp:\s*2/.test(boardCss)
+      && /\.pmv2-board-col\b[^}]*overflow-y:\s*auto/.test(boardCss),
+      `title=${fmt.cleanTaskTitle({ goal: 'Build the onboarding checklist for teams with many details and a long tail' })} id=${fmt.shortIdOf('legacy:session-abc123def')} md=${fmt.cleanTaskTitle({ goal: '# Refactor the authentication API\n\nSecond paragraph' })} spend=${fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 1.234, freshTokensUsed: 2000 } }, tfmt)} unpriced=${fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 0, freshTokensUsed: 0, costIncomplete: true } }, tfmt)} stage=${fmt.stageTextOf({ column: 'running' }, tfmt)} members=${fmt.activeMembersOf({ sessionId: 's', stageStates: { EXECUTE: { state: 'running' }, VALIDATE: { state: 'running' } } })}`)
+    if (!module.__test.cleanTaskTitle) throw new Error('missing exported helpers')
+
+    // Five full-height lanes: ready group lives inside backlog, archived folds.
+    const laneFive = renderBoardNow()
+    const laneCols = findAll(laneFive, node => node.props?.['data-pm-board-column'] !== undefined)
+    const backlogLane = laneCols[0]
+    const backlogCardOrder = findAll(backlogLane, node => node.props?.['data-pm-task-card'] !== undefined).map(node => node.props['data-pm-task-card'])
+    check('K323', laneCols.length === 5
+      && laneCols.map(node => node.props['data-pm-board-column']).join(',') === 'backlog,running,validating,human_review,archived'
+      && laneCols.map(node => node.props['data-pm-board-count']).join(',') === '2,1,1,1,1'
+      && findAll(backlogLane, node => node.props?.['data-pm-board-ready-group'] === '1').length === 1
+      && backlogCardOrder.join(',') === `${B},${A}`
+      && findAll(backlogLane, node => node.props?.['data-pm-board-promote'] === '1').length === 1,
+      `cols=${laneCols.map(node => node.props['data-pm-board-column']).join(',')} order=${backlogCardOrder.join(',')}`)
+    findAll(backlogLane, node => node.props?.['data-pm-board-promote'] === '1')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    check('K323b', boardCalls.some(call => call.body.args?.action === 'promote_ready' && call.body.args?.uri === 'pm://dsh/workspace_board/ws-1')
+      && /Ready tasks promoted\./.test(textOf(renderBoardNow())),
+      `promote=${JSON.stringify(boardCalls.map(call => call.body.args?.action))}`)
+    boardCalls.length = 0
+    findAll(laneFive, node => node.props?.['data-pm-board-fold'] === '1')[0].props.onClick({ stopPropagation() {} })
+    const foldedLane = renderBoardNow()
+    const foldedArchived = findAll(foldedLane, node => node.props?.['data-pm-board-column'] === 'archived')[0]
+    check('K323c', foldedArchived.props['data-pm-board-folded'] === 'true'
+      && findAll(foldedLane, node => node.props?.['data-pm-board-unfold'] !== undefined).length === 1
+      && findAll(foldedLane, node => node.props?.['data-pm-task-card'] === E).length === 0
+      && uxPrefs.readUiPrefs().archivedOpen === false,
+      `folded=${foldedArchived?.props['data-pm-board-folded']} pref=${JSON.stringify(uxPrefs.readUiPrefs())}`)
+    findAll(foldedLane, node => node.props?.['data-pm-board-unfold'] !== undefined)[0].props.onClick({ stopPropagation() {} })
+    const unfoldedLane = renderBoardNow()
+    check('K323d', findAll(unfoldedLane, node => node.props?.['data-pm-task-card'] === E).length === 1
+      && findAll(unfoldedLane, node => node.props?.['data-pm-board-column'] === 'archived')[0].props['data-pm-board-folded'] === undefined
+      && uxPrefs.readUiPrefs().archivedOpen === true,
+      'archived lane unfolds again and persists the preference')
+    setBoard({}, { cards: [], edges: [] })
+    const emptyLane = renderBoardNow()
+    const emptyCols = findAll(emptyLane, node => node.props?.['data-pm-board-column'] !== undefined)
+    check('K323e', findAll(emptyLane, node => node.props?.['data-pm-board-addslot'] === '1').length === 1
+      && emptyCols.length === 5
+      && findAll(emptyLane, node => node.props?.['data-pm-board-empty'] !== undefined).length === 4
+      && !/(^|\s)—(\s|$)/.test(textOf(emptyCols[1])),
+      `empty=${JSON.stringify(textOf(emptyLane).slice(0, 160))}`)
+    setBoard()
+
+    // Four-layer card: short ID/legacy tag, branch, active members+stage, spend,
+    // dep/blocking counters, reserved DAG ports, and transient X-ray highlight.
+    const cardLayers = renderBoardNow()
+    const cCard = cardNode(cardLayers, C)
+    const aCard = cardNode(cardLayers, A)
+    const legCard = cardNode(cardLayers, LEG)
+    check('K324', findAll(cCard, node => node.props?.['data-pm-port'] !== undefined).length === 2
+      && findAll(cCard, node => node.props?.['data-pm-port'] === 'in' || node.props?.['data-pm-port'] === 'out').map(node => node.props['data-pm-port']).join(',') === 'in,out'
+      && /#cccc33/.test(textOf(cCard))
+      && /pm\/task-cccc/.test(textOf(cCard)) && /1 active · Execute/.test(textOf(cCard))
+      && /\$1\.24 · 1\.2K new/.test(textOf(cCard))
+      && /Dep 1/.test(textOf(cCard)) && /Blocks 1/.test(textOf(aCard))
+      && /#aaaa11/.test(textOf(aCard))
+      && /#legacy/.test(textOf(legCard)) && /Legacy/.test(textOf(legCard)),
+      `C=${textOf(cCard)} A=${textOf(aCard)} LEG=${textOf(legCard)}`)
+    cCard.props.onMouseEnter()
+    const xrayView = renderBoardNow()
+    const xrayA = cardNode(xrayView, A), xrayB = cardNode(xrayView, B), xrayC = cardNode(xrayView, C)
+    check('K324b', xrayA.props['data-pm-xray'] === 'linked' && xrayC.props['data-pm-xray'] === 'linked'
+      && xrayB.props['data-pm-xray'] === 'dim'
+      && /pmv2-board-card--dim/.test(String(xrayB.props.className))
+      && findAll(xrayView, node => node.props?.['data-pm-edge'] === 'edge-1')[0].props['data-pm-edge-xray'] === 'linked',
+      'X-ray highlights the connected chain')
+    cardNode(renderBoardNow(), C).props.onMouseLeave()
+    const idleView = renderBoardNow()
+    check('K324c', cardNode(idleView, A).props['data-pm-xray'] === 'idle'
+      && cardNode(idleView, B).props['data-pm-xray'] === 'idle'
+      && findAll(idleView, node => node.props?.['data-pm-edge'] === 'edge-1')[0].props['data-pm-edge-xray'] === 'idle',
+      'X-ray clears on leave')
+
+    // Shared-fallback acceptance reads Confirm archive; conflicts turn the
+    // review primary red and open the conflict drawer.
+    const sharedD = card(D, { column: 'human_review', title: 'Review lane', sessionId: 's-val', rootSessionId: 's-val', validation: { verdict: 'pass' }, worktree: { mode: 'shared_fallback', branch: '', status: 'clean' }, validateContract: { output: 'token endpoint', acceptance: 'POST /login 200' } })
+    setBoard({}, { cards: cards.map(entry => entry.status.taskId === D ? sharedD : entry) })
+    const sharedView = renderBoardNow()
+    const sharedPrimary = findAll(cardNode(sharedView, D), node => node.props?.['data-pm-card-action'] === 'accept_and_merge')[0]
+    check('K325', sharedPrimary !== undefined && textOf(sharedPrimary) === 'Confirm archive'
+      && /No isolation/.test(textOf(cardNode(sharedView, D))),
+      `primary=${textOf(sharedPrimary)} card=${textOf(cardNode(sharedView, D))}`)
+    const conflictD = card(D, { column: 'human_review', title: 'Review lane', sessionId: 's-val', rootSessionId: 's-val', validation: { verdict: 'pass' }, worktree: { mode: 'worktree', branch: 'pm/task-dddd4444', status: 'conflict', conflictFiles: ['src/app.ts', 'README.md'] }, validateContract: { output: 'token endpoint', acceptance: 'POST /login 200' } })
+    setBoard({}, { cards: cards.map(entry => entry.status.taskId === D ? conflictD : entry) })
+    const conflictView = renderBoardNow()
+    const conflictCard = cardNode(conflictView, D)
+    const conflictPrimary = findAll(conflictCard, node => node.props?.['data-pm-card-action'] === 'open_conflict')[0]
+    check('K325b', conflictPrimary !== undefined && textOf(conflictPrimary) === 'Accept & merge'
+      && /pmv2-board-cardprimary--conflict/.test(String(conflictPrimary.props.className))
+      && findAll(conflictCard, node => node.props?.['data-pm-card-action'] === 'accept_and_merge').length === 0
+      && findAll(conflictCard, node => node.props?.['data-pm-task-conflict'] === '1').length === 2
+      && findAll(conflictCard, node => node.props?.['data-pm-task-conflict-files'] === 'src/app.ts\nREADME.md').length === 1,
+      `primary=${textOf(conflictPrimary)} card=${textOf(conflictCard)}`)
+    conflictPrimary.props.onClick({ stopPropagation() {} })
+    const conflictDrawer = findAll(renderBoardNow(), node => node.props?.['data-pm-conflict-drawer'] === D)[0]
+    check('K325c', conflictDrawer !== undefined
+      && findAll(conflictDrawer, node => node.props?.['data-pm-conflict-file'] !== undefined).map(node => node.props['data-pm-conflict-file']).join(',') === 'src/app.ts,README.md'
+      && /Resolve these files in the task worktree/.test(textOf(conflictDrawer)),
+      `drawer=${textOf(conflictDrawer)}`)
+    findAll(conflictDrawer, node => node.props?.['data-pm-conflict-close'] !== undefined)[0].props.onClick()
+    setBoard()
+
+    // Overflow menu: archive and terminate both need a second confirmation.
+    const openMenu = id => {
+      findAll(renderBoardNow(), node => node.props?.['data-pm-card-menu-toggle'] === id)[0].props.onClick({ stopPropagation() {} })
+      return renderBoardNow()
+    }
+    boardCalls.length = 0
+    let menuView = openMenu(C)
+    findAll(cardNode(menuView, C), node => node.props?.['data-pm-card-action'] === 'archive')[0].props.onClick({ stopPropagation() {} })
+    const armedArchive = renderBoardNow()
+    const armedArchiveBtn = findAll(cardNode(armedArchive, C), node => node.props?.['data-pm-card-action'] === 'archive')[0]
+    const archiveArmedOk = boardCalls.length === 0 && armedArchiveBtn.props['data-pm-card-action-armed'] === 'true' && /Confirm archive/.test(textOf(armedArchiveBtn))
+    armedArchiveBtn.props.onClick({ stopPropagation() {} })
+    await flush()
+    const archiveCall = boardCalls.at(-1)?.body
+    check('K326', archiveArmedOk && archiveCall.verb === 'invoke'
+      && archiveCall.args.uri === `pm://dsh/task_card/${C}` && archiveCall.args.action === 'archive'
+      && /Task archived\./.test(textOf(renderBoardNow())),
+      `armed=${archiveArmedOk} call=${JSON.stringify(archiveCall?.args)}`)
+    boardCalls.length = 0
+    menuView = openMenu(C)
+    findAll(cardNode(menuView, C), node => node.props?.['data-pm-card-action'] === 'terminate')[0].props.onClick({ stopPropagation() {} })
+    const armedTerm = renderBoardNow()
+    const armedTermBtn = findAll(cardNode(armedTerm, C), node => node.props?.['data-pm-card-action'] === 'terminate')[0]
+    const termArmedOk = boardCalls.length === 0 && armedTermBtn.props['data-pm-card-action-armed'] === 'true' && /Confirm terminate/.test(textOf(armedTermBtn))
+    armedTermBtn.props.onClick({ stopPropagation() {} })
+    await flush()
+    const termCall = boardCalls.at(-1)?.body
+    check('K326b', termArmedOk && termCall.verb === 'invoke'
+      && termCall.args.uri === `pm://dsh/task_card/${C}` && termCall.args.action === 'terminate'
+      && /Task terminated\./.test(textOf(renderBoardNow())),
+      `armed=${termArmedOk} call=${JSON.stringify(termCall?.args)}`)
+    boardCalls.length = 0
+
+    // Draft drawer edits title/goal and dependencies, saves, starts, and validates.
+    cardNode(renderBoardNow(), A).props.onClick({ stopPropagation() {} })
+    let draftEdit = renderBoardNow()
+    findAll(draftEdit, node => node.props?.['data-pm-draft-input'] === 'title')[0].props.onChange({ target: { value: 'Auth API endpoints' } })
+    draftEdit = renderBoardNow()
+    findAll(draftEdit, node => node.props?.['data-pm-draft-input'] === 'goal')[0].props.onChange({ target: { value: 'POST /login returns signed tokens' } })
+    draftEdit = renderBoardNow()
+    findAll(draftEdit, node => node.props?.['data-pm-draft-dep'] === B)[0].props.onChange({ target: { checked: true } })
+    draftEdit = renderBoardNow()
+    boardCalls.length = 0
+    findAll(draftEdit, node => node.props?.['data-pm-draft-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const draftUpdate = boardCalls.find(call => call.body.verb === 'update')?.body
+    const draftEdge = boardCalls.find(call => call.body.verb === 'create' && call.body.args?.kind === 'dsh/task_edge')?.body
+    check('K327', draftUpdate?.args?.uri === `pm://dsh/task_card/${A}`
+      && draftUpdate?.args?.spec?.title === 'Auth API endpoints'
+      && draftUpdate?.args?.spec?.goal === 'POST /login returns signed tokens'
+      && draftUpdate?.args?.spec?.priority === 7 && draftUpdate?.args?.spec?.template === 'coding'
+      && draftEdge?.args?.spec?.workspaceId === 'ws-1'
+      && draftEdge?.args?.spec?.fromTaskId === B && draftEdge?.args?.spec?.toTaskId === A
+      && /Task draft saved\./.test(textOf(renderBoardNow())),
+      `update=${JSON.stringify(draftUpdate?.args)} edge=${JSON.stringify(draftEdge?.args)} note=${textOf(renderBoardNow()).slice(0, 150)}`)
+    cardNode(renderBoardNow(), A).props.onClick({ stopPropagation() {} })
+    draftEdit = renderBoardNow()
+    findAll(draftEdit, node => node.props?.['data-pm-draft-start'] !== undefined)[0].props.onClick()
+    await flush()
+    const draftStart = boardCalls.at(-1)?.body
+    check('K327b', draftStart.verb === 'invoke' && draftStart.args.uri === `pm://dsh/task_card/${A}` && draftStart.args.action === 'start'
+      && /Task started\./.test(textOf(renderBoardNow()))
+      && findAll(renderBoardNow(), node => node.props?.['data-pm-draft-drawer'] !== undefined).length === 0,
+      `start=${JSON.stringify(draftStart?.args)} drawer=${findAll(renderBoardNow(), node => node.props?.['data-pm-draft-drawer'] !== undefined).length}`)
+    cardNode(renderBoardNow(), A).props.onClick({ stopPropagation() {} })
+    draftEdit = renderBoardNow()
+    findAll(draftEdit, node => node.props?.['data-pm-draft-input'] === 'title')[0].props.onChange({ target: { value: '   ' } })
+    draftEdit = renderBoardNow()
+    boardCalls.length = 0
+    findAll(draftEdit, node => node.props?.['data-pm-draft-save'] !== undefined)[0].props.onClick()
+    await flush()
+    draftEdit = renderBoardNow()
+    const draftError = findAll(draftEdit, node => node.props?.['data-pm-draft-error'] !== undefined)[0]
+    check('K327c', boardCalls.length === 0 && draftError !== undefined && /Title and goal are required\./.test(textOf(draftError)),
+      `error=${textOf(draftError)} calls=${boardCalls.length}`)
+    draftEdit.props.onKeyDown({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} })
+    setBoard()
+
+    // Budget capsule opens the cost drawer with spent/cap separation and saves caps.
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-budget-capsule'] === '1')[0].props.onClick()
+    const capView = renderBoardNow()
+    const budgetDrawer = findAll(capView, node => node.props?.['data-pm-budget-drawer'] === '1')[0]
+    const budgetInput = key => findAll(capView, node => node.props?.['data-pm-budget-input'] === key)[0]
+    check('K328', budgetDrawer !== undefined
+      && /Workspace cost & budget/.test(textOf(budgetDrawer))
+      && findAll(budgetDrawer, node => node.props?.['data-pm-budget-spent'] === '1')[0]?.children?.[0] === '$0.50'
+      && findAll(budgetDrawer, node => node.props?.['data-pm-budget-cap'] === '1')[0]?.children?.[0] === '$2.00'
+      && findAll(budgetDrawer, node => node.props?.['data-pm-budget-fresh-cap'] === '1')[0]?.children?.[0] === '10K'
+      && budgetInput('maxCost').props.value === '2' && budgetInput('maxFreshTokens').props.value === '10000'
+      && /Inherited defaults/.test(textOf(budgetDrawer)) && /coding/.test(textOf(budgetDrawer)),
+      `drawer=${textOf(budgetDrawer)} inputs=${budgetInput('maxCost')?.props.value}/${budgetInput('maxFreshTokens')?.props.value}`)
+    budgetInput('maxCost').props.onChange({ target: { value: '5.5' } })
+    const editedBudget = renderBoardNow()
+    findAll(editedBudget, node => node.props?.['data-pm-budget-save'] === '1')[0].props.onClick()
+    await flush()
+    const budgetCall = boardCalls.at(-1)?.body
+    const budgetAfter = renderBoardNow()
+    check('K328b', budgetCall.verb === 'invoke' && budgetCall.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && budgetCall.args.action === 'configure'
+      && budgetCall.args.args.workspaceBudget.maxCost === 5.5 && budgetCall.args.args.workspaceBudget.maxFreshTokens === 10000
+      && /Budget updated\./.test(textOf(budgetAfter))
+      && findAll(budgetAfter, node => node.props?.['data-pm-budget-drawer'] !== undefined).length === 0,
+      `call=${JSON.stringify(budgetCall?.args)}`)
+
     uxPrefs.resetUiPrefs()
     if (uxStorageDescriptor === undefined) delete globalThis.localStorage
     else Object.defineProperty(globalThis, 'localStorage', uxStorageDescriptor)
 
     // Restore the pipeline main view and the recording channel for later blocks.
-    findAll(renderPanel(), node => node.props?.['data-pm-view'] === 'pipeline')[0].props.onClick()
+    showPanel(ctx, 'tools')
+    if (boardElementOf(renderPanel()) !== undefined) renderPanel()
     globalThis.fetch = previousBoardFetch
   }
 

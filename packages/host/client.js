@@ -921,6 +921,59 @@ window.__ModuleLoader__.load({
       "palette.kbd": "Ctrl/⌘ K",
       "palette.workspaceHint": "Workspace · {id}",
       "palette.taskHint": "{column} · {workspace}",
+      "board.noCap": "no cap",
+      "board.idle": "Idle",
+      "board.untitled": "Untitled task",
+      "board.unpriced": "Unpriced",
+      "board.freshUsed": "{tokens} new",
+      "board.wipShort": "Concurrency {used}/{limit}",
+      "board.budgetTip": "Spent / cap · click for cost and budget details",
+      "board.budgetDrawerTitle": "Workspace cost & budget",
+      "board.spent": "Spent",
+      "board.costCap": "Cost cap",
+      "board.tokenCap": "Fresh token cap",
+      "board.budgetDrawerHint": "Set caps to bound spend; 0 means no cap.",
+      "board.partialUnpriced": "Some routes are unpriced; cost is marked *.",
+      "board.allUnpricedHint": "All participating routes are unpriced; cost cannot be estimated.",
+      "board.defaultsInherited": "Inherited defaults",
+      "board.budgetSaved": "Budget updated.",
+      "board.close": "Close",
+      "board.moreActions": "More actions",
+      "board.confirmArchive": "Confirm archive",
+      "board.confirmTerminate": "Confirm terminate",
+      "board.confirmDeleteTask": "Confirm delete task",
+      "board.confirmActionHint": "Click the same action again to confirm; Esc cancels.",
+      "board.activeMembers": "{count} active",
+      "board.noIsolation": "No isolation",
+      "board.legacyBadge": "Legacy",
+      "board.dependencyCount": "Dep {count}",
+      "board.blockingCount": "Blocks {count}",
+      "board.openConflict": "View conflicts",
+      "board.conflictDrawerTitle": "Merge conflicts",
+      "board.conflictDrawerHint": "Resolve these files in the task worktree before accepting.",
+      "board.conflictNone": "No conflict files reported.",
+      "board.emptyBacklog": "No queued tasks",
+      "board.emptyRunning": "No task running",
+      "board.emptyValidating": "Nothing validating",
+      "board.emptyHuman": "No review waiting",
+      "board.emptyArchived": "Archived tasks appear here",
+      "board.foldArchived": "Collapse archived",
+      "board.unfoldArchived": "Expand archived",
+      "board.readyGroup": "Ready queue · {count}",
+      "board.draftDrawerTitle": "Draft task",
+      "board.draftDrawerHint": "Edit goal, template, dependencies and handoff contracts before starting.",
+      "board.draftDeps": "Dependencies",
+      "board.draftNoDeps": "No dependencies",
+      "board.draftContracts": "Handoff contracts",
+      "board.draftNoContracts": "No handoff contract",
+      "board.draftEditContract": "Edit contract",
+      "board.draftStart": "Start now",
+      "board.draftSave": "Save changes",
+      "board.draftSaving": "Saving…",
+      "board.draftSaved": "Task draft saved.",
+      "board.draftClose": "Close draft",
+      "pipeline.backBoard": "← {title} board",
+      "pipeline.backBoardHint": "Back to workspace board (restores view and filters)",
     }
     const zh = {
       'dock.label': 'PM',
@@ -1821,6 +1874,59 @@ window.__ModuleLoader__.load({
       "palette.kbd": "Ctrl/⌘ K",
       "palette.workspaceHint": "工作区 · {id}",
       "palette.taskHint": "{column} · {workspace}",
+      "board.noCap": "无上限",
+      "board.idle": "空闲",
+      "board.untitled": "未命名任务",
+      "board.unpriced": "未定价",
+      "board.freshUsed": "{tokens} 新增",
+      "board.wipShort": "并发 {used}/{limit}",
+      "board.budgetTip": "已消耗 / 上限 · 点击查看成本与预算明细",
+      "board.budgetDrawerTitle": "工作区成本与预算",
+      "board.spent": "已消耗",
+      "board.costCap": "成本上限",
+      "board.tokenCap": "新增 token 上限",
+      "board.budgetDrawerHint": "设置上限以约束花费；0 表示不设上限。",
+      "board.partialUnpriced": "部分模型路由未定价，成本以 * 标注。",
+      "board.allUnpricedHint": "所有参与的模型路由均未定价，无法估算成本。",
+      "board.defaultsInherited": "默认继承",
+      "board.budgetSaved": "预算已更新。",
+      "board.close": "关闭",
+      "board.moreActions": "更多操作",
+      "board.confirmArchive": "确认归档",
+      "board.confirmTerminate": "确认终止",
+      "board.confirmDeleteTask": "确认删除任务",
+      "board.confirmActionHint": "再次点击同一操作以确认；按 Esc 取消。",
+      "board.activeMembers": "{count} 成员",
+      "board.noIsolation": "无隔离",
+      "board.legacyBadge": "存量",
+      "board.dependencyCount": "依赖 {count}",
+      "board.blockingCount": "阻塞 {count}",
+      "board.openConflict": "查看冲突",
+      "board.conflictDrawerTitle": "合并冲突",
+      "board.conflictDrawerHint": "请先在任务 worktree 中解决以下文件冲突，再验收合并。",
+      "board.conflictNone": "未报告冲突文件。",
+      "board.emptyBacklog": "暂无待办任务",
+      "board.emptyRunning": "暂无执行中任务",
+      "board.emptyValidating": "暂无验证中任务",
+      "board.emptyHuman": "暂无待审核任务",
+      "board.emptyArchived": "已归档任务会出现在这里",
+      "board.foldArchived": "收起已归档",
+      "board.unfoldArchived": "展开已归档",
+      "board.readyGroup": "就绪排队 · {count}",
+      "board.draftDrawerTitle": "草稿任务",
+      "board.draftDrawerHint": "启动前可修改目标、模板、依赖与交接契约。",
+      "board.draftDeps": "前置依赖",
+      "board.draftNoDeps": "无前置依赖",
+      "board.draftContracts": "交接契约",
+      "board.draftNoContracts": "未设置交接契约",
+      "board.draftEditContract": "编辑契约",
+      "board.draftStart": "立即启动",
+      "board.draftSave": "保存修改",
+      "board.draftSaving": "保存中…",
+      "board.draftSaved": "草稿已保存。",
+      "board.draftClose": "关闭草稿",
+      "pipeline.backBoard": "← {title} 看板",
+      "pipeline.backBoardHint": "返回工作区看板（恢复视图与筛选）",
     }
 
     function asRecord(value) {
@@ -1835,6 +1941,101 @@ window.__ModuleLoader__.load({
     function asText(value) {
       return typeof value === 'string' && value.length > 0 ? value : undefined
     }
+    function formatMoney(value) {
+      const n = Number(value)
+      return (Number.isFinite(n) && n > 0 ? n : 0).toFixed(2)
+    }
+    function formatCompact(value) {
+      const n = Number(value)
+      if (!Number.isFinite(n) || n <= 0) return '0'
+      const scaled = (divisor, suffix) => {
+        const text = (n / divisor).toFixed(1)
+        return `${text.endsWith('.0') ? text.slice(0, -2) : text}${suffix}`
+      }
+      if (n >= 1e9) return scaled(1e9, 'B')
+      if (n >= 1e6) return scaled(1e6, 'M')
+      if (n >= 1e3) return scaled(1e3, 'K')
+      return String(Math.round(n))
+    }
+    function budgetMetrics(budget, t) {
+      const b = asRecord(budget)
+      const maxCost = Math.max(0, Number(b.maxCost) || 0)
+      const maxFresh = Math.max(0, Number(b.maxFreshTokens) || 0)
+      const costUsed = Math.max(0, Number(b.costUsed) || 0)
+      const freshUsed = Math.max(0, Number(b.freshTokensUsed) || 0)
+      const costIncomplete = b.costIncomplete === true
+      const anyPriced = b.anyPriced === true
+      const allUnpriced = costIncomplete && !anyPriced
+      const priceText = allUnpriced ? t('board.unpriced') : `$${formatMoney(costUsed)}${costIncomplete ? '*' : ''}`
+      const costText = maxCost > 0 ? `${priceText} / $${formatMoney(maxCost)}` : `${priceText} · ${t('board.noCap')}`
+      const freshText = t('board.freshUsed', { tokens: formatCompact(freshUsed) })
+      const costRatio = maxCost > 0 ? Math.min(1, costUsed / maxCost) : 0
+      const freshRatio = maxFresh > 0 ? Math.min(1, freshUsed / maxFresh) : 0
+      return { costUsed, maxCost, freshUsed, maxFresh, costIncomplete, anyPriced, allUnpriced, priceText, costText, freshText, ratio: Math.max(costRatio, freshRatio) }
+    }
+    function cleanTaskTitle(status) {
+      const record = asRecord(status)
+      const explicit = asText(record.title)
+      if (explicit !== undefined && explicit.trim() !== '') return explicit.replace(/\s+/g, ' ').trim()
+      const goal = asText(record.goal) ?? ''
+      const book = goal.match(/《([^《》]{1,40})》/)
+      if (book !== null) return book[1].trim()
+      const flattened = goal.replace(/```[\s\S]*?```/g, ' ').split('\n')[0].replace(/[#>*_`~\[\]()!-]+/g, ' ').replace(/\s+/g, ' ').trim()
+      if (flattened === '') return translate('board.untitled')
+      const plain = flattened.split(/[。！？!?]/)[0].split(/\.\s+/)[0].replace(/[。！？!?.]+$/, '').trim()
+      return plain.length > 22 ? `${plain.slice(0, 22)}…` : plain
+    }
+    function shortIdOf(taskId) {
+      const raw = String(taskId ?? '')
+      const cleaned = raw
+        .replace(/^legacy:/i, '')
+        .replace(/^task-/i, '')
+        .replace(/^session-/i, '')
+        .replace(/[^a-zA-Z0-9]/g, '')
+      return cleaned.slice(0, 6) || '------'
+    }
+    function shortBranchOf(status, t) {
+      const branch = asText(asRecord(asRecord(asRecord(status).worktree)).branch)
+      if (branch === undefined) return t('board.noIsolation')
+      const match = branch.match(/^pm\/task-([a-zA-Z0-9]+)/)
+      if (match !== null) return `pm/task-${match[1].slice(0, 4)}`
+      return branch.length > 20 ? `${branch.slice(0, 20)}…` : branch
+    }
+    function stageTextOf(status, t) {
+      const record = asRecord(status)
+      const active = asText(record.activeStage)
+      const map = { ORCHESTRATE: 'board.stageOrchestrate', EXECUTE: 'board.stageExecute', VALIDATE: 'board.stageValidate', HUMAN: 'board.stageHuman' }
+      if (active !== undefined && map[active] !== undefined) return t(map[active])
+      const column = asText(record.column)
+      if (column === 'running') return t('board.stageExecute')
+      if (column === 'validating') return t('board.stageValidate')
+      if (column === 'human_review') return t('board.stageHuman')
+      if (column === 'archived') return t('board.stageArchived')
+      return t('board.idle')
+    }
+    function activeMembersOf(status) {
+      const record = asRecord(status)
+      const recorded = Number(record.activeMemberCount)
+      if (record.activeMemberCount !== undefined && Number.isFinite(recorded)) return Math.max(0, recorded)
+      if (asText(record.sessionId) === undefined || record.merged === true || record.archived === true) return 0
+      const stages = asRecord(record.stageStates)
+      const running = Object.keys(stages).filter(key => asText(asRecord(stages[key]).state) === 'running').length
+      return Math.max(1, running)
+    }
+    function conflictFilesOf(status) {
+      return asArray(asRecord(asRecord(asRecord(status).worktree)).conflictFiles).map(item => String(item)).filter(Boolean)
+    }
+    function cardSpendTextOf(status, t) {
+      const record = asRecord(status)
+      const b = asRecord(record.pipelineBudget)
+      const costUsed = Math.max(0, Number(b.costUsed) || 0)
+      const freshUsed = Math.max(0, Number(b.freshTokensUsed) || 0)
+      const incomplete = b.costIncomplete === true
+      if (costUsed <= 0 && freshUsed <= 0 && !incomplete) return ''
+      const cost = incomplete && costUsed <= 0 ? t('board.unpriced') : `$${formatMoney(costUsed)}${incomplete ? '*' : ''}`
+      return freshUsed > 0 ? `${cost} · ${t('board.freshUsed', { tokens: formatCompact(freshUsed) })}` : cost
+    }
+
     function serviceOf(ctx, name) {
       try {
         return ctx && typeof ctx.get === 'function' ? ctx.get(name) : undefined
@@ -3328,6 +3529,141 @@ window.__ModuleLoader__.load({
 .pmv2-palette-itemhint { flex: 0 1 auto; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
 .pmv2-palette-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding-top: 2px; font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
 .pmv2-palette-empty { padding: 10px; font-size: 12px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-head { gap: 8px; min-height: 44px; padding: 5px 8px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-lg, 12px); background: linear-gradient(180deg, var(--bg-l2, var(--dsw-alias-bg-layer-2)), var(--bg-l1, var(--dsw-alias-bg-layer-1))); box-shadow: var(--specular-top, none); scrollbar-width: thin; }
+.pmv2-board-ws { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; min-width: 0; }
+.pmv2-board-wsicon { font-size: 12px; line-height: 1; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-wsselect { font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1.3; max-width: 160px; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--dsw-radius-sm, 6px); background: transparent; color: var(--ink-primary, var(--dsw-alias-label-primary)); cursor: pointer; }
+.pmv2-board-wsselect:hover, .pmv2-board-wsselect:focus-visible { border-color: var(--border-hover, var(--dsw-alias-border-l2)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); outline: none; }
+.pmv2-board-seg { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; padding: 2px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-sm, 6px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); }
+.pmv2-board-segbtn { font: inherit; font-size: 10.5px; line-height: 1.2; padding: 3px 8px; min-height: 23px; border: 0; border-radius: 4px; background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); cursor: pointer; white-space: nowrap; }
+.pmv2-board-segbtn:hover { color: var(--ink-primary, var(--dsw-alias-label-primary)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
+.pmv2-board-segbtn[aria-pressed="true"] { background: var(--bg-l3, var(--dsw-alias-bg-layer-3)); color: var(--ink-primary, var(--dsw-alias-label-primary)); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+.pmv2-board-segbtn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.pmv2-board-head .pmv2-board-search { flex: 0 1 160px; min-width: 96px; max-width: 220px; }
+.pmv2-board-capsule { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; max-width: 340px; min-height: 28px; padding: 4px 10px 5px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font: inherit; font-size: 10.5px; line-height: 1.25; white-space: nowrap; cursor: pointer; overflow: hidden; font-variant-numeric: tabular-nums; }
+.pmv2-board-capsule:hover { border-color: var(--border-hover, var(--dsw-alias-border-l2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-capsule:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.pmv2-board-capsuleitem { display: inline-flex; align-items: center; gap: 3px; overflow: hidden; text-overflow: ellipsis; }
+.pmv2-board-capsuleitem--warn { color: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-capsuleitem--error { color: var(--dsw-alias-state-error-primary); }
+.pmv2-board-capsulesep { color: var(--ink-muted, var(--dsw-alias-label-secondary)); opacity: 0.6; }
+.pmv2-board-capsulebar { position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; border-radius: 2px; background: var(--border-hairline, var(--dsw-alias-border-l1)); overflow: hidden; }
+.pmv2-board-capsulefill { display: block; height: 100%; border-radius: 2px; background: var(--dsw-alias-brand-primary); }
+.pmv2-board-capsule--warn .pmv2-board-capsulefill { background: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-capsule--error .pmv2-board-capsulefill { background: var(--dsw-alias-state-error-primary); }
+.pmv2-board-spacer { flex: 1 1 auto; min-width: 2px; }
+.pmv2-board-head .pmv2-board-btn { min-height: 28px; padding: 4px 9px; }
+.pmv2-board-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 28px; padding: 0 !important; font-size: 13px; line-height: 1; }
+.pmv2-board-pausebtn { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-resumebtn { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
+.pmv2-board-btn--cta { background: var(--cta-white-bg, var(--dsw-alias-button-primary-fill)); color: var(--cta-white-ink, var(--dsw-alias-label-primary-foreground)); border-color: var(--cta-white-bg, var(--dsw-alias-button-primary-fill)); font-weight: 600; }
+.pmv2-board-btn--cta:hover:not(:disabled) { background: var(--cta-white-hover, var(--dsw-alias-button-primary-hover)); color: var(--cta-white-ink, var(--dsw-alias-label-primary-foreground)); }
+.pmv2-board-btn--success { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); font-weight: 600; }
+.pmv2-board-btn--success:hover:not(:disabled) { background: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-label-primary-foreground); }
+.pmv2-board-cols { align-items: stretch; gap: 8px; padding: 2px 2px 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.pmv2-board-col { --pm-rail: var(--border-strong, var(--dsw-alias-border-l2)); gap: 6px; padding: 8px; min-width: 156px; min-height: 0; max-height: 100%; overflow-y: auto; overflow-x: hidden; align-self: stretch; border-top: 2px solid var(--pm-rail); border-radius: 4px 4px var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px); background: linear-gradient(180deg, var(--bg-l1, var(--dsw-alias-bg-layer-1)), var(--bg-l2, var(--dsw-alias-bg-layer-2))); scrollbar-width: thin; }
+.pmv2-board-col[data-pm-board-column="backlog"] { --pm-rail: var(--border-strong, var(--dsw-alias-border-l2)); }
+.pmv2-board-col[data-pm-board-column="running"] { --pm-rail: var(--dsw-alias-state-info-primary, var(--dsw-alias-brand-primary)); }
+.pmv2-board-col[data-pm-board-column="validating"] { --pm-rail: var(--dsw-alias-state-success-primary); }
+.pmv2-board-col[data-pm-board-column="human_review"] { --pm-rail: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-col[data-pm-board-column="archived"] { --pm-rail: var(--border-strong, var(--dsw-alias-border-l2)); opacity: 0.88; }
+.pmv2-board-col--folded { flex: 0 0 38px !important; min-width: 38px; max-width: 38px; padding: 8px 4px; overflow: hidden; align-items: center; cursor: pointer; }
+.pmv2-board-rail { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; min-height: 0; border: 0; background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font: inherit; font-size: 10px; cursor: pointer; padding: 0; }
+.pmv2-board-rail:hover { color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-railcount { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.pmv2-board-rail label { writing-mode: vertical-rl; letter-spacing: 0.08em; text-transform: uppercase; font-size: 9.5px; cursor: pointer; }
+.pmv2-board-colhead { position: relative; padding-bottom: 6px; font-size: 9.5px; letter-spacing: 0.06em; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-coltitle { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmv2-board-coldot { width: 6px; height: 6px; border-radius: 50%; background: var(--pm-rail); flex: 0 0 auto; }
+.pmv2-board-colhead [data-pm-board-colcount] { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-size: 9px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 6px; border-radius: var(--dsw-radius-md, 8px); font-size: 10px; line-height: 1.45; color: var(--ink-muted, var(--dsw-alias-label-secondary)); }
+.pmv2-board-addslot { width: 100%; padding: 12px 8px; border: 1px dashed var(--border-strong, var(--dsw-alias-border-l2)); border-radius: var(--dsw-radius-md, 8px); background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font: inherit; font-size: 10.5px; cursor: pointer; }
+.pmv2-board-addslot:hover { border-color: var(--dsw-alias-brand-primary); color: var(--ink-primary, var(--dsw-alias-label-primary)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
+.pmv2-board-addslot:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.pmv2-board-readygroup { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--dsw-alias-brand-primary); border-radius: var(--dsw-radius-md, 8px); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
+.pmv2-board-readyhead { display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-readyhead label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; }
+.pmv2-board-readyhead .pmv2-board-btn { font-size: 9.5px; min-height: 21px; padding: 2px 6px; }
+.pmv2-board-groupsep { margin: 2px 0 0; padding-top: 6px; border-top: 1px dashed var(--border-hairline, var(--dsw-alias-border-l1)); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted, var(--dsw-alias-label-secondary)); }
+.pmv2-board-card { gap: 5px; padding: 8px 8px 7px; border-radius: var(--dsw-radius-md, 8px); }
+.pmv2-board-card[data-pm-column="running"] { box-shadow: none; }
+.pmv2-board-card[data-pm-column="validating"] { box-shadow: none; }
+.pmv2-board-card[data-pm-column="human_review"] { box-shadow: none; }
+.pmv2-board-card[data-pm-column="archived"] { box-shadow: none; opacity: 0.82; }
+.pmv2-board-cardhead { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.pmv2-board-statuslight { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: var(--border-strong, var(--dsw-alias-border-l2)); }
+.pmv2-board-card[data-pm-column="running"] .pmv2-board-statuslight { background: var(--dsw-alias-state-info-primary, var(--dsw-alias-brand-primary)); box-shadow: 0 0 0 3px var(--dsw-alias-bg-layer-2, transparent); animation: pmv2-status-pulse 1.8s ease-in-out infinite; }
+.pmv2-board-card[data-pm-column="validating"] .pmv2-board-statuslight { background: var(--dsw-alias-state-success-primary); animation: pmv2-status-pulse 2.4s ease-in-out infinite; }
+.pmv2-board-card[data-pm-column="human_review"] .pmv2-board-statuslight { background: var(--dsw-alias-state-warn-primary); animation: pmv2-status-pulse 2.6s ease-in-out infinite; }
+.pmv2-board-card--conflict .pmv2-board-statuslight { background: var(--dsw-alias-state-error-primary) !important; animation: none !important; }
+.pmv2-board-card--queued .pmv2-board-statuslight { background: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-cardtitle { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.pmv2-board-morebtn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; min-height: 22px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm, 6px); background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font-size: 13px; line-height: 1; cursor: pointer; }
+.pmv2-board-morebtn:hover, .pmv2-board-morebtn[aria-expanded="true"] { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-morebtn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.pmv2-board-cardmeta { gap: 3px 6px; font-size: 9.5px; line-height: 1.35; overflow: hidden; }
+.pmv2-board-cardmeta > span { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmv2-board-cardid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); letter-spacing: -0.02em; }
+.pmv2-board-legacytag { padding: 0 3px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: 3px; font-size: 8.5px; line-height: 13px; color: var(--ink-muted, var(--dsw-alias-label-secondary)); }
+.pmv2-board-branch { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border-radius: 3px; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 9px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-depchip { padding: 0 4px; border-radius: 3px; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); font-size: 9px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-depchip--blocking { color: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-cardfoot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 1px; min-height: 24px; }
+.pmv2-board-cardprimary { font: inherit; font-size: 10px; line-height: 1.2; min-height: 24px; padding: 3px 8px; border-radius: var(--dsw-radius-sm, 6px); cursor: pointer; white-space: nowrap; }
+.pmv2-board-cardprimary:disabled { opacity: 0.45; cursor: default; }
+.pmv2-board-cardprimary:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.pmv2-board-cardprimary--next { border: 1px solid var(--border-hover, var(--dsw-alias-border-l2)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); font-weight: 600; }
+.pmv2-board-cardprimary--next:hover { border-color: var(--dsw-alias-brand-primary); }
+.pmv2-board-cardprimary--accept { border: 1px solid var(--dsw-alias-state-success-primary); background: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-label-primary-foreground); font-weight: 600; }
+.pmv2-board-cardprimary--accept:hover { filter: brightness(1.06); }
+.pmv2-board-cardprimary--conflict { border-color: var(--dsw-alias-state-error-primary); background: transparent; color: var(--dsw-alias-state-error-primary); font-weight: 600; }
+.pmv2-board-cardprimary--conflict:hover { background: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-label-primary-foreground); }
+.pmv2-board-cardchips { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+.pmv2-board-cardchips .pmv2-board-chip { font-size: 9px; line-height: 15px; padding: 0 5px; }
+.pmv2-board-cardmenu { display: flex; flex-direction: column; gap: 2px; padding: 4px; border: 1px solid var(--border-hover, var(--dsw-alias-border-l2)); border-radius: var(--dsw-radius-md, 8px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); box-shadow: var(--shadow-overlay, 0 8px 24px rgba(0, 0, 0, 0.25)); }
+.pmv2-board-menuitem { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; border: 0; border-radius: var(--dsw-radius-sm, 6px); background: transparent; color: var(--ink-primary, var(--dsw-alias-label-primary)); font: inherit; font-size: 10.5px; line-height: 1.3; text-align: left; cursor: pointer; }
+.pmv2-board-menuitem:hover:not(:disabled) { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
+.pmv2-board-menuitem:disabled { opacity: 0.4; cursor: default; }
+.pmv2-board-menuitem--danger { color: var(--dsw-alias-state-error-primary); }
+.pmv2-board-menuitem--armed { background: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-label-primary-foreground); font-weight: 600; }
+.pmv2-board-menuitem:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.pmv2-board-menuhint { padding: 3px 7px 1px; font-size: 9px; line-height: 1.4; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); border-top: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); margin-top: 2px; }
+.pmv2-board-drawer--edit { z-index: 46; }
+.pmv2-board-drawer--budget { z-index: 46; }
+.pmv2-board-drawer--conflict { z-index: 46; }
+.pmv2-board-formtitle { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-drawersection { display: flex; flex-direction: column; gap: 5px; padding-top: 7px; border-top: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); }
+.pmv2-board-drawerhint { font-size: 10px; line-height: 1.45; color: var(--ink-muted, var(--dsw-alias-label-secondary)); }
+.pmv2-board-files { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.pmv2-board-files li { padding: 4px 7px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: var(--dsw-radius-sm, 6px); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; color: var(--ink-primary, var(--dsw-alias-label-primary)); overflow-wrap: anywhere; }
+.pmv2-board-kv { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 10.5px; }
+.pmv2-board-kv b { font-weight: 600; color: var(--ink-primary, var(--dsw-alias-label-primary)); font-variant-numeric: tabular-nums; }
+
+.pmv2-board:focus { outline: none; }
+.pmv2-board-headleft { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.pmv2-board-headright { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; margin-left: auto; }
+.pmv2-board-capsulebar--warn .pmv2-board-capsulefill { background: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-capsulebar--error .pmv2-board-capsulefill { background: var(--dsw-alias-state-error-primary); }
+.pmv2-board-capsuleitem.is-warn { color: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-capsuleitem.is-error { color: var(--dsw-alias-state-error-primary); }
+.pmv2-board-cardmenu { position: absolute; top: 28px; right: 2px; z-index: 8; width: max-content; min-width: 136px; max-width: 210px; }
+.pmv2-board-cardmenu[hidden] { display: none; }
+.pmv2-board-menuitem { white-space: nowrap; }
+.pmv2-board-port { position: absolute; top: 50%; width: 6px; height: 16px; transform: translateY(-50%); border-radius: 3px; background: var(--border-strong, var(--dsw-alias-border-l2)); opacity: 0; pointer-events: none; z-index: 5; transition: opacity 120ms ease-out, background-color 120ms ease-out; }
+.pmv2-board-port--in { left: -4px; }
+.pmv2-board-port--out { right: -4px; }
+.pmv2-board-card:hover .pmv2-board-port, .pmv2-board-card:focus-within .pmv2-board-port, .pmv2-board-card--xray .pmv2-board-port { opacity: 0.9; background: var(--dsw-alias-brand-primary); }
+.pmv2-board-card--dim { opacity: 0.38; filter: saturate(0.45); }
+.pmv2-board-card--xray { opacity: 1; }
+.pmv2-board-card[data-pm-column].pmv2-board-card--xray { box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary), 0 0 0 3px var(--dsw-alias-bg-layer-2); }
+.pmv2-board-edge--xray { border-color: var(--dsw-alias-brand-primary); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-edge[data-pm-edge-xray="dim"] { opacity: 0.45; }
+.pmv2-board-bodywrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
+@keyframes pmv2-status-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (max-width: 960px) {
+  .pmv2-board-head { flex-wrap: wrap; overflow: visible; }
+  .pmv2-board-head .pmv2-board-search { flex: 1 1 140px; max-width: none; }
+}
 @media (max-width: 720px) {
   .pmv2-board-search { flex: 1 1 100%; max-width: none; }
   .pmv2-board-col { min-width: 126px; }
@@ -3661,15 +3997,29 @@ window.__ModuleLoader__.load({
     /** Which tab the panel opens on; shared by the dock shortcuts and the panel. */
     const panelStore = {
       tab: 'pipeline',
+      pendingMainView: null,
       listeners: new Set(),
       get() { return this.tab },
+      notify() {
+        for (const listener of [...this.listeners]) {
+          try { listener() } catch { /* a subscriber never blocks navigation */ }
+        }
+      },
       set(tab) {
         if (tab === TOOLS_ALIAS) tab = 'pipeline'
         if (!PANEL_TABS.includes(tab) || tab === this.tab) return
         this.tab = tab
-        for (const listener of [...this.listeners]) {
-          try { listener() } catch { /* a subscriber never blocks navigation */ }
-        }
+        this.notify()
+      },
+      /** Explicit main-view request: only the dock's lanes shortcut sends it. */
+      requestMainView(view) {
+        this.pendingMainView = view === 'board' ? 'board' : 'pipeline'
+        this.notify()
+      },
+      takeMainView() {
+        const view = this.pendingMainView
+        this.pendingMainView = null
+        return view
       },
       subscribe(listener) {
         this.listeners.add(listener)
@@ -3680,6 +4030,7 @@ window.__ModuleLoader__.load({
     /** Open the global panel on one tab; false when the shell has no panel slot. */
     function showPanel(ctx, tab) {
       panelStore.set(tab)
+      if (tab === 'tools' || tab === 'pipeline') panelStore.requestMainView('pipeline')
       const layout = serviceOf(ctx, 'layout')
       if (layout && typeof layout.selectPanel === 'function') {
         layout.selectPanel(PANEL_ID)
@@ -3692,7 +4043,7 @@ window.__ModuleLoader__.load({
     // View, workspace, board mode, zoom and critical-path highlighting survive
     // reloads; every read and write tolerates an absent or locked localStorage.
     const UI_PREFS_KEY = 'programmatter.uiPrefs.v1'
-    const UI_PREF_DEFAULTS = { mainView: 'pipeline', workspaceId: '', boardView: 'lanes', ganttZoom: 'compact', highlightCritical: false }
+    const UI_PREF_DEFAULTS = { mainView: 'board', workspaceId: '', boardView: 'lanes', ganttZoom: 'compact', highlightCritical: false, query: '', archivedOpen: true, scrollLeft: 0, laneScroll: {} }
     function readUiPrefs() {
       const out = { ...UI_PREF_DEFAULTS }
       try {
@@ -3705,6 +4056,17 @@ window.__ModuleLoader__.load({
           if (parsed.boardView === 'lanes' || parsed.boardView === 'gantt') out.boardView = parsed.boardView
           if (parsed.ganttZoom === 'compact' || parsed.ganttZoom === 'fine') out.ganttZoom = parsed.ganttZoom
           if (typeof parsed.highlightCritical === 'boolean') out.highlightCritical = parsed.highlightCritical
+          if (typeof parsed.query === 'string') out.query = parsed.query
+          if (typeof parsed.archivedOpen === 'boolean') out.archivedOpen = parsed.archivedOpen
+          if (Number.isFinite(parsed.scrollLeft) && parsed.scrollLeft >= 0) out.scrollLeft = parsed.scrollLeft
+          if (parsed.laneScroll !== null && typeof parsed.laneScroll === 'object' && !Array.isArray(parsed.laneScroll)) {
+            const laneScroll = {}
+            for (const column of ['backlog', 'running', 'validating', 'human_review', 'archived']) {
+              const value = Number(parsed.laneScroll[column])
+              if (Number.isFinite(value) && value >= 0) laneScroll[column] = value
+            }
+            out.laneScroll = laneScroll
+          }
         }
       } catch { /* unavailable storage falls back to defaults */ }
       return out
@@ -5071,7 +5433,7 @@ window.__ModuleLoader__.load({
       }
 
       // ── tools: multi-agent run lanes ─────────────────────────────────────
-      function ToolsTab({ initialRoot, initialWorkspace } = {}) {
+      function ToolsTab({ initialRoot, initialWorkspace, breadcrumb, onBackBoard } = {}) {
         const lanes = useLoader(loadLanes, LANE_POLL_MS)
         const [busy, setBusy] = ReactRef.useState('')
         const [feedback, setFeedback] = ReactRef.useState(null)
@@ -6918,7 +7280,7 @@ window.__ModuleLoader__.load({
             ? 'var(--dsw-alias-state-error-primary)'
             : budgetRatio >= 0.7 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-brand-primary)'
           const headingTitle = asText(pipeline.title) ?? pipelineRoot
-          const headingWorkspace = asText(pipelineWorkspace?.title)
+          const headingWorkspace = asText(breadcrumb?.workspaceTitle) ?? asText(pipelineWorkspace?.title)
           const headingTail = shortSessionLabel(headingTitle, pipelineRoot, 18).tail
           const headingClean = navSessionTitle(headingTitle, pipelineRoot, headingTail)
           const headingChars = Array.from(headingClean)
@@ -6957,6 +7319,31 @@ window.__ModuleLoader__.load({
               },
             }, [
               h('div', { key: 'left', style: { display: 'flex', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 } }, [
+                onBackBoard !== undefined && breadcrumb !== undefined && breadcrumb !== null
+                  ? h('button', {
+                    key: 'back-board', type: 'button', 'data-pm-back-board': '1',
+                    title: translate('pipeline.backBoardHint'),
+                    style: {
+                      ...buttonStyle, flex: '0 1 auto', minHeight: 24, padding: '0 7px', fontSize: 11,
+                      display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 320,
+                      overflow: 'hidden', whiteSpace: 'nowrap',
+                    },
+                    onClick: () => { onBackBoard() },
+                  }, [
+                    h('span', { key: 'ws', 'data-pm-back-workspace': headingWorkspace ?? '' }, translate('pipeline.backBoard', { title: headingWorkspace ?? translate('pipeline.workspaceUnassigned') })),
+                    h('span', { key: 'sep', style: { color: 'var(--dsw-alias-label-secondary)', opacity: 0.6 } }, '/'),
+                    h('span', {
+                      key: 'task', 'data-pm-back-task': cleanTaskTitle({ title: breadcrumb.title }),
+                      style: { overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
+                    }, cleanTaskTitle({ title: breadcrumb.title })),
+                    breadcrumb.branch === null || breadcrumb.branch === undefined || breadcrumb.branch === ''
+                      ? null
+                      : h('span', {
+                        key: 'branch', 'data-pm-back-branch': breadcrumb.branch,
+                        style: { overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--dsw-alias-label-secondary)', fontFamily: 'var(--dsw-alias-font-family-mono, monospace)', fontSize: 10 },
+                      }, `⎇ ${shortBranchOf({ worktree: { branch: breadcrumb.branch } }, translate)}`),
+                  ])
+                  : null,
                 h('button', {
                   key: 'nav', type: 'button', 'data-pm-nav-toggle': navOpen ? 'open' : 'closed',
                   'aria-expanded': navOpen, 'aria-haspopup': 'dialog',
@@ -11724,6 +12111,7 @@ window.__ModuleLoader__.load({
       }
 
       const BOARD_COLUMNS = ['backlog', 'ready_queued', 'running', 'validating', 'human_review', 'archived']
+      const BOARD_LANES = ['backlog', 'running', 'validating', 'human_review', 'archived']
       const BOARD_TEMPLATES = ['coding', 'frontend', 'research']
       const BOARD_MODES = ['orchestrate', 'direct']
 
@@ -12138,7 +12526,7 @@ window.__ModuleLoader__.load({
        * selected workspace, with dependency, worktree, budget and pause state.
        * Clicking a started card drills into its five-lane pipeline (level 2).
        */
-      function BoardTab({ onOpenTask, initialWorkspace, focusTask } = {}) {
+      function BoardTab({ onOpenTask, onOpenPalette, initialWorkspace, focusTask } = {}) {
         const initialPrefs = ReactRef.useMemo(() => readUiPrefs(), [])
         const loaded = useLoader(async () => {
           const [boardsOutcome, cardsOutcome, edgesOutcome] = await Promise.all([
@@ -12178,13 +12566,20 @@ window.__ModuleLoader__.load({
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
         const [confirmDelete, setConfirmDelete] = ReactRef.useState(null)
         const [expanded, setExpanded] = ReactRef.useState(() => asText(asRecord(focusTask).taskId) ?? '')
+        const [menuTaskId, setMenuTaskId] = ReactRef.useState('')
+        const [hoverTaskId, setHoverTaskId] = ReactRef.useState('')
+        const [draft, setDraft] = ReactRef.useState(null)
+        const [budgetOpen, setBudgetOpen] = ReactRef.useState(false)
+        const [budgetDraft, setBudgetDraft] = ReactRef.useState({ maxCost: '0', maxFreshTokens: '0' })
+        const [conflictTaskId, setConflictTaskId] = ReactRef.useState('')
         const [settingsOpen, setSettingsOpen] = ReactRef.useState(false)
         const [settings, setSettings] = ReactRef.useState({ wipLimit: '3', maxCost: '0', maxFreshTokens: '0', autopilot: false, metaProvider: '', metaModel: '', metaReasoning: '', defaultTimeoutMs: '0', defaultDeadlineAt: '', deadlineAt: '', pauseOnTimeout: true })
         const [boardView, setBoardViewState] = ReactRef.useState(() => initialPrefs.boardView === 'gantt' ? 'gantt' : 'lanes')
         const [selectedEdgeId, setSelectedEdgeId] = ReactRef.useState('')
         const [ganttZoom, setGanttZoomState] = ReactRef.useState(() => initialPrefs.ganttZoom === 'fine' ? 'fine' : 'compact')
         const [highlightCritical, setHighlightCriticalState] = ReactRef.useState(() => initialPrefs.highlightCritical === true)
-        const [query, setQuery] = ReactRef.useState('')
+        const [query, setQueryState] = ReactRef.useState(() => asText(initialPrefs.query) ?? '')
+        const [archivedOpen, setArchivedOpenState] = ReactRef.useState(() => initialPrefs.archivedOpen !== false)
         const [nowTick, setNowTick] = ReactRef.useState(0)
         const [orchOpen, setOrchOpen] = ReactRef.useState(false)
         const [orchGoal, setOrchGoal] = ReactRef.useState('')
@@ -12203,6 +12598,14 @@ window.__ModuleLoader__.load({
             return value
           })
         }
+        const setQuery = value => { const next = String(value ?? ''); writeUiPrefs({ query: next }); setQueryState(next) }
+        const setArchivedOpen = next => {
+          setArchivedOpenState(current => {
+            const value = typeof next === 'function' ? next(current) === true : next === true
+            writeUiPrefs({ archivedOpen: value })
+            return value
+          })
+        }
         ReactRef.useEffect(() => {
           if (expanded === '') return
           const root = rootRef.current
@@ -12211,10 +12614,29 @@ window.__ModuleLoader__.load({
             if (node.getAttribute?.('data-pm-task-card') === expanded) { node.scrollIntoView?.({ block: 'nearest' }); break }
           }
         }, [expanded])
+        const laneScrollRef = ReactRef.useRef(asRecord(initialPrefs.laneScroll))
+        const saveLaneScroll = (column, offset) => {
+          const value = Math.max(0, Number(offset) || 0)
+          laneScrollRef.current = { ...laneScrollRef.current, [column]: value }
+          writeUiPrefs({ laneScroll: laneScrollRef.current })
+        }
         const workspaceOf = matter => asText(asRecord(asRecord(matter).status).workspaceId) ?? ''
         const chosen = boards.find(matter => workspaceOf(matter) === picked) ?? boards[0]
         const boardStatus = asRecord(asRecord(chosen).status)
         const workspaceId = asText(boardStatus.workspaceId) ?? ''
+        ReactRef.useEffect(() => {
+          const root = rootRef.current
+          if (root === null || root === undefined || typeof root.querySelector !== 'function') return
+          const cols = root.querySelector('[data-pm-board-cols]')
+          if (cols !== null && cols !== undefined && Number(initialPrefs.scrollLeft) > 0) cols.scrollLeft = Number(initialPrefs.scrollLeft)
+          if (boardView !== 'lanes') return
+          const saved = asRecord(initialPrefs.laneScroll)
+          for (const column of BOARD_LANES) {
+            const section = root.querySelector(`[data-pm-board-column="${column}"]`)
+            const top = Number(saved[column]) || 0
+            if (section !== null && section !== undefined && top > 0) section.scrollTop = top
+          }
+        }, [boardView, workspaceId])
         const boardUri = asText(asRecord(chosen).uri) ?? `pm://dsh/workspace_board/${encodeURIComponent(workspaceId)}`
         const cards = allCards.filter(card => asText(asRecord(asRecord(card).status).workspaceId) === workspaceId)
         const edges = allEdges.filter(edge => asText(asRecord(asRecord(edge).status).workspaceId) === workspaceId)
@@ -12222,10 +12644,39 @@ window.__ModuleLoader__.load({
         const visibleCards = searchTokens.length === 0 ? cards : cards.filter(card => {
           const status = asRecord(asRecord(card).status)
           const worktree = asRecord(status.worktree)
-          const haystack = [status.title, status.goal, status.taskId, status.priority, status.column, worktree.branch].map(value => String(value ?? '')).join(' ').toLowerCase()
+          const haystack = [cleanTaskTitle(status), status.title, status.goal, status.taskId, status.priority, status.column, worktree.branch].map(value => String(value ?? '')).join(' ').toLowerCase()
           return searchTokens.every(token => haystack.includes(token))
         })
         const queryActive = searchTokens.length > 0
+        const xrayOf = (() => {
+          if (hoverTaskId === '') return null
+          const forward = new Map()
+          const backward = new Map()
+          for (const edge of edges) {
+            const from = asText(asRecord(asRecord(edge).status).fromTaskId) ?? ''
+            const to = asText(asRecord(asRecord(edge).status).toTaskId) ?? ''
+            if (from === '' || to === '') continue
+            if (!forward.has(from)) forward.set(from, [])
+            if (!backward.has(to)) backward.set(to, [])
+            forward.get(from).push(to)
+            backward.get(to).push(from)
+          }
+          const seen = new Set([hoverTaskId])
+          const walk = (start, map) => {
+            const queue = [start]
+            while (queue.length > 0) {
+              const current = queue.shift()
+              for (const next of map.get(current) ?? []) {
+                if (seen.has(next)) continue
+                seen.add(next)
+                queue.push(next)
+              }
+            }
+          }
+          walk(hoverTaskId, forward)
+          walk(hoverTaskId, backward)
+          return seen
+        })()
         const buckets = boardBuckets(boardStatus, visibleCards)
         const wipLimit = Number(boardStatus.wipLimit) || 0
         const wipCount = Number(boardStatus.wipCount) || 0
@@ -12238,8 +12689,13 @@ window.__ModuleLoader__.load({
         const timeInfo = asRecord(boardStatus.time)
         const maxCost = Number(budget.maxCost) || 0
         const maxFreshTokens = Number(budget.maxFreshTokens) || 0
-        const costText = maxCost > 0 ? `${Number(budget.costUsed) || 0}/${maxCost}` : `${Number(budget.costUsed) || 0}`
-        const tokenText = maxFreshTokens > 0 ? `${Number(budget.freshTokensUsed) || 0}/${maxFreshTokens}` : `${Number(budget.freshTokensUsed) || 0}`
+        const metrics = budgetMetrics(budget, translate)
+        const hasRunning = cards.some(card => {
+          const status = asRecord(asRecord(card).status)
+          if (status.merged === true || status.archived === true) return false
+          return status.column === 'running' || status.column === 'validating' || asText(status.sessionId) !== undefined
+        })
+        const showPause = paused !== true && hasRunning
         const titleOf = id => {
           const found = cards.find(card => asText(asRecord(asRecord(card).status).taskId) === id)
           return asText(asRecord(asRecord(found).status).title) ?? id
@@ -12305,7 +12761,145 @@ window.__ModuleLoader__.load({
           const taskId = asText(asRecord(asRecord(card).status).taskId) ?? ''
           if (!isArmed('task', taskId)) { armConfirmDelete('task', taskId); return }
           setConfirmDelete(null)
+          setMenuTaskId('')
           return run('delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: cardUriOf(card) } }))
+        }
+        const archiveTask = card => {
+          const taskId = asText(asRecord(asRecord(card).status).taskId) ?? ''
+          if (!isArmed('archive', taskId)) { armConfirmDelete('archive', taskId); return }
+          setConfirmDelete(null)
+          setMenuTaskId('')
+          return run('archive', 'board.archived', () => callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri: cardUriOf(card), action: 'archive', args: {} } }))
+        }
+        const terminateTask = card => {
+          const taskId = asText(asRecord(asRecord(card).status).taskId) ?? ''
+          if (!isArmed('terminate', taskId)) { armConfirmDelete('terminate', taskId); return }
+          setConfirmDelete(null)
+          setMenuTaskId('')
+          return run('terminate', 'board.terminated', () => callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri: cardUriOf(card), action: 'terminate', args: {} } }))
+        }
+        const openDraft = card => {
+          const status = asRecord(asRecord(card).status)
+          const taskId = asText(status.taskId) ?? ''
+          if (taskId === '') return
+          const incoming = edges.filter(edge => asText(asRecord(asRecord(edge).status).toTaskId) === taskId)
+          setDraft({
+            taskId,
+            title: cleanTaskTitle(status) === translate('board.untitled') ? '' : cleanTaskTitle(status),
+            goal: asText(status.goal) ?? '',
+            template: asText(status.template) ?? '',
+            mode: asText(status.mode) ?? '',
+            priority: String(Number(status.priority) || 0),
+            depends: incoming.map(edge => asText(asRecord(asRecord(edge).status).fromTaskId) ?? '').filter(Boolean),
+            contracts: incoming.map(edge => {
+              const contractDraft = boardContractDraft(edge)
+              const summary = [contractDraft.interfaceSpec, ...contractDraft.deliverables.split('\n'), ...contractDraft.verifyCriteria.split('\n')].map(item => String(item).trim()).filter(Boolean).join(' · ').slice(0, 90)
+              return {
+                edgeId: edgeIdOf(edge),
+                fromTaskId: asText(asRecord(asRecord(edge).status).fromTaskId) ?? '',
+                fromTitle: titleOf(asText(asRecord(asRecord(edge).status).fromTaskId) ?? ''),
+                lockedBy: asRecord(asRecord(asRecord(edge).status).handoffContract).lockedBy ?? null,
+                summary,
+              }
+            }),
+          })
+          setMenuTaskId('')
+          setOrchOpen(false)
+          setSelectedEdgeId('')
+          setContractDraft(null)
+          setFormOpen(false)
+          setSettingsOpen(false)
+          setBudgetOpen(false)
+        }
+        const closeDraft = () => { setDraft(null); setConfirmDelete(current => current !== null && current.kind === 'draft' ? null : current) }
+        const saveDraft = async () => {
+          if (draft === null || busy !== '') return
+          const title = String(draft.title ?? '').trim()
+          const goal = String(draft.goal ?? '').trim()
+          if (title === '' || goal === '') {
+            setNote({ text: translate('board.errorPrefix', { message: translate('board.titleAndGoal') }), error: true })
+            return
+          }
+          const card = cards.find(item => asText(asRecord(asRecord(item).status).taskId) === draft.taskId)
+          if (card === undefined) { setDraft(null); loaded.reload(); return }
+          setBusy('draft-save')
+          setNote(null)
+          try {
+            const spec = { title, goal, priority: Number(draft.priority) || 0 }
+            if (String(draft.template ?? '') !== '') spec.template = String(draft.template)
+            if (String(draft.mode ?? '') !== '') spec.mode = String(draft.mode)
+            const updated = await callHost(ctx, 'pm/verb', { verb: 'update', args: { uri: cardUriOf(card), spec } })
+            if (updated.ok !== true || asRecord(updated.value).ok === false) {
+              const inner = asRecord(updated.value)
+              const message = updated.ok !== true ? String(updated.error ?? '?') : `${asText(inner.code) ?? 'ERROR'}: ${asText(inner.message) ?? ''}`
+              setNote({ text: translate('board.errorPrefix', { message }), error: true })
+              return
+            }
+            const failures = []
+            const current = edges.filter(edge => asText(asRecord(asRecord(edge).status).toTaskId) === draft.taskId)
+            const wanted = new Set(asArray(draft.depends).map(String).filter(Boolean))
+            for (const edge of current) {
+              const fromId = asText(asRecord(asRecord(edge).status).fromTaskId) ?? ''
+              if (wanted.has(fromId)) continue
+              const removed = await callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(edge) } })
+              if (removed.ok !== true || asRecord(removed.value).ok === false) {
+                const inner = asRecord(removed.value)
+                failures.push(`${fromId} → ${draft.taskId}: ${removed.ok !== true ? String(removed.error ?? '?') : `${asText(inner.code) ?? 'ERROR'}: ${asText(inner.message) ?? ''}`}`)
+              }
+            }
+            const existingFroms = new Set(current.map(edge => asText(asRecord(asRecord(edge).status).fromTaskId) ?? ''))
+            for (const fromId of wanted) {
+              if (existingFroms.has(fromId)) continue
+              const created = await callHost(ctx, 'pm/verb', { verb: 'create', args: { kind: 'dsh/task_edge', spec: { workspaceId, fromTaskId: fromId, toTaskId: draft.taskId, handoffContract: { deliverables: [], verifyCriteria: [], interfaceSpec: '' } } } })
+              if (created.ok !== true || asRecord(created.value).ok === false) {
+                const inner = asRecord(created.value)
+                failures.push(`${fromId} → ${draft.taskId}: ${created.ok !== true ? String(created.error ?? '?') : `${asText(inner.code) ?? 'ERROR'}: ${asText(inner.message) ?? ''}`}`)
+              }
+            }
+            loaded.reload()
+            if (failures.length === 0) {
+              setDraft(null)
+              setNote({ text: translate('board.draftSaved'), error: false })
+            } else {
+              setNote({ text: translate('board.errorPrefix', { message: failures.join('; ') }), error: true })
+            }
+          } catch (error) {
+            setNote({ text: translate('board.errorPrefix', { message: String(error?.message ?? error) }), error: true })
+          } finally {
+            setBusy('')
+          }
+        }
+        const startDraft = async () => {
+          if (draft === null || busy !== '') return
+          const card = cards.find(item => asText(asRecord(asRecord(item).status).taskId) === draft.taskId)
+          if (card === undefined) { setDraft(null); loaded.reload(); return }
+          const done = await invokeUri(cardUriOf(card), 'start', {}, 'draft-start', 'board.started')
+          if (done === true) setDraft(null)
+        }
+        const openBudget = () => {
+          setBudgetDraft({ maxCost: String(maxCost), maxFreshTokens: String(maxFreshTokens) })
+          setBudgetOpen(true)
+          setMenuTaskId('')
+          setSettingsOpen(false)
+          setOrchOpen(false)
+          setSelectedEdgeId('')
+          setContractDraft(null)
+          setFormOpen(false)
+        }
+        const saveBudget = () => {
+          const nextMaxCost = Math.max(0, Number(budgetDraft.maxCost) || 0)
+          const nextMaxFresh = Math.max(0, Number(budgetDraft.maxFreshTokens) || 0)
+          return run('budget-save', 'board.budgetSaved', async () => {
+            const outcome = await callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri: boardUri, action: 'configure', args: { workspaceBudget: { maxCost: nextMaxCost, maxFreshTokens: nextMaxFresh } } } })
+            if (outcome.ok === true && asRecord(outcome.value).ok !== false) setBudgetOpen(false)
+            return outcome
+          })
+        }
+        const openConflict = card => {
+          const taskId = asText(asRecord(asRecord(card).status).taskId) ?? ''
+          if (taskId === '') return
+          setConflictTaskId(taskId)
+          setMenuTaskId('')
         }
         const deleteEdge = edge => {
           const edgeId = edgeIdOf(edge)
@@ -12459,6 +13053,11 @@ window.__ModuleLoader__.load({
           })
           setSettingsOpen(true)
           setFormOpen(false)
+          setBudgetOpen(false)
+          setOrchOpen(false)
+          setSelectedEdgeId('')
+          setContractDraft(null)
+          setMenuTaskId('')
         }
         const saveSettings = async () => {
           const provider = settings.metaProvider.trim()
@@ -12487,9 +13086,13 @@ window.__ModuleLoader__.load({
           const key = String(event?.key ?? '')
           if (key === 'Escape') {
             if (selectedEdgeId !== '' || contractDraft !== null) { event?.preventDefault?.(); event?.stopPropagation?.(); closeContract(); return }
+            if (draft !== null) { event?.preventDefault?.(); event?.stopPropagation?.(); closeDraft(); return }
+            if (budgetOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); setBudgetOpen(false); return }
+            if (conflictTaskId !== '') { event?.preventDefault?.(); event?.stopPropagation?.(); setConflictTaskId(''); return }
             if (orchOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); setOrchOpen(false); return }
             if (settingsOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); setSettingsOpen(false); return }
             if (formOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); setFormOpen(false); return }
+            if (menuTaskId !== '') { event?.preventDefault?.(); event?.stopPropagation?.(); setMenuTaskId(''); setConfirmDelete(null); return }
             if (confirmDelete !== null) { event?.preventDefault?.(); event?.stopPropagation?.(); setConfirmDelete(null); setNote(null); return }
             if (confirmStop) { event?.preventDefault?.(); event?.stopPropagation?.(); setConfirmStop(false); return }
             if (query !== '') { event?.preventDefault?.(); event?.stopPropagation?.(); setQuery(''); return }
@@ -12497,8 +13100,8 @@ window.__ModuleLoader__.load({
           }
           if (key === '/' && event?.ctrlKey !== true && event?.metaKey !== true && event?.altKey !== true) {
             const tag = String(event?.target?.tagName ?? '').toLowerCase()
-            if (tag === 'input' || tag === 'textarea' || tag === 'select') return
-            if (formOpen || settingsOpen || orchOpen || selectedEdgeId !== '') return
+            if (tag === 'input' || tag === 'textarea' || tag === 'select' || event?.target?.isContentEditable === true) return
+            if (formOpen || settingsOpen || orchOpen || selectedEdgeId !== '' || draft !== null || budgetOpen || conflictTaskId !== '' || menuTaskId !== '') return
             event?.preventDefault?.()
             searchRef.current?.focus?.()
           }
@@ -12553,7 +13156,7 @@ window.__ModuleLoader__.load({
           const status = asRecord(asRecord(card).status)
           const taskId = asText(status.taskId) ?? ''
           const column = asText(status.column) ?? 'backlog'
-          const title = asText(status.title) ?? taskId
+          const title = cleanTaskTitle(status)
           const legacy = status.legacy === true
           const started = asText(status.sessionId) !== undefined
           const merged = status.merged === true
@@ -12564,34 +13167,73 @@ window.__ModuleLoader__.load({
           const createdBy = asText(status.createdBy) ?? 'human'
           const priority = Number(status.priority) || 0
           const isOpen = expanded === taskId
+          const menuOpen = menuTaskId === taskId
           const rootId = asText(status.rootSessionId) ?? asText(status.sessionId)
+          const canDraft = !started && !legacy && !merged && !archived
+          const conflictFiles = conflictFilesOf(status)
+          const hasConflict = conflictFiles.length > 0 || asText(worktree.status) === 'conflict'
           const openCard = event => {
             event?.stopPropagation?.()
-            if (rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(card); return }
+            setMenuTaskId('')
+            if (started && rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(card, { workspaceTitle: asText(boardStatus.title) ?? '' }); return }
+            if (canDraft) { openDraft(card); return }
+            if (rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(card, { workspaceTitle: asText(boardStatus.title) ?? '' }); return }
             setExpanded(current => current === taskId ? '' : taskId)
           }
-          const toggleDetails = event => { event?.stopPropagation?.(); setExpanded(current => current === taskId ? '' : taskId) }
-          const shortId = taskId.startsWith('legacy:') ? `legacy:${taskId.slice(7, 13)}` : taskId.replace(/^task-/, '').slice(0, 8)
-          const actions = []
-          if (!started && !merged && !archived && legacy === false) {
-            actions.push(act('start', translate('board.start'), () => { invokeUri(cardUriOf(card), 'start', {}, 'start', 'board.started') }))
+          const shortId = shortIdOf(taskId)
+          const upstream = asArray(status.upstream)
+          const downstream = asArray(status.downstream)
+          const depsReady = status.depsReady !== false && !upstream.some(entry => asRecord(entry).done === false)
+          const canStartHere = (column === 'backlog' || column === 'ready_queued') && canDraft && status.queued !== true && depsReady
+          const canAcceptHere = started && !merged && !archived && legacy === false && column === 'human_review' && verdict === 'pass'
+          const primary = []
+          if (canStartHere) {
+            primary.push(h('button', {
+              key: 'start', type: 'button', className: 'pmv2-board-cardprimary pmv2-board-cardprimary--next',
+              'data-pm-card-action': 'start', disabled: busy !== '',
+              onClick: event => { event?.stopPropagation?.(); invokeUri(cardUriOf(card), 'start', {}, 'start', 'board.started') },
+            }, translate('board.start')))
           }
-          if (started && !merged && !archived && legacy === false && verdict === 'pass') {
-            actions.push(act('accept_and_merge', translate('board.accept'), () => { invokeUri(cardUriOf(card), 'accept_and_merge', {}, 'accept_and_merge', 'board.accepted') }, { kind: 'primary' }))
+          if (canAcceptHere) {
+            const acceptLabel = asText(worktree.mode) === 'shared_fallback' ? translate('board.confirmArchive') : translate('board.accept')
+            if (hasConflict) {
+              primary.push(h('button', {
+                key: 'conflict', type: 'button', className: 'pmv2-board-cardprimary pmv2-board-cardprimary--conflict',
+                'data-pm-card-action': 'open_conflict', 'data-pm-task-conflict-open': '1', disabled: busy !== '',
+                title: translate('board.openConflict'),
+                onClick: event => { event?.stopPropagation?.(); openConflict(card) },
+              }, acceptLabel))
+            } else {
+              primary.push(h('button', {
+                key: 'accept', type: 'button', className: 'pmv2-board-cardprimary pmv2-board-cardprimary--accept',
+                'data-pm-card-action': 'accept_and_merge', 'data-pm-task-accept': '1', disabled: busy !== '',
+                title: acceptLabel,
+                onClick: event => { event?.stopPropagation?.(); invokeUri(cardUriOf(card), 'accept_and_merge', {}, 'accept_and_merge', 'board.accepted') },
+              }, acceptLabel))
+            }
           }
+          const menuAction = (key, label, onClick, { danger, armed } = {}) => h('button', {
+            key, type: 'button', role: 'menuitem',
+            className: `pmv2-board-menuitem${danger === true ? ' pmv2-board-menuitem--danger' : ''}${armed === true ? ' pmv2-board-menuitem--armed' : ''}`,
+            'data-pm-card-action': key, 'data-pm-card-action-armed': armed === true ? 'true' : 'false',
+            disabled: busy !== '',
+            onClick: event => { event?.stopPropagation?.(); onClick() },
+          }, label)
+          const menuItems = []
           if (!merged && !archived) {
-            actions.push(act('archive', translate('board.archive'), () => { invokeUri(cardUriOf(card), 'archive', {}, 'archive', 'board.archived') }))
+            const armed = isArmed('archive', taskId)
+            menuItems.push(menuAction('archive', translate(armed ? 'board.confirmArchive' : 'board.archive'), () => { archiveTask(card) }, { armed }))
           }
           if (started && !archived) {
-            actions.push(act('terminate', translate('board.terminate'), () => { invokeUri(cardUriOf(card), 'terminate', {}, 'terminate', 'board.terminated') }, { kind: 'danger' }))
+            const armed = isArmed('terminate', taskId)
+            menuItems.push(menuAction('terminate', translate(armed ? 'board.confirmTerminate' : 'board.terminate'), () => { terminateTask(card) }, { danger: true, armed }))
           }
-          if (legacy === false && !started && !merged && !archived) {
-            const armedDelete = isArmed('task', taskId)
-            actions.push(act('delete', translate(armedDelete ? 'board.confirmDelete' : 'board.delete'), () => { deleteTask(card) }, { kind: 'danger', armed: armedDelete }))
+          if (canDraft) {
+            const armed = isArmed('task', taskId)
+            menuItems.push(menuAction('delete', translate(armed ? 'board.confirmDeleteTask' : 'board.delete'), () => { deleteTask(card) }, { danger: true, armed }))
           }
-          actions.push(act('details', translate('board.details'), toggleDetails))
+          const menuHint = menuItems.some(item => item !== null) && (isArmed('archive', taskId) || isArmed('terminate', taskId) || isArmed('task', taskId))
           const chips = []
-          if (legacy) chips.push(h('span', { key: 'legacy', className: 'pmv2-board-chip' }, translate('board.legacy')))
           if (merged) chips.push(h('span', { key: 'merged', className: 'pmv2-board-chip pmv2-board-chip--good' }, translate('board.merged')))
           if (status.queued === true) {
             const queueLabel = queueReason === 'budget' ? 'board.queuedBudget'
@@ -12611,48 +13253,160 @@ window.__ModuleLoader__.load({
           if (status.timedOut === true) chips.push(h('span', { key: 'timedout', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-timed-out': '1' }, translate('board.timedOut')))
           if (verdict === 'pass') chips.push(h('span', { key: 'verdict', className: 'pmv2-board-chip pmv2-board-chip--good', 'data-pm-task-verdict': verdict }, translate('board.verdictPass')))
           else if (verdict === 'fail') chips.push(h('span', { key: 'verdict', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-verdict': verdict }, translate('board.verdictFail')))
-          const worktreeMode = asText(worktree.mode) ?? ''
-          if (worktreeMode === 'worktree' && asText(worktree.branch) !== undefined) {
-            chips.push(h('span', { key: 'branch', className: 'pmv2-board-chip', 'data-pm-task-branch': asText(worktree.branch), title: asText(worktree.branch) }, `⎇ ${asText(worktree.branch)}`))
-          } else if (worktreeMode === 'shared_fallback') {
-            chips.push(h('span', { key: 'shared', className: 'pmv2-board-chip' }, translate('board.sharedFallback')))
-          }
-          if (asText(worktree.status) === 'conflict') {
-            chips.push(h('span', { key: 'conflict', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-conflict': '1' }, translate('board.conflict')))
-          }
+          if (asText(worktree.mode) === 'shared_fallback') chips.push(h('span', { key: 'shared', className: 'pmv2-board-chip' }, translate('board.sharedFallback')))
+          if (hasConflict) chips.push(h('span', { key: 'conflict', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-conflict': '1', 'data-pm-task-conflict-files': conflictFiles.join('\n') }, `${translate('board.conflict')}${conflictFiles.length > 0 ? ` · ${conflictFiles.length}` : ''}`))
+          const branch = asText(worktree.branch)
+          const memberCount = activeMembersOf(status)
+          const spend = cardSpendTextOf(status, translate)
+          const meta = [
+            h('span', { key: 'id', 'data-pm-task-id': taskId, className: 'pmv2-board-cardid' }, `#${shortId}`),
+            legacy ? h('span', { key: 'legacy', className: 'pmv2-board-legacytag', 'data-pm-legacy-tag': '1' }, translate('board.legacyBadge')) : null,
+            priority > 0 ? h('span', { key: 'prio', 'data-pm-task-priority': String(priority) }, `P${priority}`) : null,
+            h('span', {
+              key: 'branch', className: 'pmv2-board-branch',
+              'data-pm-task-branch': branch ?? 'no-isolation',
+              'data-pm-task-no-isolation': branch === undefined ? 'true' : 'false',
+              title: branch ?? translate('board.noIsolation'),
+            }, branch !== undefined ? `⎇ ${shortBranchOf(status, translate)}` : translate('board.noIsolation')),
+            h('span', { key: 'members', 'data-pm-task-members': String(memberCount), 'data-pm-task-stage': asText(status.activeStage) ?? '' }, `${translate('board.activeMembers', { count: String(memberCount) })} · ${stageTextOf(status, translate)}`),
+            spend === '' ? null : h('span', { key: 'spend', 'data-pm-task-spend': '1' }, spend),
+            upstream.length > 0 ? h('span', { key: 'deps', className: 'pmv2-board-depchip', 'data-pm-task-deps': String(upstream.length) }, translate('board.dependencyCount', { count: String(upstream.length) })) : null,
+            downstream.length > 0 ? h('span', { key: 'blocking', className: 'pmv2-board-depchip pmv2-board-depchip--blocking', 'data-pm-task-blocking': String(downstream.length) }, translate('board.blockingCount', { count: String(downstream.length) })) : null,
+          ].filter(Boolean)
+          const menu = menuItems.length === 0 ? null : h('div', {
+            key: 'menu', className: 'pmv2-board-cardmenu', role: 'menu',
+            'data-pm-card-menu': taskId, hidden: !menuOpen,
+            onClick: event => { event?.stopPropagation?.() },
+          }, [...menuItems, menuHint ? h('div', { key: 'hint', className: 'pmv2-board-menuhint', 'data-pm-card-action-hint': '1' }, translate('board.confirmActionHint')) : null].filter(Boolean))
+          const more = menuItems.length === 0 ? null : h('button', {
+            key: 'more', type: 'button', className: 'pmv2-board-morebtn',
+            'data-pm-card-menu-toggle': taskId, 'aria-haspopup': 'menu', 'aria-expanded': menuOpen ? 'true' : 'false',
+            'aria-label': translate('board.moreActions'), title: translate('board.moreActions'), disabled: busy !== '',
+            onClick: event => {
+              event?.stopPropagation?.()
+              setConfirmDelete(null)
+              setMenuTaskId(current => current === taskId ? '' : taskId)
+            },
+          }, '···')
           const detail = !isOpen ? null : renderTaskDetail(status, taskId)
+          const port = side => h('span', {
+            key: `port-${side}`, className: `pmv2-board-port pmv2-board-port--${side}`,
+            'data-pm-port': side, 'data-pm-port-task': taskId, 'aria-hidden': 'true',
+          })
+          const xray = xrayOf !== null && xrayOf.has(taskId)
           return h('article', {
             key: taskId, 'data-pm-task-card': taskId, 'data-pm-column': column,
             'data-pm-task-created-by': createdBy,
-            className: 'pmv2-board-card', role: 'button', tabIndex: 0,
+            'data-pm-task-conflict': hasConflict ? '1' : '0',
+            'data-pm-xray': xrayOf === null ? 'idle' : xray ? 'linked' : 'dim',
+            className: `pmv2-board-card${hasConflict ? ' pmv2-board-card--conflict' : ''}${status.queued === true ? ' pmv2-board-card--queued' : ''}${xray ? ' pmv2-board-card--xray' : ''}${xrayOf !== null && !xray ? ' pmv2-board-card--dim' : ''}`,
+            role: 'button', tabIndex: 0,
             'aria-label': `${title} — ${translate(`board.col.${column}`)}`,
             onClick: openCard,
-            onKeyDown: event => { if (event?.key === 'Enter' || event?.key === ' ') { event.preventDefault?.(); openCard(event) } },
+            onMouseEnter: () => { setHoverTaskId(taskId) },
+            onMouseLeave: () => { setHoverTaskId(current => current === taskId ? '' : current) },
+            onKeyDown: event => {
+              if (event?.target !== event?.currentTarget) return
+              if (event?.key === 'Enter' || event?.key === ' ') { event.preventDefault?.(); openCard(event) }
+            },
           }, [
-            h('div', { key: 'title', className: 'pmv2-board-cardtitle' }, title),
-            h('div', { key: 'meta', className: 'pmv2-board-cardmeta' }, [
-              h('span', { key: 'id', 'data-pm-task-id': taskId }, `#${shortId}`),
-              priority > 0 ? h('span', { key: 'prio', 'data-pm-task-priority': String(priority) }, `P${priority}`) : null,
-              ...chips,
+            port('in'),
+            h('div', { key: 'head', className: 'pmv2-board-cardhead' }, [
+              h('span', { key: 'light', className: 'pmv2-board-statuslight', 'aria-hidden': 'true' }),
+              h('span', { key: 'title', className: 'pmv2-board-cardtitle', 'data-pm-card-title': taskId, title }, title),
+              more,
             ].filter(Boolean)),
-            actions.length === 0 ? null : h('div', { key: 'actions', className: 'pmv2-board-cardactions' }, actions),
+            h('div', { key: 'meta', className: 'pmv2-board-cardmeta' }, meta),
+            chips.length === 0 ? null : h('div', { key: 'chips', className: 'pmv2-board-cardchips' }, chips),
+            primary.length > 0 || more !== null ? h('div', { key: 'foot', className: 'pmv2-board-cardfoot' }, primary) : null,
+            menu,
             detail,
+            port('out'),
           ].filter(Boolean))
         }
 
-        const renderColumns = () => h('div', { key: 'cols', className: 'pmv2-board-cols', 'data-pm-board-cols': '1' }, BOARD_COLUMNS.map(column => {
+        const renderColumns = () => h('div', {
+          key: 'cols', className: 'pmv2-board-cols', 'data-pm-board-cols': '1',
+          onScroll: event => { const left = Number(event?.currentTarget?.scrollLeft) || 0; if (left >= 0) writeUiPrefs({ scrollLeft: left }) },
+        }, BOARD_LANES.map(column => {
           const list = buckets[column] ?? []
+          const readyList = column === 'backlog' ? (buckets.ready_queued ?? []) : []
+          const total = list.length + readyList.length
+          const label = translate(`board.col.${column}`)
+          const folded = column === 'archived' && archivedOpen === false
+          if (folded) {
+            return h('section', {
+              key: column, className: 'pmv2-board-col pmv2-board-col--folded',
+              'data-pm-board-column': column, 'data-pm-board-count': String(total),
+              'data-pm-board-folded': 'true', 'aria-label': label,
+            }, [
+              h('button', {
+                key: 'rail', type: 'button', className: 'pmv2-board-rail', 'data-pm-board-unfold': '1',
+                'aria-label': translate('board.unfoldArchived'), title: translate('board.unfoldArchived'),
+                onClick: event => { event?.stopPropagation?.(); setArchivedOpen(true) },
+              }, [
+                h('span', { key: 'count', className: 'pmv2-board-railcount', 'data-pm-board-colcount': String(total) }, String(total)),
+                h('label', { key: 'label' }, label),
+                h('span', { key: 'icon', 'aria-hidden': 'true' }, '»'),
+              ]),
+            ])
+          }
+          const body = []
+          if (column === 'backlog') {
+            if (readyList.length > 0) {
+              body.push(h('div', { key: 'ready', className: 'pmv2-board-readygroup', 'data-pm-board-ready-group': '1' }, [
+                h('div', { key: 'readyhead', className: 'pmv2-board-readyhead' }, [
+                  h('label', { key: 'label' }, translate('board.readyGroup', { count: String(readyList.length) })),
+                  h('button', {
+                    key: 'promote', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-promote': '1',
+                    disabled: busy !== '',
+                    onClick: event => { event?.stopPropagation?.(); boardAction('promote_ready', {}, 'board.promoted') },
+                  }, translate('board.promote')),
+                ]),
+                ...readyList.map(renderCard),
+              ]))
+            }
+            if (list.length > 0) {
+              if (readyList.length > 0) body.push(h('div', { key: 'sep', className: 'pmv2-board-groupsep' }, translate('board.col.backlog')))
+              body.push(...list.map(renderCard))
+            }
+            if (total === 0) {
+              body.push(h('button', {
+                key: 'addslot', type: 'button', className: 'pmv2-board-addslot', 'data-pm-board-addslot': '1',
+                onClick: event => { event?.stopPropagation?.(); setFormOpen(true) },
+              }, `+ ${translate('board.newTask')}`))
+            }
+          } else {
+            body.push(...list.map(renderCard))
+            if (list.length === 0) {
+              const hintKey = column === 'running' ? 'board.emptyRunning'
+                : column === 'validating' ? 'board.emptyValidating'
+                  : column === 'human_review' ? 'board.emptyHuman' : 'board.emptyArchived'
+              body.push(h('div', { key: 'empty', className: 'pmv2-board-empty', 'data-pm-board-empty': column, role: 'status' }, translate(hintKey)))
+            }
+          }
+          const headRight = [
+            h('span', { key: 'count', 'data-pm-board-colcount': String(total) }, String(total)),
+            column === 'archived' ? h('button', {
+              key: 'fold', type: 'button', className: 'pmv2-board-morebtn', 'data-pm-board-fold': '1',
+              'aria-label': translate('board.foldArchived'), title: translate('board.foldArchived'),
+              onClick: event => { event?.stopPropagation?.(); setArchivedOpen(false) },
+            }, '»') : null,
+          ].filter(Boolean)
           return h('section', {
-            key: column, className: `pmv2-board-col${column === 'archived' ? ' pmv2-board-col--archived' : ''}`,
-            'data-pm-board-column': column, 'data-pm-board-count': String(list.length),
-            'aria-label': translate(`board.col.${column}`),
+            key: column, className: 'pmv2-board-col',
+            'data-pm-board-column': column, 'data-pm-board-count': String(total),
+            'aria-label': label,
+            onScroll: event => { saveLaneScroll(column, event?.currentTarget?.scrollTop) },
           }, [
             h('div', { key: 'head', className: 'pmv2-board-colhead' }, [
-              h('span', { key: 'label' }, translate(`board.col.${column}`)),
-              h('span', { key: 'count', 'data-pm-board-colcount': String(list.length) }, String(list.length)),
+              h('span', { key: 'label', className: 'pmv2-board-coltitle' }, [
+                h('span', { key: 'dot', className: 'pmv2-board-coldot', 'aria-hidden': 'true' }),
+                label,
+              ]),
+              ...headRight,
             ]),
-            ...list.map(renderCard),
-            list.length === 0 ? h('div', { key: 'empty', className: 'pmv2-board-empty' }, '—') : null,
+            ...body,
           ])
         }))
 
@@ -12663,7 +13417,10 @@ window.__ModuleLoader__.load({
             const id = asText(edgeStatus.edgeId) ?? ''
             const edgeUri = asText(asRecord(edge).uri) ?? `pm://dsh/task_edge/${encodeURIComponent(id)}`
             const locked = edgeStatus.locked === true
-            return h('span', { key: id, className: 'pmv2-board-edge', 'data-pm-edge': id, 'data-pm-edge-locked': locked ? 'true' : 'false' }, [
+            const fromId = asText(edgeStatus.fromTaskId) ?? ''
+            const toId = asText(edgeStatus.toTaskId) ?? ''
+            const inXray = xrayOf !== null && (xrayOf.has(fromId) || xrayOf.has(toId))
+            return h('span', { key: id, className: `pmv2-board-edge${inXray ? ' pmv2-board-edge--xray' : ''}`, 'data-pm-edge': id, 'data-pm-edge-locked': locked ? 'true' : 'false', 'data-pm-edge-xray': xrayOf === null ? 'idle' : inXray ? 'linked' : 'dim' }, [
               h('span', { key: 'label' }, `${titleOf(asText(edgeStatus.fromTaskId) ?? '')} → ${titleOf(asText(edgeStatus.toTaskId) ?? '')}`),
               locked ? h('span', { key: 'by', 'data-pm-edge-locked-by': asText(edgeStatus.lockedBy) ?? '' }, `· ${asText(edgeStatus.lockedBy) ?? ''}`) : null,
               h('button', { key: 'lock', type: 'button', className: 'pmv2-board-btn', 'data-pm-edge-action': locked ? 'unlock' : 'lock', disabled: busy !== '', onClick: () => { invokeUri(edgeUri, locked ? 'unlock' : 'lock', {}, 'edge-lock', 'board.saved') } }, translate(locked ? 'board.unlock' : 'board.lock')),
@@ -12697,7 +13454,9 @@ window.__ModuleLoader__.load({
             const openRow = event => {
               event?.stopPropagation?.()
               const rootId = asText(row.status.rootSessionId) ?? asText(row.status.sessionId)
-              if (rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(row.card); return }
+              if (rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(row.card, { workspaceTitle: asText(boardStatus.title) ?? '' }); return }
+              const status = asRecord(row.status)
+              if (!status.legacy && !status.merged && !status.archived) { openDraft(row.card); return }
               setExpanded(current => current === row.taskId ? '' : row.taskId)
             }
             const rowBar = row.bar === undefined ? null : (() => {
@@ -12887,6 +13646,147 @@ window.__ModuleLoader__.load({
           ].filter(Boolean))
         }
 
+        const renderBudgetDrawer = () => {
+          if (budgetOpen !== true) return null
+          const defaults = asRecord(boardStatus.defaults)
+          const override = asRecord(metaOrchestrator.overrideModel)
+          return h('div', {
+            key: 'budget-drawer', className: 'pmv2-board-drawer pmv2-board-drawer--budget',
+            'data-pm-budget-drawer': '1', role: 'dialog', 'aria-label': translate('board.budgetDrawerTitle'),
+          }, [
+            h('div', { key: 'head', className: 'pmv2-board-drawerhead' }, [
+              h('h3', { key: 't' }, translate('board.budgetDrawerTitle')),
+              h('button', { key: 'x', type: 'button', className: 'pmv2-board-btn', 'data-pm-budget-close': '1', 'aria-label': translate('board.close'), onClick: () => setBudgetOpen(false) }, '×'),
+            ]),
+            h('p', { key: 'hint', className: 'pmv2-board-drawerhint', 'data-pm-budget-hint': '1' }, translate('board.budgetDrawerHint')),
+            h('div', { key: 'kvs', className: 'pmv2-board-kvs' }, [
+              h('div', { key: 'spent', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.spent')), h('strong', { key: 'v', 'data-pm-budget-spent': '1' }, metrics.priceText)]),
+              h('div', { key: 'cap', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.costCap')), h('strong', { key: 'v', 'data-pm-budget-cap': '1' }, maxCost > 0 ? `$${formatMoney(maxCost)}` : translate('board.noCap'))]),
+              h('div', { key: 'fresh', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.tokenCap')), h('strong', { key: 'v', 'data-pm-budget-fresh-cap': '1' }, maxFreshTokens > 0 ? formatCompact(maxFreshTokens) : translate('board.noCap'))]),
+              h('div', { key: 'fresh-used', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.freshUsed', { tokens: formatCompact(budget.freshTokensUsed) })), h('strong', { key: 'v' }, `${formatCompact(budget.freshTokensUsed)} / ${maxFreshTokens > 0 ? formatCompact(maxFreshTokens) : translate('board.noCap')}`)]),
+            ]),
+            metrics.costIncomplete ? h('p', { key: 'unpriced', className: 'pmv2-board-drawerhint', 'data-pm-budget-unpriced': '1' }, translate(metrics.allUnpriced ? 'board.allUnpricedHint' : 'board.partialUnpriced')) : null,
+            h('div', { key: 'inputs', className: 'pmv2-board-formrow' }, [
+              field('maxCost', translate('board.costCap'), h('input', { key: 'i', className: 'pmv2-board-input', type: 'number', min: 0, step: '0.01', value: budgetDraft.maxCost, style: { width: 110 }, 'data-pm-budget-input': 'maxCost', onChange: event => setBudgetDraft(current => ({ ...current, maxCost: String(event?.target?.value ?? '') })) })),
+              field('maxFreshTokens', translate('board.tokenCap'), h('input', { key: 'i', className: 'pmv2-board-input', type: 'number', min: 0, step: 1000, value: budgetDraft.maxFreshTokens, style: { width: 130 }, 'data-pm-budget-input': 'maxFreshTokens', onChange: event => setBudgetDraft(current => ({ ...current, maxFreshTokens: String(event?.target?.value ?? '') })) })),
+            ]),
+            h('button', { key: 'save', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-budget-save': '1', disabled: busy !== '', onClick: () => { saveBudget() } }, translate(busy === 'budget-save' ? 'board.saving' : 'board.save')),
+            h('div', { key: 'defaults', className: 'pmv2-board-drawersection', 'data-pm-budget-defaults': '1' }, [
+              h('h4', { key: 't' }, translate('board.defaultsInherited')),
+              h('div', { key: 'kvs', className: 'pmv2-board-kvs' }, [
+                h('div', { key: 'template', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.template')), h('strong', { key: 'v' }, asText(defaults.template) ?? 'coding')]),
+                h('div', { key: 'mode', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.mode')), h('strong', { key: 'v' }, asText(defaults.mode) ?? 'orchestrate')]),
+                h('div', { key: 'timeout', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.defaultTimeoutMs')), h('strong', { key: 'v' }, String(Number(timePolicy.defaultTimeoutMs) || 0))]),
+                h('div', { key: 'deadline', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.defaultDeadlineAt')), h('strong', { key: 'v' }, asText(timePolicy.defaultDeadlineAt) ?? '—')]),
+                override.model !== undefined ? h('div', { key: 'orch', className: 'pmv2-board-kv' }, [h('span', { key: 'k' }, translate('board.orchestratorModel')), h('strong', { key: 'v' }, `${asText(override.provider) ?? ''}/${asText(override.model) ?? ''}`)]) : null,
+              ].filter(Boolean)),
+              h('button', { key: 'settings', type: 'button', className: 'pmv2-board-btn', 'data-pm-budget-settings': '1', onClick: openSettings }, translate('board.settings')),
+            ]),
+          ])
+        }
+
+        const renderDraftDrawer = () => {
+          if (draft === null) return null
+          const setDraftField = (key, value) => setDraft(current => current === null ? current : { ...current, [key]: value })
+          const depCandidates = cards.filter(card => {
+            const status = asRecord(asRecord(card).status)
+            const id = asText(status.taskId) ?? ''
+            return id !== '' && id !== draft.taskId && status.archived !== true && status.merged !== true && status.legacy !== true
+          })
+          return h('div', {
+            key: 'draft-drawer', className: 'pmv2-board-drawer pmv2-board-drawer--edit',
+            'data-pm-draft-drawer': draft.taskId, role: 'dialog', 'aria-label': translate('board.draftDrawerTitle'),
+          }, [
+            h('div', { key: 'head', className: 'pmv2-board-drawerhead' }, [
+              h('h3', { key: 't' }, translate('board.draftDrawerTitle')),
+              h('button', { key: 'x', type: 'button', className: 'pmv2-board-btn', 'data-pm-draft-close': '1', 'aria-label': translate('board.draftClose'), title: translate('board.draftClose'), onClick: closeDraft }, '×'),
+            ]),
+            h('p', { key: 'hint', className: 'pmv2-board-drawerhint' }, translate('board.draftDrawerHint')),
+            h('label', { key: 'title', className: 'pmv2-board-field' }, [
+              h('span', { key: 'l' }, translate('board.titlePlaceholder')),
+              h('input', { key: 'i', className: 'pmv2-board-input', type: 'text', value: draft.title, placeholder: translate('board.titlePlaceholder'), 'data-pm-draft-input': 'title', onChange: event => setDraftField('title', String(event?.target?.value ?? '')) }),
+            ]),
+            h('label', { key: 'goal', className: 'pmv2-board-field' }, [
+              h('span', { key: 'l' }, translate('board.goalPlaceholder')),
+              h('textarea', { key: 'i', className: 'pmv2-board-input', rows: 4, value: draft.goal, placeholder: translate('board.goalPlaceholder'), 'data-pm-draft-input': 'goal', onChange: event => setDraftField('goal', String(event?.target?.value ?? '')) }),
+            ]),
+            h('div', { key: 'row', className: 'pmv2-board-formrow' }, [
+              field('priority', translate('board.priority'), h('input', { key: 'i', className: 'pmv2-board-input', type: 'number', min: 0, max: 99, value: draft.priority, style: { width: 64 }, 'data-pm-draft-input': 'priority', onChange: event => setDraftField('priority', String(event?.target?.value ?? '')) })),
+              field('template', translate('board.template'), h('select', { key: 'i', className: 'pmv2-board-input', value: draft.template, 'data-pm-draft-input': 'template', onChange: event => setDraftField('template', String(event?.target?.value ?? '')) }, [
+                h('option', { key: 'inherit', value: '' }, translate('board.inherit')),
+                ...BOARD_TEMPLATES.map(template => h('option', { key: template, value: template }, template)),
+              ])),
+              field('mode', translate('board.mode'), h('select', { key: 'i', className: 'pmv2-board-input', value: draft.mode, 'data-pm-draft-input': 'mode', onChange: event => setDraftField('mode', String(event?.target?.value ?? '')) }, [
+                h('option', { key: 'inherit', value: '' }, translate('board.inherit')),
+                ...BOARD_MODES.map(mode => h('option', { key: mode, value: mode }, mode)),
+              ])),
+            ]),
+            h('div', { key: 'deps', className: 'pmv2-board-drawersection', 'data-pm-draft-deps': '1' }, [
+              h('h4', { key: 't' }, translate('board.draftDeps')),
+              draft.depends.length === 0 ? null : h('div', { key: 'hint', className: 'pmv2-board-drawerhint' }, draft.depends.map(id => titleOf(id)).join(' · ')),
+              depCandidates.length === 0 ? h('p', { key: 'none', className: 'pmv2-board-drawerhint' }, translate('board.draftNoDeps')) : h('div', { key: 'checks', className: 'pmv2-board-checks' }, depCandidates.map(card => {
+                const status = asRecord(asRecord(card).status)
+                const id = asText(status.taskId) ?? ''
+                const checked = draft.depends.includes(id)
+                return h('label', { key: id, className: 'pmv2-board-check' }, [
+                  h('input', {
+                    key: 'i', type: 'checkbox', 'data-pm-draft-dep': id, checked,
+                    onChange: event => {
+                      const on = event?.target?.checked === true
+                      setDraft(current => current === null ? current : ({ ...current, depends: on ? [...current.depends.filter(value => value !== id), id] : current.depends.filter(value => value !== id) }))
+                    },
+                  }),
+                  cleanTaskTitle(status),
+                ])
+              })),
+            ]),
+            h('div', { key: 'contracts', className: 'pmv2-board-drawersection', 'data-pm-draft-contracts': '1' }, [
+              h('h4', { key: 't' }, translate('board.draftContracts')),
+              draft.contracts.length === 0 ? h('p', { key: 'none', className: 'pmv2-board-drawerhint', 'data-pm-draft-no-contracts': '1' }, translate('board.draftNoContracts')) : h('div', { key: 'list', className: 'pmv2-board-files' }, draft.contracts.map(contract => {
+                const edge = edges.find(item => edgeIdOf(item) === contract.edgeId)
+                return h('div', { key: contract.edgeId, className: 'pmv2-board-contractrow', 'data-pm-draft-contract': contract.edgeId }, [
+                  h('div', { key: 'body', className: 'pmv2-board-contractbody' }, [
+                    h('strong', { key: 'from' }, contract.fromTitle),
+                    contract.summary === '' ? null : h('span', { key: 'summary', className: 'pmv2-board-drawerhint' }, contract.summary),
+                    contract.lockedBy === null || contract.lockedBy === undefined ? null : h('span', { key: 'lock', className: 'pmv2-board-chip pmv2-board-chip--warn' }, translate('board.handoffLocked', { by: String(contract.lockedBy) })),
+                  ]),
+                  h('button', {
+                    key: 'edit', type: 'button', className: 'pmv2-board-btn', 'data-pm-draft-contract-edit': contract.edgeId,
+                    disabled: edge === undefined, onClick: () => { if (edge !== undefined) openContract(edge) },
+                  }, translate('board.draftEditContract')),
+                ])
+              })),
+            ]),
+            note !== null && note.error === true ? h('p', { key: 'err', className: 'pmv2-board-msg pmv2-board-msg--error', 'data-pm-draft-error': '1', role: 'alert' }, note.text) : null,
+            h('div', { key: 'actions', className: 'pmv2-board-toolbar' }, [
+              h('button', { key: 'start', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-draft-start': '1', disabled: busy !== '', onClick: () => { startDraft() } }, translate('board.draftStart')),
+              h('button', { key: 'save', type: 'button', className: 'pmv2-board-btn', 'data-pm-draft-save': '1', disabled: busy !== '', onClick: () => { saveDraft() } }, translate(busy === 'draft-save' ? 'board.draftSaving' : 'board.draftSave')),
+              h('button', { key: 'cancel', type: 'button', className: 'pmv2-board-btn', disabled: busy !== '', onClick: closeDraft }, translate('board.cancel')),
+            ]),
+          ])
+        }
+
+        const renderConflictDrawer = () => {
+          if (conflictTaskId === '') return null
+          const card = cards.find(item => asText(asRecord(asRecord(item).status).taskId) === conflictTaskId)
+          const status = card === undefined ? {} : asRecord(asRecord(card).status)
+          const files = conflictFilesOf(status)
+          const worktree = asRecord(status.worktree)
+          return h('div', {
+            key: 'conflict-drawer', className: 'pmv2-board-drawer pmv2-board-drawer--conflict',
+            'data-pm-conflict-drawer': conflictTaskId, role: 'dialog', 'aria-label': translate('board.conflictDrawerTitle'),
+          }, [
+            h('div', { key: 'head', className: 'pmv2-board-drawerhead' }, [
+              h('h3', { key: 't' }, translate('board.conflictDrawerTitle')),
+              h('button', { key: 'x', type: 'button', className: 'pmv2-board-btn', 'data-pm-conflict-close': '1', 'aria-label': translate('board.close'), onClick: () => setConflictTaskId('') }, '×'),
+            ]),
+            h('div', { key: 'task', className: 'pmv2-board-chip', 'data-pm-conflict-task': conflictTaskId }, cleanTaskTitle(status)),
+            asText(worktree.branch) === undefined ? null : h('div', { key: 'branch', className: 'pmv2-board-msg' }, `⎇ ${asText(worktree.branch)}`),
+            h('p', { key: 'hint', className: 'pmv2-board-drawerhint' }, translate('board.conflictDrawerHint')),
+            files.length === 0 ? h('p', { key: 'none', className: 'pmv2-board-drawerhint', 'data-pm-conflict-none': '1' }, translate('board.conflictNone')) : h('div', { key: 'files', className: 'pmv2-board-files', 'data-pm-conflict-files': String(files.length) }, files.map(file => h('code', { key: file, className: 'pmv2-board-file', 'data-pm-conflict-file': file }, file))),
+          ])
+        }
+
         const planBanner = planStatus === '' ? null : h('div', { key: 'plan-banner', className: `pmv2-board-plan pmv2-board-plan--${planStatus}`, 'data-pm-board-plan': planStatus, role: 'status' }, [
           h('span', { key: 'label', className: 'pmv2-board-planlabel', 'data-pm-board-plan-text': '1' }, planBannerText),
           planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
@@ -12906,32 +13806,68 @@ window.__ModuleLoader__.load({
           ].filter(Boolean))
         }
 
-        return h('div', { key: 'board', ref: rootRef, tabIndex: -1, className: 'pmv2-board', 'data-pm-board': workspaceId || 'none', onKeyDown: handleBoardKeyDown }, [
+        const barPct = Math.max(0, Math.min(100, (Number(budget.ratio) || 0) * 100))
+        const barState = budget.exceeded === true || budget.costExceeded === true || budget.tokensExceeded === true ? 'error' : (Number(budget.ratio) >= 0.8 ? 'warn' : '')
+        return h('div', { key: 'board', ref: rootRef, tabIndex: -1, className: 'pmv2-board', 'data-pm-board': workspaceId || 'none', 'data-pm-board-mode': boardView, onKeyDown: handleBoardKeyDown }, [
           h('div', { key: 'head', className: 'pmv2-board-head' }, [
-            h('h2', { key: 'title', className: 'pmv2-board-title' }, translate('board.title')),
-            h('select', {
-              key: 'ws', className: 'pmv2-board-input', 'data-pm-board-workspace': '1', value: workspaceId,
-              'aria-label': translate('board.workspace'), style: { maxWidth: 180 },
-              onChange: event => setPicked(String(event?.target?.value ?? '')),
-            }, boards.map(matter => {
-              const status = asRecord(asRecord(matter).status)
-              const id = asText(status.workspaceId) ?? ''
-              return h('option', { key: id, value: id }, asText(status.title) ?? id)
-            })),
-            h('div', { key: 'search', className: 'pmv2-board-search' }, [
-              h('input', {
-                key: 'input', ref: searchRef, type: 'search', className: 'pmv2-board-searchinput',
-                value: query, placeholder: translate('board.searchPlaceholder'),
-                'data-pm-board-search': '1', 'aria-label': translate('board.searchLabel'),
-                title: translate('board.searchPlaceholder'),
-                onChange: event => setQuery(String(event?.target?.value ?? '')),
-              }),
-              query === '' ? null : h('button', { key: 'clear', type: 'button', className: 'pmv2-board-searchclear', 'data-pm-board-search-clear': '1', 'aria-label': translate('board.searchClear'), title: translate('board.searchClear'), onClick: () => setQuery('') }, '×'),
+            h('div', { key: 'left', className: 'pmv2-board-headleft' }, [
+              h('label', { key: 'ws-wrap', className: 'pmv2-board-ws' }, [
+                h('span', { key: 'icon', className: 'pmv2-board-wsicon', 'aria-hidden': 'true' }, '▦'),
+                h('select', {
+                  key: 'ws', className: 'pmv2-board-wsselect', 'data-pm-board-workspace': '1', value: workspaceId,
+                  'aria-label': translate('board.workspace'),
+                  onChange: event => setPicked(String(event?.target?.value ?? '')),
+                }, boards.map(matter => {
+                  const status = asRecord(asRecord(matter).status)
+                  const id = asText(status.workspaceId) ?? ''
+                  return h('option', { key: id, value: id }, asText(status.title) ?? id)
+                })),
+              ]),
+              h('div', { key: 'views', className: 'pmv2-board-seg', 'data-pm-board-viewbar': '1', role: 'group', 'aria-label': translate('board.viewbar') }, [
+                h('button', { key: 'lanes', type: 'button', className: `pmv2-board-segbtn${boardView === 'lanes' ? ' is-active' : ''}`, 'data-pm-board-view': 'lanes', 'aria-pressed': boardView === 'lanes' ? 'true' : 'false', onClick: () => setBoardView('lanes') }, translate('board.viewLanes')),
+                h('button', { key: 'gantt', type: 'button', className: `pmv2-board-segbtn${boardView === 'gantt' ? ' is-active' : ''}`, 'data-pm-board-view': 'gantt', 'aria-pressed': boardView === 'gantt' ? 'true' : 'false', onClick: () => setBoardView('gantt') }, translate('board.viewGantt')),
+              ]),
+              h('div', { key: 'search', className: 'pmv2-board-search' }, [
+                h('input', {
+                  key: 'input', ref: searchRef, type: 'search', className: 'pmv2-board-searchinput',
+                  value: query, placeholder: translate('board.searchPlaceholder'),
+                  'data-pm-board-search': '1', 'aria-label': translate('board.searchLabel'),
+                  title: translate('board.searchPlaceholder'),
+                  onChange: event => setQuery(String(event?.target?.value ?? '')),
+                }),
+                query === '' ? null : h('button', { key: 'clear', type: 'button', className: 'pmv2-board-searchclear', 'data-pm-board-search-clear': '1', 'aria-label': translate('board.searchClear'), title: translate('board.searchClear'), onClick: () => setQuery('') }, '×'),
+              ].filter(Boolean)),
+              queryActive ? h('span', { key: 'count', className: 'pmv2-board-searchcount', 'data-pm-board-search-count': '1' }, translate('board.searchCount', { shown: String(visibleCards.length), total: String(cards.length) })) : null,
+            ]),
+            h('button', {
+              key: 'capsule', type: 'button', className: 'pmv2-board-capsule', 'data-pm-board-budget-capsule': '1',
+              title: translate('board.budgetTip'), 'aria-label': translate('board.budgetTip'), onClick: openBudget,
+            }, [
+              h('span', { key: 'wip', className: 'pmv2-board-capsuleitem', 'data-pm-board-wip': `${wipCount}/${wipLimit}` }, translate('board.wipShort', { used: String(wipCount), limit: String(wipLimit) })),
+              h('span', { key: 'sep1', className: 'pmv2-board-capsulesep', 'aria-hidden': 'true' }, '·'),
+              h('span', { key: 'cost', className: `pmv2-board-capsuleitem${budget.costExceeded === true || Number(budget.ratio) >= 0.8 ? ' is-warn' : ''}`, 'data-pm-board-budget': 'cost' }, metrics.costText),
+              h('span', { key: 'sep2', className: 'pmv2-board-capsulesep', 'aria-hidden': 'true' }, '·'),
+              h('span', { key: 'tokens', className: `pmv2-board-capsuleitem${budget.tokensExceeded === true ? ' is-error' : ''}`, 'data-pm-board-budget': 'tokens' }, metrics.freshText),
+              h('span', { key: 'bar', className: `pmv2-board-capsulebar${barState === '' ? '' : ` pmv2-board-capsulebar--${barState}`}`, 'aria-hidden': 'true' }, [
+                h('span', { key: 'fill', className: 'pmv2-board-capsulefill', style: { width: `${barPct}%` } }),
+              ]),
+            ]),
+            h('div', { key: 'right', className: 'pmv2-board-headright' }, [
+              h('button', { key: 'new', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--cta', 'data-pm-board-new': '1', disabled: busy !== '', onClick: () => { setFormOpen(open => !open); setSettingsOpen(false); setBudgetOpen(false); setOrchOpen(false) } }, `+ ${translate('board.newTask')}`),
+              h('button', { key: 'orch', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-open': '1', 'aria-pressed': orchOpen ? 'true' : 'false', disabled: busy !== '', onClick: () => { setOrchOpen(open => !open); setSelectedEdgeId(''); setContractDraft(null); setBudgetOpen(false); setSettingsOpen(false); setFormOpen(false) } }, translate('board.orchestratorOpen')),
+              paused === true || emergencyStopped === true
+                ? h('button', { key: 'resume', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--success', 'data-pm-board-resume': '1', disabled: busy !== '', onClick: () => { boardAction('resume_all', {}, 'board.resumed') } }, translate('board.resumeAll'))
+                : showPause
+                  ? h('button', { key: 'pause', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-pause': '1', disabled: busy !== '', onClick: () => { boardAction('pause_all', { reason: 'paused from workspace board' }, 'board.paused') } }, translate('board.pauseAll'))
+                  : null,
+              h('button', { key: 'stop', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--danger', 'data-pm-board-stop': confirmStop === true ? 'confirm' : 'idle', disabled: busy !== '', onClick: () => { stopAll() } }, translate(confirmStop === true ? 'board.stopConfirm' : 'board.stopAll')),
+              h('button', {
+                key: 'palette', type: 'button', className: 'pmv2-board-iconbtn', 'data-pm-palette-open': '1',
+                'aria-label': translate('palette.open'), title: `${translate('palette.open')} (${translate('palette.kbd')})`,
+                disabled: busy !== '', onClick: event => { event?.stopPropagation?.(); if (typeof onOpenPalette === 'function') onOpenPalette() },
+              }, '⌘'),
+              h('button', { key: 'settings', type: 'button', className: 'pmv2-board-iconbtn', 'data-pm-board-settings': '1', 'aria-label': translate('board.settings'), title: translate('board.settings'), 'aria-pressed': settingsOpen ? 'true' : 'false', disabled: busy !== '', onClick: openSettings }, '⚙'),
             ].filter(Boolean)),
-            queryActive ? h('span', { key: 'count', className: 'pmv2-board-searchcount', 'data-pm-board-search-count': '1' }, translate('board.searchCount', { shown: String(visibleCards.length), total: String(cards.length) })) : null,
-            h('span', { key: 'wip', className: 'pmv2-board-chip', 'data-pm-board-wip': `${wipCount}/${wipLimit}` }, `${translate('board.wip')} ${wipCount}/${wipLimit}`),
-            h('span', { key: 'cost', className: 'pmv2-board-chip', 'data-pm-board-budget': 'cost' }, `${translate('board.budgetCost')} ${costText}`),
-            h('span', { key: 'tokens', className: 'pmv2-board-chip', 'data-pm-board-budget': 'tokens' }, `${translate('board.budgetTokens')} ${tokenText}`),
           ]),
           paused ? h('div', { key: 'banner', className: 'pmv2-board-banner', 'data-pm-board-paused': emergencyStopped ? 'emergency' : 'true', 'data-pm-board-time-paused': timePaused ? '1' : '0', role: 'status' },
             emergencyStopped ? translate('board.emergencyBanner', { reason: pausedReason })
@@ -12939,19 +13875,6 @@ window.__ModuleLoader__.load({
                 : translate('board.pausedBanner', { reason: pausedReason })) : null,
           budget.exceeded === true ? h('div', { key: 'budget-banner', className: 'pmv2-board-banner', 'data-pm-board-budget-exceeded': '1', role: 'status' }, translate('board.budgetExceeded')) : null,
           planBanner,
-          h('div', { key: 'toolbar', className: 'pmv2-board-toolbar' }, [
-            h('div', { key: 'views', className: 'pmv2-board-viewbar', 'data-pm-board-viewbar': '1', role: 'group', 'aria-label': translate('board.viewbar') }, [
-              h('button', { key: 'lanes', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-view': 'lanes', 'aria-pressed': boardView === 'lanes' ? 'true' : 'false', onClick: () => setBoardView('lanes') }, translate('board.viewLanes')),
-              h('button', { key: 'gantt', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-view': 'gantt', 'aria-pressed': boardView === 'gantt' ? 'true' : 'false', onClick: () => setBoardView('gantt') }, translate('board.viewGantt')),
-            ]),
-            h('button', { key: 'orch', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-open': '1', 'aria-pressed': orchOpen ? 'true' : 'false', onClick: () => { setOrchOpen(open => !open); setSelectedEdgeId(''); setContractDraft(null) } }, translate('board.orchestratorOpen')),
-            h('button', { key: 'new', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-new': '1', disabled: busy !== '', onClick: () => { setFormOpen(open => !open); setSettingsOpen(false) } }, translate('board.newTask')),
-            h('button', { key: 'settings', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-settings': '1', disabled: busy !== '', onClick: openSettings }, translate('board.settings')),
-            h('button', { key: 'promote', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-promote': '1', disabled: busy !== '', onClick: () => { boardAction('promote_ready', {}, 'board.promoted') } }, translate('board.promote')),
-            h('button', { key: 'pause', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-pause': '1', disabled: busy !== '', onClick: () => { boardAction('pause_all', { reason: 'paused from workspace board' }, 'board.paused') } }, translate('board.pauseAll')),
-            h('button', { key: 'resume', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-resume': '1', disabled: busy !== '', onClick: () => { boardAction('resume_all', {}, 'board.resumed') } }, translate('board.resumeAll')),
-            h('button', { key: 'stop', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--danger', 'data-pm-board-stop': confirmStop === true ? 'confirm' : 'idle', disabled: busy !== '', onClick: () => { stopAll() } }, translate(confirmStop === true ? 'board.stopConfirm' : 'board.stopAll')),
-          ]),
           note === null ? null : h('div', { key: 'note', role: note.error === true ? 'alert' : 'status', 'aria-live': note.error === true ? 'assertive' : 'polite', 'data-pm-board-note': note.error === true ? 'error' : 'ok', className: `pmv2-board-msg${note.error === true ? ' pmv2-board-msg--error' : ''}` }, note.text),
           formOpen ? h('div', { key: 'create-form', className: 'pmv2-board-form', 'data-pm-board-form': '1' }, [
             h('div', { key: 'row1', className: 'pmv2-board-formrow' }, [
@@ -13040,6 +13963,9 @@ window.__ModuleLoader__.load({
           ]) : null,
           boardView === 'gantt' ? renderGantt() : renderColumns(),
           boardView === 'lanes' ? renderEdges() : null,
+          renderDraftDrawer(),
+          renderBudgetDrawer(),
+          renderConflictDrawer(),
           renderContractDrawer(),
           renderOrchestratorDrawer(),
         ].filter(Boolean))
@@ -13047,7 +13973,13 @@ window.__ModuleLoader__.load({
 
       function GlobalPanel() {
         const [tab, setTab] = ReactRef.useState(panelStore.get())
-        ReactRef.useEffect(() => panelStore.subscribe(() => setTab(panelStore.get())), [])
+        ReactRef.useEffect(() => panelStore.subscribe(() => {
+          setTab(panelStore.get())
+          // The dock's lanes shortcut asks for the pipeline explicitly; closing
+          // a drawer or switching tabs leaves the current main view alone.
+          const requested = panelStore.takeMainView()
+          if (requested === 'pipeline' || requested === 'board') setMainViewState(requested)
+        }), [])
         const monitor = useLoader(loadMonitor, 10_000)
         // The panel, its tabs, and the dock follow a UI language switch.
         useLocaleRefresh(ctx)
@@ -13055,7 +13987,7 @@ window.__ModuleLoader__.load({
         // Two-level panel: level 1 is the workspace board, level 2 pins one
         // task's five-lane pipeline in ToolsTab.
         const initialPrefs = ReactRef.useMemo(() => readUiPrefs(), [])
-        const [mainView, setMainViewState] = ReactRef.useState(initialPrefs.mainView === 'board' ? 'board' : 'pipeline')
+        const [mainView, setMainViewState] = ReactRef.useState(initialPrefs.mainView === 'pipeline' ? 'pipeline' : 'board')
         const setMainView = view => {
           const next = view === 'board' ? 'board' : 'pipeline'
           writeUiPrefs({ mainView: next })
@@ -13065,17 +13997,24 @@ window.__ModuleLoader__.load({
         const [pinnedWorkspace, setPinnedWorkspace] = ReactRef.useState(null)
         const [boardKey, setBoardKey] = ReactRef.useState(0)
         const [boardFocus, setBoardFocus] = ReactRef.useState(null)
+        const [drill, setDrill] = ReactRef.useState(null)
         const [paletteOpen, setPaletteOpen] = ReactRef.useState(false)
         const [paletteQuery, setPaletteQuery] = ReactRef.useState('')
         const [paletteActive, setPaletteActive] = ReactRef.useState(0)
         const [paletteData, setPaletteData] = ReactRef.useState({ boards: [], cards: [], loading: false, error: '', loaded: false })
         const paletteInputRef = ReactRef.useRef(null)
-        const openBoardTask = card => {
+        const openBoardTask = (card, context) => {
           const status = asRecord(asRecord(card).status)
           const rootId = asText(status.rootSessionId) ?? asText(status.sessionId)
           if (rootId === undefined) return false
           setPinnedRoot(rootId)
           setPinnedWorkspace(asText(status.workspaceId) ?? null)
+          setDrill({
+            taskId: asText(status.taskId) ?? '',
+            title: cleanTaskTitle(status),
+            branch: asText(asRecord(status.worktree).branch) ?? null,
+            workspaceTitle: asText(asRecord(context).workspaceTitle) ?? '',
+          })
           setMainView('pipeline')
           return true
         }
@@ -13084,6 +14023,7 @@ window.__ModuleLoader__.load({
           writeUiPrefs({ mainView: 'board' })
           setPinnedRoot(null)
           setPinnedWorkspace(null)
+          setDrill(null)
           setBoardFocus(focusTaskId === undefined || focusTaskId === null ? null : { taskId: focusTaskId, nonce: Date.now() })
           setBoardKey(current => current + 1)
           setMainViewState('board')
@@ -13286,42 +14226,20 @@ window.__ModuleLoader__.load({
               onClick: () => { if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null) },
             }, translate('panel.back')),
           ]),
-          drawer === null ? h('div', {
-            key: 'viewbar', 'data-pm-viewbar': '1',
-            style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minHeight: 22 },
-          }, [
-            h('button', {
-              key: 'board', type: 'button', 'data-pm-view': 'board',
-              'aria-pressed': mainView === 'board' ? 'true' : 'false', style: viewButtonStyle(mainView === 'board'),
-              onClick: () => { setBoardFocus(null); setMainView('board') },
-            }, translate('board.title')),
-            h('button', {
-              key: 'lanes', type: 'button', 'data-pm-view': 'pipeline',
-              'aria-pressed': mainView === 'pipeline' && pinnedRoot === null ? 'true' : 'false',
-              style: viewButtonStyle(mainView === 'pipeline' && pinnedRoot === null),
-              onClick: () => { setBoardFocus(null); setMainView('pipeline'); setPinnedRoot(null); setPinnedWorkspace(null) },
-            }, translate('board.taskLanes')),
-            mainView === 'pipeline' && pinnedRoot !== null
-              ? h('span', { key: 'crumb', 'data-pm-drilldown': pinnedRoot, style: captionStyle }, `→ ${translate('board.taskDetail')} · ${pinnedRoot}`)
-              : null,
-            h('button', {
-              key: 'palette', type: 'button', 'data-pm-palette-open': '1',
-              'aria-label': translate('palette.open'), title: `${translate('palette.open')} (Ctrl/⌘ K)`,
-              style: { ...buttonStyle, display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' },
-              onClick: openPalette,
-            }, [
-              h('span', { key: 'label' }, translate('palette.open')),
-              h('span', { key: 'kbd', className: 'pmv2-board-kbd' }, translate('palette.kbd')),
-            ]),
-          ]) : null,
           h('div', {
             key: 'body', className: 'pmv2-body',
             style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' },
           }, [
             h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS + BOARD_CSS),
             mainView === 'board'
-              ? h(BoardTab, { key: `board-${boardKey}`, onOpenTask: openBoardTask, focusTask: boardFocus ?? undefined })
-              : h(ToolsTab, { key: 'pipeline', initialRoot: pinnedRoot ?? undefined, initialWorkspace: pinnedWorkspace ?? undefined }),
+              ? h(BoardTab, { key: `board-${boardKey}`, onOpenTask: openBoardTask, onOpenPalette: openPalette, focusTask: boardFocus ?? undefined })
+              : h(ToolsTab, {
+                key: `pipeline-${pinnedRoot ?? 'auto'}`,
+                initialRoot: pinnedRoot ?? undefined,
+                initialWorkspace: pinnedWorkspace ?? undefined,
+                breadcrumb: drill ?? undefined,
+                onBackBoard: () => { setPinnedRoot(null); setPinnedWorkspace(null); setDrill(null); setMainView('board') },
+              }),
           ]),
           drawer === null ? null : h('div', {
             key: 'drawer',
@@ -13930,6 +14848,8 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, PANEL_DRAWERS, LANES,
+        formatMoney, formatCompact, budgetMetrics, cleanTaskTitle, shortIdOf, shortBranchOf, stageTextOf,
+        conflictFilesOf, cardSpendTextOf, activeMembersOf,
         readUiPrefs, writeUiPrefs, resetUiPrefs, UI_PREFS_KEY,
         STAGES, ASSIGNABLE_STAGES, STAGE_COLORS, flipCards, motionAllowed,
         S03_THEME_ID, S03_THEME_TOKENS, S03_GLOBAL_CSS, S03_FONT_SANS, S03_FONT_MONO,
