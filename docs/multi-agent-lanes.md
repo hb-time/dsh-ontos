@@ -246,7 +246,7 @@ approval/request,user-questions/request
 ```
 浏览器面板
   └─ POST /pm-rpc/pm/verb  {verb:'list', args:{kind:'dsh/agent'}}
-       → ctx.connection.admit（owner） → PmHub.list → dsh/agent.status.lane/pending
+       → DSH 路由 auth:required（owner Peer；旧宿主回退 connection.admit） → PmHub.list → dsh/agent.status.lane/pending
   └─ POST /pm-rpc/pm/verb  {verb:'invoke', args:{uri:'pm://dsh/approval/apr-…', action:'approve'}}
        → exec {actor:'human', humanVerified:true} → L3 策略（humanOnly 通过）
        → approvals.tracker.decide → 结算 DSH 瀑布（会话卡片侧收到 abort/delegate）

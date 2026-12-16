@@ -150,7 +150,7 @@ function fakeHub(controls) {
   }
 }
 
-function postTo(handler, path, body) {
+function postTo(handler, path, body, peer) {
   return new Promise(resolve => {
     const req = new EventEmitter()
     req.method = 'POST'
@@ -162,7 +162,7 @@ function postTo(handler, path, body) {
       writeHead(status, headers) { res.statusCode = status; res.headers = headers },
       end(text) { res.body = text ?? ''; resolve({ status: res.statusCode, body: res.body }) },
     }
-    handler(req, res)
+    handler(req, res, peer)
     req.emit('data', Buffer.from(JSON.stringify(body)))
     req.emit('end')
   })
@@ -262,6 +262,37 @@ function fakeCtx(server, connection) {
     const absent = mountControlChannel({ get: () => undefined }, hub)
     return absent.mounted === false && typeof absent.dispose === 'function'
   })(), 'mounting without services degrades')
+}
+
+{
+  // Current DSH authenticates the route itself (`auth: 'required'`) and
+  // passes the admitted Peer to the handler; no legacy `connection.admit` exists.
+  const controls = new ControlRegistry()
+  controls.register({ id: 'theme', title: 'Theme', widget: 'theme', fields: { preference: { type: 'string' } }, initial: { preference: 'system' } })
+  const server = fakeServer()
+  const hub = fakeHub(controls)
+  const channel = mountControlChannel(fakeCtx(server), hub)
+  check('CH17', channel.mounted && server.routes.has('/pm-rpc') && server.routes.get('/pm-rpc').auth === 'required',
+    'mounts on webServer alone with route-level auth')
+  const handler = server.routes.get('/pm-rpc').handler
+
+  const noPeer = await postTo(handler, '/pm-rpc/controls', {})
+  check('CH17b', noPeer.status === 401 && noPeer.body === 'unauthorized', `missing peer=${noPeer.status}`)
+
+  const owner = await postTo(handler, '/pm-rpc/controls', { since: 0 }, { principal: { kind: 'owner' } })
+  const ownerBody = JSON.parse(owner.body)
+  check('CH17c', owner.status === 200 && ownerBody.ok && ownerBody.value.controls.length === 1,
+    `owner controls=${ownerBody.value?.controls?.length}`)
+
+  const apiPeer = await postTo(handler, '/pm-rpc/controls', {}, { principal: { kind: 'api', name: 'robot' } })
+  const apiBody = JSON.parse(apiPeer.body)
+  check('CH17d', apiPeer.status === 200 && apiBody.ok === false && apiBody.error.code === 'pm/forbidden',
+    `api peer=${apiBody.error?.code}`)
+
+  const refused = await postTo(handler, '/pm-rpc/pm/verb', { verb: 'delete', uri: 'pm://dsh/tool/x' }, { principal: { kind: 'api' } })
+  check('CH17e', JSON.parse(refused.body).error.code === 'pm/forbidden' && !hub._invoked.some(entry => entry[0] === 'delete'),
+    'non-owner peer never reaches a mutation')
+  channel.dispose()
 }
 
 {

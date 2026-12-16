@@ -82,11 +82,13 @@ const services = {
   },
 }
 
+const webInjections = []
 const ctx = {
   get(name) { return services[name] },
   effect(fn) { const d = fn(); if (d) effects.push(d); return d },
   on() { return () => {} },
   emit() {},
+  inject(names, callback) { if (Array.isArray(names) && names.includes('webServer')) webInjections.push(callback) },
   logger: { warn() {}, info() {} },
 }
 Object.assign(ctx, services)
@@ -180,7 +182,7 @@ function demoProvider() {
 }
 
 // Offline buses must not touch the user's durable ledger.
-const hub = createBus(ctx, { registryFile: null, executionsFile: null })
+const hub = createBus(ctx, { registryFile: null, executionsFile: null, console: { token: null } })
 hub.registerProvider(demoProvider())
 const pm = createPmTool(ctx, hub)
 const baseExec = { agent: agentList[0], signal: new AbortController().signal, callId: 'call-1', toolSet: undefined }
@@ -435,6 +437,29 @@ check('U17', sessionDescribe.ok && sessionDescribe.data?.actions?.create !== und
 const controlPending = hub.controls.pendingForClient(0)
 check('U05', controlPending.some(entry => entry.id === 'theme' && entry.revision === 1), `pending=${controlPending.length}`)
 check('U06', hub.channel !== undefined && hub.channel.mounted === false, 'channel degrades without webServer/connection')
+{
+  // The Web server may load after the plugin applies: the deferred mount
+  // must register `/pm-rpc` and the `/pm` projections on the live server.
+  const webRoutes = new Map()
+  const webServer = {
+    register(route) {
+      webRoutes.set(route.path, route)
+      return () => { webRoutes.delete(route.path) }
+    },
+  }
+  const webScope = {
+    get(name) { return name === 'webServer' ? webServer : ctx.get(name) },
+    effect(fn) { const d = fn(); if (d) effects.push(d); return d },
+    on() { return () => {} },
+    emit() {},
+    logger: ctx.logger,
+  }
+  for (const mount of webInjections) mount(webScope)
+  check('U06b', hub.channel?.mounted === true && webRoutes.has('/pm-rpc')
+    && webRoutes.has('/pm/status') && webRoutes.has('/pm/events')
+    && webInjections.length === 1,
+    `routes=${[...webRoutes.keys()].sort().join(',')}`)
+}
 // Every control must describe its writable fields; action controls expose actions.
 const describedAll = []
 for (const id of EXPECTED_CONTROLS.split(',')) {

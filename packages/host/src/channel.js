@@ -1,15 +1,16 @@
 /**
  * Authenticated Host channel for the Web client panel.
  *
- * DSH's client-connection service owns browser authentication: `admit(request)`
- * applies the Host/Origin fence, verifies the signed session cookie and returns
- * either a rejection status or the admitted Peer. We register one prefix route
- * on the Web server and call `admit` ourselves, then route mutations through the
- * same `PmHub` verbs the `pm` tool uses, so the policy layer (risk matrix,
- * budgets, interlocks, approvals) stays in the path.
+ * DSH's Web server owns the Host/Origin fence and browser authentication: a
+ * route registered with `auth: 'required'` is admitted by the server's
+ * `webserver/authorize` policy (the client-connection plugin verifies the
+ * signed session cookie) and receives the admitted Peer as its third handler
+ * argument. We register one prefix route on the Web server, then route
+ * mutations through the same `PmHub` verbs the `pm` tool uses, so the policy
+ * layer (risk matrix, budgets, interlocks, approvals) stays in the path.
  *
- * No Harness package is imported: `webServer` and `connection` are Cordis
- * services resolved from the plugin context.
+ * No Harness package is imported: `webServer` is a Cordis service resolved
+ * from the plugin context.
  */
 
 import { consoleHelp } from './console.js'
@@ -52,11 +53,14 @@ export function mountControlChannel(ctx, hub, options = {}) {
   // `ctx.get` bypasses the Cordis inject requirement, so a plugin can discover
   // optional services without hard-failing on a composition that lacks them.
   const server = ctx.get?.('webServer')
+  // Optional legacy admission service. Current DSH servers authenticate the
+  // route themselves; an explicit service is still honoured by the handler so
+  // fake servers and older hosts keep exercising `admit` semantics.
   const connection = ctx.get?.('connection')
+  const legacyAdmission = connection !== undefined && connection !== null && typeof connection.admit === 'function'
   const channel = (options.channel ?? CHANNEL).replace(/\/$/, '')
   const disabled = { mounted: false, channel, handle: undefined, dispatch: undefined, dispose() {} }
   if (server === undefined || server === null || typeof server.register !== 'function') return disabled
-  if (connection === undefined || connection === null || typeof connection.admit !== 'function') return disabled
 
   const emitPending = (id) => { try { hub.emitUiPending?.(id) } catch { /* notifications are best effort */ } }
 
@@ -227,24 +231,37 @@ export function mountControlChannel(ctx, hub, options = {}) {
     }
   }
 
-  const handler = async (req, res) => {
+  const handler = async (req, res, peer) => {
     if (req.method !== 'POST') {
       res.writeHead(405, { allow: 'POST', 'cache-control': 'no-store' })
       res.end()
       return
     }
-    let admission
-    try {
-      admission = connection.admit(req)
-    } catch (error) {
-      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(JSON.stringify(envelopeFailure('pm/internal', String(error?.message ?? error))))
-      return
-    }
-    if (admission === undefined || admission === null || admission.rejection !== undefined) {
-      const status = admission?.rejection ?? 401
-      res.writeHead(status, { 'cache-control': 'no-store' })
-      res.end(status === 401 ? 'unauthorized' : 'forbidden')
+    let admittedPeer = peer
+    // Current DSH servers admit the route themselves (`auth: 'required'`) and
+    // pass the Peer in. Only fall back to a legacy admission service when no
+    // Peer was supplied by the Web server; older hosts use that path.
+    if ((admittedPeer === undefined || admittedPeer === null) && legacyAdmission) {
+      let admission
+      try {
+        admission = connection.admit(req)
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify(envelopeFailure('pm/internal', String(error?.message ?? error))))
+        return
+      }
+      if (admission === undefined || admission === null || admission.rejection !== undefined) {
+        const status = admission?.rejection ?? 401
+        res.writeHead(status, { 'cache-control': 'no-store' })
+        res.end(status === 401 ? 'unauthorized' : 'forbidden')
+        return
+      }
+      admittedPeer = admission.peer
+    } else if (admittedPeer === undefined || admittedPeer === null) {
+      // A handler route with `auth: 'required'` normally receives a Peer. Reply
+      // 401 for direct/unit calls that bypassed the Web server's admission.
+      res.writeHead(401, { 'cache-control': 'no-store' })
+      res.end('unauthorized')
       return
     }
     let text = ''
@@ -270,21 +287,21 @@ export function mountControlChannel(ctx, hub, options = {}) {
     } catch { endpoint = '' }
     if (endpoint === '' && typeof body.endpoint === 'string') endpoint = body.endpoint
     const payload = body.payload === undefined ? body : body.payload
-    const result = await dispatch(endpoint, payload, undefined, admission.peer)
+    const result = await dispatch(endpoint, payload, undefined, admittedPeer)
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
     res.end(JSON.stringify(result))
   }
 
   let dispose
   try {
-    dispose = server.register({ kind: 'prefix', path: channel, handler })
+    dispose = server.register({ kind: 'prefix', path: channel, auth: 'required', handler })
   } catch (error) {
     // A stale registration from an aborted activation can own the path.
     try {
       for (const table of [server.exact, server.prefixes]) {
         if (table !== null && typeof table === 'object' && typeof table.delete === 'function') table.delete(channel)
       }
-      dispose = server.register({ kind: 'prefix', path: channel, handler })
+      dispose = server.register({ kind: 'prefix', path: channel, auth: 'required', handler })
     } catch {
       return disabled
     }

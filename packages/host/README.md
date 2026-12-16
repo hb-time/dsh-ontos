@@ -123,7 +123,7 @@ status                          help                        <intent text>
 
 ### HTTP / SSE 端点
 
-Web profile 下在**同源**注册一组端点（无 webServer 时自动跳过）。**DSH 的 Web server 只回答 GET/HEAD 资源**，所以挂在它上面的全是只读端点；写通道另有两条（`/pm-rpc` 与 Console 回环），见下文。
+Web profile 下在**同源**注册一组端点。`apply` 不静态 `inject` `webServer`（否则 headless 组合会让整个插件永久 pending），而是在 `ctx.inject(['webServer'], …)` 回调中挂载只读 HTTP/SSE、鉴权写回通道与 Console 发现路由；Web 服务晚于插件就绪或重载时会重新挂载并替换旧实例，无 Web 服务时自动跳过。读端点挂在 `/api` 栅栏之外；写端点 `POST /pm-rpc/*` 使用 DSH 的路由级鉴权（`auth: 'required'`），见下文。
 
 | 路由 | 鉴权 | 内容 |
 |---|---|---|
@@ -135,13 +135,13 @@ Web profile 下在**同源**注册一组端点（无 webServer 时自动跳过�
 | `GET /pm/metrics` | 免登录 | Prometheus 文本格式的 §10.3 指标 |
 | `GET /pm/monitor` | 免登录 | monitor 对象快照（health + metrics + alerts + 最近事件） |
 | `GET /pm-console` | 免登录 | Console DSL 的命令清单与回环执行端点地址（只读帮助，不执行） |
-| `POST /pm-rpc/<endpoint>` | 会话 cookie + owner Peer | 浏览器面板的鉴权写回通道（见下文「鉴权写回通道」） |
+| `POST /pm-rpc/<endpoint>` | DSH 路由鉴权（cookie + Host/Origin）+ owner Peer | 浏览器面板的鉴权写回通道（见下文「鉴权写回通道」） |
 
 免登录路由的负载是只读且**经过脱敏**：它们不经过 GUI 的登录校验，因此只暴露聚合字段——接管只给 `phase/step/of`（不含会话 id 与自由文本），租约只给 `id/expiresAt`（不含持有者）。响应带 `x-pm-access: read-only-unauthenticated-redacted`。
 
 **写通道有两条，都不在免登录面上**：
 
-1. `POST /pm-rpc/*`——浏览器面板用，DSH 会话 cookie + owner Peer 鉴权；
+1. `POST /pm-rpc/*`——浏览器面板用，由 DSH Web 路由先完成鉴权并传入 owner Peer（旧宿主无 Peer 时回退 `ctx.connection.admit(req)`）；
 2. Console 执行端点——**独立回环服务器** `127.0.0.1:<port>`（默认 3081），bearer token 鉴权，令牌文件 `$DSH_HOME/programmatter/console.token`（0600），端点地址记在 `$DSH_HOME/programmatter/console.json`。之所以另起一个服务器：DSH 的 Web server 不接受 POST，无法承载脚本执行。
 
 Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `local-operator` 语义执行（因此可授予本机操作者权限），脚本仍走同一套 `PmHub` 动词，风险矩阵、预算、互锁、审批全程在路径上。
@@ -174,11 +174,11 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 字段型控件靠 `spec` 收敛；动作型控件（`cancel`/`send`/`open`/`kill`）是**一次性请求**：参数取自该控件 `spec` 的对应字段，入队后由浏览器执行并回报结果，不改变 desired 状态。每个控件的 `describe.actions` 只列出自身声明的动作加通用 `refresh`；`status.actions` 是权威子集。`dryRun` 会返回 `prediction`（动作将要入队的副作用与风险），但不会真的入队。
 
-写回通道是自有的 `POST /pm-rpc/<endpoint>` 前缀路由：处理器先调用 `ctx.connection.admit(req)`，由 DSH 完成 Host/Origin 栅栏与签名的 HttpOnly 会话 cookie 校验，未通过直接 401/403；通过后拿到 `owner` Peer，非 owner 返回 `pm/forbidden`。请求再映射到同一套 `PmHub` 动词，因此风险矩阵、预算、互锁、审批全程在路径上。客户端用同源 `fetch('/pm-rpc/<endpoint>', {method:'POST', credentials:'same-origin'})`，`/pm/status` 与 `/pm/events` 仍只读脱敏。
+写回通道是自有的 `POST /pm-rpc/<endpoint>` 前缀路由，挂在 DSH Web server 的鉴权路由（`auth: 'required'`）上：宿主路由先完成 Host/Origin 栅栏与签名的 HttpOnly 会话 cookie 校验，把 `owner` Peer 传给处理器；处理器优先使用传入的 Peer，仅在没有 Peer 的旧宿主上回退 `ctx.connection.admit(req)`（当前 DSH 的 `connection` 服务内部读取 `connection.authentication`，未注入该服务的插件直接调用 `admit` 会抛 `cannot get property "connection.authentication" without inject`，因此不能先调 `admit`）。未认证 401、非 owner 返回 `pm/forbidden`。请求再映射到同一套 `PmHub` 动词，因此风险矩阵、预算、互锁、审批全程在路径上。客户端用同源 `fetch('/pm-rpc/<endpoint>', {method:'POST', credentials:'same-origin'})`，`/pm/status` 与 `/pm/events` 仍只读脱敏。
 
 ### 客户端面板
 
-`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板以 **五阶段信息管道为唯一主界面**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
+`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板默认打开**工作区任务板**（单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/四层紧凑卡/草稿编辑抽屉），点击已启动任务卡下钻到 **五阶段信息管道**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`，顶栏面包屑返回任务板）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
 
 ### Pack 注册表与签名
 
@@ -271,7 +271,7 @@ profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **21 套、1581 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **21 套、1587 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 21 套全跑，逐套打印一行摘要
@@ -280,9 +280,9 @@ node tests/pm.conformance.mjs         # 单套
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
-| `pm.conformance.mjs` | 78/78 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17） |
+| `pm.conformance.mjs` | 79/79 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17）、Web 服务晚挂载（U06b） |
 | `pm.client.test.mjs` | 580/580 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/模板预览、模型策略编辑徽章与目录对齐/一键填入/应用到全部、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断、交互体验（偏好持久化与损坏回退/重挂恢复、任务搜索与无匹配/键盘快捷、两段删除、Quick jump palette 分组/过滤/键盘/下钻/工作区跳转/失败态；2026-12 任务板精修：单行顶栏/可点击预算胶囊与预算抽屉、五条通高泳道+归档折叠、四层紧凑卡/清洗标题/去前缀短 ID/存量弱标签/分支成员消耗依赖行、DAG 端口 X-Ray、`···` 两段确认、草稿编辑抽屉、验收与冲突分支、面包屑返回，K321–K328） |
-| `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
+| `pm.controls.test.mjs` | 75/75 | 注册表、desired/observed、动作队列、通道 401/403/owner、路由级鉴权（无 Peer 401、owner 200、非 owner 403、写动作未触达 Hub）、17 控件 apply/action |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析（含引号参数与 `k:=<urlencoded-json>` 结构化 payload）、块命令、计划预检、回环端点与令牌鉴权 |
@@ -319,7 +319,7 @@ This plugin packages the ProgramMatter v2.0 specification as the `programmatter`
 
 Writes pass a role × risk policy: AI may perform R0–R1 directly, must `dryRun` then supply `approval` for R2+, and is denied R4. Sessions carry `budget:{maxOps,maxRisk}`; providers may declare interlocks; leases are TTL-bounded and non-preemptable by AI against a human holder; every write is idempotency-keyed and audited through `action_started`/`action_finished` events. The store owns version/generation arithmetic and emits a cursor-based event stream.
 
-**Projections.** One fixed `pm` tool for agents; the 12 constant MCP tools plus a minimal JSON-RPC stdio server; a Console DSL shared by the `pmctl` CLI and the in-browser console; a read-only same-origin HTTP/SSE surface (`/pm/status`, `/pm/objects`, `/pm/events`, `/pm/healthz`, `/pm/readyz`, `/pm/metrics`, `/pm/monitor`); an authenticated owner-only write channel (`POST /pm-rpc/*`, DSH session cookie); and a bearer-token loopback console endpoint on `127.0.0.1` (the DSH web server only answers GET/HEAD, so script execution needs its own listener).
+**Projections.** One fixed `pm` tool for agents; the 12 constant MCP tools plus a minimal JSON-RPC stdio server; a Console DSL shared by the `pmctl` CLI and the in-browser console; a read-only same-origin HTTP/SSE surface (`/pm/status`, `/pm/objects`, `/pm/events`, `/pm/healthz`, `/pm/readyz`, `/pm/metrics`, `/pm/monitor`); an authenticated owner-only write channel (`POST /pm-rpc/*`, mounted on the DSH Web server's auth-required route and admitted with the owner Peer); and a bearer-token loopback console endpoint on `127.0.0.1` (kept separate for `pmctl` and local-operator tokens, with its discovery route on the DSH Web server).
 
 **Also implemented.** Saga compensation with reverse-order rollback, shadow/replay bindings, UI takeover feedback, a runtime Pack registry with V1–V8 manifest validation and sha256/Ed25519 verification, an execution ledger covering all four entry points, and OTel metric export (degrading to in-memory counters when no OTel service is present). Tool risk levels remain heuristic and labelled as such.
 

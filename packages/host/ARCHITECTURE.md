@@ -28,7 +28,7 @@ programmatter/
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 21 个离线套件（1558 项检查，含 pm.pipeline.test.mjs 292 项、pm.workspace-board.test.mjs 59 项、pm.journey.test.mjs 端到端 10 项）
+├─ tests/                    # 21 个离线套件（1587 项检查，含 pm.pipeline.test.mjs 292 项、pm.workspace-board.test.mjs 60 项、pm.journey.test.mjs 端到端 10 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -95,7 +95,7 @@ programmatter/
 | `invoke.js` | 83 | 通过 DSH 工具服务转发调用（Provider 复用内置工具） |
 | `telemetry.js` | 256 | §10.3 指标（calls/duration/events/lease）、OTel 可选导出、`programmatter/event` 事件桥 |
 | `takeover.js` | 761 | UI 接管状态机（begin/progress/awaiting/celebrate/end/interrupt）+ TTL 自动结束 |
-| `channel.js` | 371 | 鉴权写回通道 `POST /pm-rpc/<endpoint>`：`connection.admit` → owner Peer → 策略路径 |
+| `channel.js` | 371 | 鉴权写回通道 `POST /pm-rpc/<endpoint>`：DSH 路由传入 owner Peer（旧宿主无 Peer 时回退 `connection.admit`）→ 策略路径 |
 | `http.js` | 344 | 只读投影：`/pm/status`、`/pm/objects`、`/pm/events`(SSE)，字段脱敏；探针端点由 `monitor.js` 提供 |
 | `console.js` | 864 | Console DSL：分词/解析/执行 + **独立回环 HTTP 端点**（bearer token） |
 | `mcp.js` | 684 | MCP 投影：12 工具映射到动词 + 最小 stdio JSON-RPC 服务器 |
@@ -159,7 +159,7 @@ Cordis Loader
        │    ├─ ControlRegistry + defaultControls()    ④ 17 个 UI 控件
        │    ├─ createRegistry(file)                   ⑤ Pack 注册表
        │    ├─ createHttpProjection                   ⑥ 只读 HTTP/SSE（无 webServer 自动跳过）
-       │    ├─ mountControlChannel                    ⑦ 鉴权写回通道（无 connection 自动跳过）
+       │    ├─ mountControlChannel                    ⑦ 鉴权写回通道（Web 路由传入 owner Peer）
        │    ├─ createApprovalTracker                    ③b 待决决定追踪器（透传 + 竞速）
 │    └─ ctx.effect → registerProvider × 23     ⑧ Provider 注册（可随 fiber 拆解）
        ├─ ctx.effect → skills.registerProvider(...)   skill 供应商
@@ -167,6 +167,8 @@ Cordis Loader
 ```
 
 **拆解约定**：每个 effect 自带 dispose；路由（http/channel）在创建后**立即**注册 teardown，这样即使后续 activation 抛错也不会残留路由。注册顺序不可随意调换（遥测必须最先，binding 必须在写路径之前）。
+
+**Web 服务晚挂载**：`apply` 不静态声明 `inject: ['webServer']`（否则 headless 组合会让整个插件永久停在等待服务的 pending 状态）。`createBus` 在 apply 时若 `webServer` 不存在且未显式指定 Console 端口，则先禁用 Web 投影，并通过 `ctx.inject(['webServer'], scope => scope.effect(...))` 等 Web 服务出现后在同一 `scope` 上创建 Console（含回环执行端点与 `/pm-console` 发现路由）、只读 HTTP/SSE 与 `/pm-rpc` 写通道，再写回 `hub.console/http/channel`；服务重载时 effect 自动清理旧实例并重挂。headless 组合永远不会触发该回调。
 
 ---
 
@@ -287,8 +289,8 @@ dsh/stage/<root>:<STAGE>     ← 阶段对象：state/count/sessions/contract/ve
 
 ```
 POST /pm-rpc/<endpoint>
-  → ctx.connection.admit(req)     Host/Origin 栅栏 + 签名 HttpOnly 会话 cookie
-      ├─ 401 unauthorized / 403 forbidden
+  → DSH Web 路由 auth:'required'   Host/Origin 栅栏 + 签名 HttpOnly 会话 cookie → peer
+      ├─ 无 peer / 未认证 → 401（旧宿主无 peer 时回退 ctx.connection.admit(req)）
       └─ peer.principal.kind === 'owner' 才继续（非 owner → pm/forbidden）
   → endpoint: controls | control/update | control/action | control/report | executions | console/commands | console/execute | pm/verb | web/status
   → pm/verb 复用 Hub 动词，exec = { actor:'human', humanVerified:true, source:'ui', session? }
@@ -313,7 +315,7 @@ POST /pm-rpc/<endpoint>
 | 绑定 | real/replay/shadow | replay 下写被拒；shadow 写只落影子副本 |
 | 幂等 | `idempotencyKey` 缓存 | 同键重放返回原结果 |
 | 截止时间 | `deadline` + AbortSignal | 超时 `DEADLINE_EXCEEDED`，提示可能已产生副作用 |
-| 浏览器写 | `/pm-rpc` owner Peer | 越权/未登录直接 401/403，未到业务层 |
+| 浏览器写 | `/pm-rpc` 路由鉴权 + owner Peer | 越权/未登录直接 401/403，未到业务层 |
 | 人机决定 | `humanOnly` + `humanVerified` | 批准/拒绝/回答只能来自 owner 浏览器或本地控制台；AI 传入 `actor:"human"` 无效 |
 
 ---
@@ -373,11 +375,11 @@ factory(require)
 
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
-| `pm.conformance.mjs` | **78/78** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17） |
+| `pm.conformance.mjs` | **79/79** | Core、Intent、Safety、事件/批处理 saga、视图、Hub、指标、Pack、接管、绑定、MCP、遥测、kind 一致性、UI 控制面（U01–U17）、Web 服务晚挂载（U06b） |
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
-| `pm.controls.test.mjs` | 70/70 | 注册表、desired/observed、动作队列、通道 401/403/owner、17 控件 apply/action |
+| `pm.controls.test.mjs` | 75/75 | 注册表、desired/observed、动作队列、通道 401/403/owner、路由级鉴权（无 Peer 401、owner 200、非 owner 403、写动作未触达 Hub）、17 控件 apply/action |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 558/558 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**工作区任务板二级面板（K290–K320：视图条、六列、卡片动作、内联详情、新建任务+依赖边、板设置、暂停/恢复/两段急停、预算/暂停横幅、依赖边锁、离线/空态、下钻钉住；Phase 2 Gantt/关键路径、契约抽屉、元编排抽屉与计划横幅、设置模型覆盖、拖尾建删边；Phase 2.1 时间策略设置/新建时间字段/卡片截止与超期/时间暂停横幅/Gantt 截止标记；Phase 3 交互体验：偏好持久化/搜索与计数/无匹配/键盘快捷/两段删除/Quick jump palette 与失败态）**、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/预设预览、模型策略编辑徽章与目录对齐/填入待保存/应用到全部、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
+| `pm.client.test.mjs` | 580/580 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**工作区任务板与二级面板（K290–K328：默认任务板/单行顶栏/预算胶囊与抽屉/五泳道与就绪组/归档折叠/四层紧凑卡/清洗标题与短 ID/草稿编辑抽屉/开始与验收/冲突抽屉/两段确认菜单/新建任务+依赖边/板设置/单一状态暂停恢复与两段急停/预算与暂停横幅/依赖边锁/离线空态/下钻面包屑与返回恢复；Phase 2 Gantt/关键路径、契约抽屉、元编排抽屉与计划横幅、设置模型覆盖、拖尾建删边；Phase 2.1 时间策略设置/新建时间字段/卡片截止与超期/时间暂停横幅/Gantt 截止标记；Phase 3 交互体验：偏好持久化/搜索与计数/无匹配/键盘快捷/两段删除/Quick jump palette 与失败态）**、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/预设预览、模型策略编辑徽章与目录对齐/填入待保存/应用到全部、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
@@ -390,7 +392,7 @@ factory(require)
 | `pm.binding.test.mjs` | 18/18 | replay/shadow/real 门与影子写入 |
 | `pm.takeover.test.mjs` | 26/26 | 状态机、非法迁移、TTL 结算、Provider 精确同步 |
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
-| `pm.workspace-board.test.mjs` | 59/59 | 任务板/任务卡/依赖边对象与动作、DAG 环与重复拒绝、交付契约传播/锁定、Git 工作树隔离与合并/冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽/基线重置、暂停/恢复/急停、legacy 只读卡与元编排历史会话排除、持久化、Phase 2 元编排计划/模型覆盖/预算/事件回流、Gantt 指标与契约同步、Phase 2.1 时间约束（timePolicy、EDF、截止闸门、看门狗/超时暂停、事件去重、恢复拒绝） |
+| `pm.workspace-board.test.mjs` | 60/60 | 任务板/任务卡/依赖边对象与动作、DAG 环与重复拒绝、交付契约传播/锁定、Git 工作树隔离与合并/冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽/基线重置、暂停/恢复/急停、legacy 只读卡与元编排历史会话排除、持久化、Phase 2 元编排计划/模型覆盖/预算/事件回流、Gantt 指标与契约同步、Phase 2.1 时间约束（timePolicy、EDF、截止闸门、看门狗/超时暂停、事件去重、恢复拒绝） |
 | `pm.site.test.mjs` | 30/30 | S03 站点：token/对比度契约、单一 CTA、容器与区段节奏、12/8/6 圆角、0/120/240/150ms 动效、2px 焦点环、禁止的 glow/渐变/玻璃、语义与锚点、5 泳道/代码 Tab 语义、风险矩阵、验证账本数字、DESIGN.md 一致性、JS 选择器 |
 | `pm.smoke.mjs` / `programmatter-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 

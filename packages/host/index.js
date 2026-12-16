@@ -333,7 +333,13 @@ function takeoverMarked(provider) {
   return provider
 }
 
-/** Cordis plugin name. */
+/**
+ * Services the Host plugin declares. `webServer` is intentionally not a
+ * static dependency: the Web server may load after this profile row applies,
+ * and headless compositions have no Web server at all. `createBus` waits for
+ * `webServer` through `ctx.inject` inside the live composition and mounts the
+ * `/pm-rpc` channel and `/pm` projections then.
+ */
 export const name = 'programmatter-skill'
 /** Services required by the skill provider and the PM bus. */
 export const inject = ['skills', 'tools']
@@ -394,9 +400,22 @@ export function createBus(ctx, options = {}) {
   for (const descriptor of defaultControls()) controls.register(descriptor)
   hub.controls = controls
 
+  const consoleOptions = options.console === undefined ? {} : options.console
+  const httpOptions = { base: options.httpBase ?? '/pm' }
+  const channelOptions = options.channel === undefined ? {} : { channel: options.channel }
+  // A Web server service may not exist yet while the profile composes this
+  // plugin (or may never exist headless). Only defer when the service can
+  // appear later; an explicitly ported headless console still starts now.
+  const webServerAtApply = ctx.get?.('webServer')
+  const deferWeb = (webServerAtApply === undefined || webServerAtApply === null)
+    && typeof ctx.inject === 'function'
+    && consoleOptions.port === undefined
+
   // Console DSL: text projection over the constant verbs plus a bearer-token
   // HTTP endpoint (spec §8.2). Headless hosts still get `hub.console.execute`.
-  const consoleProjection = createConsole(ctx, hub, options.console === undefined ? {} : options.console)
+  const consoleProjection = createConsole(ctx, hub, deferWeb
+    ? { ...consoleOptions, serve: false, discovery: false }
+    : consoleOptions)
   hub.console = consoleProjection
   ctx.effect(() => () => {
     try { consoleProjection.dispose() } catch { /* teardown only */ }
@@ -410,7 +429,7 @@ export function createBus(ctx, options = {}) {
   })
 
   // Read-only HTTP/SSE projection on the Web origin (absent outside a web profile).
-  const http = createHttpProjection(ctx, hub, { base: options.httpBase ?? '/pm' })
+  const http = createHttpProjection(ctx, hub, httpOptions)
   hub.http = http
   // Teardown is registered immediately so a failure later in activation still
   // releases the routes (a thrown apply never reaches later statements).
@@ -419,14 +438,33 @@ export function createBus(ctx, options = {}) {
   }, 'programmatter.pm.http')
 
   // Authenticated write channel for the Web client panel (owner Peer only).
-  // `connection.rpc.handle` registers its route on the *calling* context, so the
-  // mount happens inside a scope that injects both services; headless hosts
-  // simply never run this callback.
-  const channel = mountControlChannel(ctx, hub, options.channel === undefined ? {} : { channel: options.channel })
+  const channel = mountControlChannel(ctx, hub, channelOptions)
   hub.channel = channel
   ctx.effect(() => () => {
     try { channel.dispose() } catch { /* teardown only */ }
   }, 'programmatter.pm.channel')
+
+  // The Web server usually loads after this plugin row. Wait for it instead
+  // of declaring it as a static `inject`, which would leave the whole plugin
+  // pending forever in headless compositions. The callback also re-runs after
+  // a Web-server reload, replacing the previous web surfaces cleanly.
+  if (deferWeb) {
+    ctx.inject(['webServer'], (scope) => {
+      scope.effect(() => {
+        const webConsole = createConsole(scope, hub, consoleOptions)
+        const webHttp = createHttpProjection(scope, hub, httpOptions)
+        const webChannel = mountControlChannel(scope, hub, channelOptions)
+        hub.console = webConsole
+        hub.http = webHttp
+        hub.channel = webChannel
+        return () => {
+          try { webChannel.dispose() } catch { /* teardown only */ }
+          try { webConsole.dispose() } catch { /* teardown only */ }
+          try { webHttp.dispose() } catch { /* teardown only */ }
+        }
+      }, 'programmatter.pm.web')
+    })
+  }
 
   ctx.effect(() => {
     // Pipeline lanes: `dsh/pipeline`, `dsh/pipe`, `dsh/artifact` and `dsh/stage`

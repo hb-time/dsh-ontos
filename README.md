@@ -8,7 +8,7 @@ packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 35 
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
 site/            ProgramMatter 产品落地页（S03 / Dark Precision Engineering，静态、离线、无构建）
 DESIGN.md        S03 设计系统：token 契约、字体/间距/圆角/动效/焦点规则、组件清单与浏览器验证记录
-tests/           21 个离线套件、1581 项检查（conformance 78、client 580、控件 70、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、任务板 60、site 30 …）
+tests/           21 个离线套件、1587 项检查（conformance 79、client 580、控件 75、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、任务板 60、site 30 …）
 scripts/         一键测试入口
 ```
 
@@ -92,7 +92,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 
 ## 状态
 
-- 21/21 离线套件全绿：19 套共 1581 项检查（conformance 78/78、client 580/580、controls 70/70、registry 69/69、pipeline 292/292、journey 10/10、pack 65/65、console 57/57、lanes 50/50、observe 55/55、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8、workspace-board 60/60、site 30/30）+ 2 个冒烟套件。
+- 21/21 离线套件全绿：19 套共 1587 项检查（conformance 79/79、client 580/580、controls 75/75、registry 69/69、pipeline 292/292、journey 10/10、pack 65/65、console 57/57、lanes 50/50、observe 55/55、executions 37/37、mcp 27/27、monitor 29/29、takeover 26/26、http 20/20、binding 18/18、telemetry 8/8、workspace-board 60/60、site 30/30）+ 2 个冒烟套件。
 - S03 站点已在 Chromium 156 headless 实测 1440/1024/768/390/360 宽无横向溢出、焦点环 2px `rgb(124,136,245)`、移动菜单与减少动效行为正常；headless 环境无中文字体，中文用例呈 tofu（环境限制，非页面缺陷）；设计契约与截图记录见 DESIGN.md。
-- 线上验证：DSH Web profile 下 35 类对象（含 `dsh/pipeline|pipe|artifact|stage` 与 `dsh/workspace_board|task_card|task_edge`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、工作区任务板单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/四层紧凑卡（含 legacy 只读卡、DAG X-Ray 与面包屑下钻返回）在 Chromium 实测、`/pm-rpc` 通道 owner-only、MCP 12 工具、Pack 注册表 5 条。
+- 线上验证：DSH Web profile 下 35 类对象（含 `dsh/pipeline|pipe|artifact|stage` 与 `dsh/workspace_board|task_card|task_edge`）、17 个控件、11 条 live 会话管道实时可见（编排/执行/工具活动/人工待决同屏）、工作区任务板单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/四层紧凑卡（含 legacy 只读卡、DAG X-Ray 与面包屑下钻返回）在 Chromium 实测、`/pm-rpc` 经 DSH 路由级鉴权（未登录 401、owner 200；线上真实创建/两段删除任务与预算/搜索/palette/下钻面包屑实测）、MCP 12 工具、Pack 注册表 5 条。
 - 已知限制见架构文档 §12（面板挂载偶发、`list` 的动作子集、SSE 单向、注册表无远程信任根等）。
