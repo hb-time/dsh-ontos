@@ -899,6 +899,28 @@ window.__ModuleLoader__.load({
       "board.contractTo": "To",
       "board.ganttLinked": "Dependency edge created.",
       "board.ganttUnlinked": "Dependency edge removed.",
+      "board.searchPlaceholder": "Search tasks… (/)",
+      "board.searchLabel": "Search tasks",
+      "board.searchCount": "{shown} of {total} tasks",
+      "board.searchClear": "Clear search",
+      "board.searchNoMatch": "No tasks match “{query}”. Clear the search to see all tasks.",
+      "board.confirmDelete": "Confirm delete?",
+      "board.confirmDeleteHint": "Click again to delete; press Esc to cancel.",
+      "board.confirmDeleteEdge": "Confirm delete edge?",
+      "palette.open": "Quick jump",
+      "palette.title": "Quick jump",
+      "palette.placeholder": "Jump to a view, workspace or task…",
+      "palette.views": "Views",
+      "palette.workspaces": "Workspaces",
+      "palette.tasks": "Tasks",
+      "palette.empty": "Nothing matches that search.",
+      "palette.loading": "Loading workspaces and tasks…",
+      "palette.hint": "↑↓ navigate · Enter open · Esc close · Ctrl/⌘ K toggle",
+      "palette.viewBoardHint": "Task lanes, Gantt and meta-orchestrator",
+      "palette.viewPipelineHint": "Five-stage task pipeline and transcripts",
+      "palette.kbd": "Ctrl/⌘ K",
+      "palette.workspaceHint": "Workspace · {id}",
+      "palette.taskHint": "{column} · {workspace}",
     }
     const zh = {
       'dock.label': 'PM',
@@ -1777,6 +1799,28 @@ window.__ModuleLoader__.load({
       "board.contractTo": "下游",
       "board.ganttLinked": "已建立依赖边。",
       "board.ganttUnlinked": "已删除依赖边。",
+      "board.searchPlaceholder": "搜索任务…（/）",
+      "board.searchLabel": "搜索任务",
+      "board.searchCount": "显示 {shown} / {total} 个任务",
+      "board.searchClear": "清除搜索",
+      "board.searchNoMatch": "没有任务匹配“{query}”。清除搜索可查看全部任务。",
+      "board.confirmDelete": "再次点击确认删除？",
+      "board.confirmDeleteHint": "再次点击即可删除；按 Esc 取消。",
+      "board.confirmDeleteEdge": "再次点击确认删除依赖？",
+      "palette.open": "快速跳转",
+      "palette.title": "快速跳转",
+      "palette.placeholder": "跳转到视图、工作区或任务…",
+      "palette.views": "视图",
+      "palette.workspaces": "工作区",
+      "palette.tasks": "任务",
+      "palette.empty": "没有匹配的结果。",
+      "palette.loading": "正在加载工作区与任务…",
+      "palette.hint": "↑↓ 选择 · Enter 打开 · Esc 关闭 · Ctrl/⌘ K 切换",
+      "palette.viewBoardHint": "任务泳道、甘特图与总管",
+      "palette.viewPipelineHint": "五阶段任务流水线与会话记录",
+      "palette.kbd": "Ctrl/⌘ K",
+      "palette.workspaceHint": "工作区 · {id}",
+      "palette.taskHint": "{column} · {workspace}",
     }
 
     function asRecord(value) {
@@ -3258,7 +3302,34 @@ window.__ModuleLoader__.load({
 .pmv2-gantt-detail b { color: var(--ink-primary, var(--dsw-alias-label-primary)); }
 .pmv2-gantt-bar[data-pm-gantt-critical="true"] { box-shadow: 0 0 0 1px var(--dsw-alias-state-warn-primary); }
 .pmv2-board-toast { font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-search { position: relative; display: flex; align-items: center; flex: 0 1 200px; min-width: 130px; max-width: 260px; }
+.pmv2-board-searchinput { width: 100%; box-sizing: border-box; min-height: 26px; padding: 3px 22px 3px 8px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-sm, 6px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); color: var(--ink-primary, var(--dsw-alias-label-primary)); font-size: 11px; font-family: inherit; }
+.pmv2-board-searchinput::placeholder { color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-searchinput:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.pmv2-board-searchclear { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font-size: 12px; line-height: 1; cursor: pointer; }
+.pmv2-board-searchclear:hover { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-searchcount { font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); white-space: nowrap; }
+.pmv2-board-nomatch { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border: 1px dashed var(--border-strong, var(--dsw-alias-border-l2)); border-radius: var(--dsw-radius-md, 8px); font-size: 11px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-btn--confirm { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
+.pmv2-board-kbd { display: inline-flex; align-items: center; padding: 0 4px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: 4px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-size: 9px; line-height: 14px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-board-shorthint { display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); white-space: nowrap; }
+.pmv2-palette-backdrop { position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; background: var(--dsw-alias-bg-mask, rgba(15, 23, 42, 0.4)); }
+.pmv2-palette { width: min(560px, 92vw); max-height: 70vh; display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: hidden; border: 1px solid var(--border-strong, var(--dsw-alias-border-l2)); border-radius: var(--dsw-radius-lg, 12px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); box-shadow: var(--shadow-overlay, 0 12px 40px rgba(0, 0, 0, 0.3)); font-variant-numeric: tabular-nums; }
+.pmv2-palette-full { display: flex; flex-direction: column; gap: 8px; width: 100%; min-height: 0; }
+.pmv2-palette-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-palette-input { width: 100%; box-sizing: border-box; min-height: 34px; padding: 6px 10px; border: 1px solid var(--dsw-alias-brand-primary); border-radius: var(--dsw-radius-md, 8px); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); font-size: 13px; font-family: inherit; }
+.pmv2-palette-input:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.pmv2-palette-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; padding: 2px; }
+.pmv2-palette-group { display: flex; flex-direction: column; gap: 2px; }
+.pmv2-palette-grouptitle { padding: 4px 6px 2px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-palette-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 7px; border: 1px solid transparent; border-radius: var(--dsw-radius-sm, 6px); background: transparent; color: var(--ink-primary, var(--dsw-alias-label-primary)); font-size: 12px; font-family: inherit; text-align: left; cursor: pointer; }
+.pmv2-palette-item:hover, .pmv2-palette-item--active { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); border-color: var(--dsw-alias-brand-primary); }
+.pmv2-palette-itemtitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.pmv2-palette-itemhint { flex: 0 1 auto; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-palette-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding-top: 2px; font-size: 10px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
+.pmv2-palette-empty { padding: 10px; font-size: 12px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
 @media (max-width: 720px) {
+  .pmv2-board-search { flex: 1 1 100%; max-width: none; }
   .pmv2-board-col { min-width: 126px; }
   .pmv2-board-cols { scroll-snap-type: x proximity; }
   .pmv2-board-drawer { width: 100vw; max-width: 100vw; }
@@ -3615,6 +3686,38 @@ window.__ModuleLoader__.load({
         return true
       }
       return false
+    }
+
+    // ── Persisted UI preferences ──────────────────────────────────────────────
+    // View, workspace, board mode, zoom and critical-path highlighting survive
+    // reloads; every read and write tolerates an absent or locked localStorage.
+    const UI_PREFS_KEY = 'programmatter.uiPrefs.v1'
+    const UI_PREF_DEFAULTS = { mainView: 'pipeline', workspaceId: '', boardView: 'lanes', ganttZoom: 'compact', highlightCritical: false }
+    function readUiPrefs() {
+      const out = { ...UI_PREF_DEFAULTS }
+      try {
+        const raw = globalThis.localStorage?.getItem(UI_PREFS_KEY)
+        if (raw === null || raw === undefined || raw === '') return out
+        const parsed = JSON.parse(raw)
+        if (parsed !== null && typeof parsed === 'object') {
+          if (parsed.mainView === 'board' || parsed.mainView === 'pipeline') out.mainView = parsed.mainView
+          if (typeof parsed.workspaceId === 'string') out.workspaceId = parsed.workspaceId
+          if (parsed.boardView === 'lanes' || parsed.boardView === 'gantt') out.boardView = parsed.boardView
+          if (parsed.ganttZoom === 'compact' || parsed.ganttZoom === 'fine') out.ganttZoom = parsed.ganttZoom
+          if (typeof parsed.highlightCritical === 'boolean') out.highlightCritical = parsed.highlightCritical
+        }
+      } catch { /* unavailable storage falls back to defaults */ }
+      return out
+    }
+    function writeUiPrefs(patch) {
+      try {
+        const next = { ...readUiPrefs(), ...(patch !== null && typeof patch === 'object' ? patch : {}) }
+        globalThis.localStorage?.setItem(UI_PREFS_KEY, JSON.stringify(next))
+        return next
+      } catch { return readUiPrefs() }
+    }
+    function resetUiPrefs() {
+      try { globalThis.localStorage?.removeItem(UI_PREFS_KEY) } catch { /* ignore locked storage */ }
     }
 
 
@@ -12035,7 +12138,8 @@ window.__ModuleLoader__.load({
        * selected workspace, with dependency, worktree, budget and pause state.
        * Clicking a started card drills into its five-lane pipeline (level 2).
        */
-      function BoardTab({ onOpenTask, initialWorkspace } = {}) {
+      function BoardTab({ onOpenTask, initialWorkspace, focusTask } = {}) {
+        const initialPrefs = ReactRef.useMemo(() => readUiPrefs(), [])
         const loaded = useLoader(async () => {
           const [boardsOutcome, cardsOutcome, edgesOutcome] = await Promise.all([
             callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/workspace_board', view: 'full', limit: 50 } }),
@@ -12066,25 +12170,47 @@ window.__ModuleLoader__.load({
         })
         const allCards = asArray(value.cards)
         const allEdges = asArray(value.edges)
-        const [picked, setPicked] = ReactRef.useState(() => asText(initialWorkspace) ?? '')
+        const [picked, setPickedState] = ReactRef.useState(() => asText(initialWorkspace) ?? initialPrefs.workspaceId ?? '')
         const [formOpen, setFormOpen] = ReactRef.useState(false)
         const [form, setForm] = ReactRef.useState({ title: '', goal: '', template: '', mode: '', priority: '5', timeoutMs: '', deadlineAt: '', depends: [] })
         const [busy, setBusy] = ReactRef.useState('')
         const [note, setNote] = ReactRef.useState(null)
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
-        const [expanded, setExpanded] = ReactRef.useState('')
+        const [confirmDelete, setConfirmDelete] = ReactRef.useState(null)
+        const [expanded, setExpanded] = ReactRef.useState(() => asText(asRecord(focusTask).taskId) ?? '')
         const [settingsOpen, setSettingsOpen] = ReactRef.useState(false)
         const [settings, setSettings] = ReactRef.useState({ wipLimit: '3', maxCost: '0', maxFreshTokens: '0', autopilot: false, metaProvider: '', metaModel: '', metaReasoning: '', defaultTimeoutMs: '0', defaultDeadlineAt: '', deadlineAt: '', pauseOnTimeout: true })
-        const [boardView, setBoardView] = ReactRef.useState('lanes')
+        const [boardView, setBoardViewState] = ReactRef.useState(() => initialPrefs.boardView === 'gantt' ? 'gantt' : 'lanes')
         const [selectedEdgeId, setSelectedEdgeId] = ReactRef.useState('')
-        const [ganttZoom, setGanttZoom] = ReactRef.useState('compact')
-        const [highlightCritical, setHighlightCritical] = ReactRef.useState(false)
+        const [ganttZoom, setGanttZoomState] = ReactRef.useState(() => initialPrefs.ganttZoom === 'fine' ? 'fine' : 'compact')
+        const [highlightCritical, setHighlightCriticalState] = ReactRef.useState(() => initialPrefs.highlightCritical === true)
+        const [query, setQuery] = ReactRef.useState('')
         const [nowTick, setNowTick] = ReactRef.useState(0)
         const [orchOpen, setOrchOpen] = ReactRef.useState(false)
         const [orchGoal, setOrchGoal] = ReactRef.useState('')
         const [contractDraft, setContractDraft] = ReactRef.useState(null)
         const [dragSource, setDragSource] = ReactRef.useState('')
         const ganttScrollRef = ReactRef.useRef(null)
+        const searchRef = ReactRef.useRef(null)
+        const rootRef = ReactRef.useRef(null)
+        const setPicked = value => { const next = String(value ?? ''); writeUiPrefs({ workspaceId: next }); setPickedState(next) }
+        const setBoardView = value => { const next = value === 'gantt' ? 'gantt' : 'lanes'; writeUiPrefs({ boardView: next }); setBoardViewState(next) }
+        const setGanttZoom = value => { const next = value === 'fine' ? 'fine' : 'compact'; writeUiPrefs({ ganttZoom: next }); setGanttZoomState(next) }
+        const setHighlightCritical = next => {
+          setHighlightCriticalState(current => {
+            const value = typeof next === 'function' ? next(current) === true : next === true
+            writeUiPrefs({ highlightCritical: value })
+            return value
+          })
+        }
+        ReactRef.useEffect(() => {
+          if (expanded === '') return
+          const root = rootRef.current
+          if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return
+          for (const node of root.querySelectorAll('[data-pm-task-card]')) {
+            if (node.getAttribute?.('data-pm-task-card') === expanded) { node.scrollIntoView?.({ block: 'nearest' }); break }
+          }
+        }, [expanded])
         const workspaceOf = matter => asText(asRecord(asRecord(matter).status).workspaceId) ?? ''
         const chosen = boards.find(matter => workspaceOf(matter) === picked) ?? boards[0]
         const boardStatus = asRecord(asRecord(chosen).status)
@@ -12092,7 +12218,15 @@ window.__ModuleLoader__.load({
         const boardUri = asText(asRecord(chosen).uri) ?? `pm://dsh/workspace_board/${encodeURIComponent(workspaceId)}`
         const cards = allCards.filter(card => asText(asRecord(asRecord(card).status).workspaceId) === workspaceId)
         const edges = allEdges.filter(edge => asText(asRecord(asRecord(edge).status).workspaceId) === workspaceId)
-        const buckets = boardBuckets(boardStatus, cards)
+        const searchTokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+        const visibleCards = searchTokens.length === 0 ? cards : cards.filter(card => {
+          const status = asRecord(asRecord(card).status)
+          const worktree = asRecord(status.worktree)
+          const haystack = [status.title, status.goal, status.taskId, status.priority, status.column, worktree.branch].map(value => String(value ?? '')).join(' ').toLowerCase()
+          return searchTokens.every(token => haystack.includes(token))
+        })
+        const queryActive = searchTokens.length > 0
+        const buckets = boardBuckets(boardStatus, visibleCards)
         const wipLimit = Number(boardStatus.wipLimit) || 0
         const wipCount = Number(boardStatus.wipCount) || 0
         const budget = asRecord(boardStatus.budget)
@@ -12121,7 +12255,7 @@ window.__ModuleLoader__.load({
         const orchestratorEvents = asArray(boardStatus.orchestratorEvents).map(asRecord)
         const selectedEdge = edges.find(edge => edgeIdOf(edge) === selectedEdgeId)
         const nowMs = Date.now() + nowTick * 0
-        const gantt = boardView === 'gantt' ? ganttLayout(cards, edges, { now: nowMs, zoom: ganttZoom, highlightCritical, criticalPath: boardStatus.criticalPath }) : null
+        const gantt = boardView === 'gantt' ? ganttLayout(visibleCards, edges, { now: nowMs, zoom: ganttZoom, highlightCritical, criticalPath: boardStatus.criticalPath }) : null
         const ganttNowX = gantt === null ? 0 : gantt.nowX
         const orchRoute = asRecord(metaOrchestrator.model)
         const orchRouteText = asText(orchRoute.provider) === undefined ? '' : translate('board.orchestratorRoute', { provider: asText(orchRoute.provider) ?? '?', model: asText(orchRoute.model) ?? '?', source: asText(orchRoute.source) ?? 'default' })
@@ -12162,10 +12296,28 @@ window.__ModuleLoader__.load({
         }
         const invokeUri = (uri, action, args, key, successKey) => run(key, successKey, () => callHost(ctx, 'pm/verb', { verb: 'invoke', args: { uri, action, args: args ?? {} } }))
         const boardAction = (action, args, successKey) => invokeUri(boardUri, action, args, action, successKey)
-        const deleteTask = card => run('delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: cardUriOf(card) } }))
-        const deleteEdge = edge => run('edge-delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(edge) } }))
-
-        const closeContract = () => { setSelectedEdgeId(''); setContractDraft(null) }
+        const isArmed = (kind, id) => confirmDelete !== null && confirmDelete.kind === kind && confirmDelete.id === id
+        const armConfirmDelete = (kind, id) => {
+          setConfirmDelete(current => current !== null && current.kind === kind && current.id === id ? null : { kind, id })
+          setNote({ text: translate('board.confirmDeleteHint'), error: false })
+        }
+        const deleteTask = card => {
+          const taskId = asText(asRecord(asRecord(card).status).taskId) ?? ''
+          if (!isArmed('task', taskId)) { armConfirmDelete('task', taskId); return }
+          setConfirmDelete(null)
+          return run('delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: cardUriOf(card) } }))
+        }
+        const deleteEdge = edge => {
+          const edgeId = edgeIdOf(edge)
+          if (!isArmed('edge', edgeId)) { armConfirmDelete('edge', edgeId); return }
+          setConfirmDelete(null)
+          return run('edge-delete', 'board.deleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(edge) } }))
+        }
+        const closeContract = () => {
+          setSelectedEdgeId('')
+          setContractDraft(null)
+          setConfirmDelete(current => current !== null && current.kind === 'contract' ? null : current)
+        }
         const openContract = edge => {
           setSelectedEdgeId(edgeIdOf(edge))
           setContractDraft(boardContractDraft(edge))
@@ -12194,6 +12346,9 @@ window.__ModuleLoader__.load({
         }
         const deleteContractEdge = async () => {
           if (selectedEdge === undefined) return
+          const edgeId = edgeIdOf(selectedEdge)
+          if (!isArmed('contract', edgeId)) { armConfirmDelete('contract', edgeId); return }
+          setConfirmDelete(null)
           const done = await run('contract-delete', 'board.contractDeleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(selectedEdge) } }))
           if (done === true) { setSelectedEdgeId(''); setContractDraft(null) }
         }
@@ -12328,12 +12483,33 @@ window.__ModuleLoader__.load({
           await invokeUri(boardUri, 'emergency_stop_all', { reason: 'emergency stop from workspace board' }, 'emergency_stop_all', 'board.stopped')
           setConfirmStop(false)
         }
+        const handleBoardKeyDown = event => {
+          const key = String(event?.key ?? '')
+          if (key === 'Escape') {
+            if (selectedEdgeId !== '' || contractDraft !== null) { event?.preventDefault?.(); event?.stopPropagation?.(); closeContract(); return }
+            if (orchOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); setOrchOpen(false); return }
+            if (settingsOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); setSettingsOpen(false); return }
+            if (formOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); setFormOpen(false); return }
+            if (confirmDelete !== null) { event?.preventDefault?.(); event?.stopPropagation?.(); setConfirmDelete(null); setNote(null); return }
+            if (confirmStop) { event?.preventDefault?.(); event?.stopPropagation?.(); setConfirmStop(false); return }
+            if (query !== '') { event?.preventDefault?.(); event?.stopPropagation?.(); setQuery(''); return }
+            return
+          }
+          if (key === '/' && event?.ctrlKey !== true && event?.metaKey !== true && event?.altKey !== true) {
+            const tag = String(event?.target?.tagName ?? '').toLowerCase()
+            if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+            if (formOpen || settingsOpen || orchOpen || selectedEdgeId !== '') return
+            event?.preventDefault?.()
+            searchRef.current?.focus?.()
+          }
+        }
 
         const field = (key, label, control) => h('label', { key, className: 'pmv2-board-field' }, [h('span', { key: 'label' }, label), control])
-        const act = (key, label, onClick, { kind, disabled } = {}) => h('button', {
+        const act = (key, label, onClick, { kind, disabled, armed } = {}) => h('button', {
           key, type: 'button',
-          className: `pmv2-board-btn${kind === undefined ? '' : ` pmv2-board-btn--${kind}`}`,
+          className: `pmv2-board-btn${kind === undefined ? '' : ` pmv2-board-btn--${kind}`}${armed === true ? ' pmv2-board-btn--confirm' : ''}`,
           'data-pm-card-action': key,
+          'data-pm-card-action-armed': armed === true ? 'true' : 'false',
           disabled: busy !== '' || disabled === true,
           onClick: event => { event?.stopPropagation?.(); onClick() },
         }, label)
@@ -12410,7 +12586,8 @@ window.__ModuleLoader__.load({
             actions.push(act('terminate', translate('board.terminate'), () => { invokeUri(cardUriOf(card), 'terminate', {}, 'terminate', 'board.terminated') }, { kind: 'danger' }))
           }
           if (legacy === false && !started && !merged && !archived) {
-            actions.push(act('delete', translate('board.delete'), () => { deleteTask(card) }, { kind: 'danger' }))
+            const armedDelete = isArmed('task', taskId)
+            actions.push(act('delete', translate(armedDelete ? 'board.confirmDelete' : 'board.delete'), () => { deleteTask(card) }, { kind: 'danger', armed: armedDelete }))
           }
           actions.push(act('details', translate('board.details'), toggleDetails))
           const chips = []
@@ -12490,7 +12667,10 @@ window.__ModuleLoader__.load({
               h('span', { key: 'label' }, `${titleOf(asText(edgeStatus.fromTaskId) ?? '')} → ${titleOf(asText(edgeStatus.toTaskId) ?? '')}`),
               locked ? h('span', { key: 'by', 'data-pm-edge-locked-by': asText(edgeStatus.lockedBy) ?? '' }, `· ${asText(edgeStatus.lockedBy) ?? ''}`) : null,
               h('button', { key: 'lock', type: 'button', className: 'pmv2-board-btn', 'data-pm-edge-action': locked ? 'unlock' : 'lock', disabled: busy !== '', onClick: () => { invokeUri(edgeUri, locked ? 'unlock' : 'lock', {}, 'edge-lock', 'board.saved') } }, translate(locked ? 'board.unlock' : 'board.lock')),
-              h('button', { key: 'delete', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--danger', 'aria-label': `${translate('board.delete')} ${id}`, disabled: busy !== '', onClick: () => { deleteEdge(edge) } }, '×'),
+              (() => {
+                const armedEdge = isArmed('edge', id)
+                return h('button', { key: 'delete', type: 'button', className: `pmv2-board-btn pmv2-board-btn--danger${armedEdge ? ' pmv2-board-btn--confirm' : ''}`, 'data-pm-edge-delete': armedEdge ? 'confirm' : 'idle', 'aria-label': `${translate('board.delete')} ${id}`, title: translate('board.confirmDeleteHint'), disabled: busy !== '', onClick: () => { deleteEdge(edge) } }, armedEdge ? translate('board.confirmDelete') : '×')
+              })(),
             ].filter(Boolean))
           }),
         ])
@@ -12650,7 +12830,10 @@ window.__ModuleLoader__.load({
             h('div', { key: 'actions', className: 'pmv2-board-toolbar' }, [
               h('button', { key: 'save', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-contract-save': '1', disabled: busy !== '' || locked, onClick: saveContract }, translate(busy === 'contract-save' ? 'board.handoffSaving' : 'board.handoffSave')),
               h('button', { key: 'lock', type: 'button', className: 'pmv2-board-btn', 'data-pm-contract-lock': locked ? 'unlock' : 'lock', disabled: busy !== '', onClick: toggleContractLock }, translate(locked ? 'board.handoffUnlock' : 'board.handoffLock')),
-              h('button', { key: 'del', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--danger', 'data-pm-contract-delete': '1', disabled: busy !== '', onClick: deleteContractEdge }, translate('board.contractDelete')),
+              (() => {
+                const armedContract = selectedEdge !== undefined && isArmed('contract', edgeIdOf(selectedEdge))
+                return h('button', { key: 'del', type: 'button', className: `pmv2-board-btn pmv2-board-btn--danger${armedContract ? ' pmv2-board-btn--confirm' : ''}`, 'data-pm-contract-delete': armedContract ? 'confirm' : '1', title: translate('board.confirmDeleteHint'), disabled: busy !== '', onClick: deleteContractEdge }, translate(armedContract ? 'board.confirmDelete' : 'board.contractDelete'))
+              })(),
             ]),
           ])
         }
@@ -12723,7 +12906,7 @@ window.__ModuleLoader__.load({
           ].filter(Boolean))
         }
 
-        return h('div', { key: 'board', className: 'pmv2-board', 'data-pm-board': workspaceId || 'none' }, [
+        return h('div', { key: 'board', ref: rootRef, tabIndex: -1, className: 'pmv2-board', 'data-pm-board': workspaceId || 'none', onKeyDown: handleBoardKeyDown }, [
           h('div', { key: 'head', className: 'pmv2-board-head' }, [
             h('h2', { key: 'title', className: 'pmv2-board-title' }, translate('board.title')),
             h('select', {
@@ -12735,6 +12918,17 @@ window.__ModuleLoader__.load({
               const id = asText(status.workspaceId) ?? ''
               return h('option', { key: id, value: id }, asText(status.title) ?? id)
             })),
+            h('div', { key: 'search', className: 'pmv2-board-search' }, [
+              h('input', {
+                key: 'input', ref: searchRef, type: 'search', className: 'pmv2-board-searchinput',
+                value: query, placeholder: translate('board.searchPlaceholder'),
+                'data-pm-board-search': '1', 'aria-label': translate('board.searchLabel'),
+                title: translate('board.searchPlaceholder'),
+                onChange: event => setQuery(String(event?.target?.value ?? '')),
+              }),
+              query === '' ? null : h('button', { key: 'clear', type: 'button', className: 'pmv2-board-searchclear', 'data-pm-board-search-clear': '1', 'aria-label': translate('board.searchClear'), title: translate('board.searchClear'), onClick: () => setQuery('') }, '×'),
+            ].filter(Boolean)),
+            queryActive ? h('span', { key: 'count', className: 'pmv2-board-searchcount', 'data-pm-board-search-count': '1' }, translate('board.searchCount', { shown: String(visibleCards.length), total: String(cards.length) })) : null,
             h('span', { key: 'wip', className: 'pmv2-board-chip', 'data-pm-board-wip': `${wipCount}/${wipLimit}` }, `${translate('board.wip')} ${wipCount}/${wipLimit}`),
             h('span', { key: 'cost', className: 'pmv2-board-chip', 'data-pm-board-budget': 'cost' }, `${translate('board.budgetCost')} ${costText}`),
             h('span', { key: 'tokens', className: 'pmv2-board-chip', 'data-pm-board-budget': 'tokens' }, `${translate('board.budgetTokens')} ${tokenText}`),
@@ -12758,7 +12952,7 @@ window.__ModuleLoader__.load({
             h('button', { key: 'resume', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-resume': '1', disabled: busy !== '', onClick: () => { boardAction('resume_all', {}, 'board.resumed') } }, translate('board.resumeAll')),
             h('button', { key: 'stop', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--danger', 'data-pm-board-stop': confirmStop === true ? 'confirm' : 'idle', disabled: busy !== '', onClick: () => { stopAll() } }, translate(confirmStop === true ? 'board.stopConfirm' : 'board.stopAll')),
           ]),
-          note === null ? null : h('div', { key: 'note', role: 'status', 'data-pm-board-note': note.error === true ? 'error' : 'ok', className: `pmv2-board-msg${note.error === true ? ' pmv2-board-msg--error' : ''}` }, note.text),
+          note === null ? null : h('div', { key: 'note', role: note.error === true ? 'alert' : 'status', 'aria-live': note.error === true ? 'assertive' : 'polite', 'data-pm-board-note': note.error === true ? 'error' : 'ok', className: `pmv2-board-msg${note.error === true ? ' pmv2-board-msg--error' : ''}` }, note.text),
           formOpen ? h('div', { key: 'create-form', className: 'pmv2-board-form', 'data-pm-board-form': '1' }, [
             h('div', { key: 'row1', className: 'pmv2-board-formrow' }, [
               h('label', { key: 'title', className: 'pmv2-board-field', style: { flex: '1 1 220px' } }, [
@@ -12840,6 +13034,10 @@ window.__ModuleLoader__.load({
               h('button', { key: 'cancel', type: 'button', className: 'pmv2-board-btn', disabled: busy !== '', onClick: () => setSettingsOpen(false) }, translate('board.cancel')),
             ]),
           ]) : null,
+          queryActive && visibleCards.length === 0 ? h('div', { key: 'nomatch', className: 'pmv2-board-nomatch', 'data-pm-board-no-match': '1', role: 'status' }, [
+            h('span', { key: 'text' }, translate('board.searchNoMatch', { query: query.trim() })),
+            h('button', { key: 'clear', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-no-match-clear': '1', onClick: () => setQuery('') }, translate('board.searchClear')),
+          ]) : null,
           boardView === 'gantt' ? renderGantt() : renderColumns(),
           boardView === 'lanes' ? renderEdges() : null,
           renderContractDrawer(),
@@ -12856,9 +13054,22 @@ window.__ModuleLoader__.load({
         const pendingCount = Number(asRecord(asRecord(asRecord(monitor.value).metrics).approvals).pending) || 0
         // Two-level panel: level 1 is the workspace board, level 2 pins one
         // task's five-lane pipeline in ToolsTab.
-        const [mainView, setMainView] = ReactRef.useState('pipeline')
+        const initialPrefs = ReactRef.useMemo(() => readUiPrefs(), [])
+        const [mainView, setMainViewState] = ReactRef.useState(initialPrefs.mainView === 'board' ? 'board' : 'pipeline')
+        const setMainView = view => {
+          const next = view === 'board' ? 'board' : 'pipeline'
+          writeUiPrefs({ mainView: next })
+          setMainViewState(next)
+        }
         const [pinnedRoot, setPinnedRoot] = ReactRef.useState(null)
         const [pinnedWorkspace, setPinnedWorkspace] = ReactRef.useState(null)
+        const [boardKey, setBoardKey] = ReactRef.useState(0)
+        const [boardFocus, setBoardFocus] = ReactRef.useState(null)
+        const [paletteOpen, setPaletteOpen] = ReactRef.useState(false)
+        const [paletteQuery, setPaletteQuery] = ReactRef.useState('')
+        const [paletteActive, setPaletteActive] = ReactRef.useState(0)
+        const [paletteData, setPaletteData] = ReactRef.useState({ boards: [], cards: [], loading: false, error: '', loaded: false })
+        const paletteInputRef = ReactRef.useRef(null)
         const openBoardTask = card => {
           const status = asRecord(asRecord(card).status)
           const rootId = asText(status.rootSessionId) ?? asText(status.sessionId)
@@ -12868,6 +13079,53 @@ window.__ModuleLoader__.load({
           setMainView('pipeline')
           return true
         }
+        const goBoard = (nextWorkspace, focusTaskId) => {
+          if (nextWorkspace !== undefined && nextWorkspace !== '') writeUiPrefs({ workspaceId: String(nextWorkspace) })
+          writeUiPrefs({ mainView: 'board' })
+          setPinnedRoot(null)
+          setPinnedWorkspace(null)
+          setBoardFocus(focusTaskId === undefined || focusTaskId === null ? null : { taskId: focusTaskId, nonce: Date.now() })
+          setBoardKey(current => current + 1)
+          setMainViewState('board')
+        }
+        const closePalette = () => { setPaletteOpen(false); setPaletteQuery(''); setPaletteActive(0) }
+        const loadPalette = async () => {
+          setPaletteData(current => ({ ...current, loading: true, error: '' }))
+          const readItems = outcome => {
+            if (outcome?.ok !== true) return null
+            const inner = asRecord(outcome.value)
+            if (inner.ok === false) return null
+            return asArray(asRecord(inner.data).items).map(item => asRecord(item))
+          }
+          try {
+            const [boardsOutcome, cardsOutcome] = await Promise.all([
+              callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/workspace_board', view: 'full', limit: 50 } }),
+              callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/task_card', view: 'full', limit: 200 } }),
+            ])
+            const boards = readItems(boardsOutcome)
+            if (boards === null) {
+              const inner = asRecord(boardsOutcome?.value)
+              setPaletteData({ boards: [], cards: [], loading: false, loaded: true, error: boardsOutcome?.ok !== true ? String(boardsOutcome?.error ?? '?') : `${asText(inner.code) ?? 'ERROR'}: ${asText(inner.message) ?? ''}` })
+              return
+            }
+            const cards = readItems(cardsOutcome) ?? []
+            setPaletteData({ boards: boards.filter(matter => {
+              const id = asText(asRecord(asRecord(matter).status).workspaceId) ?? ''
+              return id !== '' && id !== 'null' && id !== 'undefined'
+            }), cards, loading: false, error: '', loaded: true })
+          } catch (error) {
+            setPaletteData({ boards: [], cards: [], loading: false, loaded: true, error: String(error?.message ?? error) })
+          }
+        }
+        const openPalette = () => {
+          setPaletteOpen(true)
+          setPaletteQuery('')
+          setPaletteActive(0)
+          loadPalette()
+        }
+        ReactRef.useEffect(() => {
+          if (paletteOpen === true) paletteInputRef.current?.focus?.()
+        }, [paletteOpen])
         const viewButtonStyle = active => ({
           ...buttonStyle, padding: '2px 8px', fontSize: 11, minHeight: 22,
           ...(active ? { borderColor: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-brand-primary)', background: 'var(--dsw-alias-bg-layer-2)' } : {}),
@@ -12878,10 +13136,128 @@ window.__ModuleLoader__.load({
           : drawer === 'executions' ? h(ExecutionsTab, { key: 'executions' })
           : drawer === 'console' ? h(ConsoleTab, { key: 'console' })
           : null
+        const workspaceTitleOf = id => {
+          const found = asArray(paletteData.boards).find(matter => asText(asRecord(asRecord(matter).status).workspaceId) === id)
+          return found === undefined ? id : (asText(asRecord(asRecord(found).status).title) ?? id)
+        }
+        const allPaletteRows = (() => {
+          if (paletteOpen !== true) return []
+          const rows = [
+            { id: 'view:board', section: 'palette.views', label: translate('board.title'), hint: translate('palette.viewBoardHint'), keywords: 'board workspace gantt 看板 甘特', run: () => { setBoardFocus(null); setMainView('board'); closePalette() } },
+            { id: 'view:pipeline', section: 'palette.views', label: translate('board.taskLanes'), hint: translate('palette.viewPipelineHint'), keywords: 'pipeline lanes five stage 流水线', run: () => { setPinnedRoot(null); setPinnedWorkspace(null); setMainView('pipeline'); closePalette() } },
+          ]
+          const seen = new Set()
+          for (const matter of asArray(paletteData.boards)) {
+            const status = asRecord(asRecord(matter).status)
+            const id = asText(status.workspaceId) ?? ''
+            if (id === '' || seen.has(id)) continue
+            seen.add(id)
+            const title = asText(status.title) ?? id
+            rows.push({ id: `ws:${id}`, section: 'palette.workspaces', label: title, hint: translate('palette.workspaceHint', { id }), keywords: `${title} ${id} workspace 工作区`, run: () => { goBoard(id); closePalette() } })
+          }
+          for (const card of asArray(paletteData.cards)) {
+            const status = asRecord(asRecord(card).status)
+            const taskId = asText(status.taskId) ?? ''
+            if (taskId === '') continue
+            const title = asText(status.title) ?? taskId
+            const workspaceId = asText(status.workspaceId) ?? ''
+            const column = asText(status.column) ?? 'backlog'
+            const rootId = asText(status.rootSessionId) ?? asText(status.sessionId)
+            rows.push({ id: `task:${taskId}`, section: 'palette.tasks', label: title, hint: translate('palette.taskHint', { column: translate(`board.col.${column}`), workspace: workspaceTitleOf(workspaceId) }), keywords: `${title} ${taskId} ${workspaceId} ${status.goal ?? ''}`, run: () => { closePalette(); if (rootId !== undefined) openBoardTask(card); else goBoard(workspaceId, taskId) } })
+          }
+          return rows
+        })()
+        const paletteTokens = paletteQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+        const paletteRows = paletteTokens.length === 0 ? allPaletteRows : allPaletteRows.filter(row => {
+          const haystack = `${row.label} ${row.hint} ${row.keywords}`.toLowerCase()
+          return paletteTokens.every(token => haystack.includes(token))
+        })
+        const paletteIndex = paletteRows.length === 0 ? 0 : Math.min(paletteActive, paletteRows.length - 1)
+        const paletteGroups = []
+        for (const row of paletteRows) {
+          const last = paletteGroups[paletteGroups.length - 1]
+          if (last !== undefined && last.section === row.section) last.rows.push(row)
+          else paletteGroups.push({ section: row.section, rows: [row] })
+        }
+        const handlePanelKeyDown = event => {
+          const key = String(event?.key ?? '')
+          if ((event?.ctrlKey === true || event?.metaKey === true) && key.toLowerCase() === 'k') {
+            event?.preventDefault?.(); event?.stopPropagation?.()
+            if (paletteOpen) closePalette(); else openPalette()
+            return
+          }
+          if (key === 'Escape' && paletteOpen) { event?.preventDefault?.(); event?.stopPropagation?.(); closePalette() }
+        }
+        const handlePaletteKeyDown = event => {
+          const key = String(event?.key ?? '')
+          if (key === 'ArrowDown') {
+            event?.preventDefault?.(); event?.stopPropagation?.()
+            if (paletteRows.length > 0) setPaletteActive((paletteIndex + 1) % paletteRows.length)
+            return
+          }
+          if (key === 'ArrowUp') {
+            event?.preventDefault?.(); event?.stopPropagation?.()
+            if (paletteRows.length > 0) setPaletteActive((paletteIndex - 1 + paletteRows.length) % paletteRows.length)
+            return
+          }
+          if (key === 'Enter') {
+            event?.preventDefault?.(); event?.stopPropagation?.()
+            paletteRows[paletteIndex]?.run?.()
+            return
+          }
+          if (key === 'Escape') { event?.preventDefault?.(); event?.stopPropagation?.(); closePalette() }
+        }
+        const renderPalette = () => {
+          if (paletteOpen !== true) return null
+          return h('div', { key: 'palette', className: 'pmv2-palette-backdrop', 'data-pm-palette-backdrop': '1', onClick: closePalette }, [
+            h('div', {
+              key: 'dialog', className: 'pmv2-palette', 'data-pm-palette': '1', role: 'dialog', 'aria-modal': 'true', 'aria-label': translate('palette.title'),
+              onClick: event => event?.stopPropagation?.(),
+            }, [
+              h('div', { key: 'full', className: 'pmv2-palette-full' }, [
+                h('h3', { key: 'title', className: 'pmv2-palette-title' }, translate('palette.title')),
+                h('input', {
+                  key: 'input', ref: paletteInputRef, type: 'text', className: 'pmv2-palette-input',
+                  value: paletteQuery, placeholder: translate('palette.placeholder'), 'data-pm-palette-input': '1',
+                  'aria-label': translate('palette.placeholder'), role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pm-palette-list',
+                  onChange: event => { setPaletteQuery(String(event?.target?.value ?? '')); setPaletteActive(0) },
+                  onKeyDown: handlePaletteKeyDown,
+                }),
+                paletteData.loading === true
+                  ? h('div', { key: 'loading', className: 'pmv2-palette-empty', 'data-pm-palette-loading': '1', role: 'status' }, translate('palette.loading'))
+                  : paletteData.error !== ''
+                    ? h('div', { key: 'error', className: 'pmv2-palette-empty pmv2-board-msg--error', 'data-pm-palette-error': '1', role: 'alert' }, paletteData.error)
+                    : paletteRows.length === 0
+                      ? h('div', { key: 'empty', className: 'pmv2-palette-empty', 'data-pm-palette-empty': '1', role: 'status' }, translate('palette.empty'))
+                      : h('div', { key: 'list', id: 'pm-palette-list', className: 'pmv2-palette-list', role: 'listbox', 'data-pm-palette-list': '1' }, paletteGroups.map(group => h('div', { key: group.section, className: 'pmv2-palette-group', role: 'group' }, [
+                        h('div', { key: 'title', className: 'pmv2-palette-grouptitle' }, translate(group.section)),
+                        ...group.rows.map(row => {
+                          const index = paletteRows.indexOf(row)
+                          const active = index === paletteIndex
+                          return h('button', {
+                            key: row.id, type: 'button', role: 'option', 'aria-selected': active ? 'true' : 'false',
+                            className: `pmv2-palette-item${active ? ' pmv2-palette-item--active' : ''}`,
+                            'data-pm-palette-item': row.id, 'data-pm-palette-index': String(index),
+                            onClick: () => row.run(), onMouseEnter: () => setPaletteActive(index),
+                          }, [
+                            h('span', { key: 'label', className: 'pmv2-palette-itemtitle' }, row.label),
+                            h('span', { key: 'hint', className: 'pmv2-palette-itemhint' }, row.hint),
+                          ])
+                        }),
+                      ]))),
+                h('div', { key: 'footer', className: 'pmv2-palette-footer' }, [
+                  h('span', { key: 'hint' }, translate('palette.hint')),
+                  h('span', { key: 'kbd', className: 'pmv2-board-kbd' }, translate('palette.kbd')),
+                ]),
+              ]),
+            ]),
+          ])
+        }
         return h('section', {
           'data-pm-panel': 'global',
           'data-pm-tab': tab,
           'data-pm-main': mainView,
+          onKeyDown: handlePanelKeyDown,
           style: {
             position: 'relative',
             display: 'flex', flexDirection: 'column', gap: 10,
@@ -12917,17 +13293,26 @@ window.__ModuleLoader__.load({
             h('button', {
               key: 'board', type: 'button', 'data-pm-view': 'board',
               'aria-pressed': mainView === 'board' ? 'true' : 'false', style: viewButtonStyle(mainView === 'board'),
-              onClick: () => setMainView('board'),
+              onClick: () => { setBoardFocus(null); setMainView('board') },
             }, translate('board.title')),
             h('button', {
               key: 'lanes', type: 'button', 'data-pm-view': 'pipeline',
               'aria-pressed': mainView === 'pipeline' && pinnedRoot === null ? 'true' : 'false',
               style: viewButtonStyle(mainView === 'pipeline' && pinnedRoot === null),
-              onClick: () => { setMainView('pipeline'); setPinnedRoot(null); setPinnedWorkspace(null) },
+              onClick: () => { setBoardFocus(null); setMainView('pipeline'); setPinnedRoot(null); setPinnedWorkspace(null) },
             }, translate('board.taskLanes')),
             mainView === 'pipeline' && pinnedRoot !== null
               ? h('span', { key: 'crumb', 'data-pm-drilldown': pinnedRoot, style: captionStyle }, `→ ${translate('board.taskDetail')} · ${pinnedRoot}`)
               : null,
+            h('button', {
+              key: 'palette', type: 'button', 'data-pm-palette-open': '1',
+              'aria-label': translate('palette.open'), title: `${translate('palette.open')} (Ctrl/⌘ K)`,
+              style: { ...buttonStyle, display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' },
+              onClick: openPalette,
+            }, [
+              h('span', { key: 'label' }, translate('palette.open')),
+              h('span', { key: 'kbd', className: 'pmv2-board-kbd' }, translate('palette.kbd')),
+            ]),
           ]) : null,
           h('div', {
             key: 'body', className: 'pmv2-body',
@@ -12935,7 +13320,7 @@ window.__ModuleLoader__.load({
           }, [
             h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS + BOARD_CSS),
             mainView === 'board'
-              ? h(BoardTab, { key: 'board', onOpenTask: openBoardTask, initialWorkspace: pinnedWorkspace ?? undefined })
+              ? h(BoardTab, { key: `board-${boardKey}`, onOpenTask: openBoardTask, focusTask: boardFocus ?? undefined })
               : h(ToolsTab, { key: 'pipeline', initialRoot: pinnedRoot ?? undefined, initialWorkspace: pinnedWorkspace ?? undefined }),
           ]),
           drawer === null ? null : h('div', {
@@ -12958,6 +13343,7 @@ window.__ModuleLoader__.load({
             ]),
             drawerBody,
           ]),
+          renderPalette(),
         ])
       }
 
@@ -13544,6 +13930,7 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, PANEL_DRAWERS, LANES,
+        readUiPrefs, writeUiPrefs, resetUiPrefs, UI_PREFS_KEY,
         STAGES, ASSIGNABLE_STAGES, STAGE_COLORS, flipCards, motionAllowed,
         S03_THEME_ID, S03_THEME_TOKENS, S03_GLOBAL_CSS, S03_FONT_SANS, S03_FONT_MONO,
         archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail, eventsOfSession,

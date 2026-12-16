@@ -368,7 +368,7 @@ served from the repository root at `http://127.0.0.1:8130/site/`.
   line-height 60.48px, letter-spacing -1.96px, color `rgb(244,245,246)`;
   header 64px; every `.section` padding-top 112px; doc scrollWidth = clientWidth
   = 1430; full page ~4756px; hero primary CTA count 1; header primary CTA
-  count 0; no overflowing elements; evidence 1,543; header/hero CTA counts
+  count 0; no overflowing elements; evidence 1,558; header/hero CTA counts
   re-verified after the final copy pass. Screenshots:
   [site-1440-top.png](docs/assets/s03/site-1440-top.png),
   [site-1440-full.png](docs/assets/s03/site-1440-full.png) (earlier passes:
@@ -408,7 +408,7 @@ served from the repository root at `http://127.0.0.1:8130/site/`.
   checks (tokens, contrast, hero/type, layout/spacing, CTA count, radii,
   motion, focus, forbidden treatments, semantics, anchors/links, tab semantics,
   risk matrix, evidence arithmetic, DESIGN.md contents, JS parse/selectors).
-  Run `node scripts/run-tests.mjs`; the full suite is 21 suites / 1,543 checks
+  Run `node scripts/run-tests.mjs`; the full suite is 21 suites / 1,558 checks
   as of this change.
 
 ---

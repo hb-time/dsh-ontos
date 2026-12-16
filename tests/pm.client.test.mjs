@@ -7755,10 +7755,15 @@ function makeLocaleFace(active) {
       `unlock=${JSON.stringify(boardCalls[0]?.body.args)}`)
     boardCalls.length = 0
     findAll(edgeNodeOf(renderBoardNow()), node => node.props?.['aria-label'] === 'Delete edge-1')[0].props.onClick()
+    const armedDeleteView = renderBoardNow()
+    const armedDelete = findAll(edgeNodeOf(armedDeleteView), node => node.props?.['aria-label'] === 'Delete edge-1')[0]
+    const armedFirst = boardCalls.length === 0 && armedDelete?.props?.['data-pm-edge-delete'] === 'confirm'
+      && /Confirm delete\?/.test(textOf(armedDelete))
+    armedDelete.props.onClick()
     await flush()
-    check('K300e', boardCalls.length === 1 && boardCalls[0].body.verb === 'delete'
+    check('K300e', armedFirst && boardCalls.length === 1 && boardCalls[0].body.verb === 'delete'
       && boardCalls[0].body.args.uri === 'pm://dsh/task_edge/edge-1',
-      `delete=${JSON.stringify(boardCalls[0]?.body.args)}`)
+      `armed=${armedFirst} delete=${JSON.stringify(boardCalls[0]?.body.args)}`)
     setBoard()
 
     // Loading, offline and empty-workspace states.
@@ -7972,11 +7977,18 @@ function makeLocaleFace(active) {
     const deleteView = renderBoardNow()
     boardCalls.length = 0
     findAll(deleteView, node => node.props?.['data-pm-contract-delete'] !== undefined)[0].props.onClick()
+    const contractArmedView = renderBoardNow()
+    const contractArmed = findAll(contractArmedView, node => node.props?.['data-pm-contract-delete'] !== undefined)[0]
+    const contractFirst = boardCalls.length === 0
+      && contractArmed?.props?.['data-pm-contract-delete'] === 'confirm'
+      && findAll(contractArmedView, node => node.props?.['data-pm-contract-drawer'] !== undefined).length === 1
+    contractArmed.props.onClick()
     await flush()
-    check('K308f', boardCalls.some(call => call.body.verb === 'delete' && call.body.args.uri === 'pm://dsh/task_edge/edge-1')
+    check('K308f', contractFirst
+      && boardCalls.some(call => call.body.verb === 'delete' && call.body.args.uri === 'pm://dsh/task_edge/edge-1')
       && findAll(renderBoardNow(), node => node.props?.['data-pm-contract-drawer'] !== undefined).length === 0
       && /Dependency edge deleted\./.test(textOf(renderBoardNow())),
-      `delete=${JSON.stringify(boardCalls.at(-1)?.body)}`)
+      `armed=${contractFirst} delete=${JSON.stringify(boardCalls.at(-1)?.body)}`)
 
     // Orchestrator drawer: bind request, validation and plan submit.
     boardCalls.length = 0
@@ -8211,6 +8223,278 @@ function makeLocaleFace(active) {
       && timeBanner !== undefined && /Time limit paused the board: task time budget exceeded: task-cccc3333/.test(textOf(timeBanner))
       && /Extend deadlines\/timeouts or archive overdue tasks, then resume/.test(textOf(timeBanner)),
       `marks=${deadlineMarks.map(node => node.props['data-pm-gantt-deadline'] + ':' + node.props['data-pm-gantt-overdue']).join(',')} banner=${textOf(timeBanner)}`)
+
+    // ── UX: persisted preferences, search, keyboard shortcuts, palette ───────
+    const uxStorage = new Map()
+    const uxFakeStorage = {
+      getItem: key => (uxStorage.has(key) ? uxStorage.get(key) : null),
+      setItem: (key, value) => { uxStorage.set(key, String(value)) },
+      removeItem: key => { uxStorage.delete(key) },
+    }
+    const uxStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: uxFakeStorage })
+    const uxPrefs = module.__test
+    uxPrefs.resetUiPrefs()
+    const uxDefaults = uxPrefs.readUiPrefs()
+    check('K314', uxPrefs.UI_PREFS_KEY === 'programmatter.uiPrefs.v1'
+      && uxDefaults.mainView === 'pipeline' && uxDefaults.workspaceId === ''
+      && uxDefaults.boardView === 'lanes' && uxDefaults.ganttZoom === 'compact'
+      && uxDefaults.highlightCritical === false,
+      `defaults=${JSON.stringify(uxDefaults)}`)
+    const uxWritten = uxPrefs.writeUiPrefs({ mainView: 'board', workspaceId: 'ws-1', boardView: 'gantt', ganttZoom: 'fine', highlightCritical: true })
+    const uxRead = uxPrefs.readUiPrefs()
+    check('K314b', uxWritten.workspaceId === 'ws-1' && uxRead.mainView === 'board' && uxRead.workspaceId === 'ws-1'
+      && uxRead.boardView === 'gantt' && uxRead.ganttZoom === 'fine' && uxRead.highlightCritical === true
+      && JSON.parse(uxStorage.get(uxPrefs.UI_PREFS_KEY)).boardView === 'gantt',
+      `read=${JSON.stringify(uxRead)}`)
+    uxStorage.set(uxPrefs.UI_PREFS_KEY, '{not valid json')
+    const uxCorrupt = uxPrefs.readUiPrefs()
+    uxPrefs.resetUiPrefs()
+    check('K314c', uxCorrupt.mainView === 'pipeline' && uxCorrupt.boardView === 'lanes'
+      && uxStorage.has(uxPrefs.UI_PREFS_KEY) === false,
+      `corrupt=${JSON.stringify(uxCorrupt)}`)
+    uxPrefs.writeUiPrefs({ mainView: 'board', workspaceId: 'ws-1', boardView: 'gantt', ganttZoom: 'fine', highlightCritical: true })
+
+    // A fresh BoardTab mount reads the saved workspace, view, zoom and critical toggle.
+    const resetBoardTabState = () => { for (let slot = 2; slot <= 21; slot += 1) delete states.board[slot] }
+    setBoard({
+      paused: false, timePaused: false, pausedBy: null, pauseReason: null,
+      timePolicy: { defaultTimeoutMs: 0, defaultDeadlineAt: null, deadlineAt: null, pauseOnTimeout: true },
+      time: { deadlineAt: null, deadlinePassed: false, remainingMs: null, overdue: [], timedOut: [] },
+    }, { cards: timeCards, edges })
+    resetBoardTabState()
+    const restoredBoard = renderBoardNow()
+    const restoredRows = findAll(restoredBoard, node => node.props?.['data-pm-gantt-row'] !== undefined)
+    const restoredGantt = findAll(restoredBoard, node => node.props?.['data-pm-gantt'] !== undefined)[0]
+    check('K314d', restoredBoard?.props?.['data-pm-board'] === 'ws-1'
+      && restoredGantt?.props?.['data-pm-gantt'] === 'true'
+      && restoredGantt?.props?.['data-pm-gantt-zoom-level'] === 'fine'
+      && findAll(restoredBoard, node => node.props?.['data-pm-gantt-zoom'] === 'fine')[0]?.props['aria-pressed'] === 'true'
+      && findAll(restoredBoard, node => node.props?.['data-pm-gantt-critical-toggle'] === '1')[0]?.props['aria-pressed'] === 'true'
+      && restoredRows.length === timeCards.length
+      && restoredRows.some(row => row.props['data-pm-gantt-critical'] === 'true'),
+      `workspace=${restoredBoard?.props?.['data-pm-board']} zoom=${restoredGantt?.props?.['data-pm-gantt-zoom-level']} rows=${restoredRows.length}`)
+
+    findAll(restoredBoard, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick()
+    const uxLaneView = renderBoardNow()
+    const searchInputOf = tree => findAll(tree, node => node.props?.['data-pm-board-search'] === '1')[0]
+    const setBoardSearch = value => {
+      searchInputOf(renderBoardNow()).props.onChange({ target: { value } })
+      return renderBoardNow()
+    }
+    const visibleCardIds = tree => findAll(tree, node => node.props?.['data-pm-task-card'] !== undefined)
+      .map(node => node.props['data-pm-task-card'])
+    setBoardSearch('auth')
+    const authView = renderBoardNow()
+    const authCards = visibleCardIds(authView)
+    const authCount = findAll(authView, node => node.props?.['data-pm-board-search-count'] === '1')[0]
+    const backlogCount = findAll(authView, node => node.props?.['data-pm-board-count'] !== undefined && node.props['data-pm-board-column'] === 'backlog')[0]
+    searchInputOf(authView).props.onChange({ target: { value: 'auth token' } })
+    const twoTokenCards = visibleCardIds(renderBoardNow())
+    setBoardSearch('pm/task-cccc3333')
+    const branchCards = visibleCardIds(renderBoardNow())
+    const emptySearch = setBoardSearch('auth zzzz')
+    const noMatch = findAll(emptySearch, node => node.props?.['data-pm-board-no-match'] !== undefined)[0]
+    check('K315', visibleCardIds(uxLaneView).length === 6
+      && authCards.length === 1 && authCards[0] === A
+      && authCount !== undefined && textOf(authCount) === '1 of 6 tasks'
+      && backlogCount?.props['data-pm-board-count'] === '1'
+      && twoTokenCards.length === 1 && twoTokenCards[0] === A
+      && branchCards.length === 1 && branchCards[0] === C,
+      `auth=${authCards.join(',')} count=${textOf(authCount)} tokens=${twoTokenCards.join(',')} branch=${branchCards.join(',')}`)
+    findAll(noMatch ?? emptySearch, node => node.props?.['data-pm-board-no-match-clear'] !== undefined)[0].props.onClick()
+    const clearedNoMatch = renderBoardNow()
+    check('K315b', noMatch !== undefined && visibleCardIds(emptySearch).length === 0
+      && visibleCardIds(clearedNoMatch).length === 6
+      && searchInputOf(clearedNoMatch).props.value === '',
+      `noMatch=${noMatch !== undefined} cleared=${visibleCardIds(clearedNoMatch).length}`)
+
+    // Escape clears the search; "/" focuses the search field without typing into inputs.
+    setBoardSearch('auth')
+    const escTree = renderBoardNow()
+    escTree.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    const afterEsc = renderBoardNow()
+    let slashFocused = 0
+    let slashPrevented = false
+    const slashInput = searchInputOf(afterEsc)
+    slashInput.props.ref.current = { focus() { slashFocused += 1 } }
+    afterEsc.props.onKeyDown({ key: '/', preventDefault() { slashPrevented = true } })
+    searchInputOf(afterEsc).props.onChange({ target: { value: 'auth' } })
+    afterEsc.props.onKeyDown({ key: '/', target: { tagName: 'INPUT' }, preventDefault() { slashPrevented = true } })
+    check('K315c', visibleCardIds(afterEsc).length === 6 && searchInputOf(afterEsc).props.value === ''
+      && slashFocused === 1 && slashPrevented === true,
+      `cards=${visibleCardIds(afterEsc).length} focused=${slashFocused} prevented=${slashPrevented}`)
+
+    // Filtered Gantt: only matching rows render, and absent edge endpoints are skipped safely.
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-view'] === 'gantt')[0].props.onClick()
+    setBoardSearch('')
+    const ganttAllRows = findAll(renderBoardNow(), node => node.props?.['data-pm-gantt-row'] !== undefined)
+    const ganttFiltered = setBoardSearch('auth')
+    const ganttFilteredRows = findAll(ganttFiltered, node => node.props?.['data-pm-gantt-row'] !== undefined)
+    const ganttFilteredEdges = findAll(ganttFiltered, node => node.props?.['data-pm-gantt-edge'] !== undefined)
+    findAll(ganttFiltered, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick()
+    searchInputOf(renderBoardNow()).props.onChange({ target: { value: '' } })
+    check('K315d', ganttAllRows.length === timeCards.length && ganttFilteredRows.length === 1
+      && ganttFilteredRows[0].props['data-pm-gantt-row'] === A && ganttFilteredEdges.length === 0,
+      `all=${ganttAllRows.length} filtered=${ganttFilteredRows.map(row => row.props['data-pm-gantt-row']).join(',')} edges=${ganttFilteredEdges.length}`)
+
+    // Two-step destructive card delete: first click arms, a second click deletes, Esc cancels.
+    setBoard({
+      paused: false, timePaused: false,
+      timePolicy: { defaultTimeoutMs: 0, defaultDeadlineAt: null, deadlineAt: null, pauseOnTimeout: true },
+      time: { deadlineAt: null, deadlinePassed: false, remainingMs: null, overdue: [], timedOut: [] },
+    }, { cards, edges })
+    const actionOf = (tree, id, key) => findAll(cardNode(tree, id), node => node.props?.['data-pm-card-action'] === key)[0]
+    boardCalls.length = 0
+    actionOf(renderBoardNow(), A, 'delete').props.onClick()
+    const armedAView = renderBoardNow()
+    const armedABtn = actionOf(armedAView, A, 'delete')
+    const armedFirstOk = boardCalls.length === 0 && armedABtn?.props['data-pm-card-action-armed'] === 'true'
+      && /Confirm delete\?/.test(textOf(armedABtn))
+    actionOf(armedAView, B, 'delete').props.onClick()
+    const armedBView = renderBoardNow()
+    const switchedArmed = actionOf(armedBView, A, 'delete')?.props['data-pm-card-action-armed'] === 'false'
+      && actionOf(armedBView, B, 'delete')?.props['data-pm-card-action-armed'] === 'true'
+    armedBView.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    const cancelledDelete = renderBoardNow()
+    const cancelledOk = boardCalls.length === 0
+      && findAll(cancelledDelete, node => node.props?.['data-pm-card-action-armed'] === 'true').length === 0
+    actionOf(cancelledDelete, B, 'delete').props.onClick()
+    actionOf(renderBoardNow(), B, 'delete').props.onClick()
+    await flush()
+    check('K316', armedFirstOk && switchedArmed && cancelledOk
+      && boardCalls.some(call => call.body.verb === 'delete' && call.body.args.uri === 'pm://dsh/task_card/task-bbbb2222')
+      && /Task deleted\./.test(textOf(renderBoardNow())),
+      `armed=${armedFirstOk} switched=${switchedArmed} cancelled=${cancelledOk} calls=${JSON.stringify(boardCalls.map(call => call.body.args?.uri))}`)
+
+    // Quick-jump palette: keyboard toggle, list loading, filtering, views,
+    // workspace jump with a fresh BoardTab mount, and task focus.
+    const paletteWorkspace = { uri: 'pm://dsh/workspace_board/ws-1', kind: 'dsh/workspace_board', id: 'ws-1', spec: { title: 'Alpha workspace' }, status: boardStatus() }
+    const paletteCards = cards.slice(0, 3)
+    const paletteCalls = []
+    const boardFetchBeforePalette = globalThis.fetch
+    let paletteFail = false
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body)
+      if (body.verb === 'list' && (body.args?.kind === 'dsh/workspace_board' || body.args?.kind === 'dsh/task_card')) {
+        paletteCalls.push({ url, body })
+        if (paletteFail) {
+          return { ok: true, json: async () => ({ ok: true, value: { ok: false, code: 'UNAVAILABLE', message: 'palette offline' } }) }
+        }
+        const items = body.args.kind === 'dsh/workspace_board' ? [paletteWorkspace] : paletteCards
+        return { ok: true, json: async () => ({ ok: true, value: { ok: true, code: 'OK', data: { items } } }) }
+      }
+      return boardFetchBeforePalette(url, init)
+    }
+    const openPaletteViaButton = async () => {
+      findAll(renderPanel(), node => node.props?.['data-pm-palette-open'] === '1')[0].props.onClick()
+      await flush()
+      await flush()
+      return renderPanel()
+    }
+    const paletteView = await openPaletteViaButton()
+    const paletteOptionNodes = findAll(paletteView, node => node.props?.['data-pm-palette-item'] !== undefined)
+    const paletteOptionIds = paletteOptionNodes.map(node => node.props['data-pm-palette-item'])
+    const workspaceOption = paletteOptionNodes.find(node => node.props['data-pm-palette-item'] === 'ws:ws-1')
+    const runningTaskOption = paletteOptionNodes.find(node => node.props['data-pm-palette-item'] === 'task:task-cccc3333')
+    const paletteButton = findAll(renderPanel(), node => node.props?.['data-pm-palette-open'] === '1')[0]
+    check('K317', findAll(paletteView, node => node.props?.['data-pm-palette'] === '1').length === 1
+      && paletteOptionIds.join(',') === `view:board,view:pipeline,ws:ws-1,task:${A},task:${B},task:${C}`
+      && workspaceOption !== undefined && /Workspace · ws-1/.test(textOf(workspaceOption))
+      && runningTaskOption !== undefined && /Running lane/.test(textOf(runningTaskOption))
+      && /Alpha workspace/.test(textOf(runningTaskOption))
+      && paletteCalls.length === 2
+      && paletteCalls.some(call => call.body.args.kind === 'dsh/workspace_board' && call.body.args.limit === 50 && call.body.args.view === 'full')
+      && paletteCalls.some(call => call.body.args.kind === 'dsh/task_card' && call.body.args.limit === 200 && call.body.args.view === 'full')
+      && /Quick jump/.test(textOf(paletteButton)),
+      `ids=${paletteOptionIds.join(',')} calls=${JSON.stringify(paletteCalls.map(call => call.body.args))}`)
+
+    // Palette keyboard: arrows move the active option, Escape and Ctrl+K close it.
+    const paletteInput = findAll(paletteView, node => node.props?.['data-pm-palette-input'] === '1')[0]
+    paletteInput.props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} })
+    const afterDown = renderPanel()
+    const optionAfterDown = findAll(afterDown, node => node.props?.['data-pm-palette-item'] === 'view:pipeline')[0]
+    const downOk = optionAfterDown?.props['aria-selected'] === 'true'
+    findAll(afterDown, node => node.props?.['data-pm-palette-input'] === '1')[0].props.onKeyDown({ key: 'ArrowUp', preventDefault() {}, stopPropagation() {} })
+    const afterUp = renderPanel()
+    const upOk = findAll(afterUp, node => node.props?.['data-pm-palette-item'] === 'view:board')[0]?.props['aria-selected'] === 'true'
+    findAll(afterUp, node => node.props?.['data-pm-palette-input'] === '1')[0].props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    const closedByEscape = renderPanel()
+    closedByEscape.props.onKeyDown({ key: 'K', ctrlKey: true, preventDefault() {}, stopPropagation() {} })
+    await flush(); await flush()
+    const reopenedByShortcut = renderPanel()
+    reopenedByShortcut.props.onKeyDown({ key: 'k', metaKey: true, preventDefault() {}, stopPropagation() {} })
+    const closedByShortcut = renderPanel()
+    check('K318', downOk && upOk
+      && findAll(closedByEscape, node => node.props?.['data-pm-palette'] === '1').length === 0
+      && findAll(reopenedByShortcut, node => node.props?.['data-pm-palette'] === '1').length === 1
+      && findAll(closedByShortcut, node => node.props?.['data-pm-palette'] === '1').length === 0,
+      `down=${downOk} up=${upOk} reopen=${findAll(reopenedByShortcut, node => node.props?.['data-pm-palette'] === '1').length}`)
+
+    // Filter the palette, then Enter opens the matching task (pinned pipeline drilldown).
+    const filterView = await openPaletteViaButton()
+    findAll(filterView, node => node.props?.['data-pm-palette-input'] === '1')[0].props.onChange({ target: { value: 'running' } })
+    const filteredPalette = renderPanel()
+    const filteredIds = findAll(filteredPalette, node => node.props?.['data-pm-palette-item'] !== undefined)
+      .map(node => node.props['data-pm-palette-item'])
+    findAll(filteredPalette, node => node.props?.['data-pm-palette-input'] === '1')[0].props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} })
+    const afterTaskEnter = renderPanel()
+    check('K318b', filteredIds.join(',') === `task:${C}`
+      && afterTaskEnter.props['data-pm-main'] === 'pipeline'
+      && findAll(afterTaskEnter, node => node.props?.['data-pm-palette'] === '1').length === 0
+      && findAll(afterTaskEnter, node => node.props?.['data-pm-drilldown'] === 's-run').length === 1,
+      `ids=${filteredIds.join(',')} main=${afterTaskEnter.props['data-pm-main']} crumb=${findAll(afterTaskEnter, node => node.props?.['data-pm-drilldown']).map(node => node.props['data-pm-drilldown']).join(',')}`)
+
+    // Workspace jump: goBoard writes prefs and remounts the board on the saved workspace.
+    uxPrefs.writeUiPrefs({ boardView: 'lanes', ganttZoom: 'compact', highlightCritical: false })
+    const jumpPalette = await openPaletteViaButton()
+    findAll(jumpPalette, node => node.props?.['data-pm-palette-item'] === 'ws:ws-1')[0].props.onClick()
+    const afterWorkspaceJump = renderPanel()
+    const afterWorkspacePrefs = uxPrefs.readUiPrefs()
+    resetBoardTabState()
+    setBoard({
+      paused: false, timePaused: false,
+      timePolicy: { defaultTimeoutMs: 0, defaultDeadlineAt: null, deadlineAt: null, pauseOnTimeout: true },
+      time: { deadlineAt: null, deadlinePassed: false, remainingMs: null, overdue: [], timedOut: [] },
+    }, { cards, edges })
+    const jumpedBoard = renderBoardNow()
+    check('K319', afterWorkspaceJump.props['data-pm-main'] === 'board'
+      && findAll(afterWorkspaceJump, node => node.props?.['data-pm-palette'] === '1').length === 0
+      && afterWorkspacePrefs.mainView === 'board' && afterWorkspacePrefs.workspaceId === 'ws-1'
+      && jumpedBoard?.props?.['data-pm-board'] === 'ws-1'
+      && findAll(jumpedBoard, node => node.props?.['data-pm-board-view'] === 'lanes')[0]?.props['aria-pressed'] === 'true'
+      && findAll(jumpedBoard, node => node.props?.['data-pm-task-detail'] !== undefined).length === 0,
+      `main=${afterWorkspaceJump.props['data-pm-main']} board=${jumpedBoard?.props?.['data-pm-board']} prefs=${JSON.stringify(afterWorkspacePrefs)}`)
+
+    // Jumping to a queued task focuses its board card and expands its detail.
+    const taskPalette = await openPaletteViaButton()
+    findAll(taskPalette, node => node.props?.['data-pm-palette-item'] === `task:${B}`)[0].props.onClick()
+    const afterTaskJump = renderPanel()
+    resetBoardTabState()
+    setBoard({
+      paused: false, timePaused: false,
+      timePolicy: { defaultTimeoutMs: 0, defaultDeadlineAt: null, deadlineAt: null, pauseOnTimeout: true },
+      time: { deadlineAt: null, deadlinePassed: false, remainingMs: null, overdue: [], timedOut: [] },
+    }, { cards, edges })
+    const focusedBoard = renderBoardNow()
+    check('K319b', afterTaskJump.props['data-pm-main'] === 'board'
+      && findAll(focusedBoard, node => node.props?.['data-pm-task-detail'] === B).length === 1
+      && findAll(focusedBoard, node => node.props?.['data-pm-task-detail'] !== undefined).length === 1
+      && findAll(focusedBoard, node => node.props?.['data-pm-task-card'] === B).length === 1,
+      `main=${afterTaskJump.props['data-pm-main']} details=${findAll(focusedBoard, node => node.props?.['data-pm-task-detail'] !== undefined).map(node => node.props['data-pm-task-detail']).join(',')}`)
+
+    // Palette load failure is reported inline and the palette can still close.
+    paletteFail = true
+    const errorPalette = await openPaletteViaButton()
+    const paletteError = findAll(errorPalette, node => node.props?.['data-pm-palette-error'] === '1')[0]
+    findAll(errorPalette, node => node.props?.['data-pm-palette-input'] === '1')[0].props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    check('K320', paletteError !== undefined && /UNAVAILABLE: palette offline/.test(textOf(paletteError))
+      && findAll(renderPanel(), node => node.props?.['data-pm-palette'] === '1').length === 0,
+      `error=${textOf(paletteError)}`)
+
+    uxPrefs.resetUiPrefs()
+    if (uxStorageDescriptor === undefined) delete globalThis.localStorage
+    else Object.defineProperty(globalThis, 'localStorage', uxStorageDescriptor)
 
     // Restore the pipeline main view and the recording channel for later blocks.
     findAll(renderPanel(), node => node.props?.['data-pm-view'] === 'pipeline')[0].props.onClick()
