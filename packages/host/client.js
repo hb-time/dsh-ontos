@@ -15233,7 +15233,22 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
             ctx.slots.inject('sidebar.panellist', () =>
               ctx.slots.register(
                 { name: 'sidebar.panellist', id: PANEL_ID, order: 1, label: () => translate('panel.title'), locale: LOCALE_NS },
-                () => h('span', { style: { fontSize: 11, fontWeight: 700, letterSpacing: '0.02em' } }, 'Ontos'),
+                ({ size = 16 } = {}) => h('svg', {
+                  viewBox: '0 0 24 24',
+                  width: size,
+                  height: size,
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: 1.8,
+                  strokeLinecap: 'round',
+                  strokeLinejoin: 'round',
+                  'aria-hidden': 'true',
+                  focusable: 'false',
+                },
+                h('path', { d: 'M 15.38 4.75 A 8 8 0 1 0 19.72 14.1' }),
+                h('path', { d: 'M 11.2 12.8 Q 14.8 11.2 18.2 6.8' }),
+                h('circle', { cx: 11.2, cy: 12.8, r: 2.1, fill: 'currentColor', stroke: 'none' }),
+                h('circle', { cx: 18.2, cy: 6.8, r: 2, fill: 'currentColor', stroke: 'none' })),
               ),
             )
           } catch { /* the sidebar list is optional too */ }
