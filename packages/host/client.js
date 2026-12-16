@@ -766,6 +766,23 @@ window.__ModuleLoader__.load({
       "board.queuedWip": "Queued · WIP limit",
       "board.queuedPaused": "Queued · paused",
       "board.queuedBudget": "Queued · budget",
+      "board.queuedDeadline": "Queued · deadline missed",
+      "board.deadline": "Deadline",
+      "board.timeout": "Timeout",
+      "board.dueAt": "Due",
+      "board.overdue": "Overdue",
+      "board.timedOut": "Timed out",
+      "board.deadlineMissed": "Deadline missed",
+      "board.timePolicy": "Time policy",
+      "board.defaultTimeoutMs": "Default task timeout (ms)",
+      "board.defaultDeadlineAt": "Default task deadline (ISO)",
+      "board.boardDeadlineAt": "Workspace autopilot deadline (ISO)",
+      "board.pauseOnTimeout": "Pause board when a task times out",
+      "board.timePausedBanner": "Time limit paused the board: {reason}. Extend deadlines/timeouts or archive overdue tasks, then resume.",
+      "board.taskTimeoutMs": "Task timeout (ms)",
+      "board.taskDeadlineAt": "Task deadline (ISO, optional)",
+      "board.ganttDeadline": "Deadline",
+      "board.ganttOverdue": "Overdue",
       "board.created": "Task created.",
       "board.accepted": "Task accepted and merged.",
       "board.archived": "Task archived.",
@@ -1627,6 +1644,23 @@ window.__ModuleLoader__.load({
       "board.queuedWip": "排队·并发上限",
       "board.queuedPaused": "排队·已暂停",
       "board.queuedBudget": "排队·预算",
+      "board.queuedDeadline": "排队·已超期",
+      "board.deadline": "截止时间",
+      "board.timeout": "超时",
+      "board.dueAt": "到期",
+      "board.overdue": "已超期",
+      "board.timedOut": "已超时",
+      "board.deadlineMissed": "已错过截止",
+      "board.timePolicy": "时间策略",
+      "board.defaultTimeoutMs": "默认任务超时（毫秒）",
+      "board.defaultDeadlineAt": "默认任务截止时间（ISO）",
+      "board.boardDeadlineAt": "工作区自动托管截止时间（ISO）",
+      "board.pauseOnTimeout": "任务超时时暂停看板",
+      "board.timePausedBanner": "时间约束已暂停看板：{reason}。请延长截止时间/超时或归档超期任务，然后恢复。",
+      "board.taskTimeoutMs": "任务超时（毫秒）",
+      "board.taskDeadlineAt": "任务截止时间（ISO，可空）",
+      "board.ganttDeadline": "截止",
+      "board.ganttOverdue": "超期",
       "board.created": "任务已创建。",
       "board.accepted": "已验收并合并。",
       "board.archived": "任务已归档。",
@@ -3200,6 +3234,10 @@ window.__ModuleLoader__.load({
 .pmv2-gantt-row[data-pm-gantt-critical="true"] .pmv2-gantt-slot { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
 .pmv2-gantt-nowline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--dsw-alias-state-error-primary); pointer-events: none; z-index: 2; }
 .pmv2-gantt-nowlabel { position: absolute; top: 1px; left: 3px; font-size: 9px; line-height: 1.2; color: var(--dsw-alias-state-error-primary); white-space: nowrap; }
+.pmv2-gantt-deadline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--dsw-alias-state-warn-primary); pointer-events: none; z-index: 3; }
+.pmv2-gantt-deadline--overdue { border-left-color: var(--dsw-alias-state-error-primary); }
+.pmv2-gantt-deadlinelabel { position: absolute; top: 2px; left: 3px; font-size: 8.5px; line-height: 1.2; color: var(--dsw-alias-state-warn-primary); white-space: nowrap; }
+.pmv2-gantt-deadline--overdue .pmv2-gantt-deadlinelabel { color: var(--dsw-alias-state-error-primary); }
 .pmv2-gantt-head { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); border-bottom: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); z-index: 1; }
 .pmv2-gantt-head > span { position: absolute; top: 0; line-height: 24px; padding: 0 8px; white-space: nowrap; }
 .pmv2-gantt-grid { position: absolute; pointer-events: none; background-image: linear-gradient(90deg, transparent 0, transparent 47px, var(--border-hairline, var(--dsw-alias-border-l1)) 47px, var(--border-hairline, var(--dsw-alias-border-l1)) 48px); background-repeat: no-repeat; }
@@ -11633,6 +11671,13 @@ window.__ModuleLoader__.load({
         return Number.isFinite(ms) ? ms : undefined
       }
 
+      /** Short wall-clock display of an ISO timestamp (MM-DD HH:MM). */
+      function shortIsoOf(value) {
+        const text = asText(value)
+        if (text === undefined || text === '') return ''
+        return text.length >= 16 ? `${text.slice(5, 10)} ${text.slice(11, 16)}` : text
+      }
+
       /** Split a textarea value into trimmed non-empty lines (for contract arrays). */
       function boardLines(text) {
         return String(text ?? '').split(/\r?\n/).map(line => line.trim()).filter(line => line !== '')
@@ -11832,6 +11877,7 @@ window.__ModuleLoader__.load({
         }
         const startedEntries = dag.order.map((taskId, index) => ({ taskId, index, entry: byId.get(taskId) }))
         const startMs = new Map()
+        const deadlineMs = new Map()
         let tMin = Infinity
         let tMax = -Infinity
         for (const { taskId, entry } of startedEntries) {
@@ -11843,8 +11889,16 @@ window.__ModuleLoader__.load({
             ?? isoMsOf(asRecord(entry.status.worktree).mergedAt) ?? now
           tMax = Math.max(tMax, end, ms)
         }
+        for (const { taskId, entry } of startedEntries) {
+          const ms = isoMsOf(entry.status.dueAt)
+          if (ms === undefined) continue
+          deadlineMs.set(taskId, ms)
+          tMin = Math.min(tMin, ms)
+          tMax = Math.max(tMax, ms)
+        }
         const anyStarted = startMs.size > 0
-        const span = anyStarted ? Math.max(1, tMax - tMin) : 1
+        const anyTime = anyStarted || deadlineMs.size > 0
+        const span = anyTime ? Math.max(1, tMax - tMin) : 1
         const xOfTime = ms => Math.max(0, Math.min(chartWidth, ((ms - tMin) / span) * chartWidth))
         const incoming = new Map(dag.order.map(id => [id, []]))
         for (const edge of edges) {
@@ -11886,6 +11940,15 @@ window.__ModuleLoader__.load({
             width = slotWidth
             slot = { x, width, level: dag.levels[taskId] ?? 0 }
           }
+          const dueMs = deadlineMs.get(taskId)
+          const deadline = dueMs === undefined ? null : {
+            dueAt: asText(status.dueAt) ?? '',
+            dueMs,
+            x: xOfTime(dueMs),
+            overdue: status.overdue === true
+              || (dueMs < now && status.archived !== true && status.merged !== true),
+            remainingMs: dueMs - now,
+          }
           const centerY = index * rowHeight + rowHeight / 2
           const geo = { x, width, endX: x + width, centerY, kind: bar === undefined ? 'slot' : 'bar', bar, slot }
           geometry.set(taskId, geo)
@@ -11894,7 +11957,7 @@ window.__ModuleLoader__.load({
             role, routeLabel, branch, card: entry.card, status,
             level: dag.levels[taskId] ?? 0,
             critical: highlight && criticalSet.has(taskId),
-            bar, slot,
+            bar, slot, deadline,
             x, width, centerY,
           })
         }
@@ -11903,7 +11966,7 @@ window.__ModuleLoader__.load({
         const width = trackX + totalTrack
         const headerHeight = 24
         const height = headerHeight + rows.length * rowHeight + 6
-        const nowX = trackX + (anyStarted ? xOfTime(now) : 0)
+        const nowX = trackX + (anyTime ? xOfTime(now) : 0)
         // Build dependency arrows in the shared canvas coordinate space.
         const outEdges = []
         for (const edge of edges) {
@@ -12005,13 +12068,13 @@ window.__ModuleLoader__.load({
         const allEdges = asArray(value.edges)
         const [picked, setPicked] = ReactRef.useState(() => asText(initialWorkspace) ?? '')
         const [formOpen, setFormOpen] = ReactRef.useState(false)
-        const [form, setForm] = ReactRef.useState({ title: '', goal: '', template: '', mode: '', priority: '5', depends: [] })
+        const [form, setForm] = ReactRef.useState({ title: '', goal: '', template: '', mode: '', priority: '5', timeoutMs: '', deadlineAt: '', depends: [] })
         const [busy, setBusy] = ReactRef.useState('')
         const [note, setNote] = ReactRef.useState(null)
         const [confirmStop, setConfirmStop] = ReactRef.useState(false)
         const [expanded, setExpanded] = ReactRef.useState('')
         const [settingsOpen, setSettingsOpen] = ReactRef.useState(false)
-        const [settings, setSettings] = ReactRef.useState({ wipLimit: '3', maxCost: '0', maxFreshTokens: '0', autopilot: false, metaProvider: '', metaModel: '', metaReasoning: '' })
+        const [settings, setSettings] = ReactRef.useState({ wipLimit: '3', maxCost: '0', maxFreshTokens: '0', autopilot: false, metaProvider: '', metaModel: '', metaReasoning: '', defaultTimeoutMs: '0', defaultDeadlineAt: '', deadlineAt: '', pauseOnTimeout: true })
         const [boardView, setBoardView] = ReactRef.useState('lanes')
         const [selectedEdgeId, setSelectedEdgeId] = ReactRef.useState('')
         const [ganttZoom, setGanttZoom] = ReactRef.useState('compact')
@@ -12036,6 +12099,9 @@ window.__ModuleLoader__.load({
         const paused = boardStatus.paused === true
         const emergencyStopped = boardStatus.emergencyStopped === true
         const pausedReason = asText(boardStatus.pauseReason) ?? '—'
+        const timePolicy = asRecord(boardStatus.timePolicy)
+        const timePaused = boardStatus.timePaused === true
+        const timeInfo = asRecord(boardStatus.time)
         const maxCost = Number(budget.maxCost) || 0
         const maxFreshTokens = Number(budget.maxFreshTokens) || 0
         const costText = maxCost > 0 ? `${Number(budget.costUsed) || 0}/${maxCost}` : `${Number(budget.costUsed) || 0}`
@@ -12186,6 +12252,8 @@ window.__ModuleLoader__.load({
             const spec = { workspaceId, title, goal, priority: Number(form.priority) || 0 }
             if (form.template !== '') spec.template = form.template
             if (form.mode !== '') spec.mode = form.mode
+            if (String(form.timeoutMs ?? '').trim() !== '') spec.timeoutMs = Number(form.timeoutMs)
+            if (String(form.deadlineAt ?? '').trim() !== '') spec.deadlineAt = String(form.deadlineAt).trim()
             const created = await callHost(ctx, 'pm/verb', { verb: 'create', args: { kind: 'dsh/task_card', spec } })
             if (created.ok !== true || asRecord(created.value).ok === false) {
               const message = created.ok !== true
@@ -12205,7 +12273,7 @@ window.__ModuleLoader__.load({
                 }
               }
             }
-            setForm({ title: '', goal: '', template: '', mode: '', priority: '5', depends: [] })
+            setForm({ title: '', goal: '', template: '', mode: '', priority: '5', timeoutMs: '', deadlineAt: '', depends: [] })
             setFormOpen(false)
             setNote(depFailures.length === 0
               ? { text: translate('board.created'), error: false }
@@ -12229,6 +12297,10 @@ window.__ModuleLoader__.load({
             metaProvider: asText(override.provider) ?? '',
             metaModel: asText(override.model) ?? '',
             metaReasoning: asText(override.reasoningEffort) ?? '',
+            defaultTimeoutMs: String(Number(timePolicy.defaultTimeoutMs) || 0),
+            defaultDeadlineAt: asText(timePolicy.defaultDeadlineAt) ?? '',
+            deadlineAt: asText(timePolicy.deadlineAt) ?? '',
+            pauseOnTimeout: timePolicy.pauseOnTimeout !== false,
           })
           setSettingsOpen(true)
           setFormOpen(false)
@@ -12242,6 +12314,12 @@ window.__ModuleLoader__.load({
             workspaceBudget: { maxCost: Math.max(0, Number(settings.maxCost) || 0), maxFreshTokens: Math.max(0, Number(settings.maxFreshTokens) || 0) },
             autopilot: settings.autopilot === true,
             metaOrchestratorModel: provider !== '' && model !== '' ? { provider, model, ...(reasoning === '' ? {} : { reasoningEffort: reasoning }) } : null,
+            timePolicy: {
+              defaultTimeoutMs: Math.max(0, Number(settings.defaultTimeoutMs) || 0),
+              defaultDeadlineAt: String(settings.defaultDeadlineAt ?? '').trim() === '' ? null : String(settings.defaultDeadlineAt).trim(),
+              deadlineAt: String(settings.deadlineAt ?? '').trim() === '' ? null : String(settings.deadlineAt).trim(),
+              pauseOnTimeout: settings.pauseOnTimeout === true,
+            },
           }, 'board.configured')
           if (ok === true) setSettingsOpen(false)
         }
@@ -12274,10 +12352,19 @@ window.__ModuleLoader__.load({
           const contractLines = ['output', 'acceptance', 'input'].map(name => asText(contract[name])).filter(line => line !== undefined && line !== '')
           const conflictFiles = asArray(worktree.conflictFiles).map(String)
           const worktreeMode = asText(worktree.mode) ?? ''
+          const dueAt = asText(status.dueAt)
+          const timeoutMs = Number(status.timeoutMs) || 0
+          const timeBits = []
+          if (dueAt !== undefined) timeBits.push(`${translate('board.dueAt')} ${dueAt}`)
+          if (timeoutMs > 0) timeBits.push(`${translate('board.timeout')} ${timeoutMs}ms`)
+          if (status.overdue === true) timeBits.push(`⚠ ${translate('board.overdue')}`)
+          if (status.timedOut === true) timeBits.push(translate('board.timedOut'))
+          if (asText(status.deadlineMissedAt) !== undefined) timeBits.push(translate('board.deadlineMissed'))
           return h('div', { key: 'detail', className: 'pmv2-board-detail', 'data-pm-task-detail': taskId, onClick: event => event?.stopPropagation?.() }, [
             h('span', { key: 'goal' }, [h('b', { key: 'b' }, translate('board.goal')), ` ${asText(status.goal) ?? translate('board.noGoal')}`]),
             h('span', { key: 'created' }, `${translate('board.createdBy')}: ${createdBy}`),
             asText(status.estimate) === undefined ? null : h('span', { key: 'estimate', 'data-pm-task-estimate': String(status.estimate) }, `${translate('board.estimate')}: ${status.estimate}`),
+            timeBits.length === 0 ? null : h('span', { key: 'time', 'data-pm-task-time': '1' }, [h('b', { key: 'b' }, `${translate('board.deadline')}:`), ` ${timeBits.join(' · ')}`]),
             upstream.length === 0 ? null : h('span', { key: 'up', 'data-pm-task-upstream': '1' }, [h('b', { key: 'b' }, `${translate('board.upstream')}:`), ` ${upstream.map(labelOf).join(', ')}`]),
             downstream.length === 0 ? null : h('span', { key: 'down', 'data-pm-task-downstream': '1' }, [h('b', { key: 'b' }, `${translate('board.downstream')}:`), ` ${downstream.map(labelOf).join(', ')}`]),
             worktreeMode === '' ? null : h('span', { key: 'wt', 'data-pm-task-worktree': worktreeMode }, [h('b', { key: 'b' }, `${translate('board.worktree')}:`), ` ${worktreeMode === 'worktree' ? `${translate('board.branch')} ${asText(worktree.branch) ?? '?'}` : translate('board.sharedFallback')}${asText(worktree.status) === undefined ? '' : ` · ${asText(worktree.status)}`}`]),
@@ -12330,9 +12417,21 @@ window.__ModuleLoader__.load({
           if (legacy) chips.push(h('span', { key: 'legacy', className: 'pmv2-board-chip' }, translate('board.legacy')))
           if (merged) chips.push(h('span', { key: 'merged', className: 'pmv2-board-chip pmv2-board-chip--good' }, translate('board.merged')))
           if (status.queued === true) {
-            const queueLabel = queueReason === 'budget' ? 'board.queuedBudget' : queueReason === 'paused' ? 'board.queuedPaused' : 'board.queuedWip'
+            const queueLabel = queueReason === 'budget' ? 'board.queuedBudget'
+              : queueReason === 'paused' ? 'board.queuedPaused'
+                : queueReason === 'deadline' ? 'board.queuedDeadline' : 'board.queuedWip'
             chips.push(h('span', { key: 'queued', className: 'pmv2-board-chip pmv2-board-chip--warn', 'data-pm-task-queued': queueReason || 'wip' }, translate(queueLabel)))
           }
+          const dueAt = asText(status.dueAt)
+          if (dueAt !== undefined) {
+            const overdue = status.overdue === true || status.timedOut === true || asText(status.deadlineMissedAt) !== undefined
+            chips.push(h('span', {
+              key: 'deadline', className: `pmv2-board-chip${overdue ? ' pmv2-board-chip--error' : ' pmv2-board-chip--warn'}`,
+              'data-pm-task-deadline': dueAt, 'data-pm-task-overdue': overdue ? 'true' : 'false',
+              title: dueAt,
+            }, `⏱ ${shortIsoOf(dueAt)}${overdue ? ` · ${translate('board.overdue')}` : ''}`))
+          }
+          if (status.timedOut === true) chips.push(h('span', { key: 'timedout', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-timed-out': '1' }, translate('board.timedOut')))
           if (verdict === 'pass') chips.push(h('span', { key: 'verdict', className: 'pmv2-board-chip pmv2-board-chip--good', 'data-pm-task-verdict': verdict }, translate('board.verdictPass')))
           else if (verdict === 'fail') chips.push(h('span', { key: 'verdict', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-verdict': verdict }, translate('board.verdictFail')))
           const worktreeMode = asText(worktree.mode) ?? ''
@@ -12456,6 +12555,13 @@ window.__ModuleLoader__.load({
                 } catch { /* ignore */ }
               },
             }) : null
+            const rowDeadline = row.deadline === null ? null : h('div', {
+              key: 'deadline', className: `pmv2-gantt-deadline${row.deadline.overdue ? ' pmv2-gantt-deadline--overdue' : ''}`,
+              'data-pm-gantt-deadline': row.taskId,
+              'data-pm-gantt-overdue': row.deadline.overdue ? 'true' : 'false',
+              style: { left: gantt.trackX + row.deadline.x },
+              title: `${translate('board.ganttDeadline')} ${row.deadline.dueAt}${row.deadline.overdue ? ` · ${translate('board.ganttOverdue')}` : ''}`,
+            }, h('span', { key: 'label', className: 'pmv2-gantt-deadlinelabel' }, translate(row.deadline.overdue ? 'board.ganttOverdue' : 'board.ganttDeadline')))
             return h('div', {
               key: row.taskId, className: 'pmv2-gantt-row', 'data-pm-gantt-row': row.taskId,
               'data-pm-gantt-column': row.column,
@@ -12473,10 +12579,11 @@ window.__ModuleLoader__.load({
                   h('span', { key: 'col', 'data-pm-gantt-col': row.column }, translate(`board.col.${row.column}`)),
                   row.routeLabel === '' ? null : h('span', { key: 'route', 'data-pm-gantt-route': '1' }, row.routeLabel),
                   row.branch === '' ? null : h('span', { key: 'branch', 'data-pm-gantt-branch': row.branch, title: row.branch }, `⎇ ${row.branch}`),
+                  row.deadline !== null && row.deadline.overdue ? h('span', { key: 'overdue', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-gantt-overdue-badge': '1' }, translate('board.ganttOverdue')) : null,
                   row.critical ? h('span', { key: 'crit', className: 'pmv2-board-chip pmv2-board-chip--warn', 'data-pm-gantt-critical-badge': '1' }, translate('board.ganttCriticalBadge')) : null,
                 ].filter(Boolean)),
               ]),
-              rowBar, rowSlot, rowTail,
+              rowBar, rowSlot, rowTail, rowDeadline,
             ].filter(Boolean))
           })
           const edgeNodes = gantt.edges.map(edge => h('g', {
@@ -12632,8 +12739,10 @@ window.__ModuleLoader__.load({
             h('span', { key: 'cost', className: 'pmv2-board-chip', 'data-pm-board-budget': 'cost' }, `${translate('board.budgetCost')} ${costText}`),
             h('span', { key: 'tokens', className: 'pmv2-board-chip', 'data-pm-board-budget': 'tokens' }, `${translate('board.budgetTokens')} ${tokenText}`),
           ]),
-          paused ? h('div', { key: 'banner', className: 'pmv2-board-banner', 'data-pm-board-paused': emergencyStopped ? 'emergency' : 'true', role: 'status' },
-            emergencyStopped ? translate('board.emergencyBanner', { reason: pausedReason }) : translate('board.pausedBanner', { reason: pausedReason })) : null,
+          paused ? h('div', { key: 'banner', className: 'pmv2-board-banner', 'data-pm-board-paused': emergencyStopped ? 'emergency' : 'true', 'data-pm-board-time-paused': timePaused ? '1' : '0', role: 'status' },
+            emergencyStopped ? translate('board.emergencyBanner', { reason: pausedReason })
+              : timePaused ? translate('board.timePausedBanner', { reason: pausedReason })
+                : translate('board.pausedBanner', { reason: pausedReason })) : null,
           budget.exceeded === true ? h('div', { key: 'budget-banner', className: 'pmv2-board-banner', 'data-pm-board-budget-exceeded': '1', role: 'status' }, translate('board.budgetExceeded')) : null,
           planBanner,
           h('div', { key: 'toolbar', className: 'pmv2-board-toolbar' }, [
@@ -12671,6 +12780,8 @@ window.__ModuleLoader__.load({
                 h('option', { key: 'inherit', value: '' }, translate('board.inherit')),
                 ...BOARD_MODES.map(mode => h('option', { key: mode, value: mode }, mode)),
               ])),
+              field('timeoutMs', translate('board.taskTimeoutMs'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'number', min: 0, step: 1000, value: form.timeoutMs, placeholder: '0', style: { width: 116 }, 'data-pm-board-input': 'timeoutMs', onChange: event => setForm(current => ({ ...current, timeoutMs: String(event?.target?.value ?? '') })) })),
+              field('deadlineAt', translate('board.taskDeadlineAt'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: form.deadlineAt, placeholder: '2026-12-16T12:00:00Z', style: { width: 190 }, 'data-pm-board-input': 'deadlineAt', onChange: event => setForm(current => ({ ...current, deadlineAt: String(event?.target?.value ?? '') })) })),
             ]),
             cards.length === 0 ? null : h('div', { key: 'depends', className: 'pmv2-board-field' }, [
               h('span', { key: 'label' }, translate('board.dependsOn')),
@@ -12707,6 +12818,16 @@ window.__ModuleLoader__.load({
             h('label', { key: 'autopilot', className: 'pmv2-board-check' }, [
               h('input', { key: 'input', type: 'checkbox', 'data-pm-board-input': 'autopilot', checked: settings.autopilot === true, onChange: event => setSettings(current => ({ ...current, autopilot: event?.target?.checked === true })) }),
               translate('board.autopilot'),
+            ]),
+            h('div', { key: 'time-policy', className: 'pmv2-board-formrow', 'data-pm-board-settings-time': '1' }, [
+              h('span', { key: 'title', className: 'pmv2-board-fieldtitle' }, translate('board.timePolicy')),
+              field('defaultTimeoutMs', translate('board.defaultTimeoutMs'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'number', min: 0, step: 1000, value: settings.defaultTimeoutMs, style: { width: 116 }, 'data-pm-board-input': 'defaultTimeoutMs', onChange: event => setSettings(current => ({ ...current, defaultTimeoutMs: String(event?.target?.value ?? '') })) })),
+              field('defaultDeadlineAt', translate('board.defaultDeadlineAt'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.defaultDeadlineAt, placeholder: '2026-12-16T12:00:00Z', style: { width: 190 }, 'data-pm-board-input': 'defaultDeadlineAt', onChange: event => setSettings(current => ({ ...current, defaultDeadlineAt: String(event?.target?.value ?? '') })) })),
+              field('deadlineAt', translate('board.boardDeadlineAt'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.deadlineAt, placeholder: '2026-12-16T12:00:00Z', style: { width: 190 }, 'data-pm-board-input': 'deadlineAt', onChange: event => setSettings(current => ({ ...current, deadlineAt: String(event?.target?.value ?? '') })) })),
+              h('label', { key: 'pauseOnTimeout', className: 'pmv2-board-check' }, [
+                h('input', { key: 'input', type: 'checkbox', 'data-pm-board-input': 'pauseOnTimeout', checked: settings.pauseOnTimeout === true, onChange: event => setSettings(current => ({ ...current, pauseOnTimeout: event?.target?.checked === true })) }),
+                translate('board.pauseOnTimeout'),
+              ]),
             ]),
             h('div', { key: 'orch-model', className: 'pmv2-board-formrow', 'data-pm-board-settings-orchestrator': '1' }, [
               h('span', { key: 'title', className: 'pmv2-board-fieldtitle' }, translate('board.orchestratorModel')),

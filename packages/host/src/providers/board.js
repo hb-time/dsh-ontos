@@ -50,6 +50,84 @@ const validWorkspaceId = value => typeof value === 'string' && value !== '' && v
 const zero = () => ({ costUsed: 0, freshTokensUsed: 0 })
 const round6 = value => Math.round((Number(value) || 0) * 1e6) / 1e6
 
+const DURATION_MS_MAX = 30 * 24 * 60 * 60 * 1000
+
+const cleanTimeoutMs = value => {
+  if (value === null || value === '') return 0
+  const number = Number(value)
+  if (!Number.isFinite(number) || number < 0) throw invalid('timeoutMs must be a non-negative number')
+  if (number > DURATION_MS_MAX) throw invalid(`timeoutMs must be at most ${DURATION_MS_MAX} milliseconds`)
+  return Math.trunc(number)
+}
+
+const parseDeadlineAt = value => {
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'string') throw invalid('deadlineAt must be an ISO timestamp string or null')
+  const raw = value.trim()
+  if (raw === '') return null
+  const ms = Date.parse(raw)
+  if (!Number.isFinite(ms)) throw invalid('deadlineAt must be a valid ISO timestamp')
+  return new Date(ms).toISOString()
+}
+
+const normalizeTimePolicy = (input, base = {}) => {
+  const out = {
+    defaultTimeoutMs: cleanTimeoutMs(base.defaultTimeoutMs ?? 0),
+    defaultDeadlineAt: parseDeadlineAt(base.defaultDeadlineAt ?? null),
+    deadlineAt: parseDeadlineAt(base.deadlineAt ?? null),
+    pauseOnTimeout: base.pauseOnTimeout !== false,
+  }
+  if (input === undefined || input === null) return out
+  if (!isRecord(input)) throw invalid('timePolicy must be an object')
+  if (input.defaultTimeoutMs !== undefined) out.defaultTimeoutMs = cleanTimeoutMs(input.defaultTimeoutMs)
+  if (input.defaultDeadlineAt !== undefined) out.defaultDeadlineAt = parseDeadlineAt(input.defaultDeadlineAt)
+  if (input.deadlineAt !== undefined) out.deadlineAt = parseDeadlineAt(input.deadlineAt)
+  if (input.pauseOnTimeout !== undefined) {
+    if (typeof input.pauseOnTimeout !== 'boolean') throw invalid('timePolicy.pauseOnTimeout must be a boolean')
+    out.pauseOnTimeout = input.pauseOnTimeout
+  }
+  return out
+}
+
+const taskTimeOf = (task, nowMs = Date.now()) => {
+  const timeoutMs = Number(task?.timeoutMs) > 0 ? Math.trunc(Number(task.timeoutMs)) : 0
+  const rawDeadline = typeof task?.deadlineAt === 'string' && task.deadlineAt.trim() !== '' ? Date.parse(task.deadlineAt) : NaN
+  const deadlineMs = Number.isFinite(rawDeadline) ? rawDeadline : null
+  const deadlineAt = deadlineMs === null ? null : new Date(deadlineMs).toISOString()
+  const startedMs = typeof task?.startedAt === 'string' && task.startedAt !== '' ? Date.parse(task.startedAt) : NaN
+  const timeoutDueMs = timeoutMs > 0 && Number.isFinite(startedMs) ? startedMs + timeoutMs : null
+  const dueCandidates = [deadlineMs, timeoutDueMs].filter(value => value !== null)
+  const dueMs = dueCandidates.length > 0 ? Math.min(...dueCandidates) : null
+  const active = Boolean(task) && !task.mergedAt && !task.archivedAt
+  const overdue = active && dueMs !== null && nowMs >= dueMs
+  const timeoutDueAt = timeoutDueMs === null ? null : new Date(timeoutDueMs).toISOString()
+  return {
+    timeoutMs,
+    deadlineAt,
+    timeoutDueAt,
+    dueMs,
+    dueAt: dueMs === null ? null : new Date(dueMs).toISOString(),
+    remainingMs: dueMs === null ? null : Math.max(0, dueMs - nowMs),
+    overdueMs: overdue ? nowMs - dueMs : 0,
+    overdue,
+    timedOut: Boolean(task?.timedOutAt),
+    timedOutAt: task?.timedOutAt ?? null,
+    timedOutDueAt: task?.timedOutDueAt ?? null,
+    timedOutKind: task?.timedOutKind ?? null,
+    deadlineMissedAt: task?.deadlineMissedAt ?? null,
+  }
+}
+
+const boardTimeOf = (board, nowMs = Date.now()) => {
+  const deadlineAt = typeof board?.timePolicy?.deadlineAt === 'string' ? board.timePolicy.deadlineAt : null
+  const deadlineMs = deadlineAt === null ? null : Date.parse(deadlineAt)
+  return {
+    deadlineAt,
+    deadlineMs: Number.isFinite(deadlineMs) ? deadlineMs : null,
+    passed: Number.isFinite(deadlineMs) && nowMs >= deadlineMs,
+  }
+}
+
 const invalid = (message, details) => Object.assign(new Error(message), { boardCode: 'INVALID_ARGUMENT', ...(details === undefined ? {} : { details }) })
 const conflicted = (message, details) => Object.assign(new Error(message), { boardCode: 'CONFLICT', ...(details === undefined ? {} : { details }) })
 const rejected = (message, details) => Object.assign(new Error(message), { boardCode: 'PRECONDITION_FAILED', ...(details === undefined ? {} : { details }) })
@@ -409,6 +487,9 @@ export function createBoardProviders(ctx, options = {}) {
       ? join(dirname(options.stateFile), 'worktrees')
       : join(options.stateFile === null ? '/tmp' : (process.env.DSH_HOME ?? join(process.env.HOME ?? '/tmp', '.dsh')), 'programmatter', 'worktrees'))
   const autoReconcile = options.autoReconcile !== false
+  const watchdogIntervalMs = Math.max(20, Number(options.watchdogIntervalMs) || 1000)
+  let watchdogHub = options.hub ?? null
+  let watchdogTimer = null
   const runtime = {
     locks: new Map(),
     reconcileTimers: new Map(),
@@ -441,6 +522,8 @@ export function createBoardProviders(ctx, options = {}) {
         workspaceId: id,
         wipLimit: DEFAULT_WIP,
         autopilot: false,
+        timePolicy: normalizeTimePolicy({}),
+        timePaused: false,
         defaults: boardDefaults({}),
         workspaceBudget: { maxCost: 0, maxFreshTokens: 0 },
         budgetBaseline: zero(),
@@ -470,6 +553,8 @@ export function createBoardProviders(ctx, options = {}) {
     if (!Number.isInteger(board.wipLimit) || board.wipLimit < 1) board.wipLimit = DEFAULT_WIP
     board.wipLimit = Math.min(MAX_WIP, board.wipLimit)
     board.autopilot = board.autopilot === true
+    try { board.timePolicy = normalizeTimePolicy(board.timePolicy, board.timePolicy ?? {}) } catch { board.timePolicy = normalizeTimePolicy({}) }
+    board.timePaused = board.timePaused === true
     if (typeof board.metaOrchestratorSessionId !== 'string' || board.metaOrchestratorSessionId === '') board.metaOrchestratorSessionId = null
     board.orchestratorSessions = Array.isArray(board.orchestratorSessions)
       ? [...new Set(board.orchestratorSessions.filter(id => typeof id === 'string' && id !== ''))]
@@ -663,6 +748,7 @@ export function createBoardProviders(ctx, options = {}) {
     const column = columnOf(task, pipe, deps)
     const incoming = deps.incoming
     const outgoing = edges.filter(edge => edge.fromTaskId === task.taskId)
+    const time = taskTimeOf(task)
     const activeStage = pipe?.stages ? STAGES.find(stage => pipe.stages[stage]?.state === 'running')
       ?? (pipe.validation?.verdict === 'pass' ? 'HUMAN' : undefined)
       : undefined
@@ -710,6 +796,18 @@ export function createBoardProviders(ctx, options = {}) {
       archivedAt: task.archivedAt ?? null,
       archivedByPipeline: column === 'archived' && !task.mergedAt && !task.archivedAt,
       startedAt: task.startedAt ?? null,
+      timeoutMs: time.timeoutMs,
+      deadlineAt: time.deadlineAt,
+      timeoutDueAt: time.timeoutDueAt,
+      dueAt: time.dueAt,
+      remainingMs: time.remainingMs,
+      overdue: time.overdue,
+      overdueMs: time.overdueMs,
+      timedOut: time.timedOut,
+      timedOutAt: time.timedOutAt,
+      timedOutKind: time.timedOutKind,
+      timedOutDueAt: time.timedOutDueAt,
+      deadlineMissedAt: time.deadlineMissedAt,
       createdAt: task.createdAt ?? null,
       updatedAt: task.updatedAt ?? null,
     }
@@ -889,6 +987,7 @@ export function createBoardProviders(ctx, options = {}) {
     board.pausedBy = 'auto'
     board.pauseReason = reason
     board.budgetPaused = true
+    board.timePaused = false
     touchBoard(board)
     persist()
     return pausedIds
@@ -910,6 +1009,48 @@ export function createBoardProviders(ctx, options = {}) {
     }
     if (task.sessionId) {
       return { kind: 'failed', taskId: task.taskId, code: 'CONFLICT', message: 'task has already started', details: { sessionId: task.sessionId } }
+    }
+    const nowMs = Date.now()
+    const boardDeadline = boardTimeOf(board, nowMs)
+    if (boardDeadline.passed) {
+      if (auto) {
+        queueTask(task, 'deadline')
+        persist()
+        return { kind: 'queued', taskId: task.taskId, reason: 'deadline' }
+      }
+      return {
+        kind: 'failed',
+        taskId: task.taskId,
+        code: 'PRECONDITION_FAILED',
+        message: `autopilot deadline ${boardDeadline.deadlineAt} has passed; extend or clear timePolicy.deadlineAt before starting tasks`,
+        details: { deadlineAt: boardDeadline.deadlineAt },
+      }
+    }
+    const time = taskTimeOf(task, nowMs)
+    if (time.overdue && time.dueMs !== null) {
+      queueTask(task, 'deadline')
+      if (!task.deadlineMissedAt) {
+        task.deadlineMissedAt = nowIso()
+        task.deadlineMissedDueAt = time.dueAt
+        touchTask(task)
+        await recordOrchestratorEvent(hub, board, {
+          kind: 'deadline_missed',
+          key: `deadline_missed:${task.taskId}:${time.dueAt}`,
+          taskId: task.taskId,
+          title: task.title,
+          message: `task deadline passed before start (due ${time.dueAt}); it was not started`,
+          suggestion: 'extend timeoutMs/deadlineAt or archive the task before resuming autopilot',
+        }, { notify: shouldNotifyOrchestrator(board), exec })
+      }
+      persist()
+      if (auto) return { kind: 'queued', taskId: task.taskId, reason: 'deadline' }
+      return {
+        kind: 'failed',
+        taskId: task.taskId,
+        code: 'PRECONDITION_FAILED',
+        message: `task deadline ${time.dueAt} has passed; extend timeoutMs/deadlineAt or archive the task before starting it`,
+        details: { dueAt: time.dueAt, overdueMs: time.overdueMs },
+      }
     }
     const cards = cardsForWorkspace(hub, workspaceId, board)
     const budget = budgetStatus(board, cards)
@@ -942,6 +1083,11 @@ export function createBoardProviders(ctx, options = {}) {
     task.queued = false
     task.queueReason = null
     task.launchError = null
+    delete task.deadlineMissedAt
+    delete task.deadlineMissedDueAt
+    delete task.timedOutAt
+    delete task.timedOutDueAt
+    delete task.timedOutKind
     touchTask(task)
     persist()
 
@@ -1104,6 +1250,13 @@ export function createBoardProviders(ctx, options = {}) {
     let pausedResult
     const cards = cardsForWorkspace(hub, workspaceId, board)
     const budget = budgetStatus(board, cards)
+    const nowMs = Date.now()
+    if (boardTimeOf(board, nowMs).passed || cards.some(card => !card.legacy && taskTimeOf(card.task, nowMs).overdue)) {
+      const enforced = await enforceTimeConstraintsUnlocked(hub, workspaceId, exec)
+      if (enforced.paused && (enforced.timedOut.length > 0 || enforced.boardDeadlineReached)) {
+        pausedResult = { paused: true, reason: 'deadline', timedOut: enforced.timedOut, boardDeadlineReached: enforced.boardDeadlineReached }
+      }
+    }
     if (budget.exceeded && board.paused !== true && board.emergencyStopped !== true) {
       const paused = await autoPauseUnlocked(hub, workspaceId, exec)
       pausedResult = { paused, reason: 'budget' }
@@ -1111,13 +1264,15 @@ export function createBoardProviders(ctx, options = {}) {
     if (board.paused === true || board.emergencyStopped === true) {
       // Keep every dependency-ready task visible as queued while the board is
       // paused, with the reason that is holding it.
+      const boardDeadlinePassed = boardTimeOf(board, nowMs).passed
       for (const task of taskList(workspaceId)) {
         if (task.sessionId || task.mergedAt || task.archivedAt) continue
         if (only !== undefined && only.size > 0 && !only.has(task.taskId)) continue
         if (task.planId && task.planApproved !== true) continue
         const deps = depsOf(task, edgeList(workspaceId))
         if (!deps.allDone) continue
-        const reason = budget.exceeded ? 'budget' : 'paused'
+        const overdue = taskTimeOf(task, nowMs).overdue
+        const reason = budget.exceeded ? 'budget' : (boardDeadlinePassed || overdue ? 'deadline' : 'paused')
         if (task.queued !== true || task.queueReason !== reason) {
           task.queued = true
           task.queueReason = reason
@@ -1130,7 +1285,13 @@ export function createBoardProviders(ctx, options = {}) {
     }
     const sorted = taskList(workspaceId)
       .filter(task => !task.sessionId && !task.mergedAt && !task.archivedAt && task.starting !== true)
-      .sort((a, b) => (intOf(b.priority, 0) - intOf(a.priority, 0)) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
+      .sort((a, b) => {
+        const dueA = taskTimeOf(a, nowMs).dueMs
+        const dueB = taskTimeOf(b, nowMs).dueMs
+        const edfA = dueA === null ? Number.POSITIVE_INFINITY : dueA
+        const edfB = dueB === null ? Number.POSITIVE_INFINITY : dueB
+        return (edfA - edfB) || (intOf(b.priority, 0) - intOf(a.priority, 0)) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
+      })
     for (const task of sorted) {
       if (only !== undefined && only.size > 0 && !only.has(task.taskId)) continue
       if (task.planId && task.planApproved !== true) continue
@@ -1169,6 +1330,25 @@ export function createBoardProviders(ctx, options = {}) {
       taskIdsByColumn[column].push(card.task.taskId)
     }
     const budget = budgetStatus(board, cards)
+    const nowMs = Date.now()
+    const timePolicy = normalizeTimePolicy(board.timePolicy ?? {})
+    const boardTime = boardTimeOf({ timePolicy }, nowMs)
+    const timeSummary = {
+      deadlineAt: timePolicy.deadlineAt,
+      deadlinePassed: boardTime.passed,
+      remainingMs: boardTime.passed ? 0 : (boardTime.deadlineMs === null ? null : boardTime.deadlineMs - nowMs),
+      overdue: [],
+      timedOut: [],
+    }
+    for (const card of cards) {
+      if (card.legacy) continue
+      const task = card.task
+      if (task.mergedAt || task.archivedAt) continue
+      const time = taskTimeOf(task, nowMs)
+      const item = { taskId: task.taskId, dueAt: time.dueAt, remainingMs: time.remainingMs, overdueMs: time.overdueMs, timedOut: time.timedOut }
+      if (time.timedOut) timeSummary.timedOut.push(item)
+      if (time.overdue) timeSummary.overdue.push(item)
+    }
     const plan = planSummary(board)
     const metrics = dagMetrics(taskList(workspaceId), edgeList(workspaceId))
     const route = orchestratorRoute(modelRouting, board.metaOrchestratorModel)
@@ -1199,6 +1379,9 @@ export function createBoardProviders(ctx, options = {}) {
       emergencyStopped: board.emergencyStopped === true,
       emergencyStoppedAt: board.emergencyStoppedAt ?? null,
       budgetPaused: board.budgetPaused === true,
+      timePaused: board.timePaused === true,
+      timePolicy,
+      time: timeSummary,
       columns,
       taskIdsByColumn,
       taskCount: cards.length,
@@ -1235,6 +1418,7 @@ export function createBoardProviders(ctx, options = {}) {
     autopilot: board.autopilot === true,
     defaults: clone(board.defaults),
     workspaceBudget: { ...board.workspaceBudget },
+    timePolicy: normalizeTimePolicy(board.timePolicy ?? {}),
     budgetBaseline: clone(board.budgetBaseline),
     metaOrchestratorSessionId: board.metaOrchestratorSessionId ?? null,
     metaOrchestratorModel: board.metaOrchestratorModel === null || board.metaOrchestratorModel === undefined ? null : clone(board.metaOrchestratorModel),
@@ -1269,6 +1453,8 @@ export function createBoardProviders(ctx, options = {}) {
     createdBy: task.createdBy ?? 'human',
     budget: task.budget ?? board.defaults.budget ?? {},
     modelRoutes: task.modelRoutes ?? board.defaults.modelRoutes ?? {},
+    timeoutMs: Number(task.timeoutMs) > 0 ? Math.trunc(Number(task.timeoutMs)) : 0,
+    deadlineAt: task.deadlineAt ?? null,
   })
 
   const taskMatter = (card, board) => {
@@ -1360,6 +1546,13 @@ export function createBoardProviders(ctx, options = {}) {
       for (const key of Object.keys(board.defaults)) if (!(key in patch.defaults)) next[key] = board.defaults[key]
       board.defaults = next
       changed.push('defaults')
+    }
+    if (patch.timePolicy !== undefined) {
+      const next = normalizeTimePolicy(patch.timePolicy, board.timePolicy ?? {})
+      if (JSON.stringify(next) !== JSON.stringify(board.timePolicy ?? {})) {
+        board.timePolicy = next
+        changed.push('timePolicy')
+      }
     }
     if (patch.metaOrchestratorSessionId !== undefined) {
       const raw = patch.metaOrchestratorSessionId
@@ -1626,6 +1819,7 @@ export function createBoardProviders(ctx, options = {}) {
     board.pausedBy = auto ? 'auto' : 'human'
     board.pauseReason = reason
     board.budgetPaused = auto === true
+    board.timePaused = false
     board.emergencyStopped = false
     board.emergencyStoppedAt = null
     touchBoard(board)
@@ -1639,6 +1833,25 @@ export function createBoardProviders(ctx, options = {}) {
     const budget = budgetStatus(board, cards)
     if (budget.exceeded) {
       return fail('PRECONDITION_FAILED', 'workspace budget is still exhausted; raise the budget or reset its usage before resuming', { details: { budget } })
+    }
+    const nowMs = Date.now()
+    const boardDeadline = boardTimeOf(board, nowMs)
+    if (boardDeadline.passed) {
+      return fail('PRECONDITION_FAILED', `autopilot deadline ${boardDeadline.deadlineAt} has passed; extend or clear timePolicy.deadlineAt before resuming`, { details: { deadlineAt: boardDeadline.deadlineAt } })
+    }
+    const overdue = cards
+      .filter(card => {
+        if (card.legacy) return false
+        const task = card.task
+        if (task.mergedAt || task.archivedAt) return false
+        return taskTimeOf(task, nowMs).overdue
+      })
+      .map(card => {
+        const time = taskTimeOf(card.task, nowMs)
+        return { taskId: card.task.taskId, dueAt: time.dueAt, overdueMs: time.overdueMs, timedOut: time.timedOut }
+      })
+    if (overdue.length > 0) {
+      return fail('PRECONDITION_FAILED', `tasks are overdue (${overdue.map(item => item.taskId).join(', ')}); extend timeoutMs/deadlineAt, archive them, or clear timePolicy.deadlineAt before resuming`, { details: { overdue } })
     }
     const resumed = []
     const warnings = []
@@ -1658,6 +1871,7 @@ export function createBoardProviders(ctx, options = {}) {
     board.emergencyStopped = false
     board.emergencyStoppedAt = null
     board.budgetPaused = false
+    board.timePaused = false
     touchBoard(board)
     persist()
     return { resumed, warnings, workspaceId }
@@ -1685,6 +1899,7 @@ export function createBoardProviders(ctx, options = {}) {
     board.emergencyStopped = true
     board.emergencyStoppedAt = nowIso()
     board.budgetPaused = false
+    board.timePaused = false
     touchBoard(board)
     persist()
     return { paused, warnings, emergencyStopped: true, pausedAt: board.pausedAt, pauseReason: reason, workspaceId }
@@ -1730,9 +1945,10 @@ export function createBoardProviders(ctx, options = {}) {
       '',
       'You are the workspace Meta-Orchestrator. You do not edit business code and you do not run tasks yourself. Use only the `pm` tool to plan the workspace board.',
       'Task isolation: each task card executes in its own isolated git worktree of this workspace. Write every task goal with repository-relative paths only; never include the workspace base checkout absolute path in a task goal (agents follow literal paths and would bypass their worktrees).',
+      `Time policy: ${JSON.stringify(normalizeTimePolicy(board.timePolicy ?? {}))}. Tasks are scheduled earliest-deadline-first; a task that passes its timeoutMs (from start) or deadlineAt is paused and can block resume, and no task starts after timePolicy.deadlineAt. Set timeoutMs (milliseconds) and/or deadlineAt (ISO timestamp) on task cards when the work needs a time bound, and make sure task deadlines are compatible with the board deadline.`,
       'Required steps:',
       '1. Inspect the existing board with `pm({verb:"list",kind:"dsh/task_card",view:"full",limit:200})` and `pm({verb:"list",kind:"dsh/task_edge",view:"full",limit:200})`.',
-      '2. Create backlog task cards with `pm({verb:"create",kind:"dsh/task_card",spec:{workspaceId:"<id>",title:"<semantic name>",goal:"<verifiable outcome>",template:"coding|frontend|research",mode:"orchestrate|direct",role:"<role>",priority:<int>,estimate:<number>,requires:[...],createdBy:"meta_orchestrator"}})` and capture each `data.id`.',
+      '2. Create backlog task cards with `pm({verb:"create",kind:"dsh/task_card",spec:{workspaceId:"<id>",title:"<semantic name>",goal:"<verifiable outcome>",template:"coding|frontend|research",mode:"orchestrate|direct",role:"<role>",priority:<int>,estimate:<number>,timeoutMs:<int ms, optional>,deadlineAt:"<ISO timestamp, optional>",requires:[...],createdBy:"meta_orchestrator"}})` and capture each `data.id`.',
       '3. For every strong ordering dependency create an edge with `pm({verb:"create",kind:"dsh/task_edge",spec:{workspaceId:"<id>",fromTaskId:"<A>",toTaskId:"<B>",handoffContract:{deliverables:["..."],interfaceSpec:"...",verifyCriteria:["..."]}}})` and capture each `data.id` as the edge id. Dependency cycles are rejected.',
       '4. Lock every dependency edge you created with `pm({verb:"invoke",uri:"pm://dsh/task_edge/<edgeId>",action:"lock",args:{}})`; submit_plan rejects unlocked or empty handoff contracts.',
       `5. Finish with \`pm({verb:"invoke",uri:"pm://dsh/workspace_board/${workspaceId}",action:"submit_plan",args:{}})\`.`,
@@ -1794,6 +2010,135 @@ export function createBoardProviders(ctx, options = {}) {
       persist()
     }
     return record
+  }
+
+  const enforceTimeConstraintsUnlocked = async (hub, workspaceId, exec = {}) => {
+    const board = ensureBoard(workspaceId)
+    const nowMs = Date.now()
+    const now = nowIso()
+    const cards = cardsForWorkspace(hub, workspaceId, board)
+    const timedOut = []
+    const missed = []
+    const warnings = []
+    const boardDeadline = boardTimeOf(board, nowMs)
+
+    for (const card of cards) {
+      if (card.legacy) continue
+      const task = card.task
+      if (task.mergedAt || task.archivedAt) continue
+      const time = taskTimeOf(task, nowMs)
+      if (time.dueMs === null) continue
+      if (!task.sessionId && !task.starting) {
+        if (nowMs >= time.dueMs && !task.deadlineMissedAt) {
+          task.deadlineMissedAt = now
+          task.deadlineMissedDueAt = time.dueAt
+          queueTask(task, 'deadline')
+          missed.push({ taskId: task.taskId, dueAt: time.dueAt })
+          await recordOrchestratorEvent(hub, board, {
+            kind: 'deadline_missed',
+            key: `deadline_missed:${task.taskId}:${time.dueAt}`,
+            taskId: task.taskId,
+            title: task.title,
+            message: `task deadline passed before start (due ${time.dueAt}); it will not start unless extended`,
+            suggestion: 'extend timeoutMs/deadlineAt or archive the task before resuming autopilot',
+          }, { notify: shouldNotifyOrchestrator(board), exec })
+        }
+        continue
+      }
+      const alreadyTimedOut = task.timedOutAt !== undefined && task.timedOutDueAt === time.dueAt
+      if (nowMs >= time.dueMs && !alreadyTimedOut) {
+        const timeoutDueMs = time.timeoutDueAt === null ? null : Date.parse(time.timeoutDueAt)
+        const deadlineMs = time.deadlineAt === null ? null : Date.parse(time.deadlineAt)
+        const timeoutSource = timeoutDueMs !== null && (deadlineMs === null || timeoutDueMs <= deadlineMs)
+        task.timedOutAt = now
+        task.timedOutDueAt = time.dueAt
+        task.timedOutKind = timeoutSource ? 'timeout' : 'deadline'
+        touchTask(task)
+        if (typeof control?.action === 'function') {
+          try {
+            const result = await control.action(hub, task.sessionId, 'pause', { reason: `task time budget exceeded (due ${time.dueAt})`, interrupt: true }, exec)
+            if (result?.ok === false) warnings.push(`${task.taskId}: ${result.message ?? result.code}`)
+          } catch (error) {
+            warnings.push(`${task.taskId}: ${String(error?.message ?? error)}`)
+          }
+        }
+        timedOut.push({ taskId: task.taskId, dueAt: time.dueAt, kind: task.timedOutKind })
+        await recordOrchestratorEvent(hub, board, {
+          kind: 'task_timed_out',
+          key: `task_timed_out:${task.taskId}:${time.dueAt}`,
+          taskId: task.taskId,
+          title: task.title,
+          message: `task exceeded its ${task.timedOutKind} (due ${time.dueAt}) and was paused`,
+          suggestion: 'extend timeoutMs/deadlineAt or archive the task, then resume the board',
+        }, { notify: shouldNotifyOrchestrator(board), exec })
+      }
+    }
+
+    let boardDeadlineReached = false
+    if (boardDeadline.passed) {
+      boardDeadlineReached = true
+      const key = `board_deadline_missed:${boardDeadline.deadlineAt}`
+      const already = (board.orchestratorEvents ?? []).some(record => record.key === key)
+      if (!already) {
+        for (const card of cards) {
+          if (card.legacy || !card.task.sessionId) continue
+          const pipe = card.pipe
+          if (!isRecord(pipe) || pipe.terminated === true || pipe.paused === true) continue
+          if (typeof control?.action !== 'function') continue
+          try {
+            const result = await control.action(hub, card.task.sessionId, 'pause', { reason: `autopilot deadline reached (${boardDeadline.deadlineAt})`, interrupt: true }, exec)
+            if (result?.ok === false) warnings.push(`${card.task.taskId}: ${result.message ?? result.code}`)
+          } catch (error) {
+            warnings.push(`${card.task.taskId}: ${String(error?.message ?? error)}`)
+          }
+        }
+        board.paused = true
+        board.pausedAt = now
+        board.pausedBy = 'auto'
+        board.pauseReason = `autopilot deadline reached: ${boardDeadline.deadlineAt}`
+        board.budgetPaused = false
+        board.timePaused = true
+        board.emergencyStopped = false
+        board.emergencyStoppedAt = null
+        touchBoard(board)
+        await recordOrchestratorEvent(hub, board, {
+          kind: 'board_deadline_missed',
+          key,
+          title: 'Autopilot deadline',
+          message: `autopilot deadline ${boardDeadline.deadlineAt} has passed; the board was paused and running pipelines were interrupted`,
+          suggestion: 'extend or clear timePolicy.deadlineAt, resolve overdue tasks, then resume the board',
+        }, { notify: shouldNotifyOrchestrator(board), exec })
+      }
+    }
+
+    if (timedOut.length > 0 && board.timePolicy.pauseOnTimeout === true) {
+      if (board.paused !== true) {
+        board.paused = true
+        board.pausedAt = now
+        board.pausedBy = 'auto'
+        board.pauseReason = `task time budget exceeded: ${timedOut[0].taskId}`
+        board.budgetPaused = false
+        board.emergencyStopped = false
+        board.emergencyStoppedAt = null
+      }
+      board.timePaused = true
+      touchBoard(board)
+    }
+
+    persist()
+    if (timedOut.length > 0 && board.paused !== true && board.autopilot === true && autoReconcile === true) {
+      scheduleReconcile(hub, workspaceId)
+    }
+    return {
+      timedOut,
+      missed,
+      boardDeadlineReached,
+      paused: board.paused === true,
+      pausedBy: board.pausedBy ?? null,
+      pauseReason: board.pauseReason ?? null,
+      timePaused: board.timePaused === true,
+      warnings,
+    }
   }
 
   const requestPlan = async (hub, workspaceId, args, exec) => {
@@ -1908,6 +2253,22 @@ export function createBoardProviders(ctx, options = {}) {
       if (contractIsEmpty({ ...contract, verifyCriteria: [] }) && !(Array.isArray(contract.deliverables) && contract.deliverables.length > 0)) risks.push(`edge ${edge.edgeId} declares no deliverables or interfaceSpec`)
     }
     if (tasks.length > 1 && metrics.maxParallelism <= 1) risks.push('no parallel branches detected (maximum parallelism is 1)')
+    {
+      const timePolicy = normalizeTimePolicy(board.timePolicy ?? {})
+      const nowMs = Date.now()
+      const boardDeadline = boardTimeOf({ timePolicy }, nowMs)
+      if (boardDeadline.passed) risks.push(`workspace autopilot deadline ${timePolicy.deadlineAt} has already passed; no task can start until it is extended or cleared`)
+      let withTimeBounds = 0
+      for (const task of tasks) {
+        const time = taskTimeOf(task, nowMs)
+        if (time.timeoutMs > 0 || time.deadlineAt !== null) withTimeBounds += 1
+        if (time.overdue) risks.push(`task ${task.taskId} is already overdue (due ${time.dueAt}); it will be paused or blocked on start`)
+        else if (time.dueMs !== null && boardDeadline.deadlineMs !== null && time.dueMs > boardDeadline.deadlineMs) {
+          risks.push(`task ${task.taskId} deadline ${time.dueAt} is after the workspace autopilot deadline ${timePolicy.deadlineAt}`)
+        }
+      }
+      if (withTimeBounds === 0 && timePolicy.deadlineAt === null) risks.push('no task timeoutMs/deadlineAt or workspace deadline is configured; time constraints are not active')
+    }
     const lockedContracts = trackedEdges.filter(edge => edge.handoffContract?.lockedBy !== undefined && !contractIsEmpty(edge.handoffContract)).length
     const summary = {
       taskCount: tasks.length,
@@ -1994,6 +2355,8 @@ export function createBoardProviders(ctx, options = {}) {
     if (createdBy !== 'human' && createdBy !== 'meta_orchestrator') throw invalid('createdBy must be "human" or "meta_orchestrator"')
     const estimate = spec.estimate === undefined ? 0 : Number(spec.estimate)
     if (!Number.isFinite(estimate) || estimate < 0) throw invalid('estimate must be a non-negative number')
+    const timeoutMs = spec.timeoutMs !== undefined ? cleanTimeoutMs(spec.timeoutMs) : cleanTimeoutMs(board.timePolicy?.defaultTimeoutMs ?? 0)
+    const deadlineAt = spec.deadlineAt !== undefined ? parseDeadlineAt(spec.deadlineAt) : parseDeadlineAt(board.timePolicy?.defaultDeadlineAt ?? null)
     const taskId = `task-${randomUUID().replace(/-/g, '').slice(0, 10)}`
     const now = nowIso()
     const task = {
@@ -2010,6 +2373,8 @@ export function createBoardProviders(ctx, options = {}) {
       createdBy,
       budget: spec.budget !== undefined ? normalizeTaskBudget(spec.budget) : clone(board.defaults.budget ?? {}),
       modelRoutes: spec.modelRoutes !== undefined ? normalizeModelRoutes(spec.modelRoutes) : clone(board.defaults.modelRoutes ?? {}),
+      timeoutMs,
+      deadlineAt,
       validateContract: {},
       sessionId: null,
       queued: false,
@@ -2036,7 +2401,7 @@ export function createBoardProviders(ctx, options = {}) {
     if (!isRecord(patch)) throw invalid('task_card update requires a patch object')
     if (task.legacy === true) throw rejected('legacy pipeline cards are read-only; they are derived from an existing pipeline')
     const bound = Boolean(task.sessionId) || task.archivedAt !== undefined || task.mergedAt !== undefined
-    const allowed = bound ? ['title', 'priority'] : ['title', 'goal', 'template', 'mode', 'role', 'requires', 'priority', 'estimate', 'budget', 'modelRoutes']
+    const allowed = bound ? ['title', 'priority', 'timeoutMs', 'deadlineAt'] : ['title', 'goal', 'template', 'mode', 'role', 'requires', 'priority', 'estimate', 'timeoutMs', 'deadlineAt', 'budget', 'modelRoutes']
     const changed = []
     for (const key of Object.keys(patch)) {
       if (!allowed.includes(key)) {
@@ -2088,6 +2453,26 @@ export function createBoardProviders(ctx, options = {}) {
     if (patch.modelRoutes !== undefined) {
       const routes = normalizeModelRoutes(patch.modelRoutes)
       if (JSON.stringify(routes) !== JSON.stringify(task.modelRoutes ?? {})) { task.modelRoutes = routes; changed.push('modelRoutes') }
+    }
+    let timeChanged = false
+    if (patch.timeoutMs !== undefined) {
+      const timeoutMs = cleanTimeoutMs(patch.timeoutMs)
+      if (timeoutMs !== (Number(task.timeoutMs) || 0)) { task.timeoutMs = timeoutMs; changed.push('timeoutMs'); timeChanged = true }
+    }
+    if (patch.deadlineAt !== undefined) {
+      const deadlineAt = parseDeadlineAt(patch.deadlineAt)
+      if (deadlineAt !== (task.deadlineAt ?? null)) { task.deadlineAt = deadlineAt; changed.push('deadlineAt'); timeChanged = true }
+    }
+    if (timeChanged) {
+      delete task.timedOutAt
+      delete task.timedOutDueAt
+      delete task.timedOutKind
+      delete task.deadlineMissedAt
+      delete task.deadlineMissedDueAt
+      if (!task.sessionId && task.queued === true && task.queueReason === 'deadline' && taskTimeOf(task, Date.now()).overdue !== true) {
+        task.queued = false
+        task.queueReason = null
+      }
     }
     if (changed.length > 0) { touchTask(task); persist() }
     return { changed }
@@ -2179,6 +2564,7 @@ export function createBoardProviders(ctx, options = {}) {
       submit_plan: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' },
       approve_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
       dismiss_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
+      enforce_time: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], returns: 'result' },
     },
     list(hub) {
       const ids = workspaceList()
@@ -2200,7 +2586,7 @@ export function createBoardProviders(ctx, options = {}) {
         reconcile: 'direct',
         fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
         actions: {
-          configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { wipLimit: { type: 'number' }, autopilot: { type: 'bool' }, workspaceBudget: { type: 'object' }, defaults: { type: 'object' }, resetBudgetUsed: { type: 'bool' }, metaOrchestratorSessionId: { type: 'string' }, metaOrchestratorModel: { type: 'object' } }, returns: 'result', compensate: 'none' },
+          configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { wipLimit: { type: 'number' }, autopilot: { type: 'bool' }, workspaceBudget: { type: 'object' }, defaults: { type: 'object' }, timePolicy: { type: 'object', description: 'Time constraints: defaultTimeoutMs, defaultDeadlineAt, deadlineAt (ISO overall deadline), pauseOnTimeout.' }, resetBudgetUsed: { type: 'bool' }, metaOrchestratorSessionId: { type: 'string' }, metaOrchestratorModel: { type: 'object' } }, returns: 'result', compensate: 'none' },
           promote_ready: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
           pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
@@ -2209,13 +2595,14 @@ export function createBoardProviders(ctx, options = {}) {
           submit_plan: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
           approve_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
           dismiss_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
+          enforce_time: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
         },
         lifecycle: { states: ['ready', 'busy'] },
         examples: [{ verb: 'invoke', uri: m.uri, action: 'configure', args: { wipLimit: 3, autopilot: false } }],
       }
     },
     kindDescribe() {
-      return { reconcile: 'direct', actions: { configure: { risk: 'R1' }, promote_ready: { risk: 'R1' }, pause_all: { risk: 'R2' }, resume_all: { risk: 'R2' }, emergency_stop_all: { risk: 'R3', humanOnly: true }, request_plan: { risk: 'R1' }, submit_plan: { risk: 'R1' }, approve_plan: { risk: 'R2', humanOnly: true }, dismiss_plan: { risk: 'R2', humanOnly: true } } }
+      return { reconcile: 'direct', actions: { configure: { risk: 'R1' }, promote_ready: { risk: 'R1' }, pause_all: { risk: 'R2' }, resume_all: { risk: 'R2' }, emergency_stop_all: { risk: 'R3', humanOnly: true }, request_plan: { risk: 'R1' }, submit_plan: { risk: 'R1' }, approve_plan: { risk: 'R2', humanOnly: true }, dismiss_plan: { risk: 'R2', humanOnly: true }, enforce_time: { risk: 'R1' } } }
     },
     async update(hub, m, patch, exec) {
       try { return ok(await applyConfigure(hub, String(m.id), patch, exec)) } catch (error) { return boardError(error) }
@@ -2256,6 +2643,13 @@ export function createBoardProviders(ctx, options = {}) {
         try {
           const workspaceId = String(m.id)
           const result = await exclusive(workspaceId, () => emergencyStop(hub, workspaceId, args ?? {}, exec))
+          return ok(result, { uri: m.uri })
+        } catch (error) { return boardError(error) }
+      },
+      async enforce_time(hub, m, args, exec) {
+        try {
+          const workspaceId = String(m.id)
+          const result = await exclusive(workspaceId, () => enforceTimeConstraintsUnlocked(hub, workspaceId, exec))
           return ok(result, { uri: m.uri })
         } catch (error) { return boardError(error) }
       },
@@ -2536,8 +2930,40 @@ export function createBoardProviders(ctx, options = {}) {
     },
   }
 
+  const boardHasTimeWork = workspaceId => {
+    const board = state.boards[workspaceId]
+    if (!isRecord(board)) return false
+    const policy = board.timePolicy
+    if (isRecord(policy) && (policy.deadlineAt !== null && policy.deadlineAt !== undefined)) return true
+    for (const task of taskList(workspaceId)) {
+      if (task.mergedAt || task.archivedAt) continue
+      const time = taskTimeOf(task)
+      if (time.timeoutMs > 0 || time.deadlineAt !== null || time.timedOut || time.deadlineMissedAt !== null) return true
+    }
+    return false
+  }
+
+  const runWatchdog = async () => {
+    if (runtime.disposing === true || watchdogHub === null || typeof watchdogHub !== 'object') return
+    for (const workspaceId of Object.keys(state.boards)) {
+      if (!boardHasTimeWork(workspaceId)) continue
+      try {
+        await exclusive(workspaceId, () => enforceTimeConstraintsUnlocked(watchdogHub, workspaceId, { actor: 'system' }))
+      } catch { /* best effort */ }
+    }
+  }
+
+  const startWatchdog = () => {
+    if (watchdogTimer !== null || runtime.disposing === true || autoReconcile !== true) return
+    if (options.watchdog === false || watchdogHub === null || typeof watchdogHub !== 'object') return
+    watchdogTimer = setInterval(() => { runWatchdog().catch(() => {}) }, watchdogIntervalMs)
+    if (typeof watchdogTimer.unref === 'function') watchdogTimer.unref()
+  }
+
   const boardList = boardProvider.list
   boardProvider.list = hub => {
+    watchdogHub = watchdogHub ?? hub
+    startWatchdog()
     const matters = boardList(hub)
     // Best-effort background reconciliation: auto-pause at 100% workspace budget
     // and auto-launch tasks whose dependencies just merged / slots just freed.
@@ -2547,7 +2973,9 @@ export function createBoardProviders(ctx, options = {}) {
       const cards = cardsForWorkspace(hub, workspaceId, board)
       const budget = budgetStatus(board, cards)
       const hasExplicitPending = cards.some(card => !card.legacy && !card.task.sessionId && !card.task.mergedAt && !card.task.archivedAt)
-      if ((budget.exceeded && board.paused !== true) || (hasExplicitPending && board.paused !== true && (board.autopilot === true || cards.some(card => card.task.queued === true)))) {
+      const hasOverdue = cards.some(card => !card.legacy && !card.task.mergedAt && !card.task.archivedAt && taskTimeOf(card.task).overdue)
+      const boardDeadlinePassed = boardTimeOf(board).passed
+      if ((budget.exceeded && board.paused !== true) || (hasOverdue && board.paused !== true) || (boardDeadlinePassed && board.paused !== true) || (hasExplicitPending && board.paused !== true && (board.autopilot === true || cards.some(card => card.task.queued === true)))) {
         scheduleReconcile(hub, workspaceId)
       }
     }
@@ -2555,11 +2983,13 @@ export function createBoardProviders(ctx, options = {}) {
   }
 
   const providers = [boardProvider, taskCardProvider, taskEdgeProvider]
+  if (watchdogHub !== null && typeof watchdogHub === 'object' && autoReconcile === true && options.watchdog !== false) startWatchdog()
   return {
     providers,
     flush() { return persist() },
     dispose() {
       runtime.disposing = true
+      if (watchdogTimer !== null) { clearInterval(watchdogTimer); watchdogTimer = null }
       for (const timer of timers) clearTimeout(timer)
       timers.clear()
       runtime.reconcileTimers.clear()

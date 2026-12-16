@@ -258,7 +258,10 @@ function createHarness({ repoPath, workspaceId = 'ws-1', workspaceTitle = 'Demo 
     stateFile: boardOptions.stateFile === undefined ? null : boardOptions.stateFile,
     worktreeRoot,
     control: pipelines.control,
-    autoReconcile: false,
+    hub,
+    autoReconcile: boardOptions.autoReconcile === true,
+    watchdog: boardOptions.watchdog,
+    watchdogIntervalMs: boardOptions.watchdogIntervalMs,
     modelRouting: boardOptions.modelRouting,
   })
   for (const provider of [...pipelines.providers, ...board.providers]) hub.registerProvider(provider)
@@ -1326,7 +1329,8 @@ function boardList(h, limit = 50) {
     && plan43?.summary?.maxParallelism === 2
     && plan43?.summary?.criticalPath?.taskIds?.join(',') === [aId, cId].join(',')
     && plan43?.summary?.criticalPath?.totalWeight === 4
-    && plan43?.summary?.risks?.length === 0
+    && plan43?.summary?.risks?.length === 1
+    && plan43?.summary?.risks?.[0]?.includes('time constraints are not active')
     && plan43?.summary?.lockedContracts === 2 && plan43?.summary?.totalContracts === 2
     && plan43?.summary?.wipLimit === 3 && plan43?.summary?.autopilot === false
     && plan43?.criticalPath?.taskIds?.join(',') === [aId, cId].join(',')
@@ -1650,6 +1654,312 @@ function boardList(h, limit = 50) {
     bound: bound.map(m => m.id), replaced: replaced.map(m => m.id), unbound: unbound.map(m => m.id),
     ms: [stBound?.metaOrchestrator?.sessionId, stReplaced?.metaOrchestrator?.sessionId, stUnbound?.metaOrchestrator?.bound, stAgain?.metaOrchestrator?.sessionId],
     legacyCount: stAgain?.legacyTaskCount,
+  }))
+  h.dispose()
+}
+
+// ── time-constrained autopilot (B51+) ───────────────────────────────────────
+{
+  // B51: time policy configuration/defaults, validation, inherited and explicit
+  // task timing fields, and post-create edits.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath })
+  const initial = await h.boardStatus()
+  const future = new Date(Date.now() + 3_600_000).toISOString()
+  const defaultDeadline = new Date(Date.now() + 7_200_000).toISOString()
+  const conf = await h.configure({
+    timePolicy: { defaultTimeoutMs: 5000, defaultDeadlineAt: defaultDeadline, deadlineAt: future, pauseOnTimeout: true },
+  })
+  const configured = await h.boardStatus()
+  const bads = []
+  for (const bad of [
+    { timePolicy: { defaultTimeoutMs: -1 } },
+    { timePolicy: { defaultTimeoutMs: 31 * 24 * 3600 * 1000 } },
+    { timePolicy: { deadlineAt: 'not-a-date' } },
+    { timePolicy: { defaultDeadlineAt: 123 } },
+    { timePolicy: { pauseOnTimeout: 'yes' } },
+  ]) {
+    bads.push((await h.configure(bad)).code)
+  }
+  const inherited = (await h.createTask({ title: 'Inherited bounds', goal: 'bounded', priority: 1 }, AI)).data.id
+  const explicit = (await h.createTask({
+    title: 'Explicit bounds', goal: 'bounded', priority: 1, timeoutMs: 9000, deadlineAt: null,
+  }, AI)).data.id
+  const cInherited = await h.cardStatus(inherited)
+  const cExplicit = await h.cardStatus(explicit)
+  const edited = await h.hub.update(h.taskUri(inherited), { timeoutMs: 12000, deadlineAt: null }, HUMAN)
+  const cEdited = await h.cardStatus(inherited)
+  const badTimeout = await h.hub.update(h.taskUri(inherited), { timeoutMs: -5 }, HUMAN)
+  const boardMatter = await h.hub.get(makeUri('workspace_board', 'ws-1'), { view: 'full' })
+  check('B51', initial?.timePolicy?.defaultTimeoutMs === 0 && initial?.timePolicy?.deadlineAt === null
+    && initial?.time?.deadlinePassed === false && Array.isArray(initial?.time?.overdue)
+    && conf.ok === true && conf.data?.spec?.timePolicy?.deadlineAt === future
+    && configured?.timePolicy?.defaultTimeoutMs === 5000
+    && configured?.timePolicy?.defaultDeadlineAt === defaultDeadline
+    && configured?.timePolicy?.deadlineAt === future && configured?.timePolicy?.pauseOnTimeout === true
+    && configured?.time?.deadlineAt === future && configured?.time?.deadlinePassed === false
+    && bads.every(code => code === 'INVALID_ARGUMENT')
+    && cInherited?.timeoutMs === 5000 && cInherited?.deadlineAt === defaultDeadline
+    && cExplicit?.timeoutMs === 9000 && cExplicit?.deadlineAt === null
+    && edited.ok === true && edited.data?.changed?.includes('timeoutMs')
+    && cEdited?.timeoutMs === 12000 && cEdited?.deadlineAt === null
+    && badTimeout.ok === false && badTimeout.code === 'INVALID_ARGUMENT'
+    && boardMatter.ok === true && boardMatter.data?.spec?.timePolicy?.deadlineAt === future,
+  JSON.stringify({
+    initial: initial?.timePolicy, configured: configured?.timePolicy, bads,
+    inherited: [cInherited?.timeoutMs, cInherited?.deadlineAt], explicit: [cExplicit?.timeoutMs, cExplicit?.deadlineAt],
+    edited: [cEdited?.timeoutMs, cEdited?.deadlineAt, edited.data?.changed], badTimeout: badTimeout.code,
+  }))
+  h.dispose()
+}
+
+{
+  // B52: EDF ordering (due time first, then priority) under a one-slot WIP limit.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.configure({ autopilot: true, wipLimit: 1, timePolicy: { pauseOnTimeout: false } })
+  await h.boardAction('request_plan', { goal: 'Ship earliest-deadline release' })
+  const now = Date.now()
+  const mk = async (title, fields) => (await h.createTask({ title, goal: `${title} result`, priority: 1, estimate: 1, ...fields }, AI)).data.id
+  const late = await mk('Late but high priority', { priority: 100, deadlineAt: new Date(now + 1_800_000).toISOString() })
+  const earlyLow = await mk('Early low priority', { priority: 1, deadlineAt: new Date(now + 600_000).toISOString() })
+  const earlyHigh = await mk('Early high priority', { priority: 8, deadlineAt: new Date(now + 600_000).toISOString() })
+  const none = await mk('No deadline but top priority', { priority: 1000, deadlineAt: null })
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const cEarlyHigh = await h.cardStatus(earlyHigh)
+  check('B52', submit.ok === true && submit.data?.autoStarted === true
+    && submit.data?.downstream?.started?.length === 1
+    && submit.data?.downstream?.started?.[0]?.taskId === earlyHigh
+    && submit.data?.downstream?.queued?.map(item => item.taskId).join(',') === [earlyLow, late, none].join(',')
+    && submit.data?.downstream?.queued?.every(item => item.reason === 'wip_limit')
+    && cEarlyHigh?.column === 'running' && cEarlyHigh?.sessionId !== null,
+  JSON.stringify({
+    started: submit.data?.downstream?.started?.map(i => i.taskId),
+    queued: submit.data?.downstream?.queued?.map(i => [i.taskId, i.reason]),
+    ids: { late, earlyLow, earlyHigh, none },
+  }))
+  h.dispose()
+}
+
+{
+  // B53: manual start of an overdue task is rejected (queued as deadline, with
+  // a deadline_missed event); extending the time clears the block. A passed
+  // board deadline blocks manual starts until extended/cleared.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  const past = new Date(Date.now() - 60_000).toISOString()
+  const future = new Date(Date.now() + 3_600_000).toISOString()
+  const overdue = (await h.createTask({ title: 'Overdue task', goal: 'late', deadlineAt: past }, HUMAN)).data.id
+  const blocked = await h.startTask(overdue)
+  const cBlocked = await h.cardStatus(overdue)
+  const eventsAfterBlock = (await h.boardStatus())?.orchestratorEvents ?? []
+  const extended = await h.hub.update(h.taskUri(overdue), { deadlineAt: future }, HUMAN)
+  const cExtended = await h.cardStatus(overdue)
+  const started = await h.startTask(overdue)
+  const cStarted = await h.cardStatus(overdue)
+  const boardDeadlineTask = (await h.createTask({ title: 'After board deadline', goal: 'blocked' }, HUMAN)).data.id
+  await h.configure({ timePolicy: { deadlineAt: past } })
+  const blockedByBoard = await h.startTask(boardDeadlineTask)
+  await h.configure({ timePolicy: { deadlineAt: null } })
+  const startedAfterClear = await h.startTask(boardDeadlineTask)
+  check('B53', blocked.ok === false && blocked.code === 'PRECONDITION_FAILED'
+    && /task deadline .* has passed/.test(blocked.message ?? '')
+    && cBlocked?.queued === true && cBlocked?.queueReason === 'deadline' && cBlocked?.deadlineMissedAt !== undefined
+    && eventsAfterBlock.some(event => event.kind === 'deadline_missed' && event.taskId === overdue)
+    && extended.ok === true && cExtended?.queued === false && cExtended?.deadlineMissedAt === null
+    && started.ok === true && started.data?.kind === 'started' && cStarted?.column === 'running'
+    && cStarted?.startedAt !== undefined
+    && blockedByBoard.ok === false && blockedByBoard.code === 'PRECONDITION_FAILED'
+    && /autopilot deadline .* has passed/.test(blockedByBoard.message ?? '')
+    && startedAfterClear.ok === true && startedAfterClear.data?.kind === 'started',
+  JSON.stringify({
+    blocked: [blocked.code, blocked.message, cBlocked?.queued, cBlocked?.queueReason],
+    eventKinds: eventsAfterBlock.map(event => event.kind),
+    extended: [extended.ok, cExtended?.queued, cExtended?.deadlineMissedAt],
+    started: started.ok && started.data?.kind, startedAfterClear: startedAfterClear.ok && startedAfterClear.data?.kind,
+  }))
+  h.dispose()
+}
+
+{
+  // B54: pauseOnTimeout=false reports the timeout and pauses only the pipeline;
+  // repeated enforcement is idempotent; extending the timeout lets resume_all
+  // revive the pipeline.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.configure({ timePolicy: { defaultTimeoutMs: 60, pauseOnTimeout: false } })
+  const taskId = (await h.createTask({ title: 'Short budget', goal: 'quick' }, HUMAN)).data.id
+  const started = await h.startTask(taskId)
+  await new Promise(resolve => setTimeout(resolve, 90))
+  const enforced = await h.boardAction('enforce_time', {}, HUMAN)
+  const cTimedOut = await h.cardStatus(taskId)
+  const stTimedOut = await h.boardStatus()
+  const again = await h.boardAction('enforce_time', {}, HUMAN)
+  const events = (await h.boardStatus())?.orchestratorEvents ?? []
+  const extended = await h.hub.update(h.taskUri(taskId), { timeoutMs: 60_000 }, HUMAN)
+  const cExtended = await h.cardStatus(taskId)
+  const resumed = await h.boardAction('resume_all', {}, HUMAN)
+  const cResumed = await h.cardStatus(taskId)
+  check('B54', started.ok === true
+    && enforced.ok === true && enforced.data?.timedOut?.length === 1 && enforced.data?.paused === false
+    && cTimedOut?.timedOut === true && cTimedOut?.timedOutKind === 'timeout'
+    && cTimedOut?.overdue === true
+    && stTimedOut?.paused === false && stTimedOut?.timePaused === false
+    && again.ok === true && again.data?.timedOut?.length === 0
+    && events.filter(event => event.kind === 'task_timed_out').length === 1
+    && extended.ok === true && cExtended?.timedOut === false && cExtended?.overdue === false
+    && resumed.ok === true && resumed.data?.resumed?.includes(cTimedOut?.sessionId)
+    && cResumed?.paused === false && cResumed?.timedOut === false,
+  JSON.stringify({
+    started: started.ok, enforced: enforced.data, timedOut: [cTimedOut?.timedOut, cTimedOut?.timedOutKind, cTimedOut?.overdue],
+    board: [stTimedOut?.paused, stTimedOut?.timePaused], again: again.data?.timedOut?.length,
+    events: events.map(event => event.kind), extended: extended.ok && cExtended?.timedOut,
+    resumed: [resumed.ok, resumed.data?.resumed, cResumed?.paused],
+  }))
+  h.dispose()
+}
+
+{
+  // B55: pauseOnTimeout=true pauses the board and blocks resume while the task
+  // is overdue; extending the timeout clears the block and timePaused.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  await h.configure({ timePolicy: { defaultTimeoutMs: 60, pauseOnTimeout: true } })
+  const taskId = (await h.createTask({ title: 'Timeout with pause', goal: 'quick' }, HUMAN)).data.id
+  await h.startTask(taskId)
+  await new Promise(resolve => setTimeout(resolve, 90))
+  const enforced = await h.boardAction('enforce_time', {}, HUMAN)
+  const cTimedOut = await h.cardStatus(taskId)
+  const stPaused = await h.boardStatus()
+  const blockedResume = await h.boardAction('resume_all', {}, HUMAN)
+  const extended = await h.hub.update(h.taskUri(taskId), { timeoutMs: 60_000 }, HUMAN)
+  const resumed = await h.boardAction('resume_all', {}, HUMAN)
+  const stResumed = await h.boardStatus()
+  const cResumed = await h.cardStatus(taskId)
+  check('B55', enforced.ok === true && enforced.data?.timedOut?.length === 1 && enforced.data?.paused === true
+    && enforced.data?.timePaused === true && enforced.data?.pausedBy === 'auto'
+    && cTimedOut?.timedOut === true
+    && stPaused?.paused === true && stPaused?.timePaused === true && stPaused?.pausedBy === 'auto'
+    && /task time budget exceeded/.test(stPaused?.pauseReason ?? '')
+    && blockedResume.ok === false && blockedResume.code === 'PRECONDITION_FAILED'
+    && blockedResume.details?.overdue?.some(item => item.taskId === taskId)
+    && extended.ok === true && resumed.ok === true
+    && stResumed?.paused === false && stResumed?.timePaused === false
+    && cResumed?.timedOut === false && cResumed?.paused === false,
+  JSON.stringify({
+    enforced: enforced.data, timedOut: [cTimedOut?.timedOut, cTimedOut?.overdue],
+    board: [stPaused?.paused, stPaused?.timePaused, stPaused?.pausedBy, stPaused?.pauseReason],
+    blocked: [blockedResume.code, blockedResume.details?.overdue], resumed: [resumed.ok, stResumed?.paused, stResumed?.timePaused],
+  }))
+  h.dispose()
+}
+
+{
+  // B56: watchdog detects the workspace deadline, pauses the running pipeline,
+  // records the event once, and resume_all stays blocked until it is cleared.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({
+    repoPath,
+    boardOptions: { modelRouting: ROUTING, autoReconcile: true, watchdogIntervalMs: 20 },
+  })
+  const deadlineAt = new Date(Date.now() + 300).toISOString()
+  await h.configure({ autopilot: true, timePolicy: { deadlineAt, pauseOnTimeout: true } })
+  await h.boardAction('request_plan', { goal: 'Ship with a hard deadline' })
+  const taskId = (await h.createTask({ title: 'Deadline run', goal: 'finish fast' }, AI)).data.id
+  await h.boardAction('submit_plan', {}, AI)
+  const deadlineMs = Date.parse(deadlineAt)
+  let st = await h.boardStatus()
+  for (let i = 0; i < 80 && st?.paused !== true; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    st = await h.boardStatus()
+  }
+  const c = await h.cardStatus(taskId)
+  await h.configure({ timePolicy: { deadlineAt: null } })
+  const resumed = await h.boardAction('resume_all', {}, HUMAN)
+  const stResumed = await h.boardStatus()
+  check('B56', st?.paused === true && st?.pausedBy === 'auto' && st?.timePaused === true
+    && /autopilot deadline reached/.test(st?.pauseReason ?? '')
+    && st?.time?.deadlinePassed === true && st?.time?.deadlineAt === deadlineAt
+    && st?.orchestratorEvents?.filter(event => event.kind === 'board_deadline_missed').length === 1
+    && c?.paused === true && c?.sessionId !== null
+    && h.cancels.includes(c?.sessionId)
+    && Date.parse(st?.pausedAt ?? '') >= deadlineMs
+    && resumed.ok === true && stResumed?.paused === false && stResumed?.timePaused === false,
+  JSON.stringify({
+    board: [st?.paused, st?.pausedBy, st?.timePaused, st?.pauseReason],
+    events: st?.orchestratorEvents?.map(event => event.kind),
+    card: [c?.paused, c?.sessionId], cancels: h.cancels.length,
+    resumed: [resumed.ok, stResumed?.paused, stResumed?.timePaused],
+  }))
+  h.dispose()
+}
+
+{
+  // B57: submit_plan surfaces time risks (after workspace deadline, already
+  // overdue, and missing time bounds).
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath })
+  const now = Date.now()
+  await h.configure({ timePolicy: { deadlineAt: new Date(now + 3_600_000).toISOString() } })
+  await h.boardAction('request_plan', { goal: 'Plan with time risks' })
+  const late = (await h.createTask({ title: 'Too late', goal: 'late', deadlineAt: new Date(now + 7_200_000).toISOString() }, AI)).data.id
+  const over = (await h.createTask({ title: 'Already overdue', goal: 'overdue', deadlineAt: new Date(now - 60_000).toISOString() }, AI)).data.id
+  const ok = (await h.createTask({ title: 'Within bounds', goal: 'ok', deadlineAt: new Date(now + 600_000).toISOString() }, AI)).data.id
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const risks = submit.data?.plan?.summary?.risks ?? []
+  check('B57', submit.ok === true && submit.data?.pending === true
+    && risks.some(risk => risk.includes(`task ${late} deadline`) && risk.includes('after the workspace autopilot deadline'))
+    && risks.some(risk => risk.includes(`task ${over} is already overdue`))
+    && !risks.some(risk => risk.includes(`task ${ok}`))
+    && !risks.some(risk => risk.includes('time constraints are not active')),
+  JSON.stringify({ risks, ids: { late, over, ok } }))
+  h.dispose()
+}
+
+{
+  // B58: watchdog auto-pauses a timed-out task (pauseOnTimeout), then extending
+  // the task timeout and resuming clears timePaused.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({
+    repoPath,
+    boardOptions: { modelRouting: ROUTING, autoReconcile: true, watchdogIntervalMs: 20 },
+  })
+  await h.configure({ autopilot: true, timePolicy: { defaultTimeoutMs: 120, pauseOnTimeout: true } })
+  await h.boardAction('request_plan', { goal: 'Ship with task timeout' })
+  const taskId = (await h.createTask({ title: 'Timeout watchdog', goal: 'finish fast' }, AI)).data.id
+  await h.boardAction('submit_plan', {}, AI)
+  let st = await h.boardStatus()
+  let c = await h.cardStatus(taskId)
+  for (let i = 0; i < 80 && !(st?.paused === true && c?.timedOut === true); i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    st = await h.boardStatus()
+    c = await h.cardStatus(taskId)
+  }
+  const beforeExtend = { st, c }
+  const extended = await h.hub.update(h.taskUri(taskId), { timeoutMs: 60_000 }, HUMAN)
+  const resumed = await h.boardAction('resume_all', {}, HUMAN)
+  const cResumed = await h.cardStatus(taskId)
+  const stResumed = await h.boardStatus()
+  check('B58', beforeExtend.st?.paused === true && beforeExtend.st?.timePaused === true
+    && beforeExtend.st?.pausedBy === 'auto' && /task time budget exceeded/.test(beforeExtend.st?.pauseReason ?? '')
+    && beforeExtend.c?.timedOut === true && beforeExtend.c?.timedOutKind === 'timeout'
+    && beforeExtend.st?.orchestratorEvents?.filter(event => event.kind === 'task_timed_out').length === 1
+    && h.cancels.includes(beforeExtend.c?.sessionId)
+    && extended.ok === true && resumed.ok === true
+    && stResumed?.paused === false && stResumed?.timePaused === false
+    && cResumed?.timedOut === false && cResumed?.paused === false,
+  JSON.stringify({
+    before: [beforeExtend.st?.paused, beforeExtend.st?.timePaused, beforeExtend.st?.pausedBy, beforeExtend.c?.timedOut, beforeExtend.c?.timedOutKind],
+    events: beforeExtend.st?.orchestratorEvents?.map(event => event.kind),
+    after: [extended.ok, resumed.ok, stResumed?.paused, stResumed?.timePaused, cResumed?.paused],
   }))
   h.dispose()
 }

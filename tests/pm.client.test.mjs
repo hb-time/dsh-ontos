@@ -8102,6 +8102,116 @@ function makeLocaleFace(active) {
       && /Dependency edge removed\./.test(textOf(renderBoardNow())),
       `unlink=${JSON.stringify(boardCalls.at(-1)?.body)}`)
 
+    // Time constraints: card deadline/time-out chips, settings form round-trip,
+    // create form fields, Gantt deadline markers and the time-paused banner.
+    const timeNow = Date.now()
+    const duePast = new Date(timeNow - 60000).toISOString()
+    const dueFuture = new Date(timeNow + 3600000).toISOString()
+    const timePolicy = { defaultTimeoutMs: 60000, defaultDeadlineAt: dueFuture, deadlineAt: dueFuture, pauseOnTimeout: true }
+    const timeCards = ganttCards.map(entry => {
+      const s = entry.status
+      if (s.taskId === A) {
+        return { ...entry, status: { ...s, column: 'backlog', queued: true, queueReason: 'deadline', overdue: true, dueAt: duePast, deadlineAt: duePast, timeoutMs: 60000, deadlineMissedAt: duePast, remainingMs: -60000, overdueMs: 60000, timedOut: false } }
+      }
+      if (s.taskId === C) {
+        return { ...entry, status: { ...s, overdue: true, dueAt: duePast, deadlineAt: null, timeoutMs: 60000, deadlineMissedAt: null, timedOut: true, timedOutAt: duePast, timedOutKind: 'timeout', timedOutDueAt: duePast, remainingMs: 0, overdueMs: 60000 } }
+      }
+      if (s.taskId === D) {
+        return { ...entry, status: { ...s, dueAt: dueFuture, deadlineAt: dueFuture, timeoutMs: 60000, overdue: false, timedOut: false, deadlineMissedAt: null, remainingMs: 3600000, overdueMs: 0 } }
+      }
+      return entry
+    })
+    const timeSummary = {
+      deadlineAt: dueFuture, deadlinePassed: false, remainingMs: 3600000,
+      overdue: [{ taskId: A, dueAt: duePast, remainingMs: -60000, overdueMs: 60000, timedOut: false }, { taskId: C, dueAt: duePast, remainingMs: 0, overdueMs: 60000, timedOut: true }],
+      timedOut: [{ taskId: C, dueAt: duePast, timedOutAt: duePast, timedOutKind: 'timeout' }],
+    }
+    setBoard({ timePolicy, timePaused: false, time: timeSummary }, { cards: timeCards })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick()
+    const timeLaneView = renderBoardNow()
+    const timeCardA = cardNode(timeLaneView, A)
+    const timeCardC = cardNode(timeLaneView, C)
+    const deadlineA = findAll(timeCardA, node => node.props?.['data-pm-task-deadline'] !== undefined)[0]
+    const deadlineC = findAll(timeCardC, node => node.props?.['data-pm-task-deadline'] !== undefined)[0]
+    check('K313', deadlineA !== undefined && deadlineA.props['data-pm-task-deadline'] === duePast
+      && deadlineA.props['data-pm-task-overdue'] === 'true'
+      && findAll(timeCardA, node => node.props?.['data-pm-task-queued'] === 'deadline').length === 1
+      && /Queued · deadline missed/.test(textOf(timeCardA)) && /Overdue/.test(textOf(timeCardA))
+      && deadlineC !== undefined && deadlineC.props['data-pm-task-overdue'] === 'true'
+      && findAll(timeCardC, node => node.props?.['data-pm-task-timed-out'] === '1').length === 1
+      && /Timed out/.test(textOf(timeCardC))
+      && findAll(cardNode(timeLaneView, D), node => node.props?.['data-pm-task-overdue'] === 'false').length === 1,
+      `A=${textOf(timeCardA)} C=${textOf(timeCardC)}`)
+
+    // Settings: time policy prefills, edits and saves through configure.
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-settings'] !== undefined)[0].props.onClick()
+    let timeSettingsView = renderBoardNow()
+    const timeSettingsInput = key => findAll(timeSettingsView, node => node.props?.['data-pm-board-input'] === key)[0]
+    check('K313b', findAll(timeSettingsView, node => node.props?.['data-pm-board-settings-time'] !== undefined).length === 1
+      && timeSettingsInput('defaultTimeoutMs')?.props.value === '60000'
+      && timeSettingsInput('defaultDeadlineAt')?.props.value === dueFuture
+      && timeSettingsInput('deadlineAt')?.props.value === dueFuture
+      && timeSettingsInput('pauseOnTimeout')?.props.checked === true,
+      `settings=${timeSettingsInput('defaultTimeoutMs')?.props.value}|${timeSettingsInput('defaultDeadlineAt')?.props.value}|${timeSettingsInput('deadlineAt')?.props.value}|${timeSettingsInput('pauseOnTimeout')?.props.checked}`)
+    timeSettingsInput('defaultTimeoutMs').props.onChange({ target: { value: '0' } })
+    timeSettingsInput('defaultDeadlineAt').props.onChange({ target: { value: '' } })
+    timeSettingsInput('deadlineAt').props.onChange({ target: { value: dueFuture } })
+    timeSettingsInput('pauseOnTimeout').props.onChange({ target: { checked: false } })
+    timeSettingsView = renderBoardNow()
+    boardCalls.length = 0
+    findAll(timeSettingsView, node => node.props?.['data-pm-board-save'] !== undefined)[0].props.onClick()
+    await flush()
+    const timeConfigureCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'configure')?.body
+    check('K313c', timeConfigureCall !== undefined
+      && JSON.stringify(timeConfigureCall.args.args.timePolicy) === JSON.stringify({ defaultTimeoutMs: 0, defaultDeadlineAt: null, deadlineAt: dueFuture, pauseOnTimeout: false })
+      && /Board settings saved\./.test(textOf(renderBoardNow())),
+      `timePolicy=${JSON.stringify(timeConfigureCall?.args.args.timePolicy)}`)
+
+    // New task form accepts timeoutMs/deadlineAt and sends them in the create spec.
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-new'] !== undefined)[0].props.onClick()
+    let timeFormView = renderBoardNow()
+    const timeFormInput = key => findAll(timeFormView, node => node.props?.['data-pm-board-input'] === key)[0]
+    check('K313d', timeFormInput('timeoutMs') !== undefined && timeFormInput('timeoutMs').props.value === ''
+      && timeFormInput('deadlineAt') !== undefined && timeFormInput('deadlineAt').props.value === '',
+      'blank task time inputs render')
+    timeFormInput('title').props.onChange({ target: { value: 'Timed task' } })
+    timeFormInput('goal').props.onChange({ target: { value: 'Finish before the deadline' } })
+    timeFormInput('timeoutMs').props.onChange({ target: { value: '45000' } })
+    timeFormInput('deadlineAt').props.onChange({ target: { value: dueFuture } })
+    timeFormView = renderBoardNow()
+    findAll(timeFormView, node => node.props?.['data-pm-board-create'] !== undefined)[0].props.onClick()
+    await flush()
+    const timeCreateCall = boardCalls.find(call => call.body.verb === 'create' && call.body.args?.kind === 'dsh/task_card')?.body
+    check('K313e', timeCreateCall !== undefined
+      && timeCreateCall.args.spec.timeoutMs === 45000 && timeCreateCall.args.spec.deadlineAt === dueFuture
+      && timeCreateCall.args.spec.title === 'Timed task',
+      `spec=${JSON.stringify(timeCreateCall?.args.spec)}`)
+
+    // Gantt deadline markers + overdue badges + time-paused banner.
+    setBoard({
+      paused: true, pausedAt: '2026-01-01T00:02:00.000Z', pausedBy: 'auto',
+      pauseReason: `task time budget exceeded: ${C}`, timePaused: true, budgetPaused: false,
+      timePolicy, time: timeSummary,
+    }, { cards: timeCards })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-view'] === 'gantt')[0].props.onClick()
+    const timeGanttView = renderBoardNow()
+    const deadlineMarks = findAll(timeGanttView, node => node.props?.['data-pm-gantt-deadline'] !== undefined)
+    const markA = deadlineMarks.find(node => node.props['data-pm-gantt-deadline'] === A)
+    const markC = deadlineMarks.find(node => node.props['data-pm-gantt-deadline'] === C)
+    const markD = deadlineMarks.find(node => node.props['data-pm-gantt-deadline'] === D)
+    const timeBanner = findAll(timeGanttView, node => node.props?.['data-pm-board-time-paused'] === '1')[0]
+    check('K313f', markA !== undefined && markA.props['data-pm-gantt-overdue'] === 'true'
+      && markC !== undefined && markC.props['data-pm-gantt-overdue'] === 'true'
+      && markD !== undefined && markD.props['data-pm-gantt-overdue'] === 'false'
+      && deadlineMarks.length === 3
+      && parseFloat(markD.props.style.left) > parseFloat(markA.props.style.left)
+      && findAll(rowOf(timeGanttView, A), node => node.props?.['data-pm-gantt-overdue-badge'] !== undefined).length === 1
+      && findAll(rowOf(timeGanttView, D), node => node.props?.['data-pm-gantt-overdue-badge'] !== undefined).length === 0
+      && timeBanner !== undefined && /Time limit paused the board: task time budget exceeded: task-cccc3333/.test(textOf(timeBanner))
+      && /Extend deadlines\/timeouts or archive overdue tasks, then resume/.test(textOf(timeBanner)),
+      `marks=${deadlineMarks.map(node => node.props['data-pm-gantt-deadline'] + ':' + node.props['data-pm-gantt-overdue']).join(',')} banner=${textOf(timeBanner)}`)
+
     // Restore the pipeline main view and the recording channel for later blocks.
     findAll(renderPanel(), node => node.props?.['data-pm-view'] === 'pipeline')[0].props.onClick()
     globalThis.fetch = previousBoardFetch

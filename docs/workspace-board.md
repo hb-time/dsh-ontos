@@ -1,6 +1,6 @@
 # 工作区并行任务板（Workspace Board）
 
-> 在五阶段单任务管道之上增加**工作区级并行编排**：一个工作区是一块任务板，任务是 DAG 节点（依赖边携带交付契约），每个任务成功后按依赖自动续派；任务卡可下钻回原来的五阶段管道面板查看细节。单任务五阶段面板保持原样，面板默认仍打开五阶段视图，顶部 `Workspace board` / `Task lanes` 视图条用于在任务板与五阶段视图之间切换。
+> 在五阶段单任务管道之上增加**工作区级并行编排**：一个工作区是一块任务板，任务是 DAG 节点（依赖边携带交付契约），每个任务成功后按依赖自动续派；任务卡可下钻回原来的五阶段管道面板查看细节。单任务五阶段面板保持原样，面板默认仍打开五阶段视图，顶部 `Workspace board` / `Task lanes` 视图条用于在任务板与五阶段视图之间切换。看板支持**时间约束自托管**：任务级 `timeoutMs` / `deadlineAt` 与板级 `timePolicy`（默认超时/默认截止/整体截止/超时暂停），EDF 调度，看门狗按秒扫描并在超时/错过截止时暂停管道与看板，事件回流到元编排器。
 
 ## 1. 对象模型
 
@@ -8,8 +8,8 @@
 
 | 对象 | URI | 说明 |
 |---|---|---|
-| 任务板 | `pm://dsh/workspace_board/<workspaceId>` | 每个已注册工作区一块板；`spec` 保存 WIP 上限、autopilot、任务默认配置、工作区预算；`status` 由任务卡实时派生（列计数、WIP、预算、暂停/急停状态） |
-| 任务卡 | `pm://dsh/task_card/<taskId>` | 一个任务：标题、目标、模板/模式/角色/依赖要求、优先级、预算、模型路由、启动后的会话/管道/工作树、校验结果 |
+| 任务板 | `pm://dsh/workspace_board/<workspaceId>` | 每个已注册工作区一块板；`spec` 保存 WIP 上限、autopilot、任务默认配置、工作区预算、`timePolicy{defaultTimeoutMs,defaultDeadlineAt,deadlineAt,pauseOnTimeout}`；`status` 由任务卡实时派生（列计数、WIP、预算、暂停/急停/时间暂停状态、时间摘要） |
+| 任务卡 | `pm://dsh/task_card/<taskId>` | 一个任务：标题、目标、模板/模式/角色/依赖要求、优先级、预算、模型路由、`timeoutMs`/`deadlineAt`（时间约束）、启动后的会话/管道/工作树、校验结果、派生截止/超时/超期字段 |
 | 依赖边 | `pm://dsh/task_edge/<edgeId>` | 有向边 `fromTaskId → toTaskId`：`toTaskId` 必须等 `fromTaskId` 合并后才能启动；边上的 `handoffContract` 描述上游交付物与验收标准，并被复制进下游管道的 `VALIDATE` 阶段契约 |
 
 既有 `dsh/pipeline` 等对象不受影响：没有绑定任务卡的历史顶层管道（`workspaceId` 缺失或为 `null` 的不产生板）派生为只读 **legacy 任务卡**（`legacy: true`、`task-` 外的 `legacy:<root>` id），进入 `validating` / `archived` 等列，可点击下钻但不能改配置/删除，只能 `accept_and_merge` 或 `archive`。
@@ -18,13 +18,14 @@
 
 | 动作 | 风险 | 语义 |
 |---|---|---|
-| `configure` | R1 | 修改 `wipLimit`（1–32）、`autopilot`、`defaults{template,mode,role,requires,budget,modelRoutes}`、`workspaceBudget{maxCost,maxFreshTokens}`、`metaOrchestratorSessionId`（绑定/清空元编排会话）、`metaOrchestratorModel{provider,model,reasoningEffort?}|null`（显式覆盖元编排模型）、`resetBudgetUsed`（把当前已用设为基线）；`update` 动词同语义 |
-| `promote_ready` | R1 | 按优先级（高→低）、创建时间排序，启动依赖已全部满足且（autopilot 或已排队或有上游的）未开始任务；受 WIP、暂停、预算闸门约束 |
+| `configure` | R1 | 修改 `wipLimit`（1–32）、`autopilot`、`defaults{template,mode,role,requires,budget,modelRoutes}`、`workspaceBudget{maxCost,maxFreshTokens}`、`timePolicy{defaultTimeoutMs,defaultDeadlineAt,deadlineAt,pauseOnTimeout}`（部分合并，超时上限 30 天，时间戳要求可解析 ISO）、`metaOrchestratorSessionId`（绑定/清空元编排会话）、`metaOrchestratorModel{provider,model,reasoningEffort?}|null`（显式覆盖元编排模型）、`resetBudgetUsed`（把当前已用设为基线）；`update` 动词同语义 |
+| `promote_ready` | R1 | 按 **EDF**（有效截止时间早→晚，无截止视为无限）、再优先级（高→低）、创建时间排序，启动依赖已全部满足且（autopilot 或已排队或有上游的）未开始任务；受 WIP、暂停、预算、截止时间闸门约束；超期任务不会启动，只排队为 `deadline` |
 | `pause_all` | R2 | 暂停板并暂停所有已启动管道（可带 `interrupt:true`），新建任务进入排队 |
-| `resume_all` | R2 | 预算仍超限时拒绝（`PRECONDITION_FAILED`）；否则恢复板与已暂停管道并续派 |
+| `resume_all` | R2 | 预算仍超限、板级截止已过或存在超期活跃任务时拒绝（`PRECONDITION_FAILED`，`details.overdue` 列出超期任务）；否则恢复板与已暂停管道并续派，清除 `timePaused` |
 | `emergency_stop_all` | R3 **humanOnly** | 暂停所有已启动管道并标记 `emergencyStopped`，只能由人类面触发 |
+| `enforce_time` | R1 | 立即执行一次时间约束检查（看门狗同款）：对未启动超期任务记录 `deadline_missed` 并排队；对已启动超期任务记录 `task_timed_out` 并以 `interrupt:true` 暂停其管道；板级截止到点则暂停活动管道并置 `timePaused=true`；`pauseOnTimeout` 为真时超时同时暂停板；幂等，重复调用不重复记事件 |
 | `request_plan` | R1 | 把目标交给元编排器（按板级模型路由覆盖/默认模型）：绑定或复用元编排会话、必要时绑定工作区、写目标提示，状态 `planning`；已有 `planning` 或 `pending` 计划时拒绝 |
-| `submit_plan` | R1 | 元编排器提交计划：校验至少有一张任务卡、所有元编排边已锁定且交接契约非空；汇总任务/依赖/最大并行度/关键路径/风险；`autopilot=true` 直接 `auto_started` 并启动首波，否则进入 `pending` 等人工批准 |
+| `submit_plan` | R1 | 元编排器提交计划：校验至少有一张任务卡、所有元编排边已锁定且交接契约非空；汇总任务/依赖/最大并行度/关键路径/风险；若计划/任务未配置任何截止或超时且板级截止为空，追加「时间约束未启用」风险；若任务晚于板级截止或已超期则追加时间风险；`autopilot=true` 直接 `auto_started` 并启动首波，否则进入 `pending` 等人工批准 |
 | `approve_plan` | R2 **humanOnly** | 人工批准 `pending` 计划 → `approved`，标记计划内任务 `planApproved` 并按 WIP/预算/依赖启动首波；非 pending 拒绝，已批准幂等返回 `alreadyApproved` |
 | `dismiss_plan` | R2 **humanOnly** | 人工驳回 `pending` 计划并保留板状态；已驳回幂等返回 `alreadyDismissed`；驳回后可发起新计划（旧计划任务保留为普通卡） |
 
@@ -40,13 +41,13 @@
 
 | 动作 | 风险 | 语义 |
 |---|---|---|
-| `start` | R2 | 依赖未合并 → `PRECONDITION_FAILED`；WIP 满/暂停/预算耗尽 → 自动排队（`ready_queued` + `queued`）；否则建工作树/会话/管道并启动，原子返回 `{taskId, sessionId, worktree}` |
+| `start` | R2 | 依赖未合并、板级截止已过或任务已超期 → `PRECONDITION_FAILED`（自动续派则排队为 `deadline`）；WIP 满/暂停/预算耗尽 → 自动排队（`ready_queued` + `queued`）；否则建工作树/会话/管道并启动，原子返回 `{taskId, sessionId, worktree}` |
 | `accept_and_merge` | R2 **humanOnly** | 要求 `VALIDATE` verdict 为 `pass`、板上无未提交改动、主工作树在基线分支；执行 `git merge --no-ff --no-edit`，冲突时自动 `merge --abort` 并保留任务于 `human_review`；成功后终止管道并清理工作树（保留分支），自动续派下游依赖 |
 | `archive` | R1 | 未合并则先终止管道；归档并清理工作树（保留分支）；幂等，可对已合并任务重复调用，自动续派 |
 | `terminate` | R1 | 终止管道但保留任务卡（不归档） |
 | `delete` | R2 | 只能删除未启动、未合并、未归档的任务；已启动任务需终止/归档而非删除 |
 
-`update` 可改字段：标题、目标、模板、模式、角色、requirements、优先级、预算、模型路由；`startedAt` 已设置（配置冻结）后只能改 `title/priority`，其余字段返回 `PRECONDITION_FAILED` 式字段错误。`legacy` 卡不可更新或删除。
+`update` 可改字段：标题、目标、模板、模式、角色、requirements、优先级、预算、模型路由、`timeoutMs`/`deadlineAt`；`startedAt` 已设置（配置冻结）后只能改 `title/priority/timeoutMs/deadlineAt`（允许延长/清除时间约束，改后清除旧的 `timedOut*`/`deadlineMissed*` 标记并推回 `timeoutMs`/`deadlineAt` 校验），其余字段返回 `PRECONDITION_FAILED` 式字段错误。`legacy` 卡不可更新或删除。
 
 ### 依赖边动作与恒等约束
 
@@ -60,10 +61,10 @@
 
 ```text
 backlog        新建且依赖未满足，或未启动的普通任务
-ready_queued   依赖已全部合并，且未启动（排队原因：WIP 上限 / 暂停 / 预算）
+ready_queued   依赖已全部合并，且未启动（排队原因：WIP 上限 / 暂停 / 预算 / 已错过截止 deadline）
 running        已启动管道尚未产出 VALIDATE verdict（或失败）
 validating     校验中（VERDICT 未出且管道未归档）
-human_review   等人工确认：VALIDATE verdict=pass、HUMAN 有待决、管道 paused、health=blocked（R2 审批/决策等待）或合并冲突；可 accept_and_merge/archive 或处理审批
+human_review   等人工确认：VALIDATE verdict=pass、HUMAN 有待决、管道 paused（含任务超时被暂停）、health=blocked（R2 审批/决策等待）或合并冲突；可 accept_and_merge/archive 或处理审批
 archived       已合并（merged）或已归档（archived）；accept_and_merge 成功后管道终止也在此列
 ```
 
@@ -89,6 +90,16 @@ archived       已合并（merged）或已归档（archived）；accept_and_merg
 - WIP：`wipCount >= wipLimit` 时新任务排入 `ready_queued`（`queueReason:'wip_limit'`），任一任务合并/归档后 `promoteWorkspace` 自动按优先级续派。
 - 自动续派（`scheduleReconcile`，30ms 去抖，可按选项关闭 `autoReconcile:false`）：`accept_and_merge` / `archive` / `terminate` / 满额恢复后触发，只启动 `autopilot===true`、已排队或存在上游依赖的就绪任务。`promote_ready` 动作可供人类显式触发。
 
+### 时间约束与时间看门狗
+
+- **板级 `timePolicy`**（`configure` 部分合并，`status.timePolicy` / `spec.timePolicy` 暴露）：`defaultTimeoutMs`（新建任务未指定 `timeoutMs` 时继承，0 关闭）、`defaultDeadlineAt`（新建任务未指定 `deadlineAt` 时继承）、`deadlineAt`（自动托管整体截止：到点后不再启动任何任务，看门狗暂停活动管道并置 `timePaused=true`）、`pauseOnTimeout`（任务超时时是否暂停整块板，默认 `true`）。`status.time` 汇总 `{deadlineAt,deadlinePassed,remainingMs,overdue:[...],timedOut:[...]}`。
+- **任务级时间**：`create` 接受 `timeoutMs`（0–30 天，从实际 `startedAt` 起算）与 `deadlineAt`（ISO 时间戳或 `null`）；`status` 暴露 `timeoutMs/deadlineAt/timeoutDueAt/dueAt/remainingMs/overdue/overdueMs/timedOut/timedOutAt/timedOutDueAt/timedOutKind/deadlineMissedAt`。有效截止 `dueAt` 取 `deadlineAt` 与 `startedAt + timeoutMs` 中较早者（未启动任务只用 `deadlineAt`）；`overdue = now > dueAt` 且任务未合并/归档；`timedOutKind` 区分 `timeout` 与 `deadline`。
+- **EDF 调度**：`promoteWorkspace` 先按 `dueAt` 早→晚（无截止最后），再按优先级高→低、创建时间早→晚排序；WIP 有空位时优先启动最早到期任务。暂停/超期状态下未启动任务排队原因记为 `deadline`（区别于 `wip_limit`/`paused`/`budget`）。
+- **启动闸门**：`beginStart` 在会话已存在、依赖检查之后检查板级截止与任务截止；已过截止时人工 `start` 返回 `PRECONDITION_FAILED`（错误消息含 `autopilot deadline … has passed` 或 `task deadline … has passed`），自动续派仅排队为 `deadline`，超期任务写 `deadlineMissedAt` 并记一次 `deadline_missed` 事件，绝不启动；实际启动时清除旧的 `timedOut*/deadlineMissed*` 标记。
+- **看门狗**：`createBoardProviders` 在 `autoReconcile` 未关闭且 `watchdog !== false` 时启动 `setInterval`（`options.watchdogIntervalMs`，默认 1000ms，最小 20ms，unref），仅扫描存在时间配置/超期标记的板并调用 `enforceTimeConstraintsUnlocked`；也可显式调用板动作 `enforce_time`。对未启动超期任务置 `deadlineMissedAt`、排队 `deadline`、记 `deadline_missed`；对已启动超期任务置 `timedOutAt/timedOutDueAt/timedOutKind`、以 `control.action(session,'pause',{reason:'task time budget exceeded (due <iso>)',interrupt:true})` 中断其管道并记 `task_timed_out`；板级截止到点时暂停所有活动管道、置 `paused/pausedBy:'auto'/timePaused:true` 并记 `board_deadline_missed`；`pauseOnTimeout` 为真时任务超时同时暂停板。三类事件按 `key` 去重（`deadline_missed:<taskId>:<dueAt>`、`task_timed_out:<taskId>:<dueAt>`、`board_deadline_missed:<deadlineAt>`），并回流元编排器。`dispose()` 清除看门狗定时器。
+- **恢复闸门**：`resume_all` 在预算越界之外，若板级截止已过或仍存在超期活跃任务（`time.overdue` 非空）则拒绝并返回 `details.overdue`；人工需先延长/清除 `timeoutMs`/`deadlineAt`/`timePolicy.deadlineAt`（已启动任务允许 `update` 时间字段）或归档超期任务，再 `resume_all`；恢复成功清除 `timePaused`。`autoPauseUnlocked`（预算）、`pause_all`、`emergency_stop_all` 清除 `timePaused`，避免与预算/人工暂停混淆。
+- **元编排器提示**：`orchestratorPrompt` 注入当前 `Time policy: <json>`，说明任务按 EDF 调度、可直接在任务卡设置 `timeoutMs`/`deadlineAt`；提示词要求创建计划时考虑板级截止。此约束是**可停止/可标记/可恢复**的工程保证：超时后立即暂停管道并阻断续派；已发出的单个模型轮次仍由运行时中断/暂停语义处理，不承诺在途推理在墙钟毫秒级被强杀。
+
 ## 5. 并发与持久化
 
 - 所有板级写动作在 `control` 的互斥锁内执行（`lock: 'workspace:<id>'` 语义），并发启动不会超卖 WIP 或重复启动同一任务。
@@ -107,20 +118,21 @@ Workspace board  [ws-1 ▾]  WIP 1/3 · Cost budget 0.5/2 · Fresh token budget 
 plan banner: [pending] Orchestrator plan awaiting approval: 4 task cards · 5 dependencies
              [Tasks 4 · Dependencies 5 · Max parallelism 2 · Critical path A → B → C] [Dismiss] [Approve & start]
              [Risks …] [gate note]        (approved / auto_started / planning / dismissed 同理)
-paused banner / budget-exceeded banner
+paused / time-paused / budget-exceeded banner
 lanes: backlog(1) │ ready_queued(0) │ running(1) │ validating(0) │ human_review(0) │ archived(2)
-gantt: task rows + 5-stage timeline bars + dependency SVG arrows + now line + critical path
+gantt: task rows + 5-stage timeline bars + dependency SVG arrows + deadline markers + now line + critical path
 drawers: Orchestrator · Handoff contract
 ```
 
 - **面板视图与视图条**：全局面板仍是 `Workspace board` | `Task lanes` 两条顶层视图；任务板内部再分 `Lanes`（六列任务板）与 `Gantt`（时间线 DAG），由 `[data-pm-board-view="lanes"|"gantt"]` 切换并保留 `aria-pressed`。`[data-pm-orchestrator-open]` 打开元编排抽屉。切换只改本地状态，不丢已选工作区、展开详情或缩放/关键路径开关。
 - **计划横幅**（`[data-pm-board-plan=<status>]`，`status ∈ planning|pending|approved|auto_started|dismissed`）：`planning` 显示「Orchestrator is decomposing the goal…」；`pending` 显示 `Orchestrator plan awaiting approval: {tasks} task cards · {edges} dependencies`、摘要 chip（`Tasks N · Dependencies M · Max parallelism K · Critical path …`）、风险列表、人工闸门说明，以及 `[data-pm-board-dismiss]` 与 `[data-pm-board-approve]`；`approved` / `auto_started` 显示对应文案与摘要；`dismissed` 只显示已驳回。批准/驳回分别调用 `approve_plan` / `dismiss_plan`，成功后 `board.planApprovedMsg` / `board.planDismissedMsg` 并整板刷新。等待审批时卡片尚未启动，批准后首波按 WIP/预算/依赖启动。
-- **Lanes 六列**：`backlog` / `ready_queued` / `running` / `validating` / `human_review` / `archived` 计数与卡片；卡片带状态 chip、legacy 标记、排队原因、合并/归档、worktree 分支/状态、冲突文件、VALIDATE 契约、优先级与模型路由；动作 `start` / `accept_and_merge`（humanOnly）/ `archive` / `terminate` / `delete`，`Details` 展开内联详情（目标、创建者、估算、上游/下游、工作树、冲突文件、`validateContract`）。已有管道派生只读 legacy 卡；元编排会话及其历史会话永不作为 legacy 卡出现。
+- **Lanes 六列**：`backlog` / `ready_queued` / `running` / `validating` / `human_review` / `archived` 计数与卡片；卡片带状态 chip、legacy 标记、排队原因（`wip_limit` / `paused` / `budget` / `deadline`）、合并/归档、worktree 分支/状态、冲突文件、VALIDATE 契约、优先级与模型路由；时间相关 chip：截止 `[data-pm-task-deadline=<dueAt>][data-pm-task-overdue="true|false"]`（显示 `⏱ MM-DD HH:MM`，超期标 `Overdue` 并带错误色）、超时 `[data-pm-task-timed-out="1"]`；动作 `start` / `accept_and_merge`（humanOnly）/ `archive` / `terminate` / `delete`，`Details` 展开内联详情（目标、创建者、估算、时间行 `[data-pm-task-time]` 含 dueAt/timeout/overdue/timedOut/deadlineMissed、上游/下游、工作树、冲突文件、`validateContract`）。已有管道派生只读 legacy 卡；元编排会话及其历史会话永不作为 legacy 卡出现。
+- **时间暂停横幅**：板因时间约束暂停时暂停横幅带 `data-pm-board-time-paused="1"` 并显示任务/板级截止原因；预算超限或人工暂停时该属性为 `"0"`，恢复后清除。
 - **依赖边条**：边列表 `from → to` + `Lock/Unlock` + `×`；锁标记 `human` / `meta_orchestrator`；`×` 删除边并刷新；与契约抽屉共用 `hub.update`/`delete`。
-- **构造与设置**：`New task` 表单（标题/目标必填，优先级、模板、模式、依赖多选）；`Settings` 表单含 WIP 上限、`maxCost`、`maxFreshTokens`、`autopilot` 与元编排模型覆盖（`Provider` / `Model` / `Reasoning` 输入，占位提示「继承默认」；从 `metaOrchestrator.overrideModel` 预填）。保存调用 `configure {wipLimit, workspaceBudget, autopilot, metaOrchestratorModel}`；`provider` 与 `model` 均非空才发送 `{provider, model, reasoningEffort?}`，否则发送 `null` 清除覆盖、回退 profile 默认路由。`Pause all` / `Resume all` 单击；`Emergency stop` 两段确认（先 `Emergency stop`，变 `Confirm stop` 再点才发 `emergency_stop_all`）。
+- **构造与设置**：`New task` 表单（标题/目标必填，优先级、模板、模式、时间约束 `[data-pm-board-input="timeoutMs"]`（毫秒，留空继承）与 `[data-pm-board-input="deadlineAt"]`（ISO 时间戳，留空继承）、依赖多选）；`Settings` 表单含 WIP 上限、`maxCost`、`maxFreshTokens`、`autopilot`、时间策略行 `[data-pm-board-settings-time]`（`defaultTimeoutMs`、`defaultDeadlineAt`、`deadlineAt`、`pauseOnTimeout`）与元编排模型覆盖（`Provider` / `Model` / `Reasoning` 输入，占位提示「继承默认」；从 `metaOrchestrator.overrideModel` 预填）。保存调用 `configure {wipLimit, workspaceBudget, autopilot, timePolicy, metaOrchestratorModel}`；`provider` 与 `model` 均非空才发送 `{provider, model, reasoningEffort?}`，否则发送 `null` 清除覆盖、回退 profile 默认路由。`Pause all` / `Resume all` 单击；`Emergency stop` 两段确认（先 `Emergency stop`，变 `Confirm stop` 再点才发 `emergency_stop_all`）。
 - **Gantt 视图**（`[data-pm-gantt="true"]`，空态 `[data-pm-gantt="empty"]`）：
-  - 布局由纯函数 `boardDagLayout(cards, edges)` + `ganttLayout(...)` 计算：Kahn 拓扑分层、优先级高→低/创建时间早→晚/ID 升序稳定排序；权重 `estimate > 0 ? estimate : 1`；关键路径 = 最长加权路径（`criticalPath{taskIds,totalWeight,length}`），最大并行度来自同层任务数。时间轴覆盖最早 `startedAt` 至 `max(now, validation.at, mergedAt, archivedAt)`。
-  - 已启动任务绘制 `[data-pm-gantt-bar=<taskId>]`，恒分 5 段 `[data-pm-gantt-seg=orchestrate|execute|validate|human|archived]`（阶段边界由 `startedAt`/`validation.at`/`mergedAt`/`archivedAt`/now 推导，宽度按比例）；未启动任务绘制虚线槽 `[data-pm-gantt-slot=<taskId>][data-pm-gantt-slot-level]`（对齐前驱末端 + 16px 或 0，按拓扑层排布）。行 `[data-pm-gantt-row=<taskId>][data-pm-gantt-column][data-pm-gantt-started][data-pm-gantt-critical]` 显示标题、列 dot/名称、模型路由 chip、分支 chip、关键路径徽章；点击未启动行展/收详情，已启动行沿用 `onOpenTask` 钉住根会话下钻到五阶段面板。
+  - 布局由纯函数 `boardDagLayout(cards, edges)` + `ganttLayout(...)` 计算：Kahn 拓扑分层、优先级高→低/创建时间早→晚/ID 升序稳定排序；权重 `estimate > 0 ? estimate : 1`；关键路径 = 最长加权路径（`criticalPath{taskIds,totalWeight,length}`），最大并行度来自同层任务数。时间轴覆盖最早 `startedAt`、所有 `dueAt`（任务截止/超时）至 `max(now, validation.at, mergedAt, archivedAt)`。
+  - 已启动任务绘制 `[data-pm-gantt-bar=<taskId>]`，恒分 5 段 `[data-pm-gantt-seg=orchestrate|execute|validate|human|archived]`（阶段边界由 `startedAt`/`validation.at`/`mergedAt`/`archivedAt`/now 推导，宽度按比例）；未启动任务绘制虚线槽 `[data-pm-gantt-slot=<taskId>][data-pm-gantt-slot-level]`（对齐前驱末端 + 16px 或 0，按拓扑层排布）。有 `dueAt` 的任务绘制绝对定位的虚线截止标记 `[data-pm-gantt-deadline=<taskId>][data-pm-gantt-overdue="true|false"]`（超期为错误色，`<title>` 显示 `Deadline …` / `Overdue …`），行标签在超期时显示 `[data-pm-gantt-overdue-badge]`。行 `[data-pm-gantt-row=<taskId>][data-pm-gantt-column][data-pm-gantt-started][data-pm-gantt-critical]` 显示标题、列 dot/名称、模型路由 chip、分支 chip、关键路径徽章；点击未启动行展/收详情，已启动行沿用 `onOpenTask` 钉住根会话下钻到五阶段面板。
   - 依赖边绘制为带圆角的 SVG 正交箭头（`[data-pm-gantt-edge=<edgeId>]` 带 `data-pm-gantt-edge-from/to/critical/locked/selected`、子元素 `.pmv2-gantt-edge-hit` / `.pmv2-gantt-edge-path` / `.pmv2-gantt-arrowhead`）；`<title>` 为 `from → to · 契约摘要或 ganttNoDeps · 锁定状态 · 提示`。点击命中路径打开契约抽屉。关键边仅在关键路径开关打开且两端均在关键路径集合时加粗高亮。
   - 对已启动行拖拽尾柄 `[data-pm-gantt-tail=<taskId>]` 到另一任务行 `[data-pm-gantt-row]`：若已存在同向边则删除该边（`board.ganttUnlinked`），否则创建 `dsh/task_edge`（空 `handoffContract`，`board.ganttLinked`）；drop 后刷新板。
   - 工具栏：`[data-pm-gantt-zoombar]` 中 `[data-pm-gantt-zoom="compact"|"fine"]` 切换 46px/560px 与 54px/900px 布局；`[data-pm-gantt-critical-toggle]` 默认关闭，打开后高亮关键路径行与边；`[data-pm-gantt-locate]` 把滚动容器定位到当前时刻（`nowX - 160`）；`[data-pm-gantt-critical-path]` 显示 `Critical path: A → B → …`（为空时 `No critical path`）；`[data-pm-gantt-now]` 与 `[data-pm-gantt-nowlabel]` 标出当前时刻，`[data-pm-gantt-timeline]` 是时间线标题。Gantt 画布在 `.pmv2-gantt-scroll` 容器内横向滚动，页面本身不横向溢出；1440×900 下 `overflowX=0`。
@@ -130,10 +142,11 @@ drawers: Orchestrator · Handoff contract
 
 ## 7. 验证
 
-- `tests/pm.workspace-board.test.mjs`（**51/51**，B01–B50）：对象/动作 schema、DAG 环与重复拒绝、契约传播与锁定、worktree 隔离与合并冲突、共享回退、WIP/自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡与历史元编排会话排除、持久化/并发幂等、Phase 2 元编排（`dagMetrics`/`criticalPath`/`orchestratorRoute`、配置覆盖与绑定、`request_plan`、计划 DAG/环守卫、`submit_plan` 锁边与空契约拒绝及 `validateContract` 同步、`pending→approve`/autopilot 自动启动、WIP/优先级与 `accept_and_merge` 自动续派、`dismiss`/新计划作用域、orchestrator 用量/预算/重置、`launch_failed`/`validation_failed`/`rework_needed`/`merge_conflict` 事件与去重）。
-- `tests/pm.client.test.mjs`（**537/537**）：Phase 1 K290–K305 覆盖视图条/六列/卡片/详情/开始与合并/设置/新建任务+依赖边/校验/暂停恢复急停/横幅/边锁/离线空态/仅 token CSS/钉住下钻/未启动展开；Phase 2 K306–K312b 覆盖双视图切换、Gantt 行/五段时间条/虚线槽/尾柄/时间线/now 线/路由与分支（K307）、fine 缩放 54px 与 locate（K307b）、关键路径行与边高亮及计数（K307c）、展开/收起与视图状态保留（K307d/e）、契约抽屉打开/预填含 `spec.handoffContract`（K308/K308g）/保存/锁定禁用/解锁/删除/关闭（K308b–f）、未绑定编排抽屉与空目标拒绝（K309）、`request_plan` 调用与目标清空（K309c）、pending 横幅文本/摘要/风险/事件/状态/路由（K310）、驳回与批准调用（K310b）、抽屉关闭（K310c）、设置覆盖预填与保存（K311/K311b/K311c 含清空为 `null`）、Gantt 拖尾建边（K312）与删边（K312b）。
-- 全量：`node scripts/run-tests.mjs` → **21/21 套件、1,529 项检查**（client 537、pipeline 292、workspace-board 51、site 30 等）；`site/index.html` 与 `tests/pm.site.test.mjs` S22 的统计口径同步更新（1,529 / Client & controls 607 / Other suites 317）。
+- `tests/pm.workspace-board.test.mjs`（**59/59**，B01–B58）：对象/动作 schema、DAG 环与重复拒绝、契约传播与锁定、worktree 隔离与合并冲突、共享回退、WIP/自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡与历史元编排会话排除、持久化/并发幂等、Phase 2 元编排（`dagMetrics`/`criticalPath`/`orchestratorRoute`、配置覆盖与绑定、`request_plan`、计划 DAG/环守卫、`submit_plan` 锁边与空契约拒绝及 `validateContract` 同步、`pending→approve`/autopilot 自动启动、WIP/优先级与 `accept_and_merge` 自动续派、`dismiss`/新计划作用域、orchestrator 用量/预算/重置、`launch_failed`/`validation_failed`/`rework_needed`/`merge_conflict` 事件与去重）。Phase 2.1 时间约束（B51–B58）：任务/板级时间字段继承与校验（非法超时/时间戳拒绝、创建继承 `defaultTimeoutMs`/`defaultDeadlineAt`、`configure` 合并 `timePolicy`）、EDF 先于优先级调度、超期未启动任务不启动且排队 `deadline`、人工 `start` 返回 `PRECONDITION_FAILED`、`enforce_time`/看门狗对运行中任务置 `timedOut*` 并 `pause(interrupt:true)`、`pauseOnTimeout` 暂停整板、板级 `deadlineAt` 中断活动管道并阻断恢复、事件 `deadline_missed`/`task_timed_out`/`board_deadline_missed` 及去重、`resume_all` 超期拒绝与延长/清除时间后恢复并清除 `timePaused`、`submit_plan` 时间风险。
+- `tests/pm.client.test.mjs`（**543/543**）：Phase 1 K290–K305 覆盖视图条/六列/卡片/详情/开始与合并/设置/新建任务+依赖边/校验/暂停恢复急停/横幅/边锁/离线空态/仅 token CSS/钉住下钻/未启动展开；Phase 2 K306–K313f 覆盖双视图切换、Gantt 行/五段时间条/虚线槽/尾柄/时间线/now 线/路由与分支（K307）、fine 缩放 54px 与 locate（K307b）、关键路径行与边高亮及计数（K307c）、展开/收起与视图状态保留（K307d/e）、契约抽屉打开/预填含 `spec.handoffContract`（K308/K308g）/保存/锁定禁用/解锁/删除/关闭（K308b–f）、未绑定编排抽屉与空目标拒绝（K309）、`request_plan` 调用与目标清空（K309c）、pending 横幅文本/摘要/风险/事件/状态/路由（K310）、驳回与批准调用（K310b）、抽屉关闭（K310c）、设置覆盖预填与保存（K311/K311b/K311c 含清空为 `null`）、Gantt 拖尾建边（K312）与删边（K312b）。Phase 2.1 时间界面（K313–K313f）：卡片截止/超期/超时 chip、`deadline` 排队标签与详情时间行（K313）、设置预填与 `timePolicy` 保存（K313b）、`configure` 回读（K313c）、空白时间输入不发送（K313d）、新建任务 `timeoutMs`/`deadlineAt` 进入 spec（K313e）、Gantt 截止标记/超期徽章/`timePaused` 横幅（K313f）。
+- 全量：`node scripts/run-tests.mjs` → **21/21 套件、1,543 项检查**（client 543、pipeline 292、workspace-board 59、site 30 等）；`site/index.html` 与 `tests/pm.site.test.mjs` S22 的统计口径同步更新（1,543 / Client & controls 613 / Other suites 325）。
 - 线上 DSH Web（`/pm/status` 35 类对象，含 `dsh/workspace_board|task_card|task_edge`）Chromium 实测：1440×900 下选中 `PM E2E`（临时验证工作区 `/tmp/pm-phase2-e2e`，路由覆盖 `opencode-go-2/deepseek-v4.1-flash`，验证后已清理），由真实元编排器根据复合适配目标（两个独立并行模块 + 组合模块 + E2E，4 卡 5 边）生成计划：待批准横幅显示 4 卡/5 依赖、摘要 `Tasks 4 · Dependencies 5 · Max parallelism 2 · Critical path …`；点击 `Approve & start` 后状态转 `approved`、首波两卡启动并依次经 EXECUTE/VALIDATE/HUMAN 验收合并、下游续派，最终进入归档；Gantt 显示行/时间条/槽/5 条边，关键路径开关命中 3 行与 3 边，契约抽屉对锁定边正确预填交付物/接口/验收并显示 `Locked by meta_orchestrator`，元编排抽屉显示真实状态/路由/会话/目标/计划/事件；旧元编排会话不再显示为 legacy 卡（legacyCount 0）；Lanes 六列、设置、新建/暂停/恢复/急停、离线空态与移动宽度布局沿用 Phase 1 实测。
+- Phase 2.1 时间约束线上实测（临时工作区 `PM Time E2E` / `/tmp/pm-time-e2e`，验证后已删除）：创建任务 A（`timeoutMs:6000`，direct）与任务 B（`deadlineAt` 已过，priority 9）；人工 `start` B 返回 `PRECONDITION_FAILED`（`task deadline … has passed`），A 启动后看门狗在 06:53:42.605Z 到期时将 `timedOutKind` 置 `timeout`、以 `interrupt:true` 暂停管道并把整板置 `paused/timePaused=true`，B 被记 `deadline_missed` 并排队为 `deadline`；事件 `task_timed_out` 与 `deadline_missed` 各一条。Lanes 卡片显示 `⏱ … · Overdue` / `Timed out` 与时间暂停横幅（`[data-pm-board-time-paused="1"]`），Gantt 两条 `[data-pm-gantt-deadline]` 截止标记均为 `Overdue` 且命中 2 个 `[data-pm-gantt-overdue-badge]`，设置表单四个时间字段与占位符正确。`resume_all` 先以 `tasks are overdue (…)` 拒绝并列出 `details.overdue`；通过 `update` 清除 A 的 `timeoutMs` 并置空 B 的 `deadlineAt` 后，超期/超时标记清除且 `resume_all` 恢复成功、`timePaused=false`；再次把 B 的截止改为过去时间后看门狗/`enforce_time` 识别到超期，事件按 key 去重不重复。实测后删除临时工作区、工作树与仓库，并清除持久化 board 状态，`/pm/status` 保持 4 个工作区/4 块板、无残留。
 - 线上限制说明：真实 R2 `recruit` 审批在 E2E 中由人工通过 `dsh/approval` 的 `question`（选推荐项）与 `tool`（批准）动作放行；`accept_and_merge` 由人工在面板/`pm` 面触发；`accept_and_merge` 要求主工作树无未提交改动，任务代理在隔离 worktree 提交（验证中曾出现代理跟随绝对路径写主仓库的隔离失败，已通过 `instructionFor`/`orchestratorPrompt` 强化隔离与相对路径约束并重载验证）。
 
 ## 9. 范围说明

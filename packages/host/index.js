@@ -449,6 +449,7 @@ export function createBus(ctx, options = {}) {
         ? undefined
         : options.workspaceBoardStateFile ?? (options.registryFile === null ? undefined : defaultBoardStateFile()),
       control: pipelines.control,
+      hub,
       modelRouting,
     })
     const providers = [
