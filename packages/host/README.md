@@ -178,7 +178,7 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 ### 客户端面板
 
-`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板默认打开**工作区任务板**（单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/四层紧凑卡/草稿编辑抽屉），点击已启动任务卡下钻到 **五阶段信息管道**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`，顶栏面包屑返回任务板）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
+`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板默认打开**工作区任务板**（单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/三段式紧凑卡（v3）/草稿编辑抽屉），点击已启动任务卡下钻到 **五阶段信息管道**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`，顶栏面包屑返回任务板）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
 
 ### Pack 注册表与签名
 
@@ -271,7 +271,7 @@ profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **21 套、1587 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **21 套、1598 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 21 套全跑，逐套打印一行摘要
@@ -281,7 +281,7 @@ node tests/pm.conformance.mjs         # 单套
 | 套件 | 检查数 | 覆盖 |
 |---|---|---|
 | `pm.conformance.mjs` | 79/79 | Core（C01–C11）、Intent（I01–I03）、Safety（S01/S02/S04/S06/S07/S09）、事件流、批处理与 saga、删除、视图、Hub 状态、指标，以及 Pack（P01–P03）、接管（T01–T03）、绑定（G01–G04）、MCP（X01–X02）、遥测（N01）、kind 一致性（K01–K02）、UI 控制面（U01–U17）、Web 服务晚挂载（U06b） |
-| `pm.client.test.mjs` | 580/580 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/模板预览、模型策略编辑徽章与目录对齐/一键填入/应用到全部、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断、交互体验（偏好持久化与损坏回退/重挂恢复、任务搜索与无匹配/键盘快捷、两段删除、Quick jump palette 分组/过滤/键盘/下钻/工作区跳转/失败态；2026-12 任务板精修：单行顶栏/可点击预算胶囊与预算抽屉、五条通高泳道+归档折叠、四层紧凑卡/清洗标题/去前缀短 ID/存量弱标签/分支成员消耗依赖行、DAG 端口 X-Ray、`···` 两段确认、草稿编辑抽屉、验收与冲突分支、面包屑返回，K321–K328） |
+| `pm.client.test.mjs` | 591/591 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、五阶段管道主界面与动作、共享聊天 dock、mention、时间轴、locale、抽屉、检视抽屉、剧本菜单、一键送去验证、成员卡末轮摘要、有界巡航开关、急停、分级提醒、任务状态条、泳道等宽切换、契约编辑入抽屉、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/模板预览、模型策略编辑徽章与目录对齐/一键填入/应用到全部、dock 转入泳道、视觉材质/会话色标/两行泳道头/动效开关/窄屏滚动、神经连线层/快照差分/Hover X-Ray/管道立交桥/微动效/预算插值/迷你雷达条、端口化锚点与总线路由/只画运行中活线/TOOLS 生命周期与健康度阈值对齐/管道未投递置顶/卡片单口径/门禁去重/短 ID、28px 走廊几何/相邻列缝 S 线/端口朝向/管道消息走廊光束/空闲双门控/统计时间独立槽/无上限文案/shell UUID 截断、交互体验（偏好持久化与损坏回退/重挂恢复、任务搜索与无匹配/键盘快捷、两段删除、Quick jump palette 分组/过滤/键盘/下钻/工作区跳转/失败态；2026-12 任务板精修：单行顶栏/可点击预算胶囊与预算抽屉、五条通高泳道+归档折叠、四层紧凑卡/清洗标题/去前缀短 ID/存量弱标签/分支成员消耗依赖行、DAG 端口 X-Ray、`···` 两段确认、草稿编辑抽屉、验收与冲突分支、面包屑返回，K321–K328；2026-12 卡片视觉精修 v3：三段式自适应卡片/按需动作栏/统一 20px 徽标与四段进度/SVG 三点菜单/圆形四态端口与 X-Ray/账本省略“新增”/Gantt 行 Token 复用与 46px 行高，K329–K331c） |
 | `pm.controls.test.mjs` | 75/75 | 注册表、desired/observed、动作队列、通道 401/403/owner、路由级鉴权（无 Peer 401、owner 200、非 owner 403、写动作未触达 Hub）、17 控件 apply/action |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |

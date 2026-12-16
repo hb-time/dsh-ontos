@@ -755,7 +755,7 @@ window.__ModuleLoader__.load({
       "board.loading": "Loading workspace board…",
       "board.offline": "Workspace board is unavailable: {message}",
       "board.noBoards": "No workspaces are registered yet.",
-      "board.start": "Start",
+      "board.start": "Start task",
       "board.accept": "Accept & merge",
       "board.archive": "Archive",
       "board.terminate": "Terminate",
@@ -944,11 +944,20 @@ window.__ModuleLoader__.load({
       "board.confirmDeleteTask": "Confirm delete task",
       "board.confirmActionHint": "Click the same action again to confirm; Esc cancels.",
       "board.activeMembers": "{count} active",
+      "board.activeCount": "{count} active",
+      "board.retired": "Retired",
+      "board.waitingMerge": "Waiting for “{title}” to merge",
+      "board.waitingDeps": "Waiting for dependencies to merge",
       "board.noIsolation": "No isolation",
       "board.legacyBadge": "Legacy",
       "board.dependencyCount": "Dep {count}",
       "board.blockingCount": "Blocks {count}",
       "board.openConflict": "View conflicts",
+      "board.openConflictFiles": "View conflicts ({count} files)",
+      "board.spendFresh": "fresh {tokens}",
+      "board.spendCacheRead": "cacheRead {tokens}",
+      "board.spendLegacy": "legacy {tokens}",
+      "board.dragPortHint": "Drag to another task to create a dependency",
       "board.conflictDrawerTitle": "Merge conflicts",
       "board.conflictDrawerHint": "Resolve these files in the task worktree before accepting.",
       "board.conflictNone": "No conflict files reported.",
@@ -1708,7 +1717,7 @@ window.__ModuleLoader__.load({
       "board.loading": "正在加载工作区看板…",
       "board.offline": "工作区看板不可用：{message}",
       "board.noBoards": "尚未注册任何工作区。",
-      "board.start": "启动",
+      "board.start": "启动任务",
       "board.accept": "验收并合并",
       "board.archive": "归档",
       "board.terminate": "终止",
@@ -1897,11 +1906,20 @@ window.__ModuleLoader__.load({
       "board.confirmDeleteTask": "确认删除任务",
       "board.confirmActionHint": "再次点击同一操作以确认；按 Esc 取消。",
       "board.activeMembers": "{count} 成员",
+      "board.activeCount": "{count} 活跃",
+      "board.retired": "已退役",
+      "board.waitingMerge": "等待「{title}」合并",
+      "board.waitingDeps": "等待前置任务合并",
       "board.noIsolation": "无隔离",
       "board.legacyBadge": "存量",
       "board.dependencyCount": "依赖 {count}",
       "board.blockingCount": "阻塞 {count}",
       "board.openConflict": "查看冲突",
+      "board.openConflictFiles": "查看冲突 ({count} 文件)",
+      "board.spendFresh": "fresh {tokens}",
+      "board.spendCacheRead": "cacheRead {tokens}",
+      "board.spendLegacy": "legacy {tokens}",
+      "board.dragPortHint": "拖至目标任务建立依赖",
       "board.conflictDrawerTitle": "合并冲突",
       "board.conflictDrawerHint": "请先在任务 worktree 中解决以下文件冲突，再验收合并。",
       "board.conflictNone": "未报告冲突文件。",
@@ -1998,8 +2016,19 @@ window.__ModuleLoader__.load({
       const branch = asText(asRecord(asRecord(asRecord(status).worktree)).branch)
       if (branch === undefined) return t('board.noIsolation')
       const match = branch.match(/^pm\/task-([a-zA-Z0-9]+)/)
-      if (match !== null) return `pm/task-${match[1].slice(0, 4)}`
+      if (match !== null) return `task-${match[1].slice(0, 6)}`
       return branch.length > 20 ? `${branch.slice(0, 20)}…` : branch
+    }
+    function cardIsolationOf(status, t) {
+      const worktree = asRecord(asRecord(status).worktree)
+      const mode = asText(worktree.mode)
+      const branch = asText(worktree.branch)
+      const isolated = mode !== 'shared_fallback' && mode !== 'none' && branch !== undefined
+      return {
+        branch: branch ?? null,
+        noIsolation: !isolated,
+        badge: isolated ? `⎇ ${shortBranchOf(status, t)}` : `⚠ ${t('board.noIsolation')}`,
+      }
     }
     function stageTextOf(status, t) {
       const record = asRecord(status)
@@ -2025,15 +2054,109 @@ window.__ModuleLoader__.load({
     function conflictFilesOf(status) {
       return asArray(asRecord(asRecord(asRecord(status).worktree)).conflictFiles).map(item => String(item)).filter(Boolean)
     }
-    function cardSpendTextOf(status, t) {
+    const CARD_STAGE_ORDER = ['ORCHESTRATE', 'EXECUTE', 'VALIDATE', 'HUMAN']
+    const CARD_STAGE_LABEL_KEYS = {
+      ORCHESTRATE: 'board.stageOrchestrate',
+      EXECUTE: 'board.stageExecute',
+      VALIDATE: 'board.stageValidate',
+      HUMAN: 'board.stageHuman',
+    }
+    function cardRunBadgeOf(status, t) {
+      const record = asRecord(status)
+      const column = asText(record.column) ?? 'backlog'
+      const started = asText(record.sessionId) !== undefined
+      const merged = record.merged === true
+      const archived = record.archived === true
+      const members = activeMembersOf(record)
+      if (merged || archived || (started && members <= 0)) {
+        return { tone: 'retired', text: t('board.retired'), stage: 'RETIRED', members }
+      }
+      const active = asText(record.activeStage)
+      const stage = active ?? (column === 'running' ? 'EXECUTE' : column === 'validating' ? 'VALIDATE' : column === 'human_review' ? 'HUMAN' : undefined)
+      if (stage === undefined || CARD_STAGE_LABEL_KEYS[stage] === undefined) {
+        return { tone: 'idle', text: t('board.idle'), stage: 'IDLE', members }
+      }
+      const label = t(CARD_STAGE_LABEL_KEYS[stage])
+      if (stage === 'VALIDATE' || stage === 'HUMAN') {
+        const rawRound = Number(asRecord(record.validation).round)
+        const round = Number.isFinite(rawRound) && rawRound > 0 ? Math.floor(rawRound) : 1
+        return { tone: stage.toLowerCase(), text: `${label} · R${round}`, stage, members }
+      }
+      return { tone: stage.toLowerCase(), text: `${label} · ${t('board.activeCount', { count: String(members) })}`, stage, members }
+    }
+    function cardStageProgressOf(status) {
+      const record = asRecord(status)
+      const column = asText(record.column) ?? 'backlog'
+      const archived = record.archived === true || record.merged === true || column === 'archived'
+      const active = asText(record.activeStage)
+      const stateMap = asRecord(record.stageStates)
+      const derivedActive = active ?? (column === 'running' ? 'EXECUTE' : column === 'validating' ? 'VALIDATE' : column === 'human_review' ? 'HUMAN' : undefined)
+      const activeIndex = derivedActive === undefined ? -1 : CARD_STAGE_ORDER.indexOf(derivedActive)
+      return CARD_STAGE_ORDER.map((stage, index) => {
+        if (archived) return { stage, state: 'done' }
+        const rawEntry = stateMap[stage]
+        const raw = asText(rawEntry) ?? asText(asRecord(rawEntry).state)
+        let state
+        if (raw === 'done' || raw === 'completed' || raw === 'passed') state = 'done'
+        else if (raw === 'running' || raw === 'active' || raw === 'waiting') state = 'active'
+        else state = activeIndex >= 0 ? (index < activeIndex ? 'done' : index === activeIndex ? 'active' : 'future') : 'future'
+        return { stage, state }
+      })
+    }
+    function cardSpendInfoOf(status, t) {
       const record = asRecord(status)
       const b = asRecord(record.pipelineBudget)
       const costUsed = Math.max(0, Number(b.costUsed) || 0)
       const freshUsed = Math.max(0, Number(b.freshTokensUsed) || 0)
+      const cacheRead = Math.max(0, Number(b.cacheReadTokensUsed) || 0)
+      const legacyTokens = Math.max(0, Number(b.legacyTokensUsed) || 0)
       const incomplete = b.costIncomplete === true
-      if (costUsed <= 0 && freshUsed <= 0 && !incomplete) return ''
+      if (costUsed <= 0 && freshUsed <= 0 && !incomplete) {
+        return { text: '', costText: '', tokenText: '', tooltip: '', costUsed, freshUsed, cacheRead, legacyTokens }
+      }
       const cost = incomplete && costUsed <= 0 ? t('board.unpriced') : `$${formatMoney(costUsed)}${incomplete ? '*' : ''}`
-      return freshUsed > 0 ? `${cost} · ${t('board.freshUsed', { tokens: formatCompact(freshUsed) })}` : cost
+      const tokenText = freshUsed > 0 ? formatCompact(freshUsed) : ''
+      const text = tokenText === '' ? cost : `${cost} · ${tokenText}`
+      const tooltip = [
+        t('board.spendFresh', { tokens: formatCompact(freshUsed) }),
+        t('board.spendCacheRead', { tokens: formatCompact(cacheRead) }),
+        t('board.spendLegacy', { tokens: formatCompact(legacyTokens) }),
+      ].join(' · ')
+      return { text, costText: cost, tokenText, tooltip, costUsed, freshUsed, cacheRead, legacyTokens }
+    }
+    function cardSpendTextOf(status, t) {
+      return cardSpendInfoOf(status, t).text
+    }
+    function cardBlockingOf(status) {
+      const record = asRecord(status)
+      const upstream = asArray(record.upstream)
+      if (record.depsReady === false) {
+        const pending = upstream.filter(entry => asRecord(entry).done !== true)
+        return pending.length > 0 ? pending : upstream
+      }
+      return upstream.filter(entry => asRecord(entry).done === false)
+    }
+    function linkCreatesCycle(edges, fromTaskId, toTaskId) {
+      if (fromTaskId === '' || toTaskId === '' || fromTaskId === toTaskId) return true
+      const adjacency = new Map()
+      for (const edge of asArray(edges)) {
+        const status = asRecord(asRecord(edge).status)
+        const from = asText(status.fromTaskId) ?? ''
+        const to = asText(status.toTaskId) ?? ''
+        if (from === '' || to === '') continue
+        if (!adjacency.has(from)) adjacency.set(from, [])
+        adjacency.get(from).push(to)
+      }
+      const seen = new Set([toTaskId])
+      const queue = [toTaskId]
+      while (queue.length > 0) {
+        const current = queue.shift()
+        for (const next of adjacency.get(current) ?? []) {
+          if (next === fromTaskId) return true
+          if (!seen.has(next)) { seen.add(next); queue.push(next) }
+        }
+      }
+      return false
     }
 
     function serviceOf(ctx, name) {
@@ -3455,33 +3578,38 @@ window.__ModuleLoader__.load({
 .pmv2-gantt { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .pmv2-gantt-scroll { position: relative; flex: 1 1 auto; overflow: auto; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-lg, 12px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); }
 .pmv2-gantt-canvas { position: relative; min-width: 100%; }
-.pmv2-gantt-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; border-bottom: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); cursor: pointer; }
+.pmv2-gantt-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding-top: 10px; box-sizing: border-box; border-bottom: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); cursor: pointer; }
 .pmv2-gantt-row:hover { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
 .pmv2-gantt-row[data-pm-gantt-critical="true"] .pmv2-gantt-rowtitle { color: var(--dsw-alias-state-warn-primary); }
-.pmv2-gantt-label { position: sticky; left: 0; z-index: 3; display: flex; flex-direction: column; gap: 1px; justify-content: center; height: 100%; padding: 0 8px; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); border-right: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); box-sizing: border-box; overflow: hidden; }
-.pmv2-gantt-rowtitle { font-size: 11px; font-weight: 600; color: var(--ink-primary, var(--dsw-alias-label-primary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pmv2-gantt-rowmeta { display: flex; align-items: center; gap: 3px; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); white-space: nowrap; overflow: hidden; }
-.pmv2-gantt-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
-.pmv2-gantt-dot--human_review, .pmv2-gantt-dot--validating { background: var(--dsw-alias-state-warn-primary); }
-.pmv2-gantt-dot--archived { background: var(--border-strong, var(--dsw-alias-border-l2)); }
-.pmv2-gantt-dot--backlog, .pmv2-gantt-dot--ready_queued { background: var(--border-strong, var(--dsw-alias-border-l2)); }
-.pmv2-gantt-dot--running { background: var(--dsw-alias-state-success-primary); }
-.pmv2-gantt-bar { position: absolute; top: 50%; transform: translateY(-50%); height: 20px; display: flex; overflow: hidden; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); cursor: pointer; box-sizing: border-box; }
+.pmv2-gantt-label { position: sticky; left: 0; z-index: 3; display: flex; flex-direction: column; gap: 1px; justify-content: center; height: 36px; max-height: 36px; padding: 0 8px; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); border-right: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); box-sizing: border-box; overflow: hidden; }
+.pmv2-gantt-rowtitle { font-size: 11px; font-weight: 600; line-height: 1.25; color: var(--ink-primary, var(--dsw-alias-label-primary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pmv2-gantt-rowmeta { display: flex; align-items: center; gap: 3px; min-height: 16px; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); white-space: nowrap; overflow: hidden; }
+.pmv2-gantt-rowmeta .pmv2-board-badge { height: 16px; padding: 0 4px; border-radius: 4px; font-size: 9px; }
+.pmv2-gantt-rowmeta .pmv2-board-cardledger { margin-left: auto; padding-left: 4px; font-size: 9px; }
+.pmv2-gantt-progress { flex: 0 0 2px; height: 2px; margin-top: 1px; }
+.pmv2-gantt-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); box-sizing: border-box; flex: 0 0 auto; }
+.pmv2-gantt-dot--running { background: rgb(107, 115, 232); box-shadow: 0 0 0 2px rgba(107, 115, 232, 0.16); animation: pmv2-status-pulse 1.8s ease-in-out infinite; }
+.pmv2-gantt-dot--validating { background: rgb(52, 211, 153); animation: pmv2-status-pulse 2.4s ease-in-out infinite; }
+.pmv2-gantt-dot--human_review { background: rgb(251, 191, 36); animation: pmv2-status-pulse 2.6s ease-in-out infinite; }
+.pmv2-gantt-dot--backlog, .pmv2-gantt-dot--ready_queued { background: transparent; box-shadow: inset 0 0 0 1.5px rgb(75, 85, 99); }
+.pmv2-gantt-dot--archived { width: auto; height: auto; border-radius: 0; background: transparent; box-shadow: none; color: rgb(107, 114, 128); font-size: 11px; line-height: 1; }
+.pmv2-gantt-row[data-pm-gantt-column="archived"] .pmv2-gantt-rowtitle { color: rgb(156, 163, 175); }
+.pmv2-gantt-bar { position: absolute; top: calc(50% + 5px); transform: translateY(-50%); height: 20px; display: flex; overflow: hidden; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); cursor: pointer; box-sizing: border-box; }
 .pmv2-gantt-bar:hover { border-color: var(--border-hover, var(--dsw-alias-border-l2)); }
 .pmv2-gantt-row[data-pm-gantt-critical="true"] .pmv2-gantt-bar { border-color: var(--dsw-alias-state-warn-primary); box-shadow: 0 0 0 1px var(--dsw-alias-state-warn-primary); }
 .pmv2-gantt-seg { height: 100%; min-width: 1px; }
-.pmv2-gantt-seg--orchestrate { background: var(--dsw-alias-state-info-primary, var(--dsw-alias-brand-primary)); }
-.pmv2-gantt-seg--execute { background: var(--dsw-alias-state-success-primary); }
-.pmv2-gantt-seg--validate { background: var(--dsw-alias-state-warn-primary); }
-.pmv2-gantt-seg--human { background: var(--dsw-alias-state-error-primary); }
-.pmv2-gantt-seg--archived { background: var(--border-strong, var(--dsw-alias-border-l2)); }
-.pmv2-gantt-slot { position: absolute; top: 50%; transform: translateY(-50%); height: 18px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px dashed var(--border-strong, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font-size: 9.5px; white-space: nowrap; cursor: pointer; box-sizing: border-box; }
+.pmv2-gantt-seg--orchestrate { background: rgb(107, 115, 232); }
+.pmv2-gantt-seg--execute { background: rgb(56, 189, 248); }
+.pmv2-gantt-seg--validate { background: rgb(52, 211, 153); }
+.pmv2-gantt-seg--human { background: rgb(251, 191, 36); }
+.pmv2-gantt-seg--archived { background: rgb(107, 114, 128); }
+.pmv2-gantt-slot { position: absolute; top: calc(50% + 5px); transform: translateY(-50%); height: 18px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px dashed var(--border-strong, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font-size: 9.5px; white-space: nowrap; cursor: pointer; box-sizing: border-box; }
 .pmv2-gantt-row[data-pm-gantt-critical="true"] .pmv2-gantt-slot { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
 .pmv2-gantt-nowline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--dsw-alias-state-error-primary); pointer-events: none; z-index: 2; }
 .pmv2-gantt-nowlabel { position: absolute; top: 1px; left: 3px; font-size: 9px; line-height: 1.2; color: var(--dsw-alias-state-error-primary); white-space: nowrap; }
-.pmv2-gantt-deadline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--dsw-alias-state-warn-primary); pointer-events: none; z-index: 3; }
+.pmv2-gantt-deadline { position: absolute; top: 10px; bottom: 0; width: 0; border-left: 1.5px dashed var(--dsw-alias-state-warn-primary); pointer-events: none; z-index: 3; }
 .pmv2-gantt-deadline--overdue { border-left-color: var(--dsw-alias-state-error-primary); }
-.pmv2-gantt-deadlinelabel { position: absolute; top: 2px; left: 3px; font-size: 8.5px; line-height: 1.2; color: var(--dsw-alias-state-warn-primary); white-space: nowrap; }
+.pmv2-gantt-deadlinelabel { position: absolute; top: 12px; left: 3px; font-size: 8.5px; line-height: 1.2; color: var(--dsw-alias-state-warn-primary); white-space: nowrap; }
 .pmv2-gantt-deadline--overdue .pmv2-gantt-deadlinelabel { color: var(--dsw-alias-state-error-primary); }
 .pmv2-gantt-head { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); border-bottom: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); z-index: 1; }
 .pmv2-gantt-head > span { position: absolute; top: 0; line-height: 24px; padding: 0 8px; white-space: nowrap; }
@@ -3585,41 +3713,72 @@ window.__ModuleLoader__.load({
 .pmv2-board-readyhead label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; }
 .pmv2-board-readyhead .pmv2-board-btn { font-size: 9.5px; min-height: 21px; padding: 2px 6px; }
 .pmv2-board-groupsep { margin: 2px 0 0; padding-top: 6px; border-top: 1px dashed var(--border-hairline, var(--dsw-alias-border-l1)); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted, var(--dsw-alias-label-secondary)); }
-.pmv2-board-card { gap: 5px; padding: 8px 8px 7px; border-radius: var(--dsw-radius-md, 8px); }
+.pmv2-board-card { gap: 10px; padding: 12px 14px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; background: rgb(18, 21, 28); transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease; }
+.pmv2-board-card:hover { border-color: rgba(255, 255, 255, 0.18); background: rgb(23, 27, 36); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); transform: translateY(-1px); }
 .pmv2-board-card[data-pm-column="running"] { box-shadow: none; }
 .pmv2-board-card[data-pm-column="validating"] { box-shadow: none; }
 .pmv2-board-card[data-pm-column="human_review"] { box-shadow: none; }
-.pmv2-board-card[data-pm-column="archived"] { box-shadow: none; opacity: 0.82; }
-.pmv2-board-cardhead { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
-.pmv2-board-statuslight { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: var(--border-strong, var(--dsw-alias-border-l2)); }
-.pmv2-board-card[data-pm-column="running"] .pmv2-board-statuslight { background: var(--dsw-alias-state-info-primary, var(--dsw-alias-brand-primary)); box-shadow: 0 0 0 3px var(--dsw-alias-bg-layer-2, transparent); animation: pmv2-status-pulse 1.8s ease-in-out infinite; }
-.pmv2-board-card[data-pm-column="validating"] .pmv2-board-statuslight { background: var(--dsw-alias-state-success-primary); animation: pmv2-status-pulse 2.4s ease-in-out infinite; }
-.pmv2-board-card[data-pm-column="human_review"] .pmv2-board-statuslight { background: var(--dsw-alias-state-warn-primary); animation: pmv2-status-pulse 2.6s ease-in-out infinite; }
-.pmv2-board-card--conflict .pmv2-board-statuslight { background: var(--dsw-alias-state-error-primary) !important; animation: none !important; }
-.pmv2-board-card--queued .pmv2-board-statuslight { background: var(--dsw-alias-state-warn-primary); }
-.pmv2-board-cardtitle { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
-.pmv2-board-morebtn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; min-height: 22px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm, 6px); background: transparent; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); font-size: 13px; line-height: 1; cursor: pointer; }
-.pmv2-board-morebtn:hover, .pmv2-board-morebtn[aria-expanded="true"] { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); }
+.pmv2-board-card[data-pm-column="archived"] { box-shadow: none; opacity: 0.65; }
+.pmv2-board-card[data-pm-column="archived"]:hover { opacity: 1; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.pmv2-board-card--conflict { border-color: rgba(248, 113, 113, 0.45) !important; background: rgba(248, 113, 113, 0.05) !important; }
+.pmv2-board-cardhead { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.pmv2-board-statuslight { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); box-sizing: border-box; }
+.pmv2-board-card[data-pm-column="running"] .pmv2-board-statuslight { background: rgb(107, 115, 232); box-shadow: 0 0 0 3px rgba(107, 115, 232, 0.16); animation: pmv2-status-pulse 1.8s ease-in-out infinite; }
+.pmv2-board-card[data-pm-column="validating"] .pmv2-board-statuslight { background: rgb(52, 211, 153); animation: pmv2-status-pulse 2.4s ease-in-out infinite; }
+.pmv2-board-card[data-pm-column="human_review"] .pmv2-board-statuslight { background: rgb(251, 191, 36); animation: pmv2-status-pulse 2.6s ease-in-out infinite; }
+.pmv2-board-card[data-pm-column="backlog"] .pmv2-board-statuslight, .pmv2-board-card[data-pm-column="ready_queued"] .pmv2-board-statuslight { background: transparent; box-shadow: inset 0 0 0 1.5px rgb(75, 85, 99); }
+.pmv2-board-card[data-pm-column="archived"] .pmv2-board-statuslight, .pmv2-board-statuslight--done { width: auto; height: auto; margin-top: 5px; border-radius: 0; background: transparent; box-shadow: none; animation: none !important; color: rgb(107, 114, 128); font-size: 11px; line-height: 1; }
+.pmv2-board-card--conflict .pmv2-board-statuslight { background: rgb(248, 113, 113) !important; box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.16) !important; animation: none !important; }
+.pmv2-board-card--queued .pmv2-board-statuslight { background: transparent; box-shadow: inset 0 0 0 1.5px rgb(75, 85, 99); }
+.pmv2-board-cardtitle { flex: 1 1 auto; min-width: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: rgb(243, 244, 246); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.pmv2-board-morebtn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgb(180, 186, 196); opacity: 0.45; line-height: 1; cursor: pointer; transition: opacity 150ms ease, background-color 150ms ease; }
+.pmv2-board-card:hover .pmv2-board-morebtn, .pmv2-board-card:focus-within .pmv2-board-morebtn, .pmv2-board-morebtn[aria-expanded="true"] { opacity: 0.9; background: rgba(255, 255, 255, 0.08); color: rgb(243, 244, 246); }
+.pmv2-board-morebtn:hover { opacity: 1; background: rgba(255, 255, 255, 0.08); }
 .pmv2-board-morebtn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
-.pmv2-board-cardmeta { gap: 3px 6px; font-size: 9.5px; line-height: 1.35; overflow: hidden; }
-.pmv2-board-cardmeta > span { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pmv2-board-cardid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 9.5px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); letter-spacing: -0.02em; }
-.pmv2-board-legacytag { padding: 0 3px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: 3px; font-size: 8.5px; line-height: 13px; color: var(--ink-muted, var(--dsw-alias-label-secondary)); }
-.pmv2-board-branch { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; border-radius: 3px; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 9px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
-.pmv2-board-depchip { padding: 0 4px; border-radius: 3px; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); font-size: 9px; color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
-.pmv2-board-depchip--blocking { color: var(--dsw-alias-state-warn-primary); }
-.pmv2-board-cardfoot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 1px; min-height: 24px; }
-.pmv2-board-cardprimary { font: inherit; font-size: 10px; line-height: 1.2; min-height: 24px; padding: 3px 8px; border-radius: var(--dsw-radius-sm, 6px); cursor: pointer; white-space: nowrap; }
+.pmv2-board-cardschedule { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pmv2-board-cardmeta { display: flex; align-items: center; gap: 5px; min-height: 20px; min-width: 0; overflow: hidden; }
+.pmv2-board-badge { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; flex: 0 0 auto; }
+.pmv2-board-badge--branch { background: rgba(56, 189, 248, 0.10); color: rgb(125, 211, 252); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: -0.02em; }
+.pmv2-board-badge--warn { background: rgba(245, 158, 11, 0.10); color: rgb(251, 191, 36); }
+.pmv2-board-badge--run { background: rgba(255, 255, 255, 0.06); color: rgb(156, 163, 175); font-variant-numeric: tabular-nums; }
+.pmv2-board-badge--execute { background: rgba(107, 115, 232, 0.10); color: rgb(165, 180, 252); }
+.pmv2-board-badge--validate { background: rgba(52, 211, 153, 0.10); color: rgb(110, 231, 183); }
+.pmv2-board-badge--human { background: rgba(251, 191, 36, 0.10); color: rgb(251, 191, 36); }
+.pmv2-board-badge--retired, .pmv2-board-badge--idle { color: rgb(107, 114, 128); }
+.pmv2-board-badge--dep { background: transparent; color: rgb(139, 148, 158); padding: 0 6px; font-variant-numeric: tabular-nums; }
+.pmv2-board-badge--blocking { color: rgb(107, 114, 128); }
+.pmv2-board-depcounts { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }
+.pmv2-board-progress { display: flex; align-items: center; gap: 2px; width: 100%; height: 2px; }
+.pmv2-board-progressseg { flex: 1 1 0; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.06); }
+.pmv2-board-progressseg--done { background: rgb(156, 163, 175); }
+.pmv2-board-progressseg--active[data-pm-task-stage-seg="ORCHESTRATE"] { background: rgb(107, 115, 232); }
+.pmv2-board-progressseg--active[data-pm-task-stage-seg="EXECUTE"] { background: rgb(56, 189, 248); }
+.pmv2-board-progressseg--active[data-pm-task-stage-seg="VALIDATE"] { background: rgb(52, 211, 153); }
+.pmv2-board-progressseg--active[data-pm-task-stage-seg="HUMAN"] { background: rgb(251, 191, 36); }
+.pmv2-board-cardid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: rgb(107, 114, 128); letter-spacing: -0.02em; }
+.pmv2-board-cardidentity { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: rgb(107, 114, 128); flex: 0 1 auto; }
+.pmv2-board-legacytext { font-size: 10.5px; color: rgb(107, 114, 128); background: transparent; border: 0; padding: 0; }
+.pmv2-board-cardprio { font-size: 10.5px; color: rgb(107, 114, 128); font-variant-numeric: tabular-nums; }
+.pmv2-board-cardledger { display: inline-flex; align-items: center; margin-left: auto; flex: 0 0 auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pmv2-board-cardcost { color: rgb(209, 213, 219); }
+.pmv2-board-cardtokens { color: rgb(139, 148, 158); }
+.pmv2-board-spendsep { color: rgb(107, 114, 128); }
+.pmv2-board-cardfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.06); min-height: 0; margin-top: 0; box-sizing: border-box; }
+.pmv2-board-cardactions { display: flex; align-items: center; gap: 8px; min-height: 0; margin-top: 0; }
+.pmv2-board-cardprimary { font: inherit; font-size: 11px; line-height: 1.2; min-height: 26px; padding: 4px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .pmv2-board-cardprimary:disabled { opacity: 0.45; cursor: default; }
-.pmv2-board-cardprimary:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.pmv2-board-cardprimary--next { border: 1px solid var(--border-hover, var(--dsw-alias-border-l2)); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); font-weight: 600; }
-.pmv2-board-cardprimary--next:hover { border-color: var(--dsw-alias-brand-primary); }
-.pmv2-board-cardprimary--accept { border: 1px solid var(--dsw-alias-state-success-primary); background: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-label-primary-foreground); font-weight: 600; }
+.pmv2-board-cardprimary:focus-visible { outline: 2px solid rgb(107, 115, 232); outline-offset: 2px; }
+.pmv2-board-cardprimary--next { border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.06); color: rgb(243, 244, 246); font-weight: 500; }
+.pmv2-board-cardprimary--next:hover { border-color: rgba(107, 115, 232, 0.45); background: rgba(107, 115, 232, 0.16); }
+.pmv2-board-cardprimary--accept { border: 1px solid rgb(52, 211, 153); background: rgb(52, 211, 153); color: rgb(11, 13, 18); font-weight: 600; }
 .pmv2-board-cardprimary--accept:hover { filter: brightness(1.06); }
-.pmv2-board-cardprimary--conflict { border-color: var(--dsw-alias-state-error-primary); background: transparent; color: var(--dsw-alias-state-error-primary); font-weight: 600; }
-.pmv2-board-cardprimary--conflict:hover { background: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-label-primary-foreground); }
-.pmv2-board-cardchips { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
-.pmv2-board-cardchips .pmv2-board-chip { font-size: 9px; line-height: 15px; padding: 0 5px; }
+.pmv2-board-cardprimary--conflict { border: 1px solid rgb(248, 113, 113); background: transparent; color: rgb(248, 113, 113); font-weight: 600; }
+.pmv2-board-cardprimary--conflict:hover { background: rgb(248, 113, 113); color: rgb(11, 13, 18); }
+.pmv2-board-cardblocked { display: flex; align-items: center; gap: 6px; height: 28px; width: 100%; padding: 0 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.03); color: rgb(139, 148, 158); font-size: 11px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+.pmv2-board-cardblocked > span { overflow: hidden; text-overflow: ellipsis; }
+.pmv2-board-cardchips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.pmv2-board-cardchips .pmv2-board-chip { font-size: 10px; line-height: 16px; padding: 0 5px; }
+.pmv2-board-cardtooltip { position: absolute; left: 8px; right: 8px; top: calc(100% + 4px); z-index: 30; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; background: rgb(11, 13, 18); color: rgb(209, 213, 219); font-size: 11px; line-height: 1.45; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; max-height: 180px; overflow: hidden; }
 .pmv2-board-cardmenu { display: flex; flex-direction: column; gap: 2px; padding: 4px; border: 1px solid var(--border-hover, var(--dsw-alias-border-l2)); border-radius: var(--dsw-radius-md, 8px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); box-shadow: var(--shadow-overlay, 0 8px 24px rgba(0, 0, 0, 0.25)); }
 .pmv2-board-menuitem { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; border: 0; border-radius: var(--dsw-radius-sm, 6px); background: transparent; color: var(--ink-primary, var(--dsw-alias-label-primary)); font: inherit; font-size: 10.5px; line-height: 1.3; text-align: left; cursor: pointer; }
 .pmv2-board-menuitem:hover:not(:disabled) { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
@@ -3649,17 +3808,77 @@ window.__ModuleLoader__.load({
 .pmv2-board-cardmenu { position: absolute; top: 28px; right: 2px; z-index: 8; width: max-content; min-width: 136px; max-width: 210px; }
 .pmv2-board-cardmenu[hidden] { display: none; }
 .pmv2-board-menuitem { white-space: nowrap; }
-.pmv2-board-port { position: absolute; top: 50%; width: 6px; height: 16px; transform: translateY(-50%); border-radius: 3px; background: var(--border-strong, var(--dsw-alias-border-l2)); opacity: 0; pointer-events: none; z-index: 5; transition: opacity 120ms ease-out, background-color 120ms ease-out; }
+.pmv2-board-port { position: absolute; top: 50%; width: 8px; height: 8px; box-sizing: border-box; transform: translateY(-50%); border: 1.5px solid rgb(129, 140, 248); border-radius: 50%; background: rgb(11, 13, 18); opacity: 0; pointer-events: none; z-index: 6; cursor: crosshair; transition: opacity 150ms ease, width 150ms ease, height 150ms ease, background-color 150ms ease, border-color 150ms ease; }
 .pmv2-board-port--in { left: -4px; }
 .pmv2-board-port--out { right: -4px; }
-.pmv2-board-card:hover .pmv2-board-port, .pmv2-board-card:focus-within .pmv2-board-port, .pmv2-board-card--xray .pmv2-board-port { opacity: 0.9; background: var(--dsw-alias-brand-primary); }
-.pmv2-board-card--dim { opacity: 0.38; filter: saturate(0.45); }
+.pmv2-board-port[data-pm-port-state="edge"] { width: 6px; height: 6px; opacity: 1; border: 0; background: rgba(129, 140, 248, 0.55); box-shadow: 0 0 0 2px rgb(11, 13, 18); pointer-events: auto; }
+.pmv2-board-port[data-pm-port-state="edge"].pmv2-board-port--in { left: -3px; }
+.pmv2-board-port[data-pm-port-state="edge"].pmv2-board-port--out { right: -3px; }
+.pmv2-board-card:hover .pmv2-board-port, .pmv2-board-card:focus-within .pmv2-board-port, .pmv2-board-card--xray .pmv2-board-port { opacity: 1; pointer-events: auto; width: 10px; height: 10px; background: rgb(11, 13, 18); border: 1.5px solid rgb(129, 140, 248); box-shadow: 0 0 0 2px rgb(11, 13, 18); }
+.pmv2-board-card:hover .pmv2-board-port--in, .pmv2-board-card:focus-within .pmv2-board-port--in, .pmv2-board-card--xray .pmv2-board-port--in { left: -5px; }
+.pmv2-board-card:hover .pmv2-board-port--out, .pmv2-board-card:focus-within .pmv2-board-port--out, .pmv2-board-card--xray .pmv2-board-port--out { right: -5px; }
+.pmv2-board-card[data-pm-drag-state="valid"] .pmv2-board-port--in { opacity: 1; pointer-events: auto; width: 12px; height: 12px; left: -6px; background: rgb(11, 13, 18); border: 1.5px solid rgb(129, 140, 248); box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.22); animation: pmv2-port-pulse 1.2s ease-in-out infinite; }
+.pmv2-board-card[data-pm-drag-state="invalid"] .pmv2-board-port--in { opacity: 0.35; pointer-events: none; background: transparent; border-color: rgb(107, 114, 128); }
+.pmv2-board-card[data-pm-drag-state="source"] .pmv2-board-port--out { opacity: 1; width: 10px; height: 10px; background: rgb(11, 13, 18); border: 1.5px solid rgb(129, 140, 248); }
+.pmv2-board-card--dim { opacity: 0.35; }
 .pmv2-board-card--xray { opacity: 1; }
-.pmv2-board-card[data-pm-column].pmv2-board-card--xray { box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary), 0 0 0 3px var(--dsw-alias-bg-layer-2); }
+.pmv2-board-card[data-pm-column].pmv2-board-card--xray { border-color: rgba(129, 140, 248, 0.75); box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.16); }
 .pmv2-board-edge--xray { border-color: var(--dsw-alias-brand-primary); background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); color: var(--ink-primary, var(--dsw-alias-label-primary)); }
 .pmv2-board-edge[data-pm-edge-xray="dim"] { opacity: 0.45; }
 .pmv2-board-bodywrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.pmv2-board { background: rgb(11, 13, 18); color: rgb(243, 244, 246); }
+.pmv2-board-head { background: rgb(18, 21, 28); border-color: rgba(255, 255, 255, 0.08); box-shadow: none; }
+.pmv2-board-wsicon { color: rgb(156, 163, 175); }
+.pmv2-board-wsselect { color: rgb(243, 244, 246); }
+.pmv2-board-wsselect:hover, .pmv2-board-wsselect:focus-visible { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.12); }
+.pmv2-board-seg { background: rgb(11, 13, 18); border-color: rgba(255, 255, 255, 0.08); }
+.pmv2-board-segbtn { color: rgb(156, 163, 175); }
+.pmv2-board-segbtn:hover { color: rgb(243, 244, 246); background: rgba(255, 255, 255, 0.06); }
+.pmv2-board-segbtn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); color: rgb(243, 244, 246); box-shadow: none; }
+.pmv2-board-capsule { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.08); color: rgb(156, 163, 175); }
+.pmv2-board-capsule:hover { border-color: rgba(255, 255, 255, 0.16); color: rgb(243, 244, 246); }
+.pmv2-board-capsulefill { background: rgb(107, 115, 232); }
+.pmv2-board-btn { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.10); color: rgb(229, 231, 235); }
+.pmv2-board-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.18); }
+.pmv2-board-iconbtn { background: transparent; border-color: transparent; color: rgb(156, 163, 175); }
+.pmv2-board-iconbtn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: rgb(243, 244, 246); }
+.pmv2-board-btn--cta { background: rgb(107, 115, 232); border-color: rgb(107, 115, 232); color: rgb(255, 255, 255); }
+.pmv2-board-btn--cta:hover:not(:disabled) { background: rgb(125, 133, 242); border-color: rgb(125, 133, 242); color: rgb(255, 255, 255); }
+.pmv2-board-btn--success { background: rgba(52, 211, 153, 0.08); border-color: rgba(52, 211, 153, 0.45); color: rgb(110, 231, 183); }
+.pmv2-board-pausebtn { background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.40); color: rgb(251, 191, 36); }
+.pmv2-board-btn--stop, .pmv2-board-btn--danger { background: rgba(248, 113, 113, 0.06); border-color: rgba(248, 113, 113, 0.45); color: rgb(248, 113, 113); }
+.pmv2-board-btn--stop[data-pm-board-stop="confirm"], .pmv2-board-btn--danger[data-pm-board-stop="confirm"] { background: rgb(248, 113, 113); border-color: rgb(248, 113, 113); color: rgb(11, 13, 18); font-weight: 600; }
+.pmv2-board-cols { background: transparent; }
+.pmv2-board-col { background: rgb(18, 21, 28); border-color: rgba(255, 255, 255, 0.06); border-top: 2px solid var(--pm-rail); border-radius: 4px 4px 10px 10px; }
+.pmv2-board-col[data-pm-board-column="backlog"] { --pm-rail: rgb(107, 114, 128); }
+.pmv2-board-col[data-pm-board-column="running"] { --pm-rail: rgb(56, 189, 248); }
+.pmv2-board-col[data-pm-board-column="validating"] { --pm-rail: rgb(52, 211, 153); }
+.pmv2-board-col[data-pm-board-column="human_review"] { --pm-rail: rgb(251, 191, 36); }
+.pmv2-board-col[data-pm-board-column="archived"] { --pm-rail: rgb(75, 85, 99); opacity: 0.88; }
+.pmv2-board-colhead { color: rgb(156, 163, 175); border-bottom-color: rgba(255, 255, 255, 0.06); }
+.pmv2-board-colhead [data-pm-board-colcount] { background: rgba(255, 255, 255, 0.06); color: rgb(156, 163, 175); }
+.pmv2-board-empty { color: rgb(107, 114, 128); }
+.pmv2-board-addslot { background: rgba(255, 255, 255, 0.02); border-color: rgba(255, 255, 255, 0.14); color: rgb(156, 163, 175); }
+.pmv2-board-addslot:hover { border-color: rgba(107, 115, 232, 0.6); background: rgba(107, 115, 232, 0.08); color: rgb(243, 244, 246); }
+.pmv2-board-readygroup { background: rgba(107, 115, 232, 0.06); border-color: rgba(107, 115, 232, 0.35); }
+.pmv2-board-readyhead { color: rgb(165, 180, 252); }
+.pmv2-board-readyhead .pmv2-board-btn { background: rgba(107, 115, 232, 0.16); border-color: rgba(107, 115, 232, 0.45); color: rgb(199, 210, 254); }
+.pmv2-board-groupsep { color: rgb(107, 114, 128); border-top-color: rgba(255, 255, 255, 0.08); }
+.pmv2-board-rail { color: rgb(156, 163, 175); }
+.pmv2-board-railcount { background: rgba(255, 255, 255, 0.06); color: rgb(156, 163, 175); }
+.pmv2-board-cardmenu { background: rgb(22, 27, 36); border-color: rgba(255, 255, 255, 0.12); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+.pmv2-board-menuitem { color: rgb(209, 213, 219); }
+.pmv2-board-menuitem:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: rgb(243, 244, 246); }
+.pmv2-board-menuitem--danger { color: rgb(248, 113, 113); }
+.pmv2-board-menuitem--danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.12); color: rgb(252, 165, 165); }
+.pmv2-board-menuitem[data-pm-card-action-armed="true"] { background: rgba(248, 113, 113, 0.16); border-color: rgba(248, 113, 113, 0.45); color: rgb(252, 165, 165); font-weight: 600; }
+.pmv2-board-menuhint { color: rgb(107, 114, 128); }
+.pmv2-board-drawer { background: rgb(18, 21, 28); border-color: rgba(255, 255, 255, 0.08); color: rgb(243, 244, 246); }
+.pmv2-board-formtitle { color: rgb(243, 244, 246); }
+.pmv2-board-drawerhint { color: rgb(107, 114, 128); }
+.pmv2-board-drawersection { color: rgb(156, 163, 175); border-color: rgba(255, 255, 255, 0.08); }
 @keyframes pmv2-status-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes pmv2-port-pulse { 0%, 100% { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16); } 50% { box-shadow: 0 0 0 6px rgba(52, 211, 153, 0.04); } }
 @media (max-width: 960px) {
   .pmv2-board-head { flex-wrap: wrap; overflow: visible; }
   .pmv2-board-head .pmv2-board-search { flex: 1 1 140px; max-width: none; }
@@ -12440,7 +12659,7 @@ window.__ModuleLoader__.load({
               || (dueMs < now && status.archived !== true && status.merged !== true),
             remainingMs: dueMs - now,
           }
-          const centerY = index * rowHeight + rowHeight / 2
+          const centerY = index * rowHeight + rowHeight / 2 + 5
           const geo = { x, width, endX: x + width, centerY, kind: bar === undefined ? 'slot' : 'bar', bar, slot }
           geometry.set(taskId, geo)
           rows.push({
@@ -12580,14 +12799,17 @@ window.__ModuleLoader__.load({
         const [highlightCritical, setHighlightCriticalState] = ReactRef.useState(() => initialPrefs.highlightCritical === true)
         const [query, setQueryState] = ReactRef.useState(() => asText(initialPrefs.query) ?? '')
         const [archivedOpen, setArchivedOpenState] = ReactRef.useState(() => initialPrefs.archivedOpen !== false)
+        const [archivedTouched, setArchivedTouched] = ReactRef.useState(false)
         const [nowTick, setNowTick] = ReactRef.useState(0)
         const [orchOpen, setOrchOpen] = ReactRef.useState(false)
         const [orchGoal, setOrchGoal] = ReactRef.useState('')
         const [contractDraft, setContractDraft] = ReactRef.useState(null)
         const [dragSource, setDragSource] = ReactRef.useState('')
+        const [hoverTipTaskId, setHoverTipTaskId] = ReactRef.useState('')
         const ganttScrollRef = ReactRef.useRef(null)
         const searchRef = ReactRef.useRef(null)
         const rootRef = ReactRef.useRef(null)
+        const hoverTimerRef = ReactRef.useRef(null)
         const setPicked = value => { const next = String(value ?? ''); writeUiPrefs({ workspaceId: next }); setPickedState(next) }
         const setBoardView = value => { const next = value === 'gantt' ? 'gantt' : 'lanes'; writeUiPrefs({ boardView: next }); setBoardViewState(next) }
         const setGanttZoom = value => { const next = value === 'fine' ? 'fine' : 'compact'; writeUiPrefs({ ganttZoom: next }); setGanttZoomState(next) }
@@ -12600,11 +12822,29 @@ window.__ModuleLoader__.load({
         }
         const setQuery = value => { const next = String(value ?? ''); writeUiPrefs({ query: next }); setQueryState(next) }
         const setArchivedOpen = next => {
+          setArchivedTouched(true)
           setArchivedOpenState(current => {
             const value = typeof next === 'function' ? next(current) === true : next === true
             writeUiPrefs({ archivedOpen: value })
             return value
           })
+        }
+        const clearHoverTip = () => {
+          if (hoverTimerRef.current !== null) {
+            clearTimeout(hoverTimerRef.current)
+            hoverTimerRef.current = null
+          }
+          setHoverTipTaskId('')
+        }
+        const startHoverTip = taskId => {
+          if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current)
+          setHoverTipTaskId('')
+          const timer = setTimeout(() => {
+            hoverTimerRef.current = null
+            setHoverTipTaskId(taskId)
+          }, 400)
+          if (typeof timer?.unref === 'function') timer.unref()
+          hoverTimerRef.current = timer
         }
         ReactRef.useEffect(() => {
           if (expanded === '') return
@@ -12979,6 +13219,25 @@ window.__ModuleLoader__.load({
             args: { kind: 'dsh/task_edge', spec: { workspaceId, fromTaskId, toTaskId, handoffContract: { deliverables: [], verifyCriteria: [], interfaceSpec: '' } } },
           }))
         }
+        const dropOnCard = async (event, toTaskId) => {
+          event?.preventDefault?.()
+          event?.stopPropagation?.()
+          let fromTaskId = dragSource
+          if (fromTaskId === '') {
+            try { fromTaskId = String(event?.dataTransfer?.getData?.('text/plain') ?? '') } catch { fromTaskId = '' }
+          }
+          setDragSource('')
+          if (fromTaskId === '' || fromTaskId === toTaskId || linkCreatesCycle(edges, fromTaskId, toTaskId)) return
+          const existing = edges.find(edge => {
+            const st = asRecord(asRecord(edge).status)
+            return asText(st.fromTaskId) === fromTaskId && asText(st.toTaskId) === toTaskId
+          })
+          if (existing !== undefined) return
+          await run('port-link', 'board.ganttLinked', () => callHost(ctx, 'pm/verb', {
+            verb: 'create',
+            args: { kind: 'dsh/task_edge', spec: { workspaceId, fromTaskId, toTaskId, handoffContract: { deliverables: [], verifyCriteria: [], interfaceSpec: '' } } },
+          }))
+        }
         const locateNow = () => {
           setNowTick(tick => tick + 1)
           const scroller = ganttScrollRef.current
@@ -13183,8 +13442,12 @@ window.__ModuleLoader__.load({
           const shortId = shortIdOf(taskId)
           const upstream = asArray(status.upstream)
           const downstream = asArray(status.downstream)
-          const depsReady = status.depsReady !== false && !upstream.some(entry => asRecord(entry).done === false)
-          const canStartHere = (column === 'backlog' || column === 'ready_queued') && canDraft && status.queued !== true && depsReady
+          const runBadge = cardRunBadgeOf(status, translate)
+          const stageProgress = cardStageProgressOf(status)
+          const spendInfo = cardSpendInfoOf(status, translate)
+          const blocking = cardBlockingOf(status)
+          const depsReady = status.depsReady !== false && blocking.length === 0
+          const canStartHere = (column === 'backlog' || column === 'ready_queued') && canDraft && depsReady
           const canAcceptHere = started && !merged && !archived && legacy === false && column === 'human_review' && verdict === 'pass'
           const primary = []
           if (canStartHere) {
@@ -13195,14 +13458,15 @@ window.__ModuleLoader__.load({
             }, translate('board.start')))
           }
           if (canAcceptHere) {
-            const acceptLabel = asText(worktree.mode) === 'shared_fallback' ? translate('board.confirmArchive') : translate('board.accept')
+            const acceptLabel = asText(worktree.mode) === 'worktree' ? translate('board.accept') : translate('board.confirmArchive')
             if (hasConflict) {
+              const conflictLabel = conflictFiles.length > 0 ? translate('board.openConflictFiles', { count: String(conflictFiles.length) }) : translate('board.openConflict')
               primary.push(h('button', {
                 key: 'conflict', type: 'button', className: 'pmv2-board-cardprimary pmv2-board-cardprimary--conflict',
                 'data-pm-card-action': 'open_conflict', 'data-pm-task-conflict-open': '1', disabled: busy !== '',
-                title: translate('board.openConflict'),
+                title: conflictLabel,
                 onClick: event => { event?.stopPropagation?.(); openConflict(card) },
-              }, acceptLabel))
+              }, conflictLabel))
             } else {
               primary.push(h('button', {
                 key: 'accept', type: 'button', className: 'pmv2-board-cardprimary pmv2-board-cardprimary--accept',
@@ -13212,6 +13476,14 @@ window.__ModuleLoader__.load({
               }, acceptLabel))
             }
           }
+          const blockedRow = canDraft && !canStartHere && (blocking.length > 0 || status.depsReady === false)
+            ? h('div', { key: 'blocked', className: 'pmv2-board-cardblocked', 'data-pm-task-blocked': '1' }, [
+              h('span', { key: 'icon', 'aria-hidden': 'true' }, '🔒'),
+              h('span', { key: 'text' }, blocking.length > 0
+                ? translate('board.waitingMerge', { title: blocking.map(entry => cleanTaskTitle({ title: asText(asRecord(entry).title) ?? asText(asRecord(entry).taskId) ?? translate('board.untitled') })).join(', ') })
+                : translate('board.waitingDeps')),
+            ])
+            : null
           const menuAction = (key, label, onClick, { danger, armed } = {}) => h('button', {
             key, type: 'button', role: 'menuitem',
             className: `pmv2-board-menuitem${danger === true ? ' pmv2-board-menuitem--danger' : ''}${armed === true ? ' pmv2-board-menuitem--armed' : ''}`,
@@ -13255,24 +13527,64 @@ window.__ModuleLoader__.load({
           else if (verdict === 'fail') chips.push(h('span', { key: 'verdict', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-verdict': verdict }, translate('board.verdictFail')))
           if (asText(worktree.mode) === 'shared_fallback') chips.push(h('span', { key: 'shared', className: 'pmv2-board-chip' }, translate('board.sharedFallback')))
           if (hasConflict) chips.push(h('span', { key: 'conflict', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-task-conflict': '1', 'data-pm-task-conflict-files': conflictFiles.join('\n') }, `${translate('board.conflict')}${conflictFiles.length > 0 ? ` · ${conflictFiles.length}` : ''}`))
-          const branch = asText(worktree.branch)
-          const memberCount = activeMembersOf(status)
-          const spend = cardSpendTextOf(status, translate)
-          const meta = [
+          const isolation = cardIsolationOf(status, translate)
+          const branch = isolation.branch
+          const goalText = asText(status.goal) ?? ''
+          const branchBadge = h('span', {
+            key: 'branch', className: `pmv2-board-badge pmv2-board-badge--branch${isolation.noIsolation ? ' pmv2-board-badge--warn' : ''}`,
+            'data-pm-task-branch': branch ?? 'no-isolation',
+            'data-pm-task-no-isolation': isolation.noIsolation ? 'true' : 'false',
+            title: branch ?? translate('board.noIsolation'),
+          }, isolation.badge)
+          const runBadgeNode = h('span', {
+            key: 'run', className: `pmv2-board-badge pmv2-board-badge--run pmv2-board-badge--${runBadge.tone}`,
+            'data-pm-task-members': String(runBadge.members), 'data-pm-task-stage': runBadge.stage,
+            'data-pm-task-run-badge': runBadge.tone,
+          }, runBadge.text)
+          const depNodes = []
+          if (upstream.length > 0) depNodes.push(h('span', {
+            key: 'deps', className: 'pmv2-board-badge pmv2-board-badge--dep',
+            'data-pm-task-deps': String(upstream.length), title: translate('board.dependencyCount', { count: String(upstream.length) }),
+          }, `←${upstream.length}`))
+          if (downstream.length > 0) depNodes.push(h('span', {
+            key: 'blocking', className: 'pmv2-board-badge pmv2-board-badge--dep pmv2-board-badge--blocking',
+            'data-pm-task-blocking': String(downstream.length), title: translate('board.blockingCount', { count: String(downstream.length) }),
+          }, `${downstream.length}→`))
+          const metaRow = h('div', { key: 'meta', className: 'pmv2-board-cardmeta', 'data-pm-task-meta': '1' }, [
+            branchBadge,
+            runBadgeNode,
+            depNodes.length === 0 ? null : h('span', { key: 'depcounts', className: 'pmv2-board-depcounts', 'data-pm-task-depcounts': '1' }, depNodes),
+          ].filter(Boolean))
+          const progressBar = h('div', { key: 'progress', className: 'pmv2-board-progress', 'data-pm-task-progress': '1' }, stageProgress.map(seg => h('span', {
+            key: seg.stage, className: `pmv2-board-progressseg pmv2-board-progressseg--${seg.state}`,
+            'data-pm-task-stage-seg': seg.stage, 'data-pm-task-stage-state': seg.state,
+            title: translate(CARD_STAGE_LABEL_KEYS[seg.stage]),
+          })))
+          const schedule = h('div', { key: 'schedule', className: 'pmv2-board-cardschedule', 'data-pm-task-schedule': '1' }, [
+            metaRow,
+            progressBar,
+            chips.length === 0 ? null : h('div', { key: 'chips', className: 'pmv2-board-cardchips' }, chips),
+          ].filter(Boolean))
+          const identity = h('span', { key: 'identity', className: 'pmv2-board-cardidentity' }, [
             h('span', { key: 'id', 'data-pm-task-id': taskId, className: 'pmv2-board-cardid' }, `#${shortId}`),
-            legacy ? h('span', { key: 'legacy', className: 'pmv2-board-legacytag', 'data-pm-legacy-tag': '1' }, translate('board.legacyBadge')) : null,
-            priority > 0 ? h('span', { key: 'prio', 'data-pm-task-priority': String(priority) }, `P${priority}`) : null,
-            h('span', {
-              key: 'branch', className: 'pmv2-board-branch',
-              'data-pm-task-branch': branch ?? 'no-isolation',
-              'data-pm-task-no-isolation': branch === undefined ? 'true' : 'false',
-              title: branch ?? translate('board.noIsolation'),
-            }, branch !== undefined ? `⎇ ${shortBranchOf(status, translate)}` : translate('board.noIsolation')),
-            h('span', { key: 'members', 'data-pm-task-members': String(memberCount), 'data-pm-task-stage': asText(status.activeStage) ?? '' }, `${translate('board.activeMembers', { count: String(memberCount) })} · ${stageTextOf(status, translate)}`),
-            spend === '' ? null : h('span', { key: 'spend', 'data-pm-task-spend': '1' }, spend),
-            upstream.length > 0 ? h('span', { key: 'deps', className: 'pmv2-board-depchip', 'data-pm-task-deps': String(upstream.length) }, translate('board.dependencyCount', { count: String(upstream.length) })) : null,
-            downstream.length > 0 ? h('span', { key: 'blocking', className: 'pmv2-board-depchip pmv2-board-depchip--blocking', 'data-pm-task-blocking': String(downstream.length) }, translate('board.blockingCount', { count: String(downstream.length) })) : null,
-          ].filter(Boolean)
+            legacy ? h('span', { key: 'legacy', className: 'pmv2-board-legacytext', 'data-pm-legacy-tag': '1' }, ` · ${translate('board.legacyBadge')}`) : null,
+            priority > 0 ? h('span', { key: 'prio', className: 'pmv2-board-cardprio', 'data-pm-task-priority': String(priority) }, ` · P${priority}`) : null,
+          ].filter(Boolean))
+          const ledger = spendInfo.text === '' ? null : h('span', {
+            key: 'ledger', className: 'pmv2-board-cardledger', 'data-pm-task-spend': '1',
+            'data-pm-task-spend-tip': spendInfo.tooltip, title: spendInfo.tooltip,
+          }, [
+            h('span', { key: 'cost', className: 'pmv2-board-cardcost', 'data-pm-task-spend-cost': '1' }, spendInfo.costText),
+            spendInfo.tokenText === '' ? null : h('span', { key: 'sep', className: 'pmv2-board-spendsep' }, ' · '),
+            spendInfo.tokenText === '' ? null : h('span', { key: 'tokens', className: 'pmv2-board-cardtokens', 'data-pm-task-spend-tokens': '1' }, spendInfo.tokenText),
+          ].filter(Boolean))
+          const foot = h('div', {
+            key: 'foot', className: 'pmv2-board-cardfoot', 'data-pm-card-foot': '1',
+            title: spendInfo.tooltip || undefined, 'data-pm-card-foot-tip': spendInfo.tooltip || undefined,
+          }, [identity, ledger].filter(Boolean))
+          const actions = primary.length > 0 || blockedRow !== null
+            ? h('div', { key: 'actions', className: 'pmv2-board-cardactions', 'data-pm-card-actions': '1' }, primary.length > 0 ? primary : [blockedRow])
+            : null
           const menu = menuItems.length === 0 ? null : h('div', {
             key: 'menu', className: 'pmv2-board-cardmenu', role: 'menu',
             'data-pm-card-menu': taskId, hidden: !menuOpen,
@@ -13287,24 +13599,67 @@ window.__ModuleLoader__.load({
               setConfirmDelete(null)
               setMenuTaskId(current => current === taskId ? '' : taskId)
             },
-          }, '···')
+          }, h('svg', {
+            key: 'icon', width: 14, height: 14, viewBox: '0 0 14 14', fill: 'none',
+            'aria-hidden': 'true', focusable: 'false', 'data-pm-icon': 'more',
+          }, [
+            h('circle', { key: 'a', cx: '2.5', cy: '7', r: '1.25', fill: 'currentColor' }),
+            h('circle', { key: 'b', cx: '7', cy: '7', r: '1.25', fill: 'currentColor' }),
+            h('circle', { key: 'c', cx: '11.5', cy: '7', r: '1.25', fill: 'currentColor' }),
+          ]))
           const detail = !isOpen ? null : renderTaskDetail(status, taskId)
+          const portState = side => {
+            if (dragSource !== '') {
+              if (dragSource === taskId) return side === 'out' ? 'source' : 'none'
+              if (side === 'in') return linkCreatesCycle(edges, dragSource, taskId) ? 'invalid' : 'valid'
+              return 'none'
+            }
+            if (side === 'in') return upstream.length > 0 ? 'edge' : 'none'
+            return downstream.length > 0 ? 'edge' : 'none'
+          }
           const port = side => h('span', {
             key: `port-${side}`, className: `pmv2-board-port pmv2-board-port--${side}`,
-            'data-pm-port': side, 'data-pm-port-task': taskId, 'aria-hidden': 'true',
+            'data-port': side, 'data-pm-port': side, 'data-pm-port-task': taskId,
+            'data-pm-port-state': portState(side),
+            title: translate('board.dragPortHint'), 'aria-hidden': 'true',
+            draggable: side === 'out',
+            onDragStart: side === 'out' ? event => {
+              event?.stopPropagation?.()
+              setDragSource(taskId)
+              try {
+                event?.dataTransfer?.setData?.('text/plain', taskId)
+                if (event?.dataTransfer !== undefined) event.dataTransfer.effectAllowed = 'link'
+              } catch { /* ignore */ }
+            } : undefined,
+            onDragEnd: side === 'out' ? () => { setDragSource('') } : undefined,
           })
           const xray = xrayOf !== null && xrayOf.has(taskId)
+          const dragState = dragSource === '' ? undefined : dragSource === taskId ? 'source' : linkCreatesCycle(edges, dragSource, taskId) ? 'invalid' : 'valid'
+          const tooltip = hoverTipTaskId === taskId && goalText !== ''
+            ? h('div', { key: 'tooltip', className: 'pmv2-board-cardtooltip', role: 'tooltip', 'data-pm-card-tooltip': taskId }, goalText)
+            : null
           return h('article', {
             key: taskId, 'data-pm-task-card': taskId, 'data-pm-column': column,
             'data-pm-task-created-by': createdBy,
             'data-pm-task-conflict': hasConflict ? '1' : '0',
             'data-pm-xray': xrayOf === null ? 'idle' : xray ? 'linked' : 'dim',
+            'data-pm-drag-state': dragState,
             className: `pmv2-board-card${hasConflict ? ' pmv2-board-card--conflict' : ''}${status.queued === true ? ' pmv2-board-card--queued' : ''}${xray ? ' pmv2-board-card--xray' : ''}${xrayOf !== null && !xray ? ' pmv2-board-card--dim' : ''}`,
             role: 'button', tabIndex: 0,
             'aria-label': `${title} — ${translate(`board.col.${column}`)}`,
             onClick: openCard,
-            onMouseEnter: () => { setHoverTaskId(taskId) },
-            onMouseLeave: () => { setHoverTaskId(current => current === taskId ? '' : current) },
+            onMouseEnter: () => { setHoverTaskId(taskId); startHoverTip(taskId) },
+            onMouseLeave: () => {
+              setHoverTaskId(current => current === taskId ? '' : current)
+              clearHoverTip()
+            },
+            onDragOver: event => {
+              if (dragSource === '' || dragSource === taskId) return
+              event?.preventDefault?.()
+              event?.stopPropagation?.()
+              if (event?.dataTransfer !== undefined) event.dataTransfer.dropEffect = linkCreatesCycle(edges, dragSource, taskId) ? 'none' : 'link'
+            },
+            onDrop: event => { if (dragSource !== '') dropOnCard(event, taskId) },
             onKeyDown: event => {
               if (event?.target !== event?.currentTarget) return
               if (event?.key === 'Enter' || event?.key === ' ') { event.preventDefault?.(); openCard(event) }
@@ -13312,14 +13667,15 @@ window.__ModuleLoader__.load({
           }, [
             port('in'),
             h('div', { key: 'head', className: 'pmv2-board-cardhead' }, [
-              h('span', { key: 'light', className: 'pmv2-board-statuslight', 'aria-hidden': 'true' }),
-              h('span', { key: 'title', className: 'pmv2-board-cardtitle', 'data-pm-card-title': taskId, title }, title),
+              h('span', { key: 'light', className: `pmv2-board-statuslight${archived ? ' pmv2-board-statuslight--done' : ''}`, 'aria-hidden': 'true' }, archived ? '✓' : ''),
+              h('span', { key: 'title', className: 'pmv2-board-cardtitle', 'data-pm-card-title': taskId, 'data-pm-card-goal': goalText }, title),
               more,
             ].filter(Boolean)),
-            h('div', { key: 'meta', className: 'pmv2-board-cardmeta' }, meta),
-            chips.length === 0 ? null : h('div', { key: 'chips', className: 'pmv2-board-cardchips' }, chips),
-            primary.length > 0 || more !== null ? h('div', { key: 'foot', className: 'pmv2-board-cardfoot' }, primary) : null,
+            schedule,
+            foot,
+            actions,
             menu,
+            tooltip,
             detail,
             port('out'),
           ].filter(Boolean))
@@ -13333,7 +13689,7 @@ window.__ModuleLoader__.load({
           const readyList = column === 'backlog' ? (buckets.ready_queued ?? []) : []
           const total = list.length + readyList.length
           const label = translate(`board.col.${column}`)
-          const folded = column === 'archived' && archivedOpen === false
+          const folded = column === 'archived' && (archivedOpen === false || (!archivedTouched && list.length === 0))
           if (folded) {
             return h('section', {
               key: column, className: 'pmv2-board-col pmv2-board-col--folded',
@@ -13345,9 +13701,8 @@ window.__ModuleLoader__.load({
                 'aria-label': translate('board.unfoldArchived'), title: translate('board.unfoldArchived'),
                 onClick: event => { event?.stopPropagation?.(); setArchivedOpen(true) },
               }, [
-                h('span', { key: 'count', className: 'pmv2-board-railcount', 'data-pm-board-colcount': String(total) }, String(total)),
-                h('label', { key: 'label' }, label),
                 h('span', { key: 'icon', 'aria-hidden': 'true' }, '»'),
+                h('span', { key: 'count', className: 'pmv2-board-railcount', 'data-pm-board-colcount': String(total) }, String(total)),
               ]),
             ])
           }
@@ -13420,7 +13775,13 @@ window.__ModuleLoader__.load({
             const fromId = asText(edgeStatus.fromTaskId) ?? ''
             const toId = asText(edgeStatus.toTaskId) ?? ''
             const inXray = xrayOf !== null && (xrayOf.has(fromId) || xrayOf.has(toId))
-            return h('span', { key: id, className: `pmv2-board-edge${inXray ? ' pmv2-board-edge--xray' : ''}`, 'data-pm-edge': id, 'data-pm-edge-locked': locked ? 'true' : 'false', 'data-pm-edge-xray': xrayOf === null ? 'idle' : inXray ? 'linked' : 'dim' }, [
+            return h('span', {
+              key: id, className: `pmv2-board-edge${inXray ? ' pmv2-board-edge--xray' : ''}`,
+              'data-pm-edge': id, 'data-pm-edge-locked': locked ? 'true' : 'false',
+              'data-pm-edge-xray': xrayOf === null ? 'idle' : inXray ? 'linked' : 'dim',
+              onMouseEnter: () => { setHoverTaskId(fromId) },
+              onMouseLeave: () => { setHoverTaskId(current => current === fromId ? '' : current) },
+            }, [
               h('span', { key: 'label' }, `${titleOf(asText(edgeStatus.fromTaskId) ?? '')} → ${titleOf(asText(edgeStatus.toTaskId) ?? '')}`),
               locked ? h('span', { key: 'by', 'data-pm-edge-locked-by': asText(edgeStatus.lockedBy) ?? '' }, `· ${asText(edgeStatus.lockedBy) ?? ''}`) : null,
               h('button', { key: 'lock', type: 'button', className: 'pmv2-board-btn', 'data-pm-edge-action': locked ? 'unlock' : 'lock', disabled: busy !== '', onClick: () => { invokeUri(edgeUri, locked ? 'unlock' : 'lock', {}, 'edge-lock', 'board.saved') } }, translate(locked ? 'board.unlock' : 'board.lock')),
@@ -13512,15 +13873,50 @@ window.__ModuleLoader__.load({
               onDrop: event => { dropOnGanttRow(event, row.taskId) },
             }, [
               h('div', { key: 'label', className: 'pmv2-gantt-label', 'data-pm-gantt-label': '1', style: { width: gantt.labelWidth } }, [
-                h('span', { key: 'title', className: 'pmv2-gantt-rowtitle', title: row.title }, row.title),
-                h('span', { key: 'meta', className: 'pmv2-gantt-rowmeta' }, [
-                  h('span', { key: 'dot', className: `pmv2-gantt-dot pmv2-gantt-dot--${row.column}` }),
-                  h('span', { key: 'col', 'data-pm-gantt-col': row.column }, translate(`board.col.${row.column}`)),
-                  row.routeLabel === '' ? null : h('span', { key: 'route', 'data-pm-gantt-route': '1' }, row.routeLabel),
-                  row.branch === '' ? null : h('span', { key: 'branch', 'data-pm-gantt-branch': row.branch, title: row.branch }, `⎇ ${row.branch}`),
-                  row.deadline !== null && row.deadline.overdue ? h('span', { key: 'overdue', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-gantt-overdue-badge': '1' }, translate('board.ganttOverdue')) : null,
-                  row.critical ? h('span', { key: 'crit', className: 'pmv2-board-chip pmv2-board-chip--warn', 'data-pm-gantt-critical-badge': '1' }, translate('board.ganttCriticalBadge')) : null,
-                ].filter(Boolean)),
+                (() => {
+                  const rowStatus = asRecord(row.status)
+                  const rowTitle = cleanTaskTitle(rowStatus)
+                  const isolation = cardIsolationOf(rowStatus, translate)
+                  const rowSpend = cardSpendInfoOf(rowStatus, translate)
+                  const rowProgress = cardStageProgressOf(rowStatus)
+                  const archivedRow = row.column === 'archived'
+                  return [
+                    h('span', { key: 'title', className: 'pmv2-gantt-rowtitle', 'data-pm-gantt-title': row.taskId, title: rowTitle }, rowTitle),
+                    h('span', { key: 'meta', className: 'pmv2-gantt-rowmeta' }, [
+                      h('span', {
+                        key: 'dot', className: `pmv2-gantt-dot pmv2-gantt-dot--${row.column}`,
+                        'data-pm-gantt-statuslight': row.column, 'aria-hidden': 'true',
+                        style: archivedRow ? { width: 'auto', height: 'auto', borderRadius: '0', background: 'transparent' } : undefined,
+                      }, archivedRow ? '✓' : ''),
+                      h('span', { key: 'col', 'data-pm-gantt-col': row.column }, translate(`board.col.${row.column}`)),
+                      row.routeLabel === '' ? null : h('span', { key: 'route', 'data-pm-gantt-route': '1' }, row.routeLabel),
+                      h('span', {
+                        key: 'branch', className: `pmv2-board-badge pmv2-board-badge--branch${isolation.noIsolation ? ' pmv2-board-badge--warn' : ''}`,
+                        'data-pm-gantt-branch': isolation.branch ?? 'no-isolation',
+                        'data-pm-gantt-no-isolation': isolation.noIsolation ? 'true' : 'false',
+                        title: isolation.branch ?? translate('board.noIsolation'),
+                      }, isolation.badge),
+                      rowSpend.text === '' ? null : h('span', {
+                        key: 'spend', className: 'pmv2-board-cardledger pmv2-gantt-ledger',
+                        'data-pm-gantt-spend': '1', title: rowSpend.tooltip,
+                      }, [
+                        h('span', { key: 'cost', className: 'pmv2-board-cardcost', 'data-pm-gantt-spend-cost': '1' }, rowSpend.costText),
+                        rowSpend.tokenText === '' ? null : h('span', { key: 'sep', className: 'pmv2-board-spendsep' }, ' · '),
+                        rowSpend.tokenText === '' ? null : h('span', { key: 'tokens', className: 'pmv2-board-cardtokens', 'data-pm-gantt-spend-tokens': '1' }, rowSpend.tokenText),
+                      ].filter(Boolean)),
+                      row.deadline !== null && row.deadline.overdue ? h('span', { key: 'overdue', className: 'pmv2-board-chip pmv2-board-chip--error', 'data-pm-gantt-overdue-badge': '1' }, translate('board.ganttOverdue')) : null,
+                      row.critical ? h('span', { key: 'crit', className: 'pmv2-board-chip pmv2-board-chip--warn', 'data-pm-gantt-critical-badge': '1' }, translate('board.ganttCriticalBadge')) : null,
+                    ].filter(Boolean)),
+                    h('div', {
+                      key: 'progress', className: 'pmv2-board-progress pmv2-gantt-progress',
+                      'data-pm-gantt-progress': '1', 'aria-hidden': 'true',
+                    }, rowProgress.map(seg => h('span', {
+                      key: seg.stage,
+                      className: `pmv2-board-progressseg pmv2-board-progressseg--${seg.state}`,
+                      'data-pm-task-stage-seg': seg.stage, 'data-pm-task-stage-state': seg.state,
+                    }))),
+                  ]
+                })(),
               ]),
               rowBar, rowSlot, rowTail, rowDeadline,
             ].filter(Boolean))
@@ -14849,7 +15245,7 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
         laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, PANEL_DRAWERS, LANES,
         formatMoney, formatCompact, budgetMetrics, cleanTaskTitle, shortIdOf, shortBranchOf, stageTextOf,
-        conflictFilesOf, cardSpendTextOf, activeMembersOf,
+        conflictFilesOf, cardSpendTextOf, cardSpendInfoOf, cardRunBadgeOf, cardStageProgressOf, cardBlockingOf, linkCreatesCycle, activeMembersOf,
         readUiPrefs, writeUiPrefs, resetUiPrefs, UI_PREFS_KEY,
         STAGES, ASSIGNABLE_STAGES, STAGE_COLORS, flipCards, motionAllowed,
         S03_THEME_ID, S03_THEME_TOKENS, S03_GLOBAL_CSS, S03_FONT_SANS, S03_FONT_MONO,

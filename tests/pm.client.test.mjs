@@ -7574,7 +7574,7 @@ function makeLocaleFace(active) {
     check('K292', /Build auth API/.test(textOf(cardNode(boardView, A))) && /P7/.test(textOf(cardNode(boardView, A)))
       && cardNode(boardView, A).props['data-pm-task-created-by'] === 'human'
       && actionKeysOf(boardView, A).join(',') === 'start,archive,delete'
-      && actionKeysOf(boardView, B).join(',') === 'archive,delete'
+      && actionKeysOf(boardView, B).join(',') === 'start,archive,delete'
       && /Queued · WIP limit/.test(textOf(cardNode(boardView, B)))
       && actionKeysOf(boardView, C).join(',') === 'archive,terminate'
       && findAll(cardNode(boardView, C), node => node.props?.['data-pm-task-branch'] === 'pm/task-cccc3333').length === 1
@@ -7826,7 +7826,7 @@ function makeLocaleFace(active) {
       && pinnedTools.props.initialRoot === 's-run' && pinnedTools.props.initialWorkspace === 'ws-1'
       && backButton !== undefined && /Alpha workspace/.test(textOf(backWs))
       && /Running lane/.test(textOf(backTask)) && backBranch?.props['data-pm-back-branch'] === 'pm/task-cccc3333'
-      && /pm\/task-cccc/.test(textOf(backBranch)) && boardElementOf(level2) === undefined,
+      && /task-cccc33/.test(textOf(backBranch)) && boardElementOf(level2) === undefined,
       `root=${pinnedTools?.props.initialRoot} back=${textOf(backButton)}`)
     backButton.props.onClick()
     const cleared = renderPanel()
@@ -7898,7 +7898,7 @@ function makeLocaleFace(active) {
       && findAll(ganttView, node => node.props?.['data-pm-gantt-now'] === '1').length === 1
       && findAll(ganttView, node => node.props?.['data-pm-gantt-timeline'] === '1').length === 1
       && findAll(ganttView, node => node.props?.['data-pm-gantt-tail'] === C).length === 1
-      && /open\/v4/.test(textOf(ganttRowC)) && /pm\/task-cccc3333/.test(textOf(ganttRowC)),
+      && /open\/v4/.test(textOf(ganttRowC)) && /task-cccc33/.test(textOf(ganttRowC)),
       `rows=${ganttRows.map(node => node.props['data-pm-gantt-row']).join(',')} segs=${findAll(ganttRowC, node => node.props?.['data-pm-gantt-seg'] !== undefined).map(node => node.props['data-pm-gantt-seg']).join(',')}`)
 
     // Zoom compact/fine, now locate and row height/label width change.
@@ -8287,7 +8287,7 @@ function makeLocaleFace(active) {
     uxPrefs.writeUiPrefs({ mainView: 'board', workspaceId: 'ws-1', boardView: 'gantt', ganttZoom: 'fine', highlightCritical: true })
 
     // A fresh BoardTab mount reads the saved workspace, view, zoom and critical toggle.
-    const resetBoardTabState = () => { for (let slot = 2; slot <= 28; slot += 1) delete states.board[slot] }
+    const resetBoardTabState = () => { for (let slot = 2; slot <= 40; slot += 1) delete states.board[slot] }
     setBoard({
       paused: false, timePaused: false, pausedBy: null, pauseReason: null,
       timePolicy: { defaultTimeoutMs: 0, defaultDeadlineAt: null, deadlineAt: null, pauseOnTimeout: true },
@@ -8565,7 +8565,7 @@ function makeLocaleFace(active) {
       && fmt.shortIdOf('legacy:session-abc123def') === 'abc123'
       && fmt.shortIdOf('task-aaaa1111') === 'aaaa11'
       && fmt.shortIdOf('legacy:legacy-root-1') === 'legacy'
-      && fmt.shortBranchOf({ worktree: { branch: 'pm/task-cccc3333' } }, tfmt) === 'pm/task-cccc'
+      && fmt.shortBranchOf({ worktree: { branch: 'pm/task-cccc3333' } }, tfmt) === 'task-cccc33'
       && fmt.shortBranchOf({}, tfmt) === tfmt('board.noIsolation')
       && fmt.stageTextOf({ column: 'running' }, tfmt) === 'Execute'
       && fmt.stageTextOf({ column: 'validating' }, tfmt) === 'Validate'
@@ -8577,8 +8577,9 @@ function makeLocaleFace(active) {
       && fmt.activeMembersOf({ activeMemberCount: 0, sessionId: 's' }) === 0
       && fmt.activeMembersOf({ sessionId: 's', merged: true }) === 0
       && fmt.conflictFilesOf({ worktree: { conflictFiles: ['a.ts', 'b.ts'] } }).join(',') === 'a.ts,b.ts'
-      && fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 1.234, freshTokensUsed: 2000 } }, tfmt) === '$1.23 · 2K new'
+      && fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 1.234, freshTokensUsed: 2000 } }, tfmt) === '$1.23 · 2K'
       && fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 0, freshTokensUsed: 0, costIncomplete: true } }, tfmt) === 'Unpriced'
+      && fmt.cardSpendInfoOf({ pipelineBudget: { costUsed: 1.234, freshTokensUsed: 2000, cacheReadTokensUsed: 300, legacyTokensUsed: 40 } }, tfmt).tooltip === 'fresh 2K · cacheRead 300 · legacy 40'
       && /\.pmv2-board-cardtitle[^}]*line-clamp:\s*2/.test(boardCss)
       && /\.pmv2-board-col\b[^}]*overflow-y:\s*auto/.test(boardCss),
       `title=${fmt.cleanTaskTitle({ goal: 'Build the onboarding checklist for teams with many details and a long tail' })} id=${fmt.shortIdOf('legacy:session-abc123def')} md=${fmt.cleanTaskTitle({ goal: '# Refactor the authentication API\n\nSecond paragraph' })} spend=${fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 1.234, freshTokensUsed: 2000 } }, tfmt)} unpriced=${fmt.cardSpendTextOf({ pipelineBudget: { costUsed: 0, freshTokensUsed: 0, costIncomplete: true } }, tfmt)} stage=${fmt.stageTextOf({ column: 'running' }, tfmt)} members=${fmt.activeMembersOf({ sessionId: 's', stageStates: { EXECUTE: { state: 'running' }, VALIDATE: { state: 'running' } } })}`)
@@ -8617,11 +8618,14 @@ function makeLocaleFace(active) {
       && uxPrefs.readUiPrefs().archivedOpen === true,
       'archived lane unfolds again and persists the preference')
     setBoard({}, { cards: [], edges: [] })
+    resetBoardTabState()
     const emptyLane = renderBoardNow()
     const emptyCols = findAll(emptyLane, node => node.props?.['data-pm-board-column'] !== undefined)
     check('K323e', findAll(emptyLane, node => node.props?.['data-pm-board-addslot'] === '1').length === 1
       && emptyCols.length === 5
-      && findAll(emptyLane, node => node.props?.['data-pm-board-empty'] !== undefined).length === 4
+      && findAll(emptyLane, node => node.props?.['data-pm-board-empty'] !== undefined).length === 3
+      && findAll(emptyLane, node => node.props?.['data-pm-board-column'] === 'archived')[0].props['data-pm-board-folded'] === 'true'
+      && /»\s*0/.test(textOf(findAll(emptyLane, node => node.props?.['data-pm-board-column'] === 'archived')[0]))
       && !/(^|\s)—(\s|$)/.test(textOf(emptyCols[1])),
       `empty=${JSON.stringify(textOf(emptyLane).slice(0, 160))}`)
     setBoard()
@@ -8635,9 +8639,12 @@ function makeLocaleFace(active) {
     check('K324', findAll(cCard, node => node.props?.['data-pm-port'] !== undefined).length === 2
       && findAll(cCard, node => node.props?.['data-pm-port'] === 'in' || node.props?.['data-pm-port'] === 'out').map(node => node.props['data-pm-port']).join(',') === 'in,out'
       && /#cccc33/.test(textOf(cCard))
-      && /pm\/task-cccc/.test(textOf(cCard)) && /1 active · Execute/.test(textOf(cCard))
-      && /\$1\.24 · 1\.2K new/.test(textOf(cCard))
-      && /Dep 1/.test(textOf(cCard)) && /Blocks 1/.test(textOf(aCard))
+      && /task-cccc33/.test(textOf(cCard)) && /Execute · 1 active/.test(textOf(cCard))
+      && /\$1\.24 · 1\.2K/.test(textOf(cCard)) && !/1\.2K new/.test(textOf(cCard))
+      && findAll(cCard, node => node.props?.['data-pm-task-deps'] === '1')[0]?.props.title === 'Dep 1'
+      && findAll(aCard, node => node.props?.['data-pm-task-blocking'] === '1')[0]?.props.title === 'Blocks 1'
+      && /←1/.test(textOf(cCard)) && /1→/.test(textOf(aCard))
+      && !/←|→/.test(textOf(cardNode(cardLayers, B)))
       && /#aaaa11/.test(textOf(aCard))
       && /#legacy/.test(textOf(legCard)) && /Legacy/.test(textOf(legCard)),
       `C=${textOf(cCard)} A=${textOf(aCard)} LEG=${textOf(legCard)}`)
@@ -8670,7 +8677,7 @@ function makeLocaleFace(active) {
     const conflictView = renderBoardNow()
     const conflictCard = cardNode(conflictView, D)
     const conflictPrimary = findAll(conflictCard, node => node.props?.['data-pm-card-action'] === 'open_conflict')[0]
-    check('K325b', conflictPrimary !== undefined && textOf(conflictPrimary) === 'Accept & merge'
+    check('K325b', conflictPrimary !== undefined && textOf(conflictPrimary) === 'View conflicts (2 files)'
       && /pmv2-board-cardprimary--conflict/.test(String(conflictPrimary.props.className))
       && findAll(conflictCard, node => node.props?.['data-pm-card-action'] === 'accept_and_merge').length === 0
       && findAll(conflictCard, node => node.props?.['data-pm-task-conflict'] === '1').length === 2
@@ -8789,6 +8796,117 @@ function makeLocaleFace(active) {
       && /Budget updated\./.test(textOf(budgetAfter))
       && findAll(budgetAfter, node => node.props?.['data-pm-budget-drawer'] !== undefined).length === 0,
       `call=${JSON.stringify(budgetCall?.args)}`)
+
+    // V3 card: compact badge row, stage progress, footer identity/ledger,
+    // permanent edges show a faint port, agnostic card has no dep count row.
+    setBoard()
+    const v3 = renderBoardNow()
+    const v3c = cardNode(v3, C)
+    const v3a = cardNode(v3, A)
+    const v3b = cardNode(v3, B)
+    const v3e = cardNode(v3, E)
+    const portOf = (card, side) => findAll(card, node => node.props?.['data-port'] === side && node.props?.['data-pm-port-task'] !== undefined)[0]
+    const segStates = findAll(v3c, node => node.props?.['data-pm-task-stage-seg'] !== undefined).map(node => node.props['data-pm-task-stage-state'])
+    const retiredSegs = findAll(v3e, node => node.props?.['data-pm-task-stage-seg'] !== undefined).map(node => node.props['data-pm-task-stage-state'])
+    check('K329', portOf(v3c, 'in')?.props['data-pm-port-state'] === 'edge'
+      && portOf(v3c, 'out')?.props['data-pm-port-state'] === 'none'
+      && portOf(v3a, 'out')?.props['data-pm-port-state'] === 'edge'
+      && portOf(v3b, 'in')?.props['data-pm-port-state'] === 'none'
+      && segStates.join(',') === 'done,active,future,future'
+      && retiredSegs.join(',') === 'done,done,done,done'
+      && findAll(v3e, node => /pmv2-board-statuslight--done/.test(String(node.props?.className))).length === 1
+      && findAll(v3c, node => node.props?.['data-pm-task-spend-cost'] === '1').length === 1
+      && findAll(v3b, node => node.props?.['data-pm-task-spend'] !== undefined).length === 0
+      && findAll(v3c, node => node.props?.['data-pm-card-actions'] !== undefined).length === 0
+      && findAll(v3a, node => node.props?.['data-pm-card-actions'] !== undefined).length === 1,
+      `ports=${portOf(v3c, 'in')?.props['data-pm-port-state']}/${portOf(v3c, 'out')?.props['data-pm-port-state']} segs=${segStates.join(',')} retired=${retiredSegs.join(',')}`)
+
+    // Hovering a card for 400ms reveals the full goal in a tooltip; leaving clears it.
+    cardNode(renderBoardNow(), C).props.onMouseEnter()
+    drainTimers()
+    const tipView = renderBoardNow()
+    const tooltip = findAll(tipView, node => node.props?.['data-pm-card-tooltip'] === C)[0]
+    check('K329b', tooltip !== undefined && textOf(tooltip) === 'Goal of task-cccc3333'
+      && findAll(tipView, node => node.props?.['data-pm-card-goal'] === 'Goal of task-cccc3333').length >= 1,
+      `tip=${textOf(tooltip)}`)
+    cardNode(renderBoardNow(), C).props.onMouseLeave()
+    check('K329c', findAll(renderBoardNow(), node => node.props?.['data-pm-card-tooltip'] !== undefined).length === 0,
+      'tooltip clears on leave')
+
+    // Dragging an output port onto a compatible card creates dsh/task_edge; a
+    // cyclic target is refused without a write.
+    boardCalls.length = 0
+    const outPort = portOf(cardNode(renderBoardNow(), C), 'out')
+    outPort.props.onDragStart({ stopPropagation() {}, dataTransfer: { setData() {} } })
+    const draggedView = renderBoardNow()
+    const dropTarget = cardNode(draggedView, D)
+    check('K329d', cardNode(draggedView, C).props['data-pm-drag-state'] === 'source'
+      && cardNode(draggedView, D).props['data-pm-drag-state'] === 'valid',
+      `drag=${cardNode(draggedView, C).props['data-pm-drag-state']}/${cardNode(draggedView, D).props['data-pm-drag-state']}`)
+    dropTarget.props.onDrop({ preventDefault() {}, stopPropagation() {}, dataTransfer: { getData: () => C } })
+    await flush()
+    const portEdge = boardCalls.find(call => call.body.verb === 'create' && call.body.args?.kind === 'dsh/task_edge')?.body
+    check('K329e', portEdge?.args?.spec?.fromTaskId === C && portEdge?.args?.spec?.toTaskId === D
+      && portEdge?.args?.spec?.workspaceId === 'ws-1',
+      `edge=${JSON.stringify(portEdge?.args)}`)
+    boardCalls.length = 0
+    portOf(cardNode(renderBoardNow(), C), 'out').props.onDragStart({ stopPropagation() {}, dataTransfer: { setData() {} } })
+    const cycleView = renderBoardNow()
+    check('K329f', cardNode(cycleView, A).props['data-pm-drag-state'] === 'invalid',
+      `cycle=${cardNode(cycleView, A).props['data-pm-drag-state']}`)
+    cardNode(cycleView, A).props.onDrop({ preventDefault() {}, stopPropagation() {}, dataTransfer: { getData: () => C } })
+    await flush()
+    check('K329g', boardCalls.length === 0, `cycles=${boardCalls.length}`)
+
+    // Gantt rows keep 10px top spacing and compress labels to 36px cards.
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-view'] === 'gantt')[0].props.onClick({ stopPropagation() {} })
+    const ganttV3 = renderBoardNow()
+    const rowC = findAll(ganttV3, node => node.props?.['data-pm-gantt-row'] === C)[0]
+    check('K330', new RegExp('\\.pmv2-gantt-row\\b[^}]*padding-top:\\s*10px').test(boardCss)
+      && new RegExp('\\.pmv2-gantt-label\\b[^}]*height:\\s*36px').test(boardCss)
+      && rowC?.props?.style?.height === 46
+      && findAll(ganttV3, node => node.props?.['data-pm-gantt-row'] === A).length === 1,
+      `rowH=${rowC?.props?.style?.height}`)
+    const rowD = findAll(ganttV3, node => node.props?.['data-pm-gantt-row'] === D)[0]
+    const rowE = findAll(ganttV3, node => node.props?.['data-pm-gantt-row'] === E)[0]
+    const ganttSegs = findAll(rowC, node => node.props?.['data-pm-task-stage-seg'] !== undefined).map(node => node.props['data-pm-task-stage-state'])
+    check('K331', ganttSegs.join(',') === 'done,active,future,future'
+      && findAll(rowC, node => node.props?.['data-pm-gantt-statuslight'] === 'running').length === 1
+      && findAll(rowC, node => node.props?.['data-pm-gantt-branch'] === 'pm/task-cccc3333').length === 1
+      && /task-cccc33/.test(textOf(rowC))
+      && findAll(rowC, node => node.props?.['data-pm-gantt-progress'] === '1').length === 1
+      && findAll(rowC, node => node.props?.['data-pm-gantt-spend-cost'] === '1').length === 1
+      && !/新增| new/.test(textOf(rowC))
+      && findAll(rowD, node => node.props?.['data-pm-gantt-no-isolation'] === 'true').length === 1
+      && /No isolation/.test(textOf(rowD))
+      && /pmv2-board-badge--warn/.test(String(findAll(rowD, node => node.props?.['data-pm-gantt-branch'] !== undefined)[0]?.props?.className))
+      && findAll(rowE, node => node.props?.['data-pm-gantt-statuslight'] === 'archived').length === 1
+      && /✓/.test(textOf(rowE))
+      && new RegExp('\\.pmv2-gantt-dot--running\\b[^}]*background:\\s*rgb\\(107, 115, 232\\)').test(boardCss)
+      && new RegExp('\\.pmv2-gantt-seg--execute\\b[^}]*background:\\s*rgb\\(56, 189, 248\\)').test(boardCss)
+      && new RegExp('\\.pmv2-gantt-seg--validate\\b[^}]*background:\\s*rgb\\(52, 211, 153\\)').test(boardCss)
+      && new RegExp('\\.pmv2-gantt-seg--human\\b[^}]*background:\\s*rgb\\(251, 191, 36\\)').test(boardCss),
+      `segs=${ganttSegs.join(',')} rowC=${textOf(rowC).slice(0, 180)} rowD=${textOf(rowD).slice(0, 120)}`)
+    const legCard331 = cardNode(v3, LEG)
+    check('K331b', findAll(v3c, node => node.props?.['data-pm-card-actions'] !== undefined).length === 0
+      && findAll(legCard331, node => node.props?.['data-pm-card-actions'] !== undefined).length === 0
+      && findAll(v3e, node => node.props?.['data-pm-card-actions'] !== undefined).length === 0
+      && findAll(v3, node => node.props?.['data-pm-icon'] === 'more').length >= 1
+      && findAll(cardNode(v3, C), node => node.props?.['data-pm-icon'] === 'more')[0]?.children?.flat?.().length === 3
+      && findAll(legCard331, node => node.props?.['data-pm-legacy-tag'] === '1').length === 1
+      && /pmv2-board-legacytext/.test(String(findAll(legCard331, node => node.props?.['data-pm-legacy-tag'] === '1')[0]?.props?.className))
+      && !/pmv2-board-legacytag/.test(String(findAll(legCard331, node => node.props?.['data-pm-legacy-tag'] === '1')[0]?.props?.className))
+      && findAll(v3b, node => node.props?.['data-pm-task-deps'] !== undefined || node.props?.['data-pm-task-blocking'] !== undefined || node.props?.['data-pm-task-depcounts'] !== undefined).length === 0,
+      `actions=${findAll(v3c, node => node.props?.['data-pm-card-actions'] !== undefined).length}/${findAll(legCard331, node => node.props?.['data-pm-card-actions'] !== undefined).length}/${findAll(v3e, node => node.props?.['data-pm-card-actions'] !== undefined).length}`)
+    check('K331c', new RegExp('\\.pmv2-board-card\\s*\\{[^}]*padding:\\s*12px 14px').test(boardCss)
+      && new RegExp('\\.pmv2-board-card\\s*\\{[^}]*gap:\\s*10px').test(boardCss)
+      && new RegExp('\\.pmv2-board-card:hover\\b[^}]*transform:\\s*translateY\\(-1px\\)').test(boardCss)
+      && new RegExp('\\.pmv2-board-card\\[data-pm-column="archived"\\]\\s*\\{[^}]*opacity:\\s*0\\.65').test(boardCss)
+      && new RegExp('\\.pmv2-board-card--conflict\\s*\\{[^}]*border-color:\\s*rgba\\(248, 113, 113, 0\\.45\\)').test(boardCss)
+      && new RegExp('\\.pmv2-board-card\\[data-pm-column\\]\\.pmv2-board-card--xray\\s*\\{[^}]*border-color:\\s*rgba\\(129, 140, 248, 0\\.75\\)').test(boardCss)
+      && new RegExp('\\.pmv2-board-card--dim\\s*\\{[^}]*opacity:\\s*0\\.35').test(boardCss),
+      'card surface tokens are in the board stylesheet')
+    findAll(ganttV3, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick({ stopPropagation() {} })
 
     uxPrefs.resetUiPrefs()
     if (uxStorageDescriptor === undefined) delete globalThis.localStorage

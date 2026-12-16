@@ -28,7 +28,7 @@ programmatter/
 │     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
-├─ tests/                    # 21 个离线套件（1587 项检查，含 pm.pipeline.test.mjs 292 项、pm.workspace-board.test.mjs 60 项、pm.journey.test.mjs 端到端 10 项）
+├─ tests/                    # 21 个离线套件（1598 项检查，含 pm.pipeline.test.mjs 292 项、pm.workspace-board.test.mjs 60 项、pm.journey.test.mjs 端到端 10 项）
 ├─ packages/console/         # @local/pm-console：pmctl（Console DSL CLI）
 └─ scripts/run-tests.mjs     # 一键跑全部套件
 ```
@@ -379,7 +379,7 @@ factory(require)
 | `pm.http.test.mjs` | 20/20 | 状态/对象/SSE、方法限制、脱敏、dispose、无 webServer 退化 |
 | `pm.controls.test.mjs` | 75/75 | 注册表、desired/observed、动作队列、通道 401/403/owner、路由级鉴权（无 Peer 401、owner 200、非 owner 403、写动作未触达 Hub）、17 控件 apply/action |
 | `pm.console.test.mjs` | 57/57 | DSL 分词/解析、块命令、`events` 时间线命令、计划预检、回环端点与令牌鉴权 |
-| `pm.client.test.mjs` | 580/580 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**工作区任务板与二级面板（K290–K328：默认任务板/单行顶栏/预算胶囊与抽屉/五泳道与就绪组/归档折叠/四层紧凑卡/清洗标题与短 ID/草稿编辑抽屉/开始与验收/冲突抽屉/两段确认菜单/新建任务+依赖边/板设置/单一状态暂停恢复与两段急停/预算与暂停横幅/依赖边锁/离线空态/下钻面包屑与返回恢复；Phase 2 Gantt/关键路径、契约抽屉、元编排抽屉与计划横幅、设置模型覆盖、拖尾建删边；Phase 2.1 时间策略设置/新建时间字段/卡片截止与超期/时间暂停横幅/Gantt 截止标记；Phase 3 交互体验：偏好持久化/搜索与计数/无匹配/键盘快捷/两段删除/Quick jump palette 与失败态）**、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/预设预览、模型策略编辑徽章与目录对齐/填入待保存/应用到全部、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
+| `pm.client.test.mjs` | 591/591 | loader 格式、包清单、slot 注册、主题 token、退化、Cordis 代理守卫、**工作区任务板与二级面板（K290–K331c：默认任务板/单行顶栏/预算胶囊与抽屉/五泳道与就绪组/归档折叠/三段式紧凑卡（v3）/清洗标题与短 ID/草稿编辑抽屉/开始与验收/冲突抽屉/两段确认菜单/新建任务+依赖边/板设置/单一状态暂停恢复与两段急停/预算与暂停横幅/依赖边锁/离线空态/下钻面包屑与返回恢复；Phase 2 Gantt/关键路径、契约抽屉、元编排抽屉与计划横幅、设置模型覆盖、拖尾建删边；Phase 2.1 时间策略设置/新建时间字段/卡片截止与超期/时间暂停横幅/Gantt 截止标记；Phase 3 交互体验：偏好持久化/搜索与计数/无匹配/键盘快捷/两段删除/Quick jump palette 与失败态；Phase 3.2 卡片视觉精修 K329–K331c：三段式自适应卡片与零占位条件动作栏、统一 20px 微标/四段微进度/SVG 三点菜单、圆形四态 `data-port` 与 X-Ray/冲突/归档变体、账本省略“新增”且 tabular-nums、Gantt 行 Token 复用与 46px 紧凑行）**、**五阶段管道唯一主界面**（编排/执行/工具/验证/人工五列顺序与计数、目标/预算/健康/暂停/终止头、管道选择器 active/archived 分组、管道条消息与投递/展开整环、阶段状态 chip 与空态、assign/advance/provide 动作与 Invoke 载荷、TOOLS 活动/服务器（含 probe/restart）、HUMAN 汇总与待决块/工件 commit/版本历史、工具栏抽屉覆盖层、Filters 阶段筛选、合成阶段降级、卡片 dot/RUN 等待活动带回归）、共享聊天 dock（Focus、半宽页脚、模式/模型、Timeline/Open/Cancel/推进/提供信息/移出、发送键五态、claim/bare 命令 pick、chip 原生处理）、文案跟随宿主语言（按 locale 快照的 `active` 选本地 en/zh 字典 + 订阅重渲染 + 迟到服务；快照对象解析、注册被拒不出 key）、契约 chip 与 dock 阶段 chip（Escape 关闭契约编辑器）、配置弹窗摘要/冻结徽章/阶段 Tab/工具权限/清除确认与撤销/预设预览、模型策略编辑徽章与目录对齐/填入待保存/应用到全部、原生 mention 表达与候选层（`@` 文件/子智能体/对话分组 + 14px 引用图标 + 描述/别名 + 目录 Tab 下钻 + 骨架；`/` 分组 + 本地化命令标题 + `rankByName`/边界/回译纯函数）、卡片活动带与卡内联时间轴瀑布、IME/重复提交/加载离线/徽标/归档会话过滤 |
 | `pm.pack.test.mjs` | 65/65 | YAML/JSON 解析、V1–V8 正反例 |
 | `pm.mcp.test.mjs` | 27/27 | 12 工具映射、参数与信封、stdio 服务器 |
 | `pm.registry.test.mjs` | 69/69 | 摘要、Ed25519 签名/篡改、refresh、Provider 动作 |
