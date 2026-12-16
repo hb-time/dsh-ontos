@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'ontos'
 
     const en = {
-      'dock.label': 'Ontos',
+      'dock.label': 'ontos',
       'dock.objects': '{count} objects',
       'dock.kinds': '{count} kinds',
       'dock.takeover.phase': 'takeover: {phase}',
@@ -62,8 +62,8 @@ window.__ModuleLoader__.load({
       'console.placeholder': 'status; ls kind:dsh/ui; get pm://dsh/ui/theme view=spec',
       'console.run': 'Run',
       'console.clear': 'Clear',
-      'console.hint': 'Ontos Console — type a script and press Run (or ⏎). Try: status',
-      'panel.title': 'Ontos',
+      'console.hint': 'ontos Console — type a script and press Run (or ⏎). Try: status',
+      'panel.title': 'ontos',
       'panel.open': 'Global panel',
       'panel.tools': 'Lanes',
       'panel.back': 'Back to chat',
@@ -127,7 +127,7 @@ window.__ModuleLoader__.load({
       'pipeline.motionHint': 'Toggle the optical motion layer (the OS reduced-motion preference still wins)',
       'pipeline.cardRole': 'Worker',
       'pipeline.taskBar': 'Active tasks',
-      'pipeline.notifyTitle': 'Ontos needs you',
+      'pipeline.notifyTitle': 'ontos needs you',
       'pipeline.notifyBody': 'A pipeline is waiting for a human decision or is blocked.',
       'pipeline.notifyHint': 'Allow desktop notifications for human-attention pipelines',
       'pipeline.notifyEnable': 'Notify me',
@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
       'tools.refresh': 'Refresh',
       'tools.newSession': 'New session',
       'tools.loading': 'Reading lanes…',
-      'tools.offline': 'The Ontos bus is unreachable.',
+      'tools.offline': 'The ontos bus is unreachable.',
       'tools.empty': 'No agent in this lane.',
       'tools.lane.hint.IDLE': 'idle · waiting for input',
       'tools.lane.hint.RUN': 'running a turn',
@@ -592,7 +592,7 @@ window.__ModuleLoader__.load({
       'tools.clickToAnswer': 'click an option to answer',
       'tools.pickFirst': 'select or type an answer first',
       'tools.cancelConfirm': 'confirm cancel',
-      'tools.offlineReason': 'Ontos bus unreachable: {error}',
+      'tools.offlineReason': 'ontos bus unreachable: {error}',
       'tools.decidedHere': 'decided here (the conversation card was closed)',
       'tools.hiddenArchived': '{count} archived session(s) hidden',
       'mention.section.add': 'Add',
@@ -985,7 +985,7 @@ window.__ModuleLoader__.load({
       "pipeline.backBoardHint": "Back to workspace board (restores view and filters)",
     }
     const zh = {
-      'dock.label': 'Ontos',
+      'dock.label': 'ontos',
       'dock.objects': '{count} 个对象',
       'dock.kinds': '{count} 类',
       'dock.takeover.phase': '接管：{phase}',
@@ -1024,8 +1024,8 @@ window.__ModuleLoader__.load({
       'console.placeholder': 'status; ls kind:dsh/ui; get pm://dsh/ui/theme view=spec',
       'console.run': '执行',
       'console.clear': '清空',
-      'console.hint': 'Ontos 控制台：输入脚本后按「执行」或回车。试试：status',
-      'panel.title': 'Ontos 全局面板',
+      'console.hint': 'ontos 控制台：输入脚本后按「执行」或回车。试试：status',
+      'panel.title': 'ontos',
       'panel.open': '全局面板',
       'panel.tools': '泳道',
       'panel.back': '返回对话',
@@ -1089,7 +1089,7 @@ window.__ModuleLoader__.load({
       'pipeline.motionHint': '切换光学动效层（系统减少动效偏好仍然优先）',
       'pipeline.cardRole': '执行体',
       'pipeline.taskBar': '活跃任务',
-      'pipeline.notifyTitle': 'Ontos 需要你',
+      'pipeline.notifyTitle': 'ontos 需要你',
       'pipeline.notifyBody': '有管道在等待人工决策或已阻塞。',
       'pipeline.notifyHint': '允许对需要人工介入的管道发送桌面通知',
       'pipeline.notifyEnable': '开启通知',
@@ -1503,7 +1503,7 @@ window.__ModuleLoader__.load({
       'tools.refresh': '刷新',
       'tools.newSession': '新建会话',
       'tools.loading': '正在读取泳道…',
-      'tools.offline': 'Ontos 总线不可达。',
+      'tools.offline': 'ontos 总线不可达。',
       'tools.empty': '此泳道没有智能体。',
       'tools.lane.hint.IDLE': '空闲 · 等待输入',
       'tools.lane.hint.RUN': '回合运行中',
@@ -1554,7 +1554,7 @@ window.__ModuleLoader__.load({
       'tools.clickToAnswer': '点击选项即回答',
       'tools.pickFirst': '请先选择或输入答案',
       'tools.cancelConfirm': '确认取消',
-      'tools.offlineReason': 'Ontos 总线不可达：{error}',
+      'tools.offlineReason': 'ontos 总线不可达：{error}',
       'tools.decidedHere': '已在此决定（会话卡片已关闭）',
       'tools.hiddenArchived': '已隐藏 {count} 个归档会话',
       'mention.section.add': '添加',
@@ -14721,7 +14721,7 @@ window.__ModuleLoader__.load({
     }
 
     function buildTitle(status, takeover, events, failed, controlsFailed) {
-      const parts = ['Ontos']
+      const parts = ['ontos']
       const binding = asText(status.binding)
       if (binding !== undefined) parts.push(`binding ${binding}`)
       const revision = asNumber(status.revision)
