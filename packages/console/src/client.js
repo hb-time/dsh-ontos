@@ -1,4 +1,4 @@
-/** Thin client for the ProgramMatter console endpoint (used by pmctl). */
+/** Thin client for the Ontos console endpoint (used by pmctl). */
 
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -10,7 +10,7 @@ export const DEFAULT_URL = 'http://127.0.0.1:3081/pm-console'
 /** Host record written by the console projection on activation. */
 export function defaultRecordFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'programmatter', 'console.json')
+  return join(home, 'ontos', 'console.json')
 }
 
 /** Resolve the console endpoint: explicit url, host record, then the default. */
@@ -26,7 +26,7 @@ export function resolveUrl(options = {}) {
 /** Default token file written by the host on first activation. */
 export function defaultTokenFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'programmatter', 'console.token')
+  return join(home, 'ontos', 'console.token')
 }
 
 /** Resolve the bearer token from an explicit value, a file, or the DSH home. */

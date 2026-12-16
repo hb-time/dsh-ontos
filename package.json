@@ -1,9 +1,9 @@
 {
-  "name": "programmatter-workspace",
+  "name": "ontos-workspace",
   "private": true,
   "version": "0.2.0",
   "type": "module",
-  "description": "ProgramMatter: a DSH plugin that projects controllable objects onto a Matter bus, packaged as a monorepo.",
+  "description": "Ontos: a DSH plugin that projects controllable objects onto a Matter bus, packaged as a monorepo.",
   "engines": {
     "node": ">=22"
   },

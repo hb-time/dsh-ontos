@@ -1,5 +1,5 @@
 /**
- * ProgramMatter MCP projection (spec 08 §8.1).
+ * Ontos MCP projection (spec 08 §8.1).
  *
  * Three projection rules hold everywhere in this file (08 preamble):
  *   - no new semantics: only the 13 constant verbs are exposed, through the
@@ -21,14 +21,14 @@ import { fail, ok, stripUndefined } from '@local/pm-core/core.js'
 export const MCP_PROTOCOL_VERSION = '2024-11-05'
 
 /** Static server identity returned by `initialize`. */
-export const MCP_SERVER_INFO = Object.freeze({ name: 'programmatter-mcp', version: '2.0.0' })
+export const MCP_SERVER_INFO = Object.freeze({ name: 'ontos-mcp', version: '2.0.0' })
 
 /** Text payload ceiling for one `tools/call` result (~8000 chars, 08 §8.1.5). */
 const MAX_TEXT = 8000
 
 /** The five mandatory description points from 08 §8.1.5, shared by every tool. */
 const PROJECTION_RULES = [
-  'Projection rules: no new semantics — only the fixed constant ProgramMatter verbs are exposed and a new Pack never adds a tool;',
+  'Projection rules: no new semantics — only the fixed constant Ontos verbs are exposed and a new Pack never adds a tool;',
   'read-only work uses matter_get / matter_list / matter_describe;',
   'call matter_describe before acting on an unfamiliar kind;',
   'dry-run (ctx.dryRun=true) every R3+ action first, then obtain approval;',
@@ -198,7 +198,7 @@ export const MCP_TOOL_NAMES = Object.freeze(MCP_TOOLS.map(tool => tool.name))
 
 // ── CallContext plumbing ──────────────────────────────────────────────────
 
-/** Fields that belong to the ProgramMatter CallContext (03 §3.2). */
+/** Fields that belong to the Ontos CallContext (03 §3.2). */
 const CTX_KEYS = Object.freeze([
   'requestId', 'traceId', 'parentSpanId', 'actor', 'session', 'idempotencyKey',
   'ifVersion', 'deadline', 'dryRun', 'lease', 'approval', 'reason', 'budget',
@@ -437,7 +437,7 @@ function resolveSessionControl(hub) {
   return undefined
 }
 
-/** Coerce a takeover provider return value into a ProgramMatter envelope. */
+/** Coerce a takeover provider return value into a Ontos envelope. */
 function asEnvelope(value, op) {
   if (value === undefined || value === null) return ok({ op, handled: false })
   if (typeof value === 'object' && typeof value.ok === 'boolean') return value

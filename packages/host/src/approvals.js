@@ -5,7 +5,7 @@
  * `user-questions/request`). This tracker joins each waterfall as a
  * pass-through listener: it always delegates with `next()`, so the deployment's
  * own answerer (the conversation card) keeps the request, and it races that
- * answer against a decision the operator makes on the ProgramMatter bus. The
+ * answer against a decision the operator makes on the Ontos bus. The
  * first settlement wins; the loser's late answer is discarded by the seam.
  *
  * The tracker never invents a decision. A decision is only accepted from the

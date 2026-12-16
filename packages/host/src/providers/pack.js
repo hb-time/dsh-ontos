@@ -1,5 +1,5 @@
 /**
- * `dsh/pack` — ProgramMatter Pack registry provider.
+ * `dsh/pack` — Ontos Pack registry provider.
  *
  * Scans the configured Pack directories for `*.pack.yaml` / `*.pack.yml`
  * manifests, validates each with the V1–V8 rule set (`pm/pack.js`) and exposes
@@ -197,8 +197,8 @@ export function packsProvider(ctx, options = {}) {
 
   return {
     kind: 'pack',
-    title: 'ProgramMatter Pack',
-    description: 'A ProgramMatter Pack Manifest (pm.pack.yaml). The registry scans the configured Pack directories, validates every manifest with the V1–V8 load-time rules and exposes the resulting report.',
+    title: 'Ontos Pack',
+    description: 'A Ontos Pack Manifest (pm.pack.yaml). The registry scans the configured Pack directories, validates every manifest with the V1–V8 load-time rules and exposes the resulting report.',
     traits: [...PACK_TRAITS],
     actionSpecs: ACTION_SPECS,
     intents: [],

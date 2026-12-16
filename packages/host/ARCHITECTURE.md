@@ -1,8 +1,8 @@
-# ProgramMatter 架构（当前实现 · monorepo）
+# Ontos 架构（当前实现 · monorepo）
 
 > 仓库结构：`packages/core`（与 DSH 无关的运行时内核）、`packages/host`（可安装的 DSH 插件包）、`tests/`（离线套件）、`scripts/`。下文中的路径均相对仓库根。
 
-> 本文描述 `programmatter-pack` 这个 DSH 插件在**当前**代码上的真实结构，不是规范愿景。规范原文在 `packages/host/skills/programmatter/`，运行时行为以本文与代码为准。
+> 本文描述 `ontos-pack` 这个 DSH 插件在**当前**代码上的真实结构，不是规范愿景。规范原文在 `packages/host/skills/ontos/`，运行时行为以本文与代码为准。
 >
 > 版本：package.json 0.2.0 · 35 个对象种类 · 17 个 UI 控件 · 13 个恒定动词 · 21 个离线测试套件。
 
@@ -11,21 +11,21 @@
 ## 0. 仓库布局（monorepo）
 
 ```
-programmatter/
+ontos/
 ├─ package.json              # 工作区根（private，workspaces: packages/*）
 ├─ pnpm-workspace.yaml
 ├─ .gitignore
 ├─ packages/
 │  ├─ core/                  # @local/pm-core：与 DSH 无关的运行时内核
 │  │  └─ src/{core,store,runtime,policy,lease,intent,binding,control}.js
-│  ├─ host/                  # @local/programmatter：可安装的 DSH 插件包
+│  ├─ host/                  # @local/ontos：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
 │     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 五阶段管道/工作区任务板全局面板 + 共享聊天 dock + 次级抽屉 + 控制台 + 后台调和循环）
 │     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor,approvals}.js
 │     ├─ src/providers/pipeline.js  # dsh/pipeline | dsh/pipe | dsh/artifact | dsh/stage（五阶段信息管道）+ 管道控制面
 │     ├─ src/providers/board.js     # dsh/workspace_board | dsh/task_card | dsh/task_edge（工作区并行任务板）
 │     ├─ src/providers/*.js  # 其余 28 个对象种类的 Provider
-│     ├─ skills/programmatter/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
+│     ├─ skills/ontos/   # 规范知识包（SKILL.md + 13 章 + schemas/examples）
 │     ├─ locale/  mcp-tools.json  icon.svg  cordis.patch.yml
 │     └─ ARCHITECTURE.md / README.md
 ├─ tests/                    # 21 个离线套件（1598 项检查，含 pm.pipeline.test.mjs 292 项、pm.workspace-board.test.mjs 60 项、pm.journey.test.mjs 端到端 10 项）
@@ -36,9 +36,9 @@ programmatter/
 | 包 | 名称 | 依赖 | 说明 |
 |---|---|---|---|
 | `packages/core` | `@local/pm-core` | 无（纯 JS） | 可单独复用于非 DSH 宿主：Store/Hub/Policy/Lease/Intent/Binding/Control |
-| `packages/host` | `@local/programmatter` | `@local/pm-core`（workspace） | 真正被 DSH 安装的包：声明 `dsh.bundle` 与 `dsh.client`，运行时把 Provider 挂到 core 的 Hub 上 |
+| `packages/host` | `@local/ontos` | `@local/pm-core`（workspace） | 真正被 DSH 安装的包：声明 `dsh.bundle` 与 `dsh.client`，运行时把 Provider 挂到 core 的 Hub 上 |
 
-安装方式不变：把 `packages/host` 链接进 profile（`link:@local/programmatter`），Loader 解析 `@local/programmatter` → `packages/host`，包内 `node_modules/@local/pm-core` 指向 `packages/core`。
+安装方式不变：把 `packages/host` 链接进 profile（`link:@local/ontos`），Loader 解析 `@local/ontos` → `packages/host`，包内 `node_modules/@local/pm-core` 指向 `packages/core`。
 
 ---
 
@@ -48,7 +48,7 @@ programmatter/
 
 | 身份 | 载体 | 作用 |
 |---|---|---|
-| **知识包（Skill）** | `packages/host/skills/programmatter/SKILL.md` + 13 章 + schemas/types/examples/templates | 让 AI 学会 ProgramMatter 规范：对象模型、动词、Pack、策略、投影、成熟度 |
+| **知识包（Skill）** | `packages/host/skills/ontos/SKILL.md` + 13 章 + schemas/types/examples/templates | 让 AI 学会 Ontos 规范：对象模型、动词、Pack、策略、投影、成熟度 |
 | **运行时（Matter Bus）** | `packages/host/index.js` + `packages/{core,host}/src/` + `packages/host/client.js` | 把 DSH 自身的可操控对象投影成 Matter，用恒定动词开放给 AI、人与自动化 |
 
 两者共用同一个 `apply(ctx)`：先建总线，再注册 skill 与 `pm` 工具。
@@ -87,13 +87,13 @@ programmatter/
 | `binding.js` | 318 | `real`/`replay`/`shadow` 三种绑定模式与写入门 |
 | `control.js` | 293 | 控制注册表：desired `spec`、`revision`、浏览器回报 `appliedRevision`、一次性动作队列 |
 
-`packages/host/src/`（@local/programmatter）
+`packages/host/src/`（@local/ontos）
 
 | 模块 | 行数 | 职责 |
 |---|---|---|
 | `tool.js` | 289 | 唯一 `pm` 工具定义：参数校验、乐观锁、指标记录、错误映射 |
 | `invoke.js` | 83 | 通过 DSH 工具服务转发调用（Provider 复用内置工具） |
-| `telemetry.js` | 256 | §10.3 指标（calls/duration/events/lease）、OTel 可选导出、`programmatter/event` 事件桥 |
+| `telemetry.js` | 256 | §10.3 指标（calls/duration/events/lease）、OTel 可选导出、`ontos/event` 事件桥 |
 | `takeover.js` | 761 | UI 接管状态机（begin/progress/awaiting/celebrate/end/interrupt）+ TTL 自动结束 |
 | `channel.js` | 371 | 鉴权写回通道 `POST /pm-rpc/<endpoint>`：DSH 路由传入 owner Peer（旧宿主无 Peer 时回退 `connection.admit`）→ 策略路径 |
 | `http.js` | 344 | 只读投影：`/pm/status`、`/pm/objects`、`/pm/events`(SSE)，字段脱敏；探针端点由 `monitor.js` 提供 |
@@ -276,7 +276,7 @@ dsh/stage/<root>:<STAGE>     ← 阶段对象：state/count/sessions/contract/ve
 
 **HUMAN 阶段的决定追踪**：审批/提问仍由 `approvals.js` 追踪器投影为 `dsh/approval`，HUMAN 列按管道成员过滤展示。**APPROVE 曾永远为空**的根因与修复保留：DSH 的 `dsh-api-remotes` 在 Host 侧先注册转发监听器，把请求转给浏览器并在客户端回答后直接结算、**不再调用 `next()`**；PM tracker 晚注册会被饿死。修复为 tracker 以 `{ prepend: true }` 注册在最外层，先 `next()` 交给远端 answerer，再用 `Promise.race` 观察结果（`pm.lanes.test.mjs` L02c/L02d 回归）。
 
-**状态持久化**：阶段分配、目标/预算/终止、pipe 消息环与工件在变更后 120ms 防抖原子写入 `$DSH_HOME/programmatter/pipeline-state.json`（临时文件+rename），`dispose()` 强制 flush；激活时 best-effort 恢复，损坏/未来版本/非法字段一律忽略（`registryFile: null` 或 `pipelineStateFile: null` 时纯内存，测试用 `flush()` 同步落盘）。线上已验证 set_goal → 重载 → 恢复。工作区任务板状态独立存放在 `$DSH_HOME/programmatter/workspace-board-state.json`（`workspaceBoardStateFile: null` 纯内存），见 [workspace-board.md](../../docs/workspace-board.md)。
+**状态持久化**：阶段分配、目标/预算/终止、pipe 消息环与工件在变更后 120ms 防抖原子写入 `$DSH_HOME/ontos/pipeline-state.json`（临时文件+rename），`dispose()` 强制 flush；激活时 best-effort 恢复，损坏/未来版本/非法字段一律忽略（`registryFile: null` 或 `pipelineStateFile: null` 时纯内存，测试用 `flush()` 同步落盘）。线上已验证 set_goal → 重载 → 恢复。工作区任务板状态独立存放在 `$DSH_HOME/ontos/workspace-board-state.json`（`workspaceBoardStateFile: null` 纯内存），见 [workspace-board.md](../../docs/workspace-board.md)。
 
 **降级**：Host 没有 pipeline provider 时，客户端按 live agents 合成阶段（根会话 → ORCHESTRATE，其余 → EXECUTE），面板不空白；provider 侧若缺 `agents`/session controller，`advance` 返回 `NOT_SUPPORTED`，其余投影照常。
 
@@ -328,12 +328,12 @@ POST /pm-rpc/<endpoint>
 | MCP | 12 个固定工具 | `pm_status`/`pm_list`/`pm_get`/`pm_describe`/`pm_create`/`pm_update`/`pm_delete`/`pm_invoke`/`pm_plan`/`pm_exec`/`pm_lease`/`pm_subscribe`；附最小 stdio 服务器 |
 | 监控 | 聚合对象 + 探针端点 | `packages/host/src/monitor.js`：`monitorSnapshot(hub)` 派生 health（ready + reasons）、metrics（hub 遥测 + 对象统计 + 执行统计 + 租约）、alerts（sync 错误/bad quality/近期失败执行/非 real 绑定/待决决定）与最近 25 条事件；同一快照服务 `dsh/monitor` Provider、`/pm/monitor`、`/pm/healthz`、`/pm/readyz`、`/pm/metrics` |
 | 待决决定 | `dsh/approval` + 面板 | `approvals.js` 透传加入 DSH 两条阻塞瀑布并投影为 `pm://dsh/approval/<id>`（approve/reject/answer，humanOnly）；`dsh/agent.status.pending` 与 `metrics.approvals` 同源 |
-| 执行记录 | JSONL + 内存环 | `packages/host/src/executions.js`：`pm` 工具、`/pm-rpc` 通道、Console DSL、MCP 四类入口在 `PmHub.recordCall` 与各入口处各记一条 `{seq,id,at,source,verb,uri,action,actor,ok,code,durationMs}`；落盘 `$DSH_HOME/programmatter/executions.jsonl`（8MB 轮转），读面为 `dsh/execution` Provider、`/pm/executions`（脱敏）、面板通道 `executions` 与 Console `history` |
-| Console | EBNF 脚本 + `pmctl` + 面板 | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；loopback `POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/programmatter/console.token`，0600）；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
+| 执行记录 | JSONL + 内存环 | `packages/host/src/executions.js`：`pm` 工具、`/pm-rpc` 通道、Console DSL、MCP 四类入口在 `PmHub.recordCall` 与各入口处各记一条 `{seq,id,at,source,verb,uri,action,actor,ok,code,durationMs}`；落盘 `$DSH_HOME/ontos/executions.jsonl`（8MB 轮转），读面为 `dsh/execution` Provider、`/pm/executions`（脱敏）、面板通道 `executions` 与 Console `history` |
+| Console | EBNF 脚本 + `pmctl` + 面板 | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；loopback `POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/ontos/console.token`，0600）；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
 | HTTP | `/pm/status`、`/pm/objects`、`/pm/events` | 只读、有界（limit≤500）、SSE 心跳 15s / ≤32 客户端 |
 | RPC | `/pm-rpc/*` | 鉴权写回（面板专用） |
 | Pack | `pm.pack.yaml` V1–V8 | 目录扫描 + 校验 + 注册表（sha256/Ed25519） |
-| 事件 | `programmatter/event` + SSE | 创建/更新/生命周期/质量/动作事件 |
+| 事件 | `ontos/event` + SSE | 创建/更新/生命周期/质量/动作事件 |
 
 ---
 
@@ -348,7 +348,7 @@ factory(require)
   │     ├─ 状态条：对象数 / kind 数 / binding / 接管阶段 / 事件计数
   │     ├─ 展开面板：17 控件的下拉、勾选、数字、按钮
   │     ├─ 控制台面板：脚本输入 + 执行/清空 + 输出区（Enter 执行、↑/↓ 历史）
-  │     └─ 全局面板（`main` slot，key=`programmatter` + 侧边栏入口）：五阶段管道为唯一主界面（执行记录/控制台/概览为抽屉）
+  │     └─ 全局面板（`main` slot，key=`ontos` + 侧边栏入口）：五阶段管道为唯一主界面（执行记录/控制台/概览为抽屉）
   │           五阶段管道（唯一主界面）：管道头（目标/预算/终止）+ 信息管道条（消息/未投递/投递）
   │           │     + 五列泳道：编排/执行/验证（会话卡片）、工具（活动调用+MCP）、人工（待决+工件）
   │           │     + 卡片 dot 仍按 agent lane（RUN 呼吸/等待活动带）；Focus 驱动共享 dock
@@ -394,7 +394,7 @@ factory(require)
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
 | `pm.workspace-board.test.mjs` | 60/60 | 任务板/任务卡/依赖边对象与动作、DAG 环与重复拒绝、交付契约传播/锁定、Git 工作树隔离与合并/冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽/基线重置、暂停/恢复/急停、legacy 只读卡与元编排历史会话排除、持久化、Phase 2 元编排计划/模型覆盖/预算/事件回流、Gantt 指标与契约同步、Phase 2.1 时间约束（timePolicy、EDF、截止闸门、看门狗/超时暂停、事件去重、恢复拒绝） |
 | `pm.site.test.mjs` | 30/30 | S03 站点：token/对比度契约、单一 CTA、容器与区段节奏、12/8/6 圆角、0/120/240/150ms 动效、2px 焦点环、禁止的 glow/渐变/玻璃、语义与锚点、5 泳道/代码 Tab 语义、风险矩阵、验证账本数字、DESIGN.md 一致性、JS 选择器 |
-| `pm.smoke.mjs` / `programmatter-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
+| `pm.smoke.mjs` / `ontos-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 
 ---
 

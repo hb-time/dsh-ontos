@@ -1,5 +1,5 @@
 /**
- * ProgramMatter policy layer (06).
+ * Ontos policy layer (06).
  *
  * Risk matrix by actor, per-session budgets, provider-declared interlocks,
  * `dryRun` interception, and the approval bridge to DSH's own approval seam.
@@ -91,7 +91,7 @@ export class PolicyLayer {
         ok: false,
         envelope: fail('PERMISSION_DENIED', `${actor} may not perform the user-only action "${action ?? verb}"`, {
           retryable: false,
-          hint: 'Only a person can grant this. Open the ProgramMatter panel (Tools tab) or the conversation card and decide there.',
+          hint: 'Only a person can grant this. Open the Ontos panel (Tools tab) or the conversation card and decide there.',
           details: { actor, action, uri, humanOnly: true },
         }),
       }

@@ -354,7 +354,7 @@ function loadClientModule() {
 
 {
   const { captured, module } = loadClientModule()
-  check('M01', captured.id === '@local/programmatter' && module.inject.includes('slots') && module.__test !== undefined,
+  check('M01', captured.id === '@local/ontos' && module.inject.includes('slots') && module.__test !== undefined,
     `loader id=${captured.id}`)
 
   const calls = []

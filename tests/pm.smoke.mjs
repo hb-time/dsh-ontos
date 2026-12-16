@@ -1,4 +1,4 @@
-// Offline end-to-end smoke test for the DSH ProgramMatter projection.
+// Offline end-to-end smoke test for the DSH Ontos projection.
 // Uses a mock Cordis context, so no running Harness is required.
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 // Keep the smoke run hermetic: the host reads its ledger/state under DSH_HOME,
 // and must never depend on (or pollute) the operator's live ~/.dsh data.
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-smoke-'))
-const BUNDLE = '/opt/dsh/Basic/programmatter/packages/host'
+const BUNDLE = '/opt/dsh/Basic/ontos/packages/host'
 
 const toolMap = new Map()
 const effects = []
@@ -19,6 +19,7 @@ const mockTools = {
     effects.push(dispose)
     return dispose
   },
+  getAll() { return [...toolMap.values()] },
   definitions() { return [...toolMap.values()] },
   get(name) { return toolMap.get(name) },
   executable(name) { return toolMap.get(name) },
@@ -38,8 +39,8 @@ const mockTools = {
 }
 
 const skillMap = new Map([
-  ['programmatter', {
-    name: 'programmatter', description: 'PM spec', source: 'bundled', provider: 'programmatter',
+  ['ontos', {
+    name: 'ontos', description: 'PM spec', source: 'bundled', provider: 'ontos',
     invocation: { modelInvocable: true, userInvocable: true },
     content: '# PM skill body\nHello',
   }],
@@ -103,7 +104,7 @@ plugin.apply(ctx)
 
 const pm = toolMap.get('pm')
 assert.ok(pm, 'pm tool registered')
-assert.equal(plugin.name, 'programmatter-skill')
+assert.equal(plugin.name, 'ontos-skill')
 assert.deepEqual(plugin.inject, ['skills', 'tools'])
 
 const exec = { agent: { id: 'session-test', session: sessions[0] }, signal: new AbortController().signal, callId: 'test-1' }
@@ -153,7 +154,7 @@ assert.equal(invoke.ok, true, 'invoke succeeds')
 assert.equal(invoke.data.echoed, 'pm works')
 
 // 5. skill load
-const skill = await call({ verb: 'invoke', uri: 'pm://dsh/skill/programmatter', action: 'load' })
+const skill = await call({ verb: 'invoke', uri: 'pm://dsh/skill/ontos', action: 'load' })
 assert.equal(skill.ok, true)
 assert.match(skill.data.content, /PM skill body/)
 

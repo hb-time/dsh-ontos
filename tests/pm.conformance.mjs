@@ -22,6 +22,7 @@ const mockTools = {
     effects.push(dispose)
     return dispose
   },
+  getAll() { return [...toolMap.values()] },
   definitions() { return [...toolMap.values()] },
   get(name) { return toolMap.get(name) },
   executable(name) { return toolMap.get(name) },
@@ -62,9 +63,9 @@ const services = {
   skills: {
     registerProvider: () => () => {},
     async list() {
-      return [{ name: 'programmatter', description: 'PM spec', source: 'bundled', provider: 'programmatter', invocation: { modelInvocable: true, userInvocable: true }, content: '# body' }]
+      return [{ name: 'ontos', description: 'PM spec', source: 'bundled', provider: 'ontos', invocation: { modelInvocable: true, userInvocable: true }, content: '# body' }]
     },
-    async get(name) { return name === 'programmatter' ? { name, description: 'PM spec', source: 'bundled', provider: 'programmatter', invocation: { modelInvocable: true, userInvocable: true }, content: '# body', resourceBase: { kind: 'directory', path: '/tmp' } } : undefined },
+    async get(name) { return name === 'ontos' ? { name, description: 'PM spec', source: 'bundled', provider: 'ontos', invocation: { modelInvocable: true, userInvocable: true }, content: '# body', resourceBase: { kind: 'directory', path: '/tmp' } } : undefined },
   },
   jobs: { list: () => [], get: () => undefined, readAt: () => ({ chunks: [], next: 0 }), kill: () => 'already-finished' },
   sessions: { list: () => sessions, get: id => sessions.find(s => s.id === id) },

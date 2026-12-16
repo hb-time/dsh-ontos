@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://programmatter.dev/schemas/v2.0/manifest.schema.json",
-  "title": "ProgramMatter Pack Manifest v2.0",
-  "description": "Declarative manifest schema for a ProgramMatter Pack (pm.pack.yaml).",
+  "$id": "https://ontos.dev/schemas/v2.0/manifest.schema.json",
+  "title": "Ontos Pack Manifest v2.0",
+  "description": "Declarative manifest schema for a Ontos Pack (pm.pack.yaml).",
   "type": "object",
   "required": ["pm", "pack", "version", "title", "owner"],
   "additionalProperties": false,
@@ -10,7 +10,7 @@
     "pm": {
       "type": "string",
       "pattern": "^2\\.[0-9]+$",
-      "description": "ProgramMatter specification version."
+      "description": "Ontos specification version."
     },
     "pack": {
       "type": "string",

@@ -1,4 +1,4 @@
-# Read-only VALIDATE preset for ProgramMatter pipelines.
+# Read-only VALIDATE preset for Ontos pipelines.
 #
 # Install from this directory with:
 #   plugin_manager { action: "install_bundle", target: "<abs path>/examples/readonly-preset" }

@@ -1,4 +1,4 @@
-# ProgramMatter 化工作表（12 步模板）
+# Ontos 化工作表（12 步模板）
 
 > 复制本文件到目标 Pack 目录（例如 `packs/<name>/DESIGN.md`），按 [09 · PM 化向导](../09_wizard.md) 逐项填写。
 

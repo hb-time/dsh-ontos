@@ -1,12 +1,12 @@
 /**
- * Offline tests for the ProgramMatter Pack runtime.
+ * Offline tests for the Ontos Pack runtime.
  *
  *   "$DSH_NODE_EXECUTABLE" /opt/dsh/Basic/pm.pack.test.mjs
  *
  * Covers:
  *   1. manifest parsing (YAML through the DSH installation, forgiving fallbacks)
  *   2. V1–V8 validation of the five normative examples in
- *      `skills/programmatter/examples/` (all must be clean)
+ *      `skills/ontos/examples/` (all must be clean)
  *   3. one counterexample per rule V1–V8, each of which must be reported
  *   4. the `dsh/pack` provider: list / get / validate / reload through a fake hub
  */
@@ -22,7 +22,7 @@ import {
 } from '../packages/host/src/pack.js'
 import { packsProvider } from '../packages/host/src/providers/pack.js'
 
-const EXAMPLES_DIR = fileURLToPath(new URL('../packages/host/skills/programmatter/examples/', import.meta.url))
+const EXAMPLES_DIR = fileURLToPath(new URL('../packages/host/skills/ontos/examples/', import.meta.url))
 const EXAMPLE_NAMES = ['eda', 'ui', 'bench', 'gh', 'bringup']
 
 let failures = 0

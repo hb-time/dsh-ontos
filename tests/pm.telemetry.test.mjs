@@ -1,4 +1,4 @@
-// Offline tests for the ProgramMatter telemetry facet (10 §10.3).
+// Offline tests for the Ontos telemetry facet (10 §10.3).
 // Fake Cordis contexts only: no running Harness and no OTel SDK are required.
 import assert from 'node:assert/strict'
 
@@ -110,7 +110,7 @@ await check('createEventBridge forwards store events to ctx.emit and detaches', 
   assert.equal(typeof hub.emitHook, 'function')
   const event = { seq: 7, type: 'updated', uri: 'pm://dsh/thing/a', kind: 'thing', version: 2, at: '0.1@dsh', source: 'test' }
   hub.emitHook(event)
-  assert.deepEqual(seen, [['programmatter/event', event]])
+  assert.deepEqual(seen, [['ontos/event', event]])
   bridge.detach()
   assert.equal(hub.emitHook, undefined)
 })
@@ -140,7 +140,7 @@ await check('otel reporter: emits pm.call and pm.<type> records, shutdown exactl
   const telemetry = createTelemetry(ctx, fakeHub())
   assert.equal(telemetry.reporterStatus(), 'otel')
   assert.equal(reporterOptions.length, 1)
-  assert.equal(reporterOptions[0].scope.name, 'programmatter')
+  assert.equal(reporterOptions[0].scope.name, 'ontos')
 
   telemetry.record('get', { ok: true, code: 'OK' }, 3)
   telemetry.event({ seq: 9, type: 'updated', uri: 'pm://dsh/thing/a', kind: 'thing' })

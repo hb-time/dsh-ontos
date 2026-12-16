@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://programmatter.dev/schemas/v2.0/envelope.schema.json",
-  "title": "ProgramMatter CallContext & Result Envelope v2.0",
-  "description": "Standard call context and response envelope for all ProgramMatter verbs.",
+  "$id": "https://ontos.dev/schemas/v2.0/envelope.schema.json",
+  "title": "Ontos CallContext & Result Envelope v2.0",
+  "description": "Standard call context and response envelope for all Ontos verbs.",
   "type": "object",
   "oneOf": [
     { "$ref": "#/$defs/callContext" },

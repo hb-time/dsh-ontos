@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "ProgramMatter knowledge pack",
-    "description": "ProgramMatter v2.0 as a DSH skill plus a live PM bus. The `pm` tool projects 21 Harness kinds (tools, skills, jobs, sessions, agents, files, plugins, schedules, goals, workspaces, permissions, web, subagents, settings, commands, MCP servers, team tasks, packs, takeovers, registry, hub) with constant verbs, policy, leases, intents, bindings, telemetry, a 12-tool MCP projection and a V1-V8 pack validator. It also serves read-only `/pm/status`, `/pm/objects` and `/pm/events` plus a dock panel."
+    "title": "Ontos knowledge pack",
+    "description": "Ontos v2.0 as a DSH skill plus a live PM bus. The `pm` tool projects 21 Harness kinds (tools, skills, jobs, sessions, agents, files, plugins, schedules, goals, workspaces, permissions, web, subagents, settings, commands, MCP servers, team tasks, packs, takeovers, registry, hub) with constant verbs, policy, leases, intents, bindings, telemetry, a 12-tool MCP projection and a V1-V8 pack validator. It also serves read-only `/pm/status`, `/pm/objects` and `/pm/events` plus a dock panel."
   }
 }

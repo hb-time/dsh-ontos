@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Framework-agnostic ProgramMatter runtime: store, hub, policy, leases, intents, bindings, controls.",
+  "description": "Framework-agnostic Ontos runtime: store, hub, policy, leases, intents, bindings, controls.",
   "exports": {
     "./*": "./src/*"
   },

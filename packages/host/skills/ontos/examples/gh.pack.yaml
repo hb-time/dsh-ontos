@@ -2,7 +2,7 @@ pm: "2.0"
 pack: gh
 version: 1.0.0
 title: GitHub 仓库与 Issue 协作
-description: REST API ProgramMatter 化示例：包含外部数据 taint 标记、on-demand 同步、R2 外部副作用与补偿声明。
+description: REST API Ontos 化示例：包含外部数据 taint 标记、on-demand 同步、R2 外部副作用与补偿声明。
 owner: platform-team@example.com
 license: MIT
 maturity: L3

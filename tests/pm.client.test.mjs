@@ -20,7 +20,7 @@ const packageJson = JSON.parse(readFileSync(new URL('package.json', bundle), 'ut
   let captured
   const fakeWindow = { __ModuleLoader__: { load(definition) { captured = definition } } }
   new Function('window', source)(fakeWindow)
-  check('K01', captured !== undefined && captured.id === '@local/programmatter' && typeof captured.factory === 'function',
+  check('K01', captured !== undefined && captured.id === '@local/ontos' && typeof captured.factory === 'function',
     `id=${captured?.id}`)
 
   const requires = [...source.matchAll(/require\(\s*'([^']+)'\s*\)/g)].map(match => match[1])
@@ -126,8 +126,8 @@ function makeLocaleFace(active) {
   const dockEntry = registered.find(entry => entry.name === 'conversation.composer.dock')
   check('K08', ['conversation.composer.dock', 'main', 'sidebar.panellist'].every(name => injected.includes(name)),
     `slots=${injected.join(',')}`)
-  check('K09', dockEntry !== undefined && registrations.some(options => options.id === 'programmatter-status')
-    && registered.some(entry => entry.name === 'main') && registrations.some(options => options.key === 'programmatter')
+  check('K09', dockEntry !== undefined && registrations.some(options => options.id === 'ontos-status')
+    && registered.some(entry => entry.name === 'main') && registrations.some(options => options.key === 'ontos')
     && registered.some(entry => entry.name === 'sidebar.panellist'),
     `main=${JSON.stringify(registrations.find(options => options.name === 'main'))}`)
   check('K10', localeRegistrations.length === 1 && localeRegistrations[0][1].en !== undefined && localeRegistrations[0][1].zh !== undefined,
@@ -497,7 +497,7 @@ function makeLocaleFace(active) {
     && boardElementOf(overview) !== undefined
     && findAll(overview, node => node.props?.['data-pm-viewbar'] !== undefined).length === 0,
     `tab=${overview.props['data-pm-tab']} main=${overview.props['data-pm-main']} tabButtons=${tabButtons.length}`)
-  check('K19b', showPanel(ctx, 'tools') === true && selected.at(-1) === 'programmatter' && panelStore.get() === 'pipeline',
+  check('K19b', showPanel(ctx, 'tools') === true && selected.at(-1) === 'ontos' && panelStore.get() === 'pipeline',
     'the dock shortcut opens the pipeline (the old tools tab is aliased)')
   const switched = renderPanel()
   check('K19c', switched.props['data-pm-tab'] === 'pipeline' && toolsElement(switched) !== undefined
@@ -3258,7 +3258,7 @@ function makeLocaleFace(active) {
       && JSON.stringify(upgradeInvokes[0].body.args.args) === JSON.stringify({ text: 's-run' })
       && JSON.stringify(upgradeInvokes[3].body.args.args) === JSON.stringify({ maxTurns: 20 })
       && JSON.stringify(upgradeInvokes[4].body.args.args) === JSON.stringify({ stage: 'VALIDATE', preset: 'readonly' })
-      && selected.length === selectedBeforeUpgrade + 1 && selected.at(-1) === 'programmatter',
+      && selected.length === selectedBeforeUpgrade + 1 && selected.at(-1) === 'ontos',
       `get=${JSON.stringify(upgradeGetCalls.map(call => call.body.args))} actions=${upgradeActions.join(',')} selected=${selected.at(-1)}`)
     // Without a focused session there is no dock and no upgrade entry point:
     // closing the dock must leave the stage columns intact and send nothing.
@@ -8266,7 +8266,7 @@ function makeLocaleFace(active) {
     uxPrefs.resetUiPrefs()
     const uxDefaults = uxPrefs.readUiPrefs()
     const asRecordOfPrefs = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-    check('K314', uxPrefs.UI_PREFS_KEY === 'programmatter.uiPrefs.v1'
+    check('K314', uxPrefs.UI_PREFS_KEY === 'ontos.uiPrefs.v1'
       && uxDefaults.mainView === 'board' && uxDefaults.workspaceId === ''
       && uxDefaults.boardView === 'lanes' && uxDefaults.ganttZoom === 'compact'
       && uxDefaults.highlightCritical === false && uxDefaults.archivedOpen === true

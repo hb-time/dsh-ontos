@@ -1,5 +1,5 @@
 /**
- * ProgramMatter v2.0 Core Type Definitions
+ * Ontos v2.0 Core Type Definitions
  * Matches schemas/handle.schema.json, schemas/envelope.schema.json, and schemas/manifest.schema.json.
  */
 

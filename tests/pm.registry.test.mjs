@@ -1,5 +1,5 @@
 /**
- * Offline tests for the ProgramMatter Pack distribution registry.
+ * Offline tests for the Ontos Pack distribution registry.
  *
  *   "$DSH_NODE_EXECUTABLE" /opt/dsh/Basic/pm.registry.test.mjs
  *
@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { createRegistry, signManifest, verifyManifest, verifyPackDir } from '../packages/host/src/registry.js'
 import { registryProvider } from '../packages/host/src/providers/registry.js'
 
-const EXAMPLES_DIR = fileURLToPath(new URL('../packages/host/skills/programmatter/examples/', import.meta.url))
+const EXAMPLES_DIR = fileURLToPath(new URL('../packages/host/skills/ontos/examples/', import.meta.url))
 
 let failures = 0
 const results = []

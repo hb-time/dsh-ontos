@@ -1,12 +1,12 @@
 /**
- * ProgramMatter core primitives for the DSH PM projection.
+ * Ontos core primitives for the DSH PM projection.
  *
  * Plain JavaScript only: the bundle is installed by `link:`, so bare imports
  * from the DSH installation cannot be resolved from the workspace copy.
  * Everything here is driven through the `ctx` services passed to `apply()`.
  */
 
-/** RFC 2119-ish result codes from ProgramMatter v2.0 (03 §3.6). */
+/** RFC 2119-ish result codes from Ontos v2.0 (03 §3.6). */
 export const RESULT_CODES = Object.freeze([
   'OK', 'ACCEPTED', 'NOT_FOUND_OK',
   'INVALID_ARGUMENT', 'OUT_OF_RANGE', 'NOT_FOUND', 'NOT_SUPPORTED',
@@ -30,7 +30,7 @@ export function hlc(node = 'dsh') {
   return `${now}.${hlcCounter}@${node}`
 }
 
-/** Build a ProgramMatter Result envelope without throwing. */
+/** Build a Ontos Result envelope without throwing. */
 export function result(code, extras = {}) {
   const known = RESULT_CODES.includes(code)
   const ok = ['OK', 'ACCEPTED', 'NOT_FOUND_OK'].includes(code)

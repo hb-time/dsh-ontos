@@ -1,5 +1,5 @@
 /**
- * Durable execution ledger for ProgramMatter calls.
+ * Durable execution ledger for Ontos calls.
  *
  * Every PM operation — the `pm` tool, the authenticated UI channel, the Console
  * DSL and MCP — records one entry here: what ran, on which target, by whom, how
@@ -21,10 +21,10 @@ const DEFAULT_LIMIT = 1000
 const DEFAULT_ROTATE_BYTES = 8 * 1024 * 1024
 const MAX_DETAIL_CHARS = 200
 
-/** `<DSH_HOME>/programmatter/executions.jsonl`. */
+/** `<DSH_HOME>/ontos/executions.jsonl`. */
 export function defaultExecutionsFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'programmatter', 'executions.jsonl')
+  return join(home, 'ontos', 'executions.jsonl')
 }
 
 const trimText = (value) => {

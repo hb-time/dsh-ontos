@@ -1,5 +1,5 @@
 /**
- * ProgramMatter HTTP read projection: status, object listing and an SSE event
+ * Ontos HTTP read projection: status, object listing and an SSE event
  * stream served from the same Web origin as the DSH GUI.
  *
  * These routes are read-only and deliberately redacted: they sit outside the
@@ -64,8 +64,8 @@ export function createHttpProjection(ctx, hub, options = {}) {
     let client
     try {
       const modules = ctx.get?.('clientModules')
-      const path = modules?.clientPath?.('@local/programmatter')
-      const row = modules?.graph?.()?.entries?.find?.(entry => entry.id === '@local/programmatter')
+      const path = modules?.clientPath?.('@local/ontos')
+      const row = modules?.graph?.()?.entries?.find?.(entry => entry.id === '@local/ontos')
       client = {
         composed: typeof path === 'string',
         path: typeof path === 'string' ? path.split('/').pop() : undefined,

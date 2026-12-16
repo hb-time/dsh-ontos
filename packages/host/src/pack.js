@@ -1,5 +1,5 @@
 /**
- * ProgramMatter Pack manifest runtime: parsing + V1–V8 semantic validation.
+ * Ontos Pack manifest runtime: parsing + V1–V8 semantic validation.
  *
  * The bundle is installed by `link:` and has no `node_modules` of its own, so
  * the YAML parser is resolved from the running DeepSeek Harness installation
@@ -18,7 +18,7 @@
  *
  * The validator is deliberately forgiving on static heuristics (V6/V7) where
  * the target object may live in another Pack: it reports what it can prove and
- * stays silent otherwise. `skills/programmatter/examples/*.pack.yaml` are the
+ * stays silent otherwise. `skills/ontos/examples/*.pack.yaml` are the
  * normative samples and must stay warning/error-free.
  */
 

@@ -1,4 +1,4 @@
-// Offline test for the ProgramMatter MCP projection (pm/mcp.js, spec 08 §8.1).
+// Offline test for the Ontos MCP projection (pm/mcp.js, spec 08 §8.1).
 //
 // A fake hub records every verb call and returns canned Result envelopes, so the
 // whole projection (12 fixed tools, hub mapping, envelope → MCP content, and the
@@ -480,7 +480,7 @@ await check('serveMcpStdio: initialize → initialized → tools/list → tools/
   assert.equal(initialize.jsonrpc, '2.0')
   assert.equal(initialize.id, 1)
   assert.equal(initialize.result.protocolVersion, '2024-11-05')
-  assert.equal(initialize.result.serverInfo.name, 'programmatter-mcp')
+  assert.equal(initialize.result.serverInfo.name, 'ontos-mcp')
   assert.equal(typeof initialize.result.serverInfo.version, 'string')
   assert.deepEqual(initialize.result.capabilities, { tools: {} })
 

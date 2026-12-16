@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 const node = process.env.DSH_NODE_EXECUTABLE ?? process.execPath
 const dir = new URL('../tests/', import.meta.url).pathname
-const suites = readdirSync(dir).filter(name => name.endsWith('.test.mjs') || name === 'pm.conformance.mjs' || name === 'pm.smoke.mjs' || name === 'programmatter-pack.smoke.mjs').sort()
+const suites = readdirSync(dir).filter(name => name.endsWith('.test.mjs') || name === 'pm.conformance.mjs' || name === 'pm.smoke.mjs' || name === 'ontos-pack.smoke.mjs').sort()
 
 let failed = 0
 for (const suite of suites) {

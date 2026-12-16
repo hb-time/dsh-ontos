@@ -1,10 +1,10 @@
-// Offline smoke test for the ProgramMatter bundle. Run with the DSH Node:
-//   "$DSH_NODE_EXECUTABLE" /opt/dsh/Basic/programmatter/tests/programmatter-pack.smoke.mjs
+// Offline smoke test for the Ontos bundle. Run with the DSH Node:
+//   "$DSH_NODE_EXECUTABLE" /opt/dsh/Basic/ontos/tests/ontos-pack.smoke.mjs
 import { createRequire } from 'node:module'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
-const BUNDLE = '/opt/dsh/Basic/programmatter/packages/host'
+const BUNDLE = '/opt/dsh/Basic/ontos/packages/host'
 const require = createRequire('/opt/dsh/.npm/_npx/1e7f6d9597241db0/node_modules/')
 const { parse: parseYaml } = require('yaml')
 
@@ -30,7 +30,7 @@ for (const file of ['locale/en.json', 'locale/zh.json']) {
 // 2. Patch
 const patch = parseYaml(readFileSync(join(BUNDLE, 'cordis.patch.yml'), 'utf8'))
 const row = patch?.[0]?.insert?.[0]
-check(row?.id === 'programmatter-skill' && row?.name === pkg.name, 'patch inserts the plugin row', JSON.stringify(row))
+check(row?.id === 'ontos-skill' && row?.name === pkg.name, 'patch inserts the plugin row', JSON.stringify(row))
 
 // 3. Every file is covered by the manifest `files` list
 // Workspace links live in node_modules and are not part of the shipped bundle.
@@ -52,7 +52,7 @@ check(client?.platform === 'web' && client?.immediately === true && Array.isArra
   && client.inject.includes('@deepseek-ai/dsh-client-ui-conversation'), 'package.json declares dsh.client for the web platform')
 check(pkg.exports?.['./client'] === './client.js' && pkg.files.includes('client.js'), 'client.js is exported and packaged')
 const clientSource = readFileSync(join(BUNDLE, 'client.js'), 'utf8')
-check(clientSource.includes('__ModuleLoader__.load') && clientSource.includes("id: '@local/programmatter'")
+check(clientSource.includes('__ModuleLoader__.load') && clientSource.includes("id: '@local/ontos'")
   && clientSource.includes('conversation.composer.dock') && !clientSource.includes("require('react-dom')")
   && !clientSource.includes('document.body'), 'client module uses the loader format and a dock slot only')
 
@@ -77,23 +77,23 @@ check(missing.length === 0, 'relative links in Markdown resolve', missing.join('
 // 5. Provider behaviour through apply()
 const module = await import(join(BUNDLE, 'index.js'))
 let provider
-const emptyTools = { register() { return () => {} }, definitions() { return [] }, get() { return undefined }, executable() { return undefined } }
+const emptyTools = { register() { return () => {} }, getAll() { return [] }, definitions() { return [] }, get() { return undefined }, executable() { return undefined } }
 module.apply({
   skills: { registerProvider: (create) => { provider = create() } },
   tools: emptyTools,
   effect(fn) { fn() },
   get() { return undefined },
 })
-check(module.name === 'programmatter-skill' && module.inject?.includes('skills'), 'plugin exports name and inject')
+check(module.name === 'ontos-skill' && module.inject?.includes('skills'), 'plugin exports name and inject')
 const candidates = await provider.list({})
 const candidate = candidates[0]
-check(candidates.length === 1 && candidate.name === 'programmatter', 'provider lists one skill', candidate?.name)
+check(candidates.length === 1 && candidate.name === 'ontos', 'provider lists one skill', candidate?.name)
 check(candidate.description.length > 0 && candidate.description.length <= 500, 'description fits the catalog limit', `${candidate.description.length} chars`)
 check(candidate.rank === 600 && candidate.source === 'bundled' && candidate.invocation.modelInvocable && candidate.invocation.userInvocable, 'candidate rank, source and invocation')
 const definition = await provider.get(candidate, {})
 check(definition.name === candidate.name && definition.provider === provider.name, 'definition identity matches the candidate')
-check(definition.resourceBase?.kind === 'directory' && definition.resourceBase.path.endsWith('/skills/programmatter'), 'resource base points at the skill directory', definition.resourceBase?.path)
-check(definition.content.startsWith('# ProgramMatter（PM）· 完整意涵'), 'skill body is SKILL.md', `${definition.content.length} chars, ${definition.content.split('\n').length} lines`)
+check(definition.resourceBase?.kind === 'directory' && definition.resourceBase.path.endsWith('/skills/ontos'), 'resource base points at the skill directory', definition.resourceBase?.path)
+check(definition.content.startsWith('# Ontos（PM）· 完整意涵'), 'skill body is SKILL.md', `${definition.content.length} chars, ${definition.content.split('\n').length} lines`)
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`)
 process.exit(failures === 0 ? 0 : 1)

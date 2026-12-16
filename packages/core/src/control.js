@@ -1,5 +1,5 @@
 /**
- * ProgramMatter control plane for Web UI widgets.
+ * Ontos control plane for Web UI widgets.
  *
  * A control is a Matter object whose `spec` is the desired UI state and whose
  * `status` is what the browser last reported. The Host owns the desired state
@@ -72,7 +72,7 @@ export class ControlRegistry {
   }
 
   /**
-   * Set desired state for one control (the ProgramMatter `spec` write path).
+   * Set desired state for one control (the Ontos `spec` write path).
    * The change is queued for the next client poll and exposed as a snapshot.
    */
   update(id, patch, exec = {}) {

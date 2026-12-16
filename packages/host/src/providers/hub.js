@@ -28,7 +28,7 @@ export function hubProvider(ctx, hub) {
     uri: 'pm://dsh/hub/self',
     kind: 'dsh/hub',
     id: 'self',
-    label: 'ProgramMatter Hub (DSH)',
+    label: 'Ontos Hub (DSH)',
     tags: ['dsh', 'hub', 'root'],
     traits: ['Describable', 'Container'],
     spec: {},
@@ -57,13 +57,13 @@ export function hubProvider(ctx, hub) {
         lastClientAt: hub.controls.lastClientAt,
       },
     },
-    meta: meta('programmatter', { version: 1, root: true }),
+    meta: meta('ontos', { version: 1, root: true }),
     relations: [],
   })
 
   return {
     kind: 'hub',
-    title: 'ProgramMatter hub',
+    title: 'Ontos hub',
     description: 'The root object of the DSH Matter space. Lists every mounted kind and controls binding modes, capture/replay, telemetry and the MCP tool projection.',
     traits: ['Describable', 'Container'],
     actionSpecs: {

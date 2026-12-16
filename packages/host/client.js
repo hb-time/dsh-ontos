@@ -1,4 +1,4 @@
-// ProgramMatter Web client contribution.
+// Ontos Web client contribution.
 //
 // Plain browser script consumed by the host module loader. It contributes one
 // `conversation.composer.dock` entry: a status line plus a collapsible strip of
@@ -8,22 +8,22 @@
 // (control update/report/action) goes through the authenticated `/pm-rpc`
 // channel, which rejects non-owner Peers.
 window.__ModuleLoader__.load({
-  id: '@local/programmatter',
+  id: '@local/ontos',
   factory(require) {
     const React = require('react')
     const h = React.createElement
 
-    const LOCALE_NS = 'programmatter'
+    const LOCALE_NS = 'ontos'
     const ACTION_ONLY_WIDGETS = new Set(['turn', 'prompt', 'session-nav', 'job', 'workspace'])
     const DOCK_SLOT = 'conversation.composer.dock'
     const POLL_INTERVAL_MS = 5000
     const STATUS_ROUTE = '/pm/status'
     const EVENTS_ROUTE = '/pm/events'
     const CHANNEL = '/pm-rpc'
-    const PANEL_ID = 'programmatter'
+    const PANEL_ID = 'ontos'
 
     const en = {
-      'dock.label': 'PM',
+      'dock.label': 'Ontos',
       'dock.objects': '{count} objects',
       'dock.kinds': '{count} kinds',
       'dock.takeover.phase': 'takeover: {phase}',
@@ -62,8 +62,8 @@ window.__ModuleLoader__.load({
       'console.placeholder': 'status; ls kind:dsh/ui; get pm://dsh/ui/theme view=spec',
       'console.run': 'Run',
       'console.clear': 'Clear',
-      'console.hint': 'ProgramMatter Console — type a script and press Run (or ⏎). Try: status',
-      'panel.title': 'ProgramMatter',
+      'console.hint': 'Ontos Console — type a script and press Run (or ⏎). Try: status',
+      'panel.title': 'Ontos',
       'panel.open': 'Global panel',
       'panel.tools': 'Lanes',
       'panel.back': 'Back to chat',
@@ -127,7 +127,7 @@ window.__ModuleLoader__.load({
       'pipeline.motionHint': 'Toggle the optical motion layer (the OS reduced-motion preference still wins)',
       'pipeline.cardRole': 'Worker',
       'pipeline.taskBar': 'Active tasks',
-      'pipeline.notifyTitle': 'ProgramMatter needs you',
+      'pipeline.notifyTitle': 'Ontos needs you',
       'pipeline.notifyBody': 'A pipeline is waiting for a human decision or is blocked.',
       'pipeline.notifyHint': 'Allow desktop notifications for human-attention pipelines',
       'pipeline.notifyEnable': 'Notify me',
@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
       'tools.refresh': 'Refresh',
       'tools.newSession': 'New session',
       'tools.loading': 'Reading lanes…',
-      'tools.offline': 'The ProgramMatter bus is unreachable.',
+      'tools.offline': 'The Ontos bus is unreachable.',
       'tools.empty': 'No agent in this lane.',
       'tools.lane.hint.IDLE': 'idle · waiting for input',
       'tools.lane.hint.RUN': 'running a turn',
@@ -592,7 +592,7 @@ window.__ModuleLoader__.load({
       'tools.clickToAnswer': 'click an option to answer',
       'tools.pickFirst': 'select or type an answer first',
       'tools.cancelConfirm': 'confirm cancel',
-      'tools.offlineReason': 'ProgramMatter bus unreachable: {error}',
+      'tools.offlineReason': 'Ontos bus unreachable: {error}',
       'tools.decidedHere': 'decided here (the conversation card was closed)',
       'tools.hiddenArchived': '{count} archived session(s) hidden',
       'mention.section.add': 'Add',
@@ -985,7 +985,7 @@ window.__ModuleLoader__.load({
       "pipeline.backBoardHint": "Back to workspace board (restores view and filters)",
     }
     const zh = {
-      'dock.label': 'PM',
+      'dock.label': 'Ontos',
       'dock.objects': '{count} 个对象',
       'dock.kinds': '{count} 类',
       'dock.takeover.phase': '接管：{phase}',
@@ -1024,8 +1024,8 @@ window.__ModuleLoader__.load({
       'console.placeholder': 'status; ls kind:dsh/ui; get pm://dsh/ui/theme view=spec',
       'console.run': '执行',
       'console.clear': '清空',
-      'console.hint': 'ProgramMatter 控制台：输入脚本后按「执行」或回车。试试：status',
-      'panel.title': 'ProgramMatter 全局面板',
+      'console.hint': 'Ontos 控制台：输入脚本后按「执行」或回车。试试：status',
+      'panel.title': 'Ontos 全局面板',
       'panel.open': '全局面板',
       'panel.tools': '泳道',
       'panel.back': '返回对话',
@@ -1089,7 +1089,7 @@ window.__ModuleLoader__.load({
       'pipeline.motionHint': '切换光学动效层（系统减少动效偏好仍然优先）',
       'pipeline.cardRole': '执行体',
       'pipeline.taskBar': '活跃任务',
-      'pipeline.notifyTitle': 'ProgramMatter 需要你',
+      'pipeline.notifyTitle': 'Ontos 需要你',
       'pipeline.notifyBody': '有管道在等待人工决策或已阻塞。',
       'pipeline.notifyHint': '允许对需要人工介入的管道发送桌面通知',
       'pipeline.notifyEnable': '开启通知',
@@ -1503,7 +1503,7 @@ window.__ModuleLoader__.load({
       'tools.refresh': '刷新',
       'tools.newSession': '新建会话',
       'tools.loading': '正在读取泳道…',
-      'tools.offline': 'ProgramMatter 总线不可达。',
+      'tools.offline': 'Ontos 总线不可达。',
       'tools.empty': '此泳道没有智能体。',
       'tools.lane.hint.IDLE': '空闲 · 等待输入',
       'tools.lane.hint.RUN': '回合运行中',
@@ -1554,7 +1554,7 @@ window.__ModuleLoader__.load({
       'tools.clickToAnswer': '点击选项即回答',
       'tools.pickFirst': '请先选择或输入答案',
       'tools.cancelConfirm': '确认取消',
-      'tools.offlineReason': 'ProgramMatter 总线不可达：{error}',
+      'tools.offlineReason': 'Ontos 总线不可达：{error}',
       'tools.decidedHere': '已在此决定（会话卡片已关闭）',
       'tools.hiddenArchived': '已隐藏 {count} 个归档会话',
       'mention.section.add': '添加',
@@ -4261,7 +4261,7 @@ window.__ModuleLoader__.load({
     // ── Persisted UI preferences ──────────────────────────────────────────────
     // View, workspace, board mode, zoom and critical-path highlighting survive
     // reloads; every read and write tolerates an absent or locked localStorage.
-    const UI_PREFS_KEY = 'programmatter.uiPrefs.v1'
+    const UI_PREFS_KEY = 'ontos.uiPrefs.v1'
     const UI_PREF_DEFAULTS = { mainView: 'board', workspaceId: '', boardView: 'lanes', ganttZoom: 'compact', highlightCritical: false, query: '', archivedOpen: true, scrollLeft: 0, laneScroll: {} }
     function readUiPrefs() {
       const out = { ...UI_PREF_DEFAULTS }
@@ -5295,7 +5295,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Global central panel: a ProgramMatter dashboard that lives outside the
+     * Global central panel: a Ontos dashboard that lives outside the
      * conversation (registered on the `main` slot). Tabs: overview, the
      * multi-agent run lanes (tools), the execution ledger and the console.
      * Reads and writes go through the same authenticated channel as the dock.
@@ -5428,7 +5428,7 @@ window.__ModuleLoader__.load({
           if (asText(interaction.callId) !== callId) return
           if (interaction.answerable === false) return
           if (interaction.kind === 'approval' && typeof interaction.abort === 'function') {
-            interaction.abort(new Error('answered in the ProgramMatter panel'))
+            interaction.abort(new Error('answered in the Ontos panel'))
           } else if ((interaction.kind === 'question' || interaction.kind === 'plan-review') && typeof interaction.delegate === 'function') {
             interaction.delegate()
           }
@@ -5876,7 +5876,7 @@ window.__ModuleLoader__.load({
         const cancel = (agent) => {
           setConfirming('')
           return invoke(asText(agent.id) ?? '', `pm://dsh/agent/${encodeURIComponent(asText(agent.id) ?? '')}`, 'cancel',
-            { reason: 'stopped from the ProgramMatter lane' }, translate('tools.cancelled'))
+            { reason: 'stopped from the Ontos lane' }, translate('tools.cancelled'))
         }
         const decide = async (sessionId, approval, action, args, okText) => {
           const id = asText(approval.id) ?? ''
@@ -14721,7 +14721,7 @@ window.__ModuleLoader__.load({
     }
 
     function buildTitle(status, takeover, events, failed, controlsFailed) {
-      const parts = ['ProgramMatter']
+      const parts = ['Ontos']
       const binding = asText(status.binding)
       if (binding !== undefined) parts.push(`binding ${binding}`)
       const revision = asNumber(status.revision)
@@ -14904,7 +14904,7 @@ window.__ModuleLoader__.load({
 
     // ── S03 · Dark Precision Engineering ────────────────────────────────
     // The whole-site theme is registered through the DSH theme service so
-    // both the application shell and the ProgramMatter panel read one
+    // both the application shell and the Ontos panel read one
     // charcoal ladder, one lavender accent and one focus-ring contract.
     const S03_THEME_ID = 's03-dark-precision'
     const S03_FONT_SANS = "'Geist', 'Inter Tight', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
@@ -15156,7 +15156,7 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
           try {
             if (typeof document === 'undefined') throw new Error('no document')
             style = document.createElement('style')
-            style.dataset.plugin = '@local/programmatter'
+            style.dataset.plugin = '@local/ontos'
             style.dataset.pluginCss = 's03/dark-precision.css'
             style.textContent = S03_GLOBAL_CSS
             document.head.appendChild(style)
@@ -15214,7 +15214,7 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
         if (!ctx || !ctx.slots || typeof ctx.slots.inject !== 'function') return
         ctx.slots.inject(DOCK_SLOT, () =>
           ctx.slots.register(
-            { name: DOCK_SLOT, id: 'programmatter-status', order: 5, locale: LOCALE_NS },
+            { name: DOCK_SLOT, id: 'ontos-status', order: 5, locale: LOCALE_NS },
             createDock(ctx),
           ),
         )
@@ -15233,7 +15233,7 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
             ctx.slots.inject('sidebar.panellist', () =>
               ctx.slots.register(
                 { name: 'sidebar.panellist', id: PANEL_ID, order: 1, label: () => translate('panel.title'), locale: LOCALE_NS },
-                () => h('span', { style: { fontSize: 11, fontWeight: 700, letterSpacing: '0.02em' } }, 'PM'),
+                () => h('span', { style: { fontSize: 11, fontWeight: 700, letterSpacing: '0.02em' } }, 'Ontos'),
               ),
             )
           } catch { /* the sidebar list is optional too */ }
@@ -15260,4 +15260,4 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
   },
 })
 ;
-//# sourceMappingURL=??@local/programmatter/client.js.map&rev=1980ed99fd18
+//# sourceMappingURL=??@local/ontos/client.js.map&rev=1980ed99fd18

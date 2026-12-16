@@ -1,8 +1,8 @@
 /**
- * ProgramMatter for DeepSeek Harness.
+ * Ontos for DeepSeek Harness.
  *
  * Registers two capabilities:
- *  - the `programmatter` skill (the v2.0 specification, loaded on demand);
+ *  - the `ontos` skill (the v2.0 specification, loaded on demand);
  *  - the `pm` tool plus the live PM bus that projects DSH's own controllable
  *    objects as Matter objects with constant verbs.
  */
@@ -49,13 +49,13 @@ import { approvalsProvider } from './src/providers/approvals.js'
 import { createApprovalTracker } from './src/approvals.js'
 import { createDshEventBridge, eventsProvider } from './src/events.js'
 
-const PROVIDER_NAME = 'programmatter'
-const SKILL_NAME = 'programmatter'
+const PROVIDER_NAME = 'ontos'
+const SKILL_NAME = 'ontos'
 /** Standard precedence rank for packaged skill providers and local bundled roots. */
 const BUNDLED_SKILL_RANK = 600
 
-const SKILL_DIRECTORY_URL = new URL('./skills/programmatter/', import.meta.url)
-const SKILL_BODY_URL = new URL('./skills/programmatter/SKILL.md', import.meta.url)
+const SKILL_DIRECTORY_URL = new URL('./skills/ontos/', import.meta.url)
+const SKILL_BODY_URL = new URL('./skills/ontos/SKILL.md', import.meta.url)
 const RESOURCE_BASE = {
   kind: 'directory',
   // `resolve` drops the trailing separator a directory URL carries.
@@ -63,7 +63,7 @@ const RESOURCE_BASE = {
 }
 const INVOCATION = { modelInvocable: true, userInvocable: true }
 
-const DESCRIPTION = 'ProgramMatter（PM）v2.0 工程级规范：把任意软件（API、前端、CLI、原生引擎）与硬件（传感器、执行器、总线设备、产线）统一投影为可寻址、可观测、可操作、受策略约束的对象总线（Matter Bus），用恒定动词面向人、AI 与自动化开放。当任务涉及 PM 化某个系统、设计 Matter 对象模型（URI、kind、spec/status、trait、关系、生命周期）、编写或校验 pm.pack.yaml（Pack Manifest）、实现 Provider / Driver / Transport 与仿真、制定风险分级 R0–R4 与互锁 / 急停 / 审批 / 租约等安全策略、设计 MCP 固定工具集或 Console DSL 投影、评估成熟度 L0–L5，或把 v1 实现迁移到 v2 时使用。'
+const DESCRIPTION = 'Ontos（PM）v2.0 工程级规范：把任意软件（API、前端、CLI、原生引擎）与硬件（传感器、执行器、总线设备、产线）统一投影为可寻址、可观测、可操作、受策略约束的对象总线（Matter Bus），用恒定动词面向人、AI 与自动化开放。当任务涉及 PM 化某个系统、设计 Matter 对象模型（URI、kind、spec/status、trait、关系、生命周期）、编写或校验 pm.pack.yaml（Pack Manifest）、实现 Provider / Driver / Transport 与仿真、制定风险分级 R0–R4 与互锁 / 急停 / 审批 / 租约等安全策略、设计 MCP 固定工具集或 Console DSL 投影、评估成熟度 L0–L5，或把 v1 实现迁移到 v2 时使用。'
 
 /** Build the bundled skill provider. */
 function createProvider() {
@@ -288,19 +288,19 @@ function defaultControls() {
  */
 function defaultRegistryFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return home.length > 0 ? join(home, 'programmatter', 'registry.json') : undefined
+  return home.length > 0 ? join(home, 'ontos', 'registry.json') : undefined
 }
 
 /** Pipeline runtime state (assignments/pipes/artifacts) beside the registry. */
 function defaultPipelineStateFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return home.length > 0 ? join(home, 'programmatter', 'pipeline-state.json') : undefined
+  return home.length > 0 ? join(home, 'ontos', 'pipeline-state.json') : undefined
 }
 
 /** Workspace-level task board state beside the pipeline runtime state. */
 function defaultBoardStateFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return home.length > 0 ? join(home, 'programmatter', 'workspace-board-state.json') : undefined
+  return home.length > 0 ? join(home, 'ontos', 'workspace-board-state.json') : undefined
 }
 
 /**
@@ -310,7 +310,7 @@ function defaultBoardStateFile() {
  */
 function defaultModelRoutingFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return home.length > 0 ? join(home, 'programmatter', 'model-routing.json') : undefined
+  return home.length > 0 ? join(home, 'ontos', 'model-routing.json') : undefined
 }
 
 function loadModelRouting(file) {
@@ -340,7 +340,7 @@ function takeoverMarked(provider) {
  * `webServer` through `ctx.inject` inside the live composition and mounts the
  * `/pm-rpc` channel and `/pm` projections then.
  */
-export const name = 'programmatter-skill'
+export const name = 'ontos-skill'
 /** Services required by the skill provider and the PM bus. */
 export const inject = ['skills', 'tools']
 
@@ -380,7 +380,7 @@ export function createBus(ctx, options = {}) {
   hub.approvals = approvals
   ctx.effect(() => () => {
     try { approvals.dispose() } catch { /* teardown only */ }
-  }, 'programmatter.pm.approvals')
+  }, 'ontos.pm.approvals')
 
   // DSH host events: the curated bridge set becomes short-lived `dsh/event`
   // matters. Recording straight into the store pushes each event on the PM
@@ -393,7 +393,7 @@ export function createBus(ctx, options = {}) {
   hub.dshEvents = dshEvents
   ctx.effect(() => () => {
     try { dshEvents.dispose() } catch { /* teardown only */ }
-  }, 'programmatter.pm.dsh-events')
+  }, 'ontos.pm.dsh-events')
 
   // Web UI controls: desired state (spec) here, applied by the client module.
   const controls = new ControlRegistry()
@@ -419,7 +419,7 @@ export function createBus(ctx, options = {}) {
   hub.console = consoleProjection
   ctx.effect(() => () => {
     try { consoleProjection.dispose() } catch { /* teardown only */ }
-  }, 'programmatter.pm.console')
+  }, 'ontos.pm.console')
 
   // Local distribution registry: pack digests plus Ed25519 signatures.
   const registry = createRegistry({
@@ -435,14 +435,14 @@ export function createBus(ctx, options = {}) {
   // releases the routes (a thrown apply never reaches later statements).
   ctx.effect(() => () => {
     try { http.dispose() } catch { /* teardown only */ }
-  }, 'programmatter.pm.http')
+  }, 'ontos.pm.http')
 
   // Authenticated write channel for the Web client panel (owner Peer only).
   const channel = mountControlChannel(ctx, hub, channelOptions)
   hub.channel = channel
   ctx.effect(() => () => {
     try { channel.dispose() } catch { /* teardown only */ }
-  }, 'programmatter.pm.channel')
+  }, 'ontos.pm.channel')
 
   // The Web server usually loads after this plugin row. Wait for it instead
   // of declaring it as a static `inject`, which would leave the whole plugin
@@ -462,7 +462,7 @@ export function createBus(ctx, options = {}) {
           try { webConsole.dispose() } catch { /* teardown only */ }
           try { webHttp.dispose() } catch { /* teardown only */ }
         }
-      }, 'programmatter.pm.web')
+      }, 'ontos.pm.web')
     })
   }
 
@@ -513,7 +513,7 @@ export function createBus(ctx, options = {}) {
       commandsProvider(ctx),
       mcpProvider(ctx),
       teamProvider(ctx),
-      packsProvider(ctx, { packDirs: options.packDirs ?? [fileURLToPath(new URL('./skills/programmatter/examples/', import.meta.url))] }),
+      packsProvider(ctx, { packDirs: options.packDirs ?? [fileURLToPath(new URL('./skills/ontos/examples/', import.meta.url))] }),
       takeoverMarked(takeoverProvider(ctx, takeover)),
       registryProvider(ctx, { registry }),
       executionsProvider(ctx, executions),
@@ -528,7 +528,7 @@ export function createBus(ctx, options = {}) {
       try { pipelines.dispose() } catch { /* teardown only */ }
       for (const dispose of disposers.reverse()) dispose()
     }
-  }, 'programmatter.pm.providers')
+  }, 'ontos.pm.providers')
 
   // Expose the extra facades for hosts and tests without widening the verb surface.
   hub.telemetry = telemetry
@@ -545,8 +545,8 @@ export function apply(ctx) {
   const hub = createBus(ctx, { console: { serve: true } })
   // Register through effects so a failed or repeated activation cannot leave a
   // stale provider/tool bound to a dead bus.
-  ctx.effect(() => ctx.skills.registerProvider(() => createProvider()), 'programmatter.skill-provider')
-  ctx.effect(() => ctx.tools.register(createPmTool(ctx, hub)), 'programmatter.pm-tool')
+  ctx.effect(() => ctx.skills.registerProvider(() => createProvider()), 'ontos.skill-provider')
+  ctx.effect(() => ctx.tools.register(createPmTool(ctx, hub)), 'ontos.pm-tool')
 }
 
 export { createPmTool }

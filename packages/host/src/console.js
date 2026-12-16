@@ -1,5 +1,5 @@
 /**
- * ProgramMatter Console DSL (spec §8.2) — a text projection over the constant
+ * Ontos Console DSL (spec §8.2) — a text projection over the constant
  * verbs, plus a locally authenticated HTTP entry point (`/pm-console`).
  *
  * The console never bypasses L3/L2/L1: every statement lowers to a Hub verb and
@@ -641,13 +641,13 @@ function jsonResponse(body, status = 200) {
 /** Default token file under the DSH home; reused across activations. */
 export function defaultConsoleTokenFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'programmatter', 'console.token')
+  return join(home, 'ontos', 'console.token')
 }
 
 /** Default endpoint record written next to the token (url + process id). */
 export function defaultConsoleRecordFile() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'programmatter', 'console.json')
+  return join(home, 'ontos', 'console.json')
 }
 
 /**

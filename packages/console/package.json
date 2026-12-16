@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "ProgramMatter Console DSL CLI (pmctl): script the Matter bus over the authenticated /pm-console endpoint.",
+  "description": "Ontos Console DSL CLI (pmctl): script the Matter bus over the authenticated /pm-console endpoint.",
   "bin": {
     "pmctl": "./bin/pmctl.js"
   },

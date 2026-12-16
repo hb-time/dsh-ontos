@@ -2,7 +2,7 @@ pm: "2.0"
 pack: bench
 version: 1.3.0
 title: 实验台硬件仪器（电源与传感器）
-description: 硬件级 ProgramMatter 示例：包含 spec/status 异步调和、物理量单位、互锁、看门狗、安全状态与仿真绑定。
+description: 硬件级 Ontos 示例：包含 spec/status 异步调和、物理量单位、互锁、看门狗、安全状态与仿真绑定。
 owner: hw-team@example.com
 safetyOwner: safety-lead@example.com
 license: MIT

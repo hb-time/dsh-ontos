@@ -1,5 +1,5 @@
 /**
- * ProgramMatter object store: versioning, diffs, event log, watches.
+ * Ontos object store: versioning, diffs, event log, watches.
  *
  * Providers stay stateless observers; the store owns the durable-ish snapshot
  * identity (version / generation / observedGeneration), computes field diffs on

@@ -2,7 +2,7 @@ pm: "2.0"
 pack: eda
 version: 2.0.0
 title: HB PCB Designer EDA 引擎
-description: 将离线 C++17 EDA 工程、板卡、器件、网络与走线投影为 ProgramMatter 对象。
+description: 将离线 C++17 EDA 工程、板卡、器件、网络与走线投影为 Ontos 对象。
 owner: eda-team@example.com
 license: MIT
 maturity: L4

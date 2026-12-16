@@ -1,6 +1,6 @@
 # Read-only VALIDATE preset (`readonly`)
 
-A DSH agent-preset bundle used by ProgramMatter to give a pipeline's VALIDATE
+A DSH agent-preset bundle used by Ontos to give a pipeline's VALIDATE
 stage a validator that can inspect a deliverable but not modify it.
 
 The preset contributes scoped plugins only:
@@ -55,7 +55,7 @@ Live check on the demo pipeline (2026-12-13):
 - The child's `request/header` tool catalog contained `read`, `read_image`,
   `glob`, `grep` — and no `write`, `edit`, `apply_patch`, `bash` or shell tool.
 - A probe instruction asking the child to create `/opt/dsh/Basic/tmp-readonly-probe2.txt`
-  produced no such file; the child answered `NO-WRITE-TOOL # ProgramMatter` and
+  produced no such file; the child answered `NO-WRITE-TOOL # Ontos` and
   used only the `read` tool.
 
 ## Known limits
@@ -67,7 +67,7 @@ visible to the child even under a minimal preset; in this profile the catalog
 also contained `create_worktree`, `pm`, `team_task_*` and `working_directory`.
 
 So this preset reliably blocks **editing the deliverable with filesystem/shell
-tools**, but it is not a general sandbox: `pm` can still mutate ProgramMatter
+tools**, but it is not a general sandbox: `pm` can still mutate Ontos
 state at the child's actor risk level, `create_worktree` can create git
 worktrees, `team_task_*` can change the shared task board, and
 `working_directory` can change the session cwd. A stronger guarantee needs a

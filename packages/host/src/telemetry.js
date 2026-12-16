@@ -1,5 +1,5 @@
 /**
- * ProgramMatter telemetry for DSH (10 §10.3).
+ * Ontos telemetry for DSH (10 §10.3).
  *
  * Keeps a local, spec-shaped metric set (independent of `hub.metrics`) and,
  * when the optional `otel` service is present, mirrors calls and store events
@@ -12,8 +12,8 @@ import { hlc } from '@local/pm-core/core.js'
 
 /** OTel reporter options: scope only; transports are selected by the host. */
 const REPORTER_OPTIONS = Object.freeze({
-  scope: { name: 'programmatter', version: '2.0.0' },
-  resourceAttributes: { 'service.name': 'programmatter' },
+  scope: { name: 'ontos', version: '2.0.0' },
+  resourceAttributes: { 'service.name': 'ontos' },
 })
 
 /**
@@ -230,7 +230,7 @@ export function createTelemetry(ctx, hub) {
  * Bridge store events to the Cordis event bus.
  *
  * The runtime calls `hub.emitHook(event)` after every store emit; the hook
- * forwards the event as `programmatter/event` and swallows listener errors so
+ * forwards the event as `ontos/event` and swallows listener errors so
  * a bad subscriber cannot break a write.
  *
  * @returns {{ detach(): void }}
@@ -240,7 +240,7 @@ export function createEventBridge(ctx, hub) {
   const previous = hub.emitHook
   const hook = event => {
     try {
-      if (typeof ctx?.emit === 'function') ctx.emit('programmatter/event', event)
+      if (typeof ctx?.emit === 'function') ctx.emit('ontos/event', event)
     } catch {
       // A broken listener must not fail the store write.
     }

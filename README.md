@@ -1,12 +1,12 @@
-# ProgramMatter
+# Ontos
 
 把任意系统的可操控对象投影成一条统一的 **Matter 总线**：恒定地址（`pm://<pack>/<kind>/<id>`）、恒定动词（13 个）、可观测状态（spec/status/meta）、受策略约束的写入（R0–R4、租约、互锁、审批）。本仓库是该能力在 **DeepSeek Harness (DSH)** 上的实现与工程化封装。
 
 ```text
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
-packages/host    @local/programmatter  可安装的 DSH 插件包：技能 + 35 类对象 Provider（含五阶段管道与工作区任务板）+ 事件桥 + 投影 + Web 客户端
+packages/host    @local/ontos  可安装的 DSH 插件包：技能 + 35 类对象 Provider（含五阶段管道与工作区任务板）+ 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-site/            ProgramMatter 产品落地页（S03 / Dark Precision Engineering，静态、离线、无构建）
+site/            Ontos 产品落地页（S03 / Dark Precision Engineering，静态、离线、无构建）
 DESIGN.md        S03 设计系统：token 契约、字体/间距/圆角/动效/焦点规则、组件清单与浏览器验证记录
 tests/           21 个离线套件、1598 项检查（conformance 79、client 591、控件 75、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、任务板 60、site 30 …）
 scripts/         一键测试入口
@@ -22,7 +22,7 @@ scripts/         一键测试入口
 - **UI 控制面**：17 个前端控件作为 `pm://dsh/ui/<id>` 对象（desired `spec` ↔ observed `status`，含 cancel/send/open/kill 等动作）
 - **五阶段信息管道**：`dsh/pipeline/<root>` 把任务切成 `ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN` 五条泳道；智能体只能通过 `dsh/pipe` 互相提供信息（`send`/`deliver`，投递走 agent `inject` 不唤醒），推进自身工作（`advance` → queue prompt），回答外部提问（`dsh/approval`）；`dsh/stage` 把每条泳道暴露为可寻址对象（advance/provide/verdict 委托管道）；`dsh/artifact` 提供版本化工件，最终 `commit` 是 humanOnly 的 R2 动作。面板以五泳道管道为唯一主界面，共享聊天栏保留为唯一输入形态
 - **工作区级并行任务板（Workspace Board）**：新增 `dsh/workspace_board/<workspaceId>`、`dsh/task_card/<taskId>`、`dsh/task_edge/<edgeId>` 三类对象。每个工作区是一块带 WIP 上限、autopilot、默认配置继承与工作区总额预算（`maxCost`/`maxFreshTokens`，支持基线重置、80% attention/100% 自动暂停）的任务板；任务是 DAG 节点，依赖边携带交付契约（`deliverables`/`verifyCriteria`/`interfaceSpec` → 下游 `VALIDATE` 契约，启动后实时 `set_contract`，可锁定且人类锁只能由人类解锁，建边拒绝自环/重复/成环）。`start` 在 git 工作区用 `git worktree add -b pm/task-<id>` 隔离执行，非 git 路径降级为 `shared_fallback`；`accept_and_merge` 是 humanOnly R2 闸门（要求 VALIDATE `pass`、主工作树干净且在基线分支），合并冲突自动 `git merge --abort` 并留在 `human_review`，成功后终止管道、清理工作树并**自动续派下游**；`archive`/`terminate`/`delete` 与 `pause_all`/`resume_all`/`emergency_stop_all`（R3 humanOnly）覆盖人工控制。已有管道自动派生为只读 legacy 卡。全局面板默认打开工作区任务板，五条通高泳道（待办含就绪排队组、执行中、验证中、人工审核、已归档可折叠）；单行顶栏聚合工作区切换、Lanes/Gantt 分段、搜索、可点击预算/并发/消耗胶囊（金额两位与 K/M 格式化、无上限/未定价标识）、`+ 新建任务`、编排器、单一状态暂停/恢复、两段急停与设置。三段式紧凑卡片（7px 状态灯、清洗标题、去前缀短 ID/`存量` 纯文本、20px 统一微标与 2px 四段进度、圆形 DAG 端口与上下游 X-Ray、`···` 菜单收纳两段确认 archive/terminate/delete）；待办可启动、人工审核 `verdict=pass` 显示 `验收并合并`（冲突时打开冲突文件抽屉）；点击已启动卡片下钻五阶段管道，顶栏面包屑 `← 工作区看板 / 任务名 [分支]` 返回；点击未启动草稿打开右侧草稿编辑抽屉（标题/目标/优先级/模板/模式/依赖/契约，可保存或直接启动）。预算抽屉可编辑工作区成本/新增 token 上限（0 为无上限）并展示继承默认；搜索、Quick jump、离线/空态与错误提示保留。支持**时间约束自托管**：板级 `timePolicy`（默认超时/默认截止/整体截止/超时暂停）与任务 `timeoutMs`/`deadlineAt`，EDF 调度，超期未启动任务不再启动（`deadline` 排队），运行中超时由秒级看门狗中断并暂停管道/整板，`resume_all` 在仍超期或板级截止已过时拒绝，`deadline_missed`/`task_timed_out`/`board_deadline_missed` 事件去重回流元编排器，Gantt 显示截止标记与超期徽章。详见 [docs/workspace-board.md](./docs/workspace-board.md)
-- **交互体验优化（下一版本：持久化 + 搜索 + 快速跳转 + 防误触）**：面板偏好写入 `localStorage`（`programmatter.uiPrefs.v1`：顶层视图默认 `board`、任务板工作区、Lanes/Gantt、Gantt compact/fine、关键路径高亮、搜索词、归档折叠与滚动位置），刷新或组件重挂后恢复，损坏 JSON/存储不可用时静默回退默认值；顶栏提供 `Quick jump`（Ctrl/⌘ K），分组列出「视图 / 工作区 / 任务」，支持输入过滤、↑/↓ 选择、Enter 打开、Esc 关闭，工作区跳转直达对应任务板、已绑定根会话的任务可下钻五阶段，加载失败内联报错；任务板新增任务搜索（`/` 聚焦，按标题/目标/taskId/分支/列/优先级分词 AND 过滤，实时计数与无匹配提示/清除，Gantt 使用过滤后的任务子集）；`Esc` 按「契约抽屉 → 编排抽屉 → 设置 → 新建表单 → 删除确认 → 急停确认 → 搜索」逐层关闭；删除任务/依赖边/契约改为两段确认（首次点击进入 `Confirm delete?`，再次点击才执行，Esc 或切换目标取消）；内联提示按错误/状态区分 `role=alert|status` 与 `aria-live`，搜索与 palette 带键盘焦点管理。
+- **交互体验优化（下一版本：持久化 + 搜索 + 快速跳转 + 防误触）**：面板偏好写入 `localStorage`（`ontos.uiPrefs.v1`：顶层视图默认 `board`、任务板工作区、Lanes/Gantt、Gantt compact/fine、关键路径高亮、搜索词、归档折叠与滚动位置），刷新或组件重挂后恢复，损坏 JSON/存储不可用时静默回退默认值；顶栏提供 `Quick jump`（Ctrl/⌘ K），分组列出「视图 / 工作区 / 任务」，支持输入过滤、↑/↓ 选择、Enter 打开、Esc 关闭，工作区跳转直达对应任务板、已绑定根会话的任务可下钻五阶段，加载失败内联报错；任务板新增任务搜索（`/` 聚焦，按标题/目标/taskId/分支/列/优先级分词 AND 过滤，实时计数与无匹配提示/清除，Gantt 使用过滤后的任务子集）；`Esc` 按「契约抽屉 → 编排抽屉 → 设置 → 新建表单 → 删除确认 → 急停确认 → 搜索」逐层关闭；删除任务/依赖边/契约改为两段确认（首次点击进入 `Confirm delete?`，再次点击才执行，Esc 或切换目标取消）；内联提示按错误/状态区分 `role=alert|status` 与 `aria-live`，搜索与 palette 带键盘焦点管理。
 - **阶段/角色模型路由 + 分项计量（Phase 1）**：profile `model-routing.json` 定义各阶段/角色（default/coding/frontend/art）默认模型、`supportsVision` 与每 1M input/output/cacheRead/cacheWrite 价格；recruit 按「显式 > 管道 `set_model_policy` > profile 矩阵 > 父模型」解析，经 `agentOptions` 只传 provider/model/reasoningEffort（绝不把累计预算塞进单次补全上限），frontend/art/vision 任务拒绝非视觉模型且不回退；`select_stage_model` 仅允许 idle。计量按 Host 的互斥桶拆分（input 为未缓存输入，cacheRead/cacheWrite 独立，reasoning 是 output 子集不重复计价），给出 fresh/cacheHit、每 session/stage/model 成本与 `costIncomplete`，预算新增 `maxCost` 并统一 80% attention/100% block；面板有模型 chip、分项金额与可展开分阶段/分模型明细。
 - **模型能力分类/等级与启动期冻结映射（Phase 2）**：`model-routing.json` 的模型可声明 `multimodal` 与 `modalities{image,voice,audio,video}`（旧 `supportsVision:true` 兼容为 image+multimodal，任一细化模态自动视为多模态），并按 `coding/reasoning/aesthetic/writing/planning/toolUse` 打 0–5 等级；`launch` 接受 `requirements{multimodal,modalities,grades}`，在启动时冻结 EXECUTE/VALIDATE 各角色最低要求与路由到 `state.modelRequirements`（模板等级默认在 profile 含等级数据时自动生效，显式 `requirements` 亦可启用），写入启动提示与成员 `modelAssignment` 并随状态持久化。`recruit`、自动续派、`select_stage_model`、`set_model_policy` 都必须证明满足当前冻结要求（角色默认/显式 `requires` 只做并集收紧）；显式或策略候选不达标直接 `PRECONDITION_FAILED`，绝不静默降级到 base/profile 路由。面板启动条提供要求面板（通用多模态 + 细分模态 + 等级下限 + 模板默认提示），策略表单展示冻结要求与能力目录的逐模型资格（✓/Missing），成员卡展示「要求 → 路由来源」。
 - **pipeline.launch 一键启动/续派**：默认交由 ORCHESTRATE 拆解（写目标、只补空模板契约、标记 `goalDispatchedAt`、结构化唤醒根会话，不偷跑 EXECUTE、无额外 advance）；可切 `direct` 仅招募一次 EXECUTE；启动时可携带模型最低要求并在 preflight 冻结各阶段映射，preflight 失败零写入、短锁防连点、成功后立即落盘。空链路收敛为单行启动条，全退役列内一键 `+ 续派执行体（带入 N 条未投递）`，spawn 成功后才标记消息已投递。
@@ -33,13 +33,13 @@ scripts/         一键测试入口
 - **工具面板工具栏**：泳道上方只有一行两个**无底色图标按钮**（悬停才出现底色）——左侧三横杠打开不透明弹层（`New Session` / `Refresh`，行高 34px、宽 224px、悬停高亮）；右侧筛选图标（自上而下由长到短、中心对齐的三条横线）打开**无底色筛选行**（无背景/无边框，控件直接落在面板底色上）、图标变为向上箭头；两个图标之间保持留空（不再显示标题与会话计数），筛选生效数与归档提示移入筛选栏。筛选参数含泳道开关、子代理、仅有活动、标题/路径搜索与重置
 - **原生 mention 表达**：聊天栏的 mention 与 DSH 原生 composer 同构——输入 `@` 弹出**分组候选**（文件与文件夹 / 子智能体 / 对话；行 = 14px 引用图标 + 名称 + 右对齐的父目录或「位置 · 相对时间」，目录行带 Tab 下钻箭头与面包屑）；输入 `/` 弹出**分组候选**（添加 / 指令 / 技能；内置命令用宿主本地化标题（如「目标」「计划」「压缩」）、英文别名与描述，技能行带描述）。候选层复刻原生菜单（`--dsw-menu-surface-fill` + 背景模糊、`--dsw-elevation-prominent`、`--dsw-radius-lg`、4px 内边距、34px 行高、11px 分组/分节标题、共享键盘高亮、加载骨架、全部就绪且为空时自动关闭）。聊天框内同样原生：命令/技能是业务色**纯文字 chip**（如 `/目标`），文件/文件夹/会话是 **14px 图标 + 名称 chip**（`title` = 显示名），草稿里保留宿主规范文本；claim 命令（目标/计划/反馈/权限）选中后插入本地化 token chip 并显示原生灰色参数提示，回车时把本地化 token 翻译回宿主可解析的规范名（`/目标` → `/goal`）再执行；无参数命令（压缩/导出）选中即执行并消费 token。宿主 `/` 菜单里的 `file`、`model` 是**客户端 contribution**（不是 Host 命令），本面板不提供这两行——模型/effort 切换已经在 dock 发送行。面板/聊天栏的全部文案都按宿主 locale 快照的 `active` 语言**每次调用**选择本地 en/zh 字典（不再依赖 `bind()` 的命名空间翻译——注册被宿主拒绝时那会直接把 i18n key 画到界面上），并订阅 locale 快照，因此跟随 DSH 语言设置、切换后立即重渲染，也不会出现资源索引。
 - **卡片上的实时活动**：RUN / APPROVE 卡片自带一条活动带——当前步骤、已运行秒数、最近事件名，以及最近 8 个事件的高低刻线（越慢越高）；点卡片（或「时间轴」）在同一张卡片内展开 `dsh/event` 瀑布，工具调用显示为带实测耗时的横条、未完成的显示为「运行中」脉冲。泳道轮询本身就用读动词续读事件环，控制台 `events <target>` 打印同一份时间线
-- **Web 界面内 Console**：PM 状态条上的「控制台」按钮，输入脚本即刻执行（走鉴权 `/pm-rpc/console/execute`，与 CLI 同一套 DSL）
+- **Web 界面内 Console**：Ontos 状态条上的「控制台」按钮，输入脚本即刻执行（走鉴权 `/pm-rpc/console/execute`，与 CLI 同一套 DSL）
 - **执行记录（Execution Ledger）**：`pm` 工具、UI 通道、Console、MCP 的每次调用都落一条记录（JSONL + 内存环，含 `traceId/requestId/callId`），以 `dsh/execution` 对象暴露，Console 里用 `history` 查看
 - **可观测对象（Monitor）**：`pm://dsh/monitor/self` 聚合 health（live/ready/reasons）、metrics（含 `approvals`、事件桥计数 `dshEvents`）、派生 alerts 与最近事件；`PM_EXECUTION_FAILED` 只统计**意外**失败（`NOT_FOUND`/`NOT_SUPPORTED`/`PERMISSION_DENIED` 等预期拒绝不计入，仍可在 `executions.byCode` 查看）；配 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`
 - **DSH 状态覆盖**：Workspace 注册表（路径/标题/会话归属/顺序/归档/pin）与会话全量详情（live + 持久化冷会话：标题/模型/队列/上下文压力/goal/归档）都已对象化；29 个 Host 事件接入事件流
 - **全局面板**：中央主面板（`main` slot + 侧边栏入口）四个 Tab：概览 / 工具（泳道）/ 执行记录 / 控制台
 - **分发层**：`pm.pack.yaml` 目录扫描 + V1–V8 校验 + 本地注册表（sha256 摘要、Ed25519 签名）
-- **技能**：`packages/host/skills/programmatter` 包含 SKILL.md、13 章规范、schemas、types、examples、templates
+- **技能**：`packages/host/skills/ontos` 包含 SKILL.md、13 章规范、schemas、types、examples、templates
 
 ## 快速开始
 
@@ -54,20 +54,20 @@ node scripts/run-tests.mjs
 node tests/pm.workspace-board.test.mjs
 node tests/pm.conformance.mjs
 
-# Console（CLI：先确认 Host 已激活，令牌文件在 $DSH_HOME/programmatter/console.token）
+# Console（CLI：先确认 Host 已激活，令牌文件在 $DSH_HOME/ontos/console.token）
 node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
-# 也可以直接在 Web 界面：PM 状态条 →「控制台」→ 输入 status 回车
-# 全局面板：状态条「全局面板」按钮，或侧边栏的 PM 入口；面板里同样有 Console
+# 也可以直接在 Web 界面：Ontos 状态条 →「控制台」→ 输入 status 回车
+# 全局面板：状态条「全局面板」按钮，或侧边栏的 Ontos 入口；面板里同样有 Console
 # 五阶段管道：状态条「管道」按钮 → 全局面板（编排 / 执行 / 工具 / 验证 / 人工）；次级界面（执行记录/控制台/概览）在面板工具栏菜单里以抽屉打开
 # 工作区任务板：全局面板默认打开任务板；点已启动的任务卡可下钻回该任务的五阶段管道，顶栏面包屑返回任务板；点未启动草稿卡打开右侧编辑抽屉
 ```
 
-安装到 DSH：把 `packages/host` 以 `link:` 方式加入 profile 的依赖（包名 `@local/programmatter`），Loader 会读取 `dsh.bundle.patch` 与 `dsh.client` 并激活。运行时需要一个 Web profile 才有 `/pm-rpc` 与面板；headless 宿主只有工具与 MCP 面。
+安装到 DSH：把 `packages/host` 以 `link:` 方式加入 profile 的依赖（包名 `@local/ontos`），Loader 会读取 `dsh.bundle.patch` 与 `dsh.client` 并激活。运行时需要一个 Web profile 才有 `/pm-rpc` 与面板；headless 宿主只有工具与 MCP 面。
 
 ## 产品站点（S03）
 
-`site/` 是 ProgramMatter 的公开产品落地页，按 **S03 / Dark Precision Engineering** 设计系统实现：一套 token 契约（`site/tokens.css`，`site/styles.css` 不直接写颜色字面量）、单一白色主 CTA、`#4F5BD5` 强调色、平坦分层表面与 hairline 结构、5 个静音阶段色、统一的 1200px 内容容器、96–120px 区段节奏、12/8/6 圆角、2px `#7C88F5` 焦点环、以及只在状态变化处使用的短动效。页面包含 5 泳道管道预览（可点击/方向键切换、暂停、自动轮播受 `prefers-reduced-motion` 约束）、风险矩阵 R0–R4、Object/Invoke/Watch 三组可复制示例、离线验证账本；无 webfont、外链、图片或构建步骤。
+`site/` 是 Ontos 的公开产品落地页，按 **S03 / Dark Precision Engineering** 设计系统实现：一套 token 契约（`site/tokens.css`，`site/styles.css` 不直接写颜色字面量）、单一白色主 CTA、`#4F5BD5` 强调色、平坦分层表面与 hairline 结构、5 个静音阶段色、统一的 1200px 内容容器、96–120px 区段节奏、12/8/6 圆角、2px `#7C88F5` 焦点环、以及只在状态变化处使用的短动效。页面包含 5 泳道管道预览（可点击/方向键切换、暂停、自动轮播受 `prefers-reduced-motion` 约束）、风险矩阵 R0–R4、Object/Invoke/Watch 三组可复制示例、离线验证账本；无 webfont、外链、图片或构建步骤。
 
 ```bash
 # 在仓库根目录起静态预览（可解析 README / docs / DESIGN 链接）
@@ -88,7 +88,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 - [可观测性审计](./docs/observability-audit.md)：规范 §10.3 对照、可观测对象清单、差距
 - [架构说明](./packages/host/ARCHITECTURE.md)：分层、数据流、安全模型、测试矩阵、扩展点、已知限制
 - [插件使用说明](./packages/host/README.md)：对象种类、动词、投影与验证方式
-- [规范原文](./packages/host/skills/programmatter/SKILL.md)：ProgramMatter v2.0
+- [规范原文](./packages/host/skills/ontos/SKILL.md)：Ontos v2.0
 
 ## 状态
 

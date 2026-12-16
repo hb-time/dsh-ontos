@@ -1,5 +1,5 @@
 /**
- * ProgramMatter binding modes: real / replay / shadow (05 §5.4).
+ * Ontos binding modes: real / replay / shadow (05 §5.4).
  *
  * `real` is the default: the store reflects what the providers observe and
  * writes go through to the world. `replay` swaps the live store for a recorded

@@ -2,7 +2,7 @@
 
 > 目的：回答「目前设计的 PM 里有没有可观测对象」。结论先行：**有可观测性设计，且每个 Matter 本身就是可观测的；但此前缺少一个专用的、聚合的可观测对象。本轮补上了 `dsh/monitor`，并补齐健康/就绪/指标端点和执行关联 id。**
 >
-> 审计基线：仓库 `programmatter/`，tag 之前最新提交 + 本轮改动；线上 Web profile（`http://127.0.0.1:3080`）。
+> 审计基线：仓库 `ontos/`，tag 之前最新提交 + 本轮改动；线上 Web profile（`http://127.0.0.1:3080`）。
 
 ---
 
@@ -44,7 +44,7 @@
             "observedAt": "...", "conditions": [] } }
 ```
 
-`meta.quality/lifecycle/observedAt/generation` 是判断"新鲜度/可用性"的观测字段；`store` 的 `stats()` 按 kind/quality/lifecycle 汇总；事件流（`/pm/events` SSE、`subscribe`、`programmatter/event`）提供变化观测。
+`meta.quality/lifecycle/observedAt/generation` 是判断"新鲜度/可用性"的观测字段；`store` 的 `stats()` 按 kind/quality/lifecycle 汇总；事件流（`/pm/events` SSE、`subscribe`、`ontos/event`）提供变化观测。
 
 ### 3.2 专用可观测对象
 
@@ -205,7 +205,7 @@ pmctl 'history limit=10'
 - 表达面：聊天框仍是 textarea（透明文本 + 对齐层），命令/技能 token 渲染为**纯文字 chip**（`data-pm-ref-token`，无图标），文件/文件夹/会话渲染为 **14px 图标 + 名称 chip**，`title` = 显示名；claim 命令选中后插入**本地化 token chip** 并显示原生灰色参数提示（`data-pm-dock-hint`），发送前把 token 回译成规范名（`/目标` → `/goal`）；无参数命令选中即执行并消费 token。
 - 已知偏差：textarea 方案下 chip 的可见宽度被原始 token 的字符宽度约束（原生 chip 宽度参与排版），因此长路径/会话 mention 的 chip 与后续文字之间会出现原生没有的空白；命令/技能 token 的宽度与显示完全一致，无此问题。若要做到像素级一致，下一步需要把 composer 换成 contenteditable（原生就是 Lexical）。
 
-验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 21 个离线套件 1598 项检查全绿；线上 bundle rev `0d542b50a49c`；仓库 932334 字节、线上 932336 字节（loader 追加一个 `;` 行，去掉该行与 sourceMappingURL 后与仓库逐字节一致）。
+验证：`pm.client.test.mjs` K47–K55（菜单分组/行结构/骨架/高亮/下钻/面包屑、chips 结构与样式、`mentionToken` 边界、`rankByName`、相对时间、本地化面与回译、en/zh 字典键一致），全套 21 个离线套件 1598 项检查全绿；线上 bundle rev `0bfd597690ab`；仓库 932159 字节、线上 932161 字节（loader 追加一个 `;` 行，去掉该行与 sourceMappingURL 后与仓库逐字节一致）。
 
 ## 11. 面板文案固定英文，不跟随 DSH 语言
 
@@ -273,7 +273,7 @@ pmctl 'history limit=10'
 - 预算策略 `set_budget onExceeded=terminate|block` 线上生效并写回 `status.budget.onExceeded`（实测 terminate→block 往返）；
 - 验证门 `verdict` 守卫线上生效：VALIDATE 无会话时 `INVALID_ARGUMENT`（`send_back advance:true` 同样被守卫），`status.validation` 保持 null；
 - 阶段契约 `set_contract` 线上生效并落盘：`status.contracts.EXECUTE = {output:"模块A", acceptance:"测试全绿"}`，状态文件同值；
-- 运行时状态持久化：`set_goal live-persistence-probe` 后完整重载插件，`status.goal` 恢复；状态文件 `$DSH_HOME/programmatter/pipeline-state.json`（version 1、原子写、损坏/未来版本忽略、dispose flush）；
-- 面板 bundle rev `0d542b50a49c`（仓库 932334 字节、线上 932336 字节；loader 追加一个 `;` 行，去掉该行与 sourceMappingURL 后与仓库逐字节一致），刷新后五泳道主界面可用。
+- 运行时状态持久化：`set_goal live-persistence-probe` 后完整重载插件，`status.goal` 恢复；状态文件 `$DSH_HOME/ontos/pipeline-state.json`（version 1、原子写、损坏/未来版本忽略、dispose flush）；
+- 面板 bundle rev `0bfd597690ab`（仓库 932159 字节、线上 932161 字节；loader 追加一个 `;` 行，去掉该行与 sourceMappingURL 后与仓库逐字节一致），刷新后五泳道主界面可用。
 
 **离线验证**：`pm.pipeline.test.mjs` 292/292、`pm.client.test.mjs` 591/591；全套 21/21 套件 1598 项绿。

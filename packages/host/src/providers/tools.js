@@ -48,10 +48,15 @@ export function toolsProvider(ctx) {
       return riskFor(matter.id)
     },
     async list(hub, opts = {}) {
-      const definitions = ctx.tools.definitions(opts.scope ?? opts.agent)
+      const scope = opts.scope ?? opts.agent
+      // DSH 0.2 exposed definitions(scope); 0.3 renamed the root query to
+      // getAll(scope). Keep the old mock/embed fallback for both.
+      const definitions = typeof ctx.tools.getAll === 'function'
+        ? ctx.tools.getAll(scope)
+        : ctx.tools.definitions(scope)
       return definitions
         .filter(d => !HIDDEN.has(d.name))
-        .map(d => toMatter(d, opts.scope ?? opts.agent))
+        .map(d => toMatter(d, scope))
     },
     async get(hub, id, opts = {}) {
       const def = ctx.tools.get(id, opts.scope ?? opts.agent)

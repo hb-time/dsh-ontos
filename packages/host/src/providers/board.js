@@ -507,7 +507,7 @@ export function createBoardProviders(ctx, options = {}) {
   const worktreeRoot = options.worktreeRoot
     ?? (typeof options.stateFile === 'string' && options.stateFile !== ''
       ? join(dirname(options.stateFile), 'worktrees')
-      : join(options.stateFile === null ? '/tmp' : (process.env.DSH_HOME ?? join(process.env.HOME ?? '/tmp', '.dsh')), 'programmatter', 'worktrees'))
+      : join(options.stateFile === null ? '/tmp' : (process.env.DSH_HOME ?? join(process.env.HOME ?? '/tmp', '.dsh')), 'ontos', 'worktrees'))
   const autoReconcile = options.autoReconcile !== false
   const watchdogIntervalMs = Math.max(20, Number(options.watchdogIntervalMs) || 1000)
   let watchdogHub = options.hub ?? null

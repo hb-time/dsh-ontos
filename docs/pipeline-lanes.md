@@ -1,6 +1,6 @@
 # 五阶段信息管道（Pipeline Lanes）
 
-> 目标：把 ProgramMatter 的泳道从「按 DSH 表面运行态分三列」重塑为「按任务阶段分五列的信息管道」。
+> 目标：把 Ontos 的泳道从「按 DSH 表面运行态分三列」重塑为「按任务阶段分五列的信息管道」。
 > 每个智能体只通过泳道管道通讯，且只能做三件事：**推进自己的工作**、**向其他智能体提供信息**、**回答外部提问**。
 > 聊天气泡（共享 dock）保留为唯一输入形态；五泳道管道成为面板唯一主界面。
 
@@ -217,7 +217,7 @@
 
 ## 5. 实现对照（Host provider 已落地）
 
-`packages/host/src/providers/pipeline.js` 实现 `createPipelineProviders(ctx, options)`，返回 `{ providers: [pipeline, pipe, artifact], dispose }`，已在 `packages/host/index.js` 的 `'programmatter.pm.providers'` effect 中注册/随 effect 释放。相对上文契约的实测差异：
+`packages/host/src/providers/pipeline.js` 实现 `createPipelineProviders(ctx, options)`，返回 `{ providers: [pipeline, pipe, artifact], dispose }`，已在 `packages/host/index.js` 的 `'ontos.pm.providers'` effect 中注册/随 effect 释放。相对上文契约的实测差异：
 
 - **子会话字段**：真实 `dsh/agent.status` 用 `parentSession`（不是 `parentSessionId`）；推导两者都接受，`parentSessionId` 优先。
 - **advance 依赖**：需要 `agents` 与 Host session controller 同时挂载，否则动作返回 `NOT_SUPPORTED`；provider 本身仍注册（便于面板降级）。
@@ -276,7 +276,7 @@
 
 ### 线上验证（2026-12-15，Phase 2 模型能力/等级冻结）
 
-- Phase 2 当轮插件经 `plugin_manager set_bundle target=@local/programmatter enabled=false→true` 重载后，
+- Phase 2 当轮插件经 `plugin_manager set_bundle target=@local/ontos enabled=false→true` 重载后，
   `/pm/status` 的 client bundle 与仓库逐字节一致（去掉 loader 追加的 `;` 与 `sourceMappingURL` 行），包含
   `data-pm-launch-requirements-panel`、`data-pm-launch-multimodal`、`data-pm-model-catalog-row`、
   `data-pm-model-policy-frozen`、`data-pm-card-requirement` 等新属性。
@@ -285,7 +285,7 @@
 
 ### 线上验证（2026-12-16，配置弹窗重构 + 契约工具权限 + 冻结状态）
 
-- `/pm/status` 的 `client.rev = 0d542b50a49c`；服务端 bundle 932336 字节，仓库 `packages/host/client.js` 932334 字节；去掉 loader 追加的 `;` 与 `sourceMappingURL` 行后逐字节一致。新 bundle 包含 `data-pm-config-summary`、`data-pm-freeze-badge`、`data-pm-config-stage`、`data-pm-config-contract-panel`、`data-pm-contract-readTools`/`-writeTools`、`data-pm-model-policy-editing`、`data-pm-model-policy-apply-all`、`data-pm-undo`、`data-pm-template-preset`/`data-pm-template-preview`。
+- `/pm/status` 的 `client.rev = 0bfd597690ab`；服务端 bundle 932161 字节，仓库 `packages/host/client.js` 932159 字节；去掉 loader 追加的 `;` 与 `sourceMappingURL` 行后逐字节一致。新 bundle 包含 `data-pm-config-summary`、`data-pm-freeze-badge`、`data-pm-config-stage`、`data-pm-config-contract-panel`、`data-pm-contract-readTools`/`-writeTools`、`data-pm-model-policy-editing`、`data-pm-model-policy-apply-all`、`data-pm-undo`、`data-pm-template-preset`/`data-pm-template-preview`。
 - 离线全量 `node scripts/run-tests.mjs`：21/21 套件；client 591/591、pipeline 292/292，19 套合计 1598 项检查（另 2 个冒烟套件通过）。本轮新增 P164–P165（契约工具权限规范化/注入/持久化/越界拒绝、freeze 三态流转）与 K286–K286q（摘要/冻结徽章、阶段 Tab 与旧宽按钮移除、契约工具字段、清除确认与撤销、预设预览/选择、策略编辑徽章/目录对齐/一键填入/应用到全部/禁用保存、空目标与缺 model_id 校验）。
 - S03 产品站点（2026-12-16，与管道面板分离的新增交付）：新增 `site/` 静态落地页与 `DESIGN.md`（S03 / Dark Precision Engineering）。`site/tokens.css` 为唯一 token 源，`site/styles.css` 零颜色字面量；首屏唯一白色主 CTA、1200px 内容容器、112→96px 区段节奏、12/8/6 圆角、0/120/240/150ms 动效、2px `#7C88F5` 焦点环、五个静音阶段色；无 glow/渐变/玻璃/外链/webfont/图片。Chromium 156 headless 实测 1440/1024/768/390/360 宽无横向溢出，聚焦环 `rgb(124,136,245) solid 2px` + 3px offset，移动菜单焦点管理（打开聚焦首链接、Escape 归还切换按钮）与 aria 状态、减少动效下轮播暂停均通过；headless 无中文字体，中文用例呈 tofu（环境限制）。`tests/pm.site.test.mjs` 30/30，全量 21/21 套件 1598 项。同时 DSH 主界面与 PM 面板经内置 `dark` 偏好 + `s03-dark-precision` token 覆盖层采用同一 S03 体系（实测 `body` 背景 `rgb(8, 9, 10)`、主面板 `rgb(8, 9, 10)`、配置抽屉 `rgb(15, 16, 18)`、`Unfrozen` 徽章正常、无横向溢出；`data-ds-theme-source` 仍为 `dark`，因自定义主题 id 不是 DSH 可持久偏好）。
 - 工作区任务板（Workspace Board，2026-12-16 新增）：新增 `dsh/workspace_board`、`dsh/task_card`、`dsh/task_edge` 三类对象与 `docs/workspace-board.md`；`tests/pm.workspace-board.test.mjs` 60/60（DAG 依赖/契约同步与锁定、worktree 隔离与合并冲突、shared_fallback、WIP 队列、工作区预算、暂停/恢复/急停、legacy 只读卡、持久化）；`pm.client.test.mjs` 的 K290–K331c（Phase 1 单行顶栏、五泳道与就绪组/归档折叠、三段式紧凑卡（v3）、草稿编辑抽屉、预算抽屉、开始/验收/冲突分发、设置、新建任务+依赖边、单一状态暂停/恢复、两段急停、依赖边锁、离线/空态、下钻与面包屑返回；Phase 2 Gantt/关键路径、契约抽屉、元编排抽屉与计划横幅、设置模型覆盖、拖尾建删边；Phase 2.1 时间策略设置/新建时间字段/卡片截止与超期/时间暂停横幅/Gantt 截止标记；Phase 3 偏好持久化/任务搜索/键盘快捷/两段删除/Quick jump palette；Phase 3.1 格式化与预算文案、标题清洗/短 ID/存量、五列与就绪组/归档折叠、DAG 端口 X-Ray、`···` 两段确认、草稿保存与启动、预算保存）共 591/591；全量 21/21 套件、1598 项检查；2026-12 卡片视觉精修 v3 新增 K329–K331c（三段式自适应卡片与按需动作栏、统一徽标/四段进度/SVG 三点菜单、圆形四态端口与 X-Ray、Gantt 行 Token 复用与 46px 紧凑行高）。
@@ -293,7 +293,7 @@
 
 ## 6. 运行时状态持久化
 
-内存态（阶段分配、预算/目标/终止、pipe 消息环、工件）落盘到 `$DSH_HOME/programmatter/pipeline-state.json`（`DSH_HOME` 缺省为 `~/.dsh`）：
+内存态（阶段分配、预算/目标/终止、pipe 消息环、工件）落盘到 `$DSH_HOME/ontos/pipeline-state.json`（`DSH_HOME` 缺省为 `~/.dsh`）：
 
 - **写入**：任何变更（assign/release/advance/set_goal/set_budget/terminate/pipe send+deliver/artifact create/write/commit/discard）标记 dirty，120ms 防抖后原子写（临时文件 + rename）；`dispose()` 时强制 flush。
 - **读取**：激活时 best-effort 恢复；文件损坏、版本不符（`version !== 1`）、超限（>4MB）或字段非法都直接忽略并回到全新运行时，绝不阻断插件激活；阶段分配与消息会再次校验（未知阶段/非字符串 id/自环消息被丢弃）。
@@ -381,7 +381,7 @@ get pm://dsh/stage/ROOT:EXECUTE view=status   # pipelineTerminated: true
 
 ### 7.2 两层配置
 
-1. **profile 文件**：`$DSH_HOME/programmatter/model-routing.json`（示例 `examples/model-routing.json`），含
+1. **profile 文件**：`$DSH_HOME/ontos/model-routing.json`（示例 `examples/model-routing.json`），含
    `models`（能力 `multimodal`、`modalities{image,voice,audio,video}`、0–5 等级
    `grades{coding,reasoning,aesthetic,writing,planning,toolUse}`、旧字段 `supportsVision`、
    每 1M 的 `input/output/cacheRead/cacheWrite` 价格）与 `roles`

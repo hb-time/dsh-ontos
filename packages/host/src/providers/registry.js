@@ -1,5 +1,5 @@
 /**
- * `dsh/registry` — the local ProgramMatter Pack distribution registry.
+ * `dsh/registry` — the local Ontos Pack distribution registry.
  *
  * One Matter per registered Pack (`pm://dsh/registry/<pack>`). The Matter is a
  * read-only projection of the registry document plus a live verification of the
@@ -163,7 +163,7 @@ export function registryProvider(ctx, options = {}) {
 
   return {
     kind: 'registry',
-    title: 'ProgramMatter Pack registry entry',
+    title: 'Ontos Pack registry entry',
     description: 'A Pack registered in the local distribution registry. verify checks the sha256 digest and Ed25519 signature; refresh re-reads every manifest; register adds a manifest file (R1).',
     traits: [...REGISTRY_TRAITS],
     actionSpecs: REGISTRY_ACTION_SPECS,

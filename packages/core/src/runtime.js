@@ -1,5 +1,5 @@
 /**
- * ProgramMatter Hub Core for DSH (04 §4.2).
+ * Ontos Hub Core for DSH (04 §4.2).
  *
  * Owns the object store, constant verbs, policy gate, leases, intent layer and
  * event subscriptions. Providers stay stateless observers/writers; every write

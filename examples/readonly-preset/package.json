@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Read-only VALIDATE agent preset for ProgramMatter pipelines: fs reads/searches only, no write/edit/bash tools.",
+  "description": "Read-only VALIDATE agent preset for Ontos pipelines: fs reads/searches only, no write/edit/bash tools.",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

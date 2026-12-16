@@ -1,9 +1,9 @@
-# ProgramMatter 插件（知识 + DSH 对象总线）
+# Ontos 插件（知识 + DSH 对象总线）
 
 这个插件做两件事：
 
-1. **知识**：把《ProgramMatter 工程级设计规范与落地向导（v2.0）》打包成 DSH 技能 `programmatter`，Agent 在需要 PM 化某个系统时按需加载完整规范。
-2. **运行时**：把 ProgramMatter Hub 投影到 DeepSeek Harness 自身的可操控对象上，暴露一个固定工具 `pm`，用恒定动词与策略层统一发现、描述和操作这些对象。
+1. **知识**：把《Ontos 工程级设计规范与落地向导（v2.0）》打包成 DSH 技能 `ontos`，Agent 在需要 PM 化某个系统时按需加载完整规范。
+2. **运行时**：把 Ontos Hub 投影到 DeepSeek Harness 自身的可操控对象上，暴露一个固定工具 `pm`，用恒定动词与策略层统一发现、描述和操作这些对象。
 
 ## 运行时能力
 
@@ -111,13 +111,13 @@ status                          help                        <intent text>
 
 执行入口与鉴权：
 
-- **CLI**：`node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'`。Host 激活后，回环端点地址与令牌写在 `$DSH_HOME/programmatter/console.json`（端点，默认 `http://127.0.0.1:3081/pm-console`）与 `console.token`（0600）。
+- **CLI**：`node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'`。Host 激活后，回环端点地址与令牌写在 `$DSH_HOME/ontos/console.json`（端点，默认 `http://127.0.0.1:3081/pm-console`）与 `console.token`（0600）。
 - **回环端点**：`POST http://127.0.0.1:3081/pm-console`，`Authorization: Bearer <token>`，body `{"script":"..."}`；无令牌返回 `401 {"code":"UNAUTHENTICATED"}`。回环端点是**本机操作者自己的控制台**，因此以 `local-operator` 语义执行，可授予本机权限；脚本内仍走同一套 `PmHub` 动词，风险矩阵、预算、互锁、审批全程在路径上。
 - **Web 控制台**：`POST /pm-rpc/console/execute`，DSH 会话 cookie + owner Peer 鉴权（见下文「鉴权写回通道」）。
 
 ### UI 接管状态机
 
-`pm://dsh/takeover/<session>` 实现规范 §8.4.2 的状态机（takeover → working ⇄ awaiting → celebrate → standby / interrupted），带 TTL 自动结束与非法迁移拒绝，并通过 `programmatter/takeover` 事件对外广播。
+`pm://dsh/takeover/<session>` 实现规范 §8.4.2 的状态机（takeover → working ⇄ awaiting → celebrate → standby / interrupted），带 TTL 自动结束与非法迁移拒绝，并通过 `ontos/takeover` 事件对外广播。
 
 `begin` 必须带 `scope`（非空，建议收窄到 `pm://dsh/ui/` 这类前缀，过宽会被宿主自动审查拒绝）与 `ttl`（如 `"5m"`）；`progress` 带 `step`/`of`/`message`，`end` 带 `summary`。接管对象只在活跃期可解析，`end` 后 `list kind:"dsh/takeover"` 应为空——这是终态，不是丢失。
 
@@ -142,7 +142,7 @@ Web profile 下在**同源**注册一组端点。`apply` 不静态 `inject` `web
 **写通道有两条，都不在免登录面上**：
 
 1. `POST /pm-rpc/*`——浏览器面板用，由 DSH Web 路由先完成鉴权并传入 owner Peer（旧宿主无 Peer 时回退 `ctx.connection.admit(req)`）；
-2. Console 执行端点——**独立回环服务器** `127.0.0.1:<port>`（默认 3081），bearer token 鉴权，令牌文件 `$DSH_HOME/programmatter/console.token`（0600），端点地址记在 `$DSH_HOME/programmatter/console.json`。之所以另起一个服务器：DSH 的 Web server 不接受 POST，无法承载脚本执行。
+2. Console 执行端点——**独立回环服务器** `127.0.0.1:<port>`（默认 3081），bearer token 鉴权，令牌文件 `$DSH_HOME/ontos/console.token`（0600），端点地址记在 `$DSH_HOME/ontos/console.json`。之所以另起一个服务器：DSH 的 Web server 不接受 POST，无法承载脚本执行。
 
 Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `local-operator` 语义执行（因此可授予本机操作者权限），脚本仍走同一套 `PmHub` 动词，风险矩阵、预算、互锁、审批全程在路径上。
 
@@ -178,19 +178,19 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 ### 客户端面板
 
-`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`PM · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板默认打开**工作区任务板**（单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/三段式紧凑卡（v3）/草稿编辑抽屉），点击已启动任务卡下钻到 **五阶段信息管道**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`，顶栏面包屑返回任务板）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
+`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`Ontos · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板默认打开**工作区任务板**（单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/三段式紧凑卡（v3）/草稿编辑抽屉），点击已启动任务卡下钻到 **五阶段信息管道**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`，顶栏面包屑返回任务板）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
 
 ### Pack 注册表与签名
 
-默认注册表文件在 `$DSH_HOME/programmatter/registry.json`（Host 未导出 `DSH_HOME` 时回退 `~/.dsh`）；`registryFile: null` 表示仅内存。`src/registry.js` 维护 `{version, updatedAt, packs[]}` 注册表：每条含 `manifestSha256`、可选 `publicKey` / `signature` / `algorithm:'ed25519'`。`verifyManifest` 返回 `OK`、`DIGEST_MISMATCH`、`SIGNATURE_INVALID`、`UNSIGNED`、`NO_KEY`；`refresh()` 把条目标记为 `verified` / `stale` / `missing`。provider `dsh/registry` 暴露 `verify` / `refresh` / `register`。
+默认注册表文件在 `$DSH_HOME/ontos/registry.json`（Host 未导出 `DSH_HOME` 时回退 `~/.dsh`）；`registryFile: null` 表示仅内存。`src/registry.js` 维护 `{version, updatedAt, packs[]}` 注册表：每条含 `manifestSha256`、可选 `publicKey` / `signature` / `algorithm:'ed25519'`。`verifyManifest` 返回 `OK`、`DIGEST_MISMATCH`、`SIGNATURE_INVALID`、`UNSIGNED`、`NO_KEY`；`refresh()` 把条目标记为 `verified` / `stale` / `missing`。provider `dsh/registry` 暴露 `verify` / `refresh` / `register`。
 
 ### 遥测
 
-`src/telemetry.js` 维护规范 §10.3 命名的指标（`pm_calls_total`、`pm_call_duration_ms`、`pm_events_total`、`pm_lease_active` 等），在 `ctx.get('otel')` 可用时导出 OTel record，否则退化为内存计数；`createEventBridge` 把 store 事件广播为 Cordis 事件 `programmatter/event`。
+`src/telemetry.js` 维护规范 §10.3 命名的指标（`pm_calls_total`、`pm_call_duration_ms`、`pm_events_total`、`pm_lease_active` 等），在 `ctx.get('otel')` 可用时导出 OTel record，否则退化为内存计数；`createEventBridge` 把 store 事件广播为 Cordis 事件 `ontos/event`。
 
 ### 执行记录（Execution Ledger）
 
-`pm` 工具、鉴权 UI 通道、Console DSL、MCP **四类入口的每次调用**都落一条记录：跑了什么、打在哪个目标上、由谁执行、耗时多久、成没成。记录追加写入 `$DSH_HOME/programmatter/executions.jsonl`（按 8 MB 轮转），同时保留在有界的内存环里供 Provider、面板与 `/pm/executions` 快速读。
+`pm` 工具、鉴权 UI 通道、Console DSL、MCP **四类入口的每次调用**都落一条记录：跑了什么、打在哪个目标上、由谁执行、耗时多久、成没成。记录追加写入 `$DSH_HOME/ontos/executions.jsonl`（按 8 MB 轮转），同时保留在有界的内存环里供 Provider、面板与 `/pm/executions` 快速读。
 
 - 对象面：`pm://dsh/execution/<id>`，动作 `summarize` / `clear`。
 - 字段含 `traceId` / `requestId` / `callId` / `source`（`tool` `ui` `console` `mcp`）/ `verb` / `code` / 耗时。
@@ -217,12 +217,12 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 - 发现：`pm(verb:"list")`；了解一类对象：`pm(verb:"describe", kind:"dsh/tool")`；了解一个对象：`pm(verb:"describe", uri:"pm://dsh/tool/bash")`。
 - 调用工具：`pm(verb:"invoke", uri:"pm://dsh/tool/<name>", action:"invoke", args:{args:{...}})`。
 - 危险操作：先 `dryRun:true` 看预测，再带 `approval` 重试。
-- 编排：`pm(verb:"plan", text:"load skill programmatter")` → 审阅 `maxRisk` → `pm(verb:"exec", planId:"pl-1")`。
-- 技能：任务匹配 PM 化场景时 Agent 会自动加载 `programmatter`，也可输入 `/programmatter`。
+- 编排：`pm(verb:"plan", text:"load skill ontos")` → 审阅 `maxRisk` → `pm(verb:"exec", planId:"pl-1")`。
+- 技能：任务匹配 PM 化场景时 Agent 会自动加载 `ontos`，也可输入 `/ontos`。
 
 ## 阶段模型路由、能力等级与分项成本（Phase 1/2）
 
-profile 级配置文件 `$DSH_HOME/programmatter/model-routing.json`（示例见 `examples/model-routing.json`）：
+profile 级配置文件 `$DSH_HOME/ontos/model-routing.json`（示例见 `examples/model-routing.json`）：
 `models` 声明每个路由的能力与每 1M token 的 `input/output/cacheRead/cacheWrite`
 价格（`null` 或省略 = 未定价，账本会标 `costIncomplete`；仓库示例中的数字是**占位估算值**，
 只用于把 `maxCost` 闸门跑真，上线前必须换成实际账单单价），`roles` 声明阶段/角色默认模型。
@@ -298,7 +298,7 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
 | `pm.workspace-board.test.mjs` | 60/60 | 任务板/任务卡/依赖边对象与动作、DAG 依赖与环拒绝、交付契约同步/锁定、Git 工作树隔离与合并冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡与元编排历史会话排除（B59 长 prompt 清洗标题/存量、activeMemberCount）、持久化，以及 Phase 2 元编排计划/模型覆盖/预算/事件回流、Gantt 指标与契约同步、Phase 2.1 时间约束（timePolicy 继承/校验、EDF、截止闸门、看门狗超时暂停与事件去重、resume_all 拒绝/恢复、时间风险） |
 | `pm.site.test.mjs` | 30/30 | S03 落地页（`site/`）：token 契约与对比度、Hero/容器/区段节奏、单一 CTA、圆角/成立材质、动效、焦点环、禁用装饰、语义与锚点、5 泳道与代码 Tab、风险矩阵、证据数字、DESIGN.md 一致性 |
-| `pm.smoke.mjs` / `programmatter-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
+| `pm.smoke.mjs` / `ontos-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 
 ## 限制
 
@@ -307,13 +307,13 @@ node tests/pm.conformance.mjs         # 单套
 - 工具的风险等级是按名称启发式推断的（`describe` 中标 `riskSource:"heuristic"`），不是 DSH 官方标注。
 - `plan` 只覆盖 provider 声明的 intents；没有匹配时返回 `NOT_SUPPORTED` 与候选列表。
 - 修改插件 JS 后，若进程未启用源码模块热重载，需要一次 profile 重组合或重启才能加载新代码。
-- 关闭插件后，`programmatter` 技能和 `pm` 工具都会从目录中移除。
+- 关闭插件后，`ontos` 技能和 `pm` 工具都会从目录中移除。
 
 ---
 
 ## English
 
-This plugin packages the ProgramMatter v2.0 specification as the `programmatter` skill and projects a ProgramMatter Hub onto DeepSeek Harness's own controllable objects through one fixed tool, `pm`.
+This plugin packages the Ontos v2.0 specification as the `ontos` skill and projects a Ontos Hub onto DeepSeek Harness's own controllable objects through one fixed tool, `pm`.
 
 `pm` exposes all constant verbs (`list/get/describe/relations/query/create/update/delete/invoke/watch/subscribe/batch/lease`) plus an intent layer (`plan`/`exec`) over **25 Matter kinds** — hub, tool, skill, job, session, agent, approval, fs, plugin, schedule, goal, workspace, permission, web, subagent, setting, command, mcp, team, pack, takeover, registry, execution, monitor and ui — covering tools, skills, jobs, sessions, agents, approvals, files, plugins, schedules, goals, workspaces, permissions, web access, subagents, settings, slash commands, MCP servers, agent-team tasks, Pack manifests, the local Pack registry, the execution ledger, observability and the host's own UI controls.
 

@@ -242,7 +242,7 @@ check('S21', riskOk
   'risk matrix R0–R4 matches policy: human allow/ask, AI allow/ask/deny, R4 AI deny')
 
 const suiteFiles = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')
-  || ['pm.conformance.mjs', 'pm.smoke.mjs', 'programmatter-pack.smoke.mjs'].includes(file))
+  || ['pm.conformance.mjs', 'pm.smoke.mjs', 'ontos-pack.smoke.mjs'].includes(file))
 const suiteCount = suiteFiles.length
 const ledger = [...html.matchAll(/<dt>([^<]+)(?:<span>[^<]*<\/span>)?<\/dt>\s*<dd>([\d,]+)<\/dd>/g)]
   .map(match => ({ name: match[1].trim().replace(/&amp;/g, '&'), value: Number(match[2].replace(/,/g, '')) }))

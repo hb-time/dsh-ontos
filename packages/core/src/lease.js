@@ -1,5 +1,5 @@
 /**
- * ProgramMatter lease manager (03 §3.4).
+ * Ontos lease manager (03 §3.4).
  *
  * Leases are TTL-bounded exclusive/shared claims over a URI or URI prefix.
  * Higher-priority holders may preempt lower-priority ones; AI may never

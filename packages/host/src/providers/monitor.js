@@ -13,12 +13,12 @@ export function monitorProvider(ctx, options = {}) {
     uri: makeUri('monitor', 'self'),
     kind: 'dsh/monitor',
     id: 'self',
-    label: 'ProgramMatter monitor',
+    label: 'Ontos monitor',
     tags: ['dsh', 'monitor', 'observability'],
     traits: ['Describable'],
     spec: {},
     status: monitorSnapshot(hub),
-    meta: meta('programmatter', { version: 1, root: false }),
+    meta: meta('ontos', { version: 1, root: false }),
     relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
   })
 

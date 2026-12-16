@@ -1,4 +1,4 @@
-/* ProgramMatter landing page — small, dependency-free interactions. */
+/* Ontos landing page — small, dependency-free interactions. */
 (function () {
   'use strict';
 

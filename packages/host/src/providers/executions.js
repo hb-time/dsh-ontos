@@ -39,7 +39,7 @@ export function executionsProvider(ctx, executions) {
   return {
     kind: 'execution',
     title: 'PM execution',
-    description: 'One recorded ProgramMatter call: `pm` tool, authenticated UI channel, Console DSL or MCP. Read-only entries kept in memory and appended to the JSONL ledger under the DSH home.',
+    description: 'One recorded Ontos call: `pm` tool, authenticated UI channel, Console DSL or MCP. Read-only entries kept in memory and appended to the JSONL ledger under the DSH home.',
     traits: ['Describable'],
     actionSpecs: {
       clear: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result' },

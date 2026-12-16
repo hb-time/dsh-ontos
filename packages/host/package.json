@@ -1,8 +1,8 @@
 {
-  "name": "@local/programmatter",
+  "name": "@local/ontos",
   "version": "0.2.0",
   "private": true,
-  "description": "ProgramMatter host bundle: DSH skill + live Matter bus + Web client panel.",
+  "description": "Ontos host bundle: DSH skill + live Matter bus + Web client panel.",
   "type": "module",
   "exports": {
     ".": "./index.js",

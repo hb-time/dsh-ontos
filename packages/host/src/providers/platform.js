@@ -856,7 +856,7 @@ export function webProvider(ctx) {
           fetch: { risk: 'R0', idempotent: true, allowedIn: ['ready'], args: { url: { type: 'string', required: true } }, returns: 'result', compensate: 'none' },
         },
         lifecycle: { states: ['ready'] },
-        examples: [{ verb: 'invoke', uri: m.uri, action: 'search', args: { query: 'ProgramMatter' } }],
+        examples: [{ verb: 'invoke', uri: m.uri, action: 'search', args: { query: 'Ontos' } }],
       }
     },
     kindDescribe() { return { reconcile: 'observe', actions: { search: { risk: 'R0' }, fetch: { risk: 'R0' } } } },

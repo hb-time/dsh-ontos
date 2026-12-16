@@ -298,7 +298,7 @@ check('C45', loadConsoleToken({ token: 'explicit' }) === 'explicit', 'explicit t
 // ── CLI surface ─────────────────────────────────────────────────────────────
 const cli = join(import.meta.dirname, '../packages/console/bin/pmctl.js')
 const helpRun = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--help'], { encoding: 'utf8' })
-check('C46', helpRun.status === 0 && helpRun.stdout.includes('ProgramMatter Console DSL') && helpRun.stdout.includes('--interactive'),
+check('C46', helpRun.status === 0 && helpRun.stdout.includes('Ontos Console DSL') && helpRun.stdout.includes('--interactive'),
   `exit=${helpRun.status}`)
 const versionRun = spawnSync(process.env.DSH_NODE_EXECUTABLE ?? process.execPath, [cli, '--version'], { encoding: 'utf8' })
 check('C47', versionRun.status === 0 && versionRun.stdout.trim().startsWith('pmctl '), versionRun.stdout.trim())

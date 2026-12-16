@@ -1,5 +1,5 @@
 /**
- * ProgramMatter intent layer (08 §8.2): pattern match → plan → exec → trace.
+ * Ontos intent layer (08 §8.2): pattern match → plan → exec → trace.
  *
  * Providers declare `intents`; this layer matches natural language, expands a
  * template into atomic constant-verb steps, prechecks risk/policy for every

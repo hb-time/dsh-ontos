@@ -1,5 +1,5 @@
 /**
- * ProgramMatter UI takeover / hand-back protocol (08 §8.4.2) for the DSH
+ * Ontos UI takeover / hand-back protocol (08 §8.4.2) for the DSH
  * projection.
  *
  * One registry instance keeps the takeover state machine of every session:
@@ -7,7 +7,7 @@
  *     idle → takeover → working ⇄ awaiting → celebrate → standby → interrupted
  *
  * The registry is pure JavaScript and never touches the hub: it only emits
- * `programmatter/takeover` events through `ctx.emit` (silenced on failure) and
+ * `ontos/takeover` events through `ctx.emit` (silenced on failure) and
  * notifies `onChange` listeners. `takeoverProvider()` projects every live
  * takeover as a `dsh/takeover` Matter so the same state is reachable through
  * the constant PM verbs (`list` / `get` / `describe` / `invoke`).
@@ -21,9 +21,9 @@
 import { fail, makeUri, meta, ok, stripUndefined } from '@local/pm-core/core.js'
 
 /** Event name emitted through `ctx.emit` for every takeover state change. */
-export const TAKEOVER_EVENT = 'programmatter/takeover'
+export const TAKEOVER_EVENT = 'ontos/takeover'
 
-/** ProgramMatter kind of a live takeover (URI: `pm://dsh/takeover/<session>`). */
+/** Ontos kind of a live takeover (URI: `pm://dsh/takeover/<session>`). */
 export const TAKEOVER_KIND = 'takeover'
 
 /** Default lifetime of the transient `celebrate` phase ("✦ 叮!"), in ms. */
@@ -605,7 +605,7 @@ function lifecycleOf(phase) {
   return 'busy'
 }
 
-/** Convert a registry result into a ProgramMatter envelope. */
+/** Convert a registry result into a Ontos envelope. */
 function envelopeFrom(value, uri) {
   if (value === undefined || value === null) return fail('INTERNAL', 'the takeover registry returned nothing')
   if (value.ok !== true) {

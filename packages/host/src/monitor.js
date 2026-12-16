@@ -1,5 +1,5 @@
 /**
- * ProgramMatter monitor: the dedicated observability object (spec §10.3).
+ * Ontos monitor: the dedicated observability object (spec §10.3).
  *
  * `pm://dsh/monitor/self` aggregates the four observability dimensions the
  * specification asks for:

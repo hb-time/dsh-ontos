@@ -72,7 +72,7 @@
 ## 13.4 四阶段迁移路线
 
 ### Phase 1：不破坏兼容的基础升级（1–2 周）
-1. **结果信封标准化**：在 `ProgramMatterRuntime` 中引入 `ok/code/message/retryable/hint/trace` 包装，保留原有字段兼容旧前端。
+1. **结果信封标准化**：在 `OntosRuntime` 中引入 `ok/code/message/retryable/hint/trace` 包装，保留原有字段兼容旧前端。
 2. **URI 解析升级**：支持 `pm://<pack>/<kind>/<id>`，内置 `legacy.aliases` 映射表；遇到旧 URI 时正常解析并在 `warnings` 中提示。
 3. **新增 `describe()` 与 `matter_describe`**：先从静态元数据表生成，MCP Server 新增第 10 个工具 `matter_describe`。
 4. **Diff 优化**：将 `computeDiff` 改为按字段浅比较 + 跳过 `volatile` 字段。

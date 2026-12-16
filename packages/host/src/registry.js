@@ -1,5 +1,5 @@
 /**
- * ProgramMatter Pack distribution registry (07 §7.7).
+ * Ontos Pack distribution registry (07 §7.7).
  *
  * A local registry document records every distributed Pack with the sha256 of
  * its exact manifest text and, when it was signed, an Ed25519 signature over

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * pmctl — ProgramMatter Console DSL command line.
+ * pmctl — Ontos Console DSL command line.
  *
  * Usage:
  *   pmctl [options] '<script>'
@@ -9,7 +9,7 @@
  *
  * Options:
  *   -u, --url <url>          console endpoint (default http://127.0.0.1:3080/pm-console)
- *   -t, --token <token>      bearer token (default: read $DSH_HOME/programmatter/console.token)
+ *   -t, --token <token>      bearer token (default: read $DSH_HOME/ontos/console.token)
  *       --token-file <path>  explicit token file
  *   -a, --actor <actor>      human (default) | ai | system | automation | local-operator
  *   -s, --session <id>       session id forwarded as exec.session
@@ -26,7 +26,7 @@ import { parseArgs } from 'node:util'
 
 import { DEFAULT_URL, fetchCommands, runScript } from '../src/client.js'
 
-const HELP = `pmctl — ProgramMatter Console DSL
+const HELP = `pmctl — Ontos Console DSL
 
 Usage:
   pmctl [options] '<script>'      run one script (separate statements with ; or newlines)
@@ -38,7 +38,7 @@ Script example:
 
 Options:
   -u, --url <url>         console endpoint (default ${DEFAULT_URL})
-  -t, --token <token>     bearer token (default: $DSH_HOME/programmatter/console.token)
+  -t, --token <token>     bearer token (default: $DSH_HOME/ontos/console.token)
       --token-file <path> token file to read
   -a, --actor <actor>     human | ai | system | automation | local-operator (default human)
   -s, --session <id>      session id forwarded as exec.session
@@ -87,7 +87,7 @@ function print(outcome, asJson) {
 
 async function repl(options, asJson) {
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: 'pm> ' })
-  console.log('ProgramMatter console — type a script, "help", or "exit".')
+  console.log('Ontos console — type a script, "help", or "exit".')
   rl.prompt()
   for await (const line of rl) {
     const script = line.trim()

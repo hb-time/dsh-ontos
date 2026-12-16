@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://programmatter.dev/schemas/v2.0/handle.schema.json",
-  "title": "ProgramMatter Handle v2.0",
-  "description": "Canonical snapshot schema for a ProgramMatter object (MatterHandle).",
+  "$id": "https://ontos.dev/schemas/v2.0/handle.schema.json",
+  "title": "Ontos Handle v2.0",
+  "description": "Canonical snapshot schema for a Ontos object (MatterHandle).",
   "type": "object",
   "required": ["uri", "kind", "id", "label", "traits", "spec", "status", "meta"],
   "additionalProperties": false,
@@ -57,7 +57,7 @@
     "pmUri": {
       "type": "string",
       "pattern": "^pm://[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*/[a-z][a-z0-9_]*/[^#?\\s]+(#[A-Za-z0-9._~/%-]+)?(\\?view=(spec|status|full|brief))?$",
-      "description": "Canonical ProgramMatter URI: pm://<pack>/<kind>/<id>[#<subpath>][?view=...]"
+      "description": "Canonical Ontos URI: pm://<pack>/<kind>/<id>[#<subpath>][?view=...]"
     },
     "hlc": {
       "type": "string",
