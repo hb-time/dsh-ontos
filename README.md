@@ -1,11 +1,17 @@
-# ontos
+<p align="center">
+  <img src="assets/logo.svg" width="72" height="72" alt="ontos logo">
+</p>
 
-**Precision control for every system.**
+<h1 align="center">ontos</h1>
 
-[![tests](https://img.shields.io/badge/tests-21%2F21%20passing-brightgreen)](./tests)
-[![checks](https://img.shields.io/badge/checks-1598-brightgreen)](./tests)
-[![node](https://img.shields.io/badge/node-%3E%3D22-339933)](./package.json)
-[![runtime dependencies](https://img.shields.io/badge/runtime%20deps-0-blue)](./package.json)
+<p align="center"><strong>Precision control for every system.</strong></p>
+
+<p align="center">
+  <a href="./tests"><img src="https://img.shields.io/badge/tests-21%2F21%20passing-brightgreen" alt="tests"></a>
+  <a href="./tests"><img src="https://img.shields.io/badge/checks-1598-brightgreen" alt="checks"></a>
+  <a href="./package.json"><img src="https://img.shields.io/badge/node-%3E%3D22-339933" alt="node"></a>
+  <a href="./package.json"><img src="https://img.shields.io/badge/runtime%20deps-0-blue" alt="runtime dependencies"></a>
+</p>
 
 ontos 是一个运行在 **DeepSeek Harness (DSH)** 上的插件：把任意系统的可操控对象投影为一条统一的 **Matter 总线**——恒定地址（`pm://<pack>/<kind>/<id>`）、恒定动词、可观测状态、受策略约束的写入。它把 DSH 自身、多智能体五阶段管道与工作区并行任务板统一为可查询、可编排、可审计的对象。
 
