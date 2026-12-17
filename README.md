@@ -1,4 +1,14 @@
-# Ontos
+<p align="center">
+  <img src="brand/ontos-mark.svg" width="76" height="76" alt="ontos">
+</p>
+
+<h1 align="center">ontos</h1>
+
+<p align="center"><strong>Precision control for every system.</strong><br>把任意系统的可操控对象投影成一条统一的 Matter 总线。</p>
+
+<p align="center">
+  <a href="#能力概览">能力概览</a> · <a href="#品牌">品牌</a> · <a href="./BRAND.md">品牌规范</a> · <a href="./DESIGN.md">设计系统</a> · <a href="./site/index.html">产品站点</a> · <a href="https://github.com/hb-time/dsh-ontos">GitHub</a>
+</p>
 
 把任意系统的可操控对象投影成一条统一的 **Matter 总线**：恒定地址（`pm://<pack>/<kind>/<id>`）、恒定动词（13 个）、可观测状态（spec/status/meta）、受策略约束的写入（R0–R4、租约、互锁、审批）。本仓库是该能力在 **DeepSeek Harness (DSH)** 上的实现与工程化封装。
 
@@ -6,11 +16,22 @@
 packages/core    @local/pm-core   与宿主无关的运行时内核（Store / Hub / Policy / Lease / Intent / Binding / Control）
 packages/host    @local/ontos  可安装的 DSH 插件包：技能 + 35 类对象 Provider（含五阶段管道与工作区任务板）+ 事件桥 + 投影 + Web 客户端
 packages/console @local/pm-console     Console DSL 命令行（pmctl）
-site/            Ontos 产品落地页（S03 / Dark Precision Engineering，静态、离线、无构建）
+brand/           ontos 品牌资产：徽标、单色标识、1280×420 横幅（规范见 BRAND.md）
+site/            ontos 产品落地页（S03 / Dark Precision Engineering，静态、离线、无构建）
 DESIGN.md        S03 设计系统：token 契约、字体/间距/圆角/动效/焦点规则、组件清单与浏览器验证记录
 tests/           21 个离线套件、1598 项检查（conformance 79、client 591、控件 75、registry 69、管道 292、pack 65、console 57、泳道 50、可观测 55、执行记录 37、MCP 27、任务板 60、site 30 …）
 scripts/         一键测试入口
 ```
+
+## 品牌
+
+- **名称**：产品名与字标始终写作小写 **`ontos`**（包名 `@local/ontos`；协议 URI 与内部代码符号保留 `pm` 前缀）。
+- **标识**：开放圆弧 + 节点连线；标准徽标为深色圆角底（`brand/ontos-mark.svg`），随主题变色的单色版为 `brand/ontos-mark-mono.svg`。
+- **Tagline**：**Precision control for every system.** / 把任意系统的可操控对象投影成一条统一的 Matter 总线。
+- **配色**：S03 深色精密工程——画布 `#08090A`、表面 `#0F1012`、主文字 `#F4F5F6`、强调 `#7C88F5`、主 CTA `#4F5BD5`。
+- **入口一致性**：README 顶部、产品站点页眉/页脚/favicon、DSH 插件图标（`packages/host/icon.svg`）与面板内文案均使用同一标识与小写名称。
+
+完整规范、资产清单、字体/语气规则与 GitHub About 建议见 [BRAND.md](./BRAND.md)。
 
 ## 能力概览
 
@@ -33,7 +54,7 @@ scripts/         一键测试入口
 - **工具面板工具栏**：泳道上方只有一行两个**无底色图标按钮**（悬停才出现底色）——左侧三横杠打开不透明弹层（`New Session` / `Refresh`，行高 34px、宽 224px、悬停高亮）；右侧筛选图标（自上而下由长到短、中心对齐的三条横线）打开**无底色筛选行**（无背景/无边框，控件直接落在面板底色上）、图标变为向上箭头；两个图标之间保持留空（不再显示标题与会话计数），筛选生效数与归档提示移入筛选栏。筛选参数含泳道开关、子代理、仅有活动、标题/路径搜索与重置
 - **原生 mention 表达**：聊天栏的 mention 与 DSH 原生 composer 同构——输入 `@` 弹出**分组候选**（文件与文件夹 / 子智能体 / 对话；行 = 14px 引用图标 + 名称 + 右对齐的父目录或「位置 · 相对时间」，目录行带 Tab 下钻箭头与面包屑）；输入 `/` 弹出**分组候选**（添加 / 指令 / 技能；内置命令用宿主本地化标题（如「目标」「计划」「压缩」）、英文别名与描述，技能行带描述）。候选层复刻原生菜单（`--dsw-menu-surface-fill` + 背景模糊、`--dsw-elevation-prominent`、`--dsw-radius-lg`、4px 内边距、34px 行高、11px 分组/分节标题、共享键盘高亮、加载骨架、全部就绪且为空时自动关闭）。聊天框内同样原生：命令/技能是业务色**纯文字 chip**（如 `/目标`），文件/文件夹/会话是 **14px 图标 + 名称 chip**（`title` = 显示名），草稿里保留宿主规范文本；claim 命令（目标/计划/反馈/权限）选中后插入本地化 token chip 并显示原生灰色参数提示，回车时把本地化 token 翻译回宿主可解析的规范名（`/目标` → `/goal`）再执行；无参数命令（压缩/导出）选中即执行并消费 token。宿主 `/` 菜单里的 `file`、`model` 是**客户端 contribution**（不是 Host 命令），本面板不提供这两行——模型/effort 切换已经在 dock 发送行。面板/聊天栏的全部文案都按宿主 locale 快照的 `active` 语言**每次调用**选择本地 en/zh 字典（不再依赖 `bind()` 的命名空间翻译——注册被宿主拒绝时那会直接把 i18n key 画到界面上），并订阅 locale 快照，因此跟随 DSH 语言设置、切换后立即重渲染，也不会出现资源索引。
 - **卡片上的实时活动**：RUN / APPROVE 卡片自带一条活动带——当前步骤、已运行秒数、最近事件名，以及最近 8 个事件的高低刻线（越慢越高）；点卡片（或「时间轴」）在同一张卡片内展开 `dsh/event` 瀑布，工具调用显示为带实测耗时的横条、未完成的显示为「运行中」脉冲。泳道轮询本身就用读动词续读事件环，控制台 `events <target>` 打印同一份时间线
-- **Web 界面内 Console**：Ontos 状态条上的「控制台」按钮，输入脚本即刻执行（走鉴权 `/pm-rpc/console/execute`，与 CLI 同一套 DSL）
+- **Web 界面内 Console**：ontos 状态条上的「控制台」按钮，输入脚本即刻执行（走鉴权 `/pm-rpc/console/execute`，与 CLI 同一套 DSL）
 - **执行记录（Execution Ledger）**：`pm` 工具、UI 通道、Console、MCP 的每次调用都落一条记录（JSONL + 内存环，含 `traceId/requestId/callId`），以 `dsh/execution` 对象暴露，Console 里用 `history` 查看
 - **可观测对象（Monitor）**：`pm://dsh/monitor/self` 聚合 health（live/ready/reasons）、metrics（含 `approvals`、事件桥计数 `dshEvents`）、派生 alerts 与最近事件；`PM_EXECUTION_FAILED` 只统计**意外**失败（`NOT_FOUND`/`NOT_SUPPORTED`/`PERMISSION_DENIED` 等预期拒绝不计入，仍可在 `executions.byCode` 查看）；配 `/pm/healthz`、`/pm/readyz`、`/pm/metrics`、`/pm/monitor`
 - **DSH 状态覆盖**：Workspace 注册表（路径/标题/会话归属/顺序/归档/pin）与会话全量详情（live + 持久化冷会话：标题/模型/队列/上下文压力/goal/归档）都已对象化；29 个 Host 事件接入事件流
@@ -57,8 +78,8 @@ node tests/pm.conformance.mjs
 # Console（CLI：先确认 Host 已激活，令牌文件在 $DSH_HOME/ontos/console.token）
 node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
-# 也可以直接在 Web 界面：Ontos 状态条 →「控制台」→ 输入 status 回车
-# 全局面板：状态条「全局面板」按钮，或侧边栏的 Ontos 入口；面板里同样有 Console
+# 也可以直接在 Web 界面：ontos 状态条 →「控制台」→ 输入 status 回车
+# 全局面板：状态条「全局面板」按钮，或侧边栏的 ontos 入口；面板里同样有 Console
 # 五阶段管道：状态条「管道」按钮 → 全局面板（编排 / 执行 / 工具 / 验证 / 人工）；次级界面（执行记录/控制台/概览）在面板工具栏菜单里以抽屉打开
 # 工作区任务板：全局面板默认打开任务板；点已启动的任务卡可下钻回该任务的五阶段管道，顶栏面包屑返回任务板；点未启动草稿卡打开右侧编辑抽屉
 ```
@@ -67,7 +88,7 @@ node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'
 
 ## 产品站点（S03）
 
-`site/` 是 Ontos 的公开产品落地页，按 **S03 / Dark Precision Engineering** 设计系统实现：一套 token 契约（`site/tokens.css`，`site/styles.css` 不直接写颜色字面量）、单一白色主 CTA、`#4F5BD5` 强调色、平坦分层表面与 hairline 结构、5 个静音阶段色、统一的 1200px 内容容器、96–120px 区段节奏、12/8/6 圆角、2px `#7C88F5` 焦点环、以及只在状态变化处使用的短动效。页面包含 5 泳道管道预览（可点击/方向键切换、暂停、自动轮播受 `prefers-reduced-motion` 约束）、风险矩阵 R0–R4、Object/Invoke/Watch 三组可复制示例、离线验证账本；无 webfont、外链、图片或构建步骤。
+`site/` 是 ontos 的公开产品落地页，按 **S03 / Dark Precision Engineering** 设计系统实现：一套 token 契约（`site/tokens.css`，`site/styles.css` 不直接写颜色字面量）、单一白色主 CTA、`#4F5BD5` 强调色、平坦分层表面与 hairline 结构、5 个静音阶段色、统一的 1200px 内容容器、96–120px 区段节奏、12/8/6 圆角、2px `#7C88F5` 焦点环、以及只在状态变化处使用的短动效。页面包含 5 泳道管道预览（可点击/方向键切换、暂停、自动轮播受 `prefers-reduced-motion` 约束）、风险矩阵 R0–R4、Object/Invoke/Watch 三组可复制示例、离线验证账本；无 webfont、外链、图片或构建步骤。
 
 ```bash
 # 在仓库根目录起静态预览（可解析 README / docs / DESIGN 链接）
@@ -79,6 +100,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 
 ## 关键文档
 
+- [品牌规范](./BRAND.md)：名称、标识、品牌资产、配色/字体/语气、GitHub About 与维护约定
 - [S03 设计系统](./DESIGN.md)：Dark Precision Engineering 的 token、字体、间距、圆角、动效、可访问性与验证记录
 - [产品站点](./site/index.html)：落地页源码（Hero / 五泳道总线预览 / 架构 / 协议 / 证据）
 - [五阶段信息管道](./docs/pipeline-lanes.md)：五泳道职责、`pipeline/stage/pipe/artifact` 对象契约、面板唯一主界面与验收
@@ -88,7 +110,7 @@ python3 -m http.server 8130 --bind 127.0.0.1
 - [可观测性审计](./docs/observability-audit.md)：规范 §10.3 对照、可观测对象清单、差距
 - [架构说明](./packages/host/ARCHITECTURE.md)：分层、数据流、安全模型、测试矩阵、扩展点、已知限制
 - [插件使用说明](./packages/host/README.md)：对象种类、动词、投影与验证方式
-- [规范原文](./packages/host/skills/ontos/SKILL.md)：Ontos v2.0
+- [规范原文](./packages/host/skills/ontos/SKILL.md)：ontos v2.0
 
 ## 状态
 

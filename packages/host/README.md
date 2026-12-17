@@ -1,9 +1,9 @@
-# Ontos 插件（知识 + DSH 对象总线）
+# ontos 插件（知识 + DSH 对象总线）
 
 这个插件做两件事：
 
-1. **知识**：把《Ontos 工程级设计规范与落地向导（v2.0）》打包成 DSH 技能 `ontos`，Agent 在需要 PM 化某个系统时按需加载完整规范。
-2. **运行时**：把 Ontos Hub 投影到 DeepSeek Harness 自身的可操控对象上，暴露一个固定工具 `pm`，用恒定动词与策略层统一发现、描述和操作这些对象。
+1. **知识**：把《ontos 工程级设计规范与落地向导（v2.0）》打包成 DSH 技能 `ontos`，Agent 在需要 PM 化某个系统时按需加载完整规范。
+2. **运行时**：把 ontos Hub 投影到 DeepSeek Harness 自身的可操控对象上，暴露一个固定工具 `pm`，用恒定动词与策略层统一发现、描述和操作这些对象。
 
 ## 运行时能力
 
@@ -178,7 +178,7 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 ### 客户端面板
 
-`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`Ontos · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板默认打开**工作区任务板**（单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/三段式紧凑卡（v3）/草稿编辑抽屉），点击已启动任务卡下钻到 **五阶段信息管道**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`，顶栏面包屑返回任务板）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
+`client.js` 以 DSH 的 `__ModuleLoader__` 懒工厂格式加载，在 `conversation.composer.dock` 槽位注册一行状态条：`ontos · N objects · N kinds · real`，当前会话有接管时追加 `· takeover: working 1/2`；5 秒轮询 `/pm/status` 与鉴权通道 `/pm-rpc/controls`，用 `EventSource('/pm/events')` 计数事件，展开后是 17 个控件的操作条。状态条还有「全局面板」与「管道」两个入口：全局面板默认打开**工作区任务板**（单行顶栏/可点击预算胶囊与抽屉/五条通高泳道/三段式紧凑卡（v3）/草稿编辑抽屉），点击已启动任务卡下钻到 **五阶段信息管道**（`ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN`，顶栏面包屑返回任务板）：管道头显示目标/预算/终止，管道条显示阶段间消息与未投递数，五列泳道显示各阶段会话/工具活动/人工待决与工件；执行记录 / 控制台 / 概览收进工具栏菜单的抽屉覆盖层。共享聊天 dock 仍是唯一输入形态，除消息/命令外还提供推进（`advance`）、提供信息（`pipe.send`）、移出阶段三件事。「管道配置」抽屉顶部为「当前生效配置摘要」与冻结徽章（未冻结/启动冻结/已锁定），`ORCHESTRATE/EXECUTE/VALIDATE` 三个阶段 Tab 合并原阶段胶囊与宽幅契约按钮，单面板编辑 input/output/readTools/writeTools/acceptance；模型策略表单显示当前编辑阶段、能力目录三列对齐、点选回填待保存与一键应用到全部阶段，目标为空或 model_id 缺失时禁用保存/应用全部；清除二次确认并可撤销；目标预设悬停/点选先出字段预览。面板只做读动作与显式动作，决定仍走 `dsh/approval`（详见 `docs/pipeline-lanes.md`）。**可选服务必须通过 `ctx.get(name)` 读取**：Cordis 的上下文代理对未在 `inject` 声明的服务属性读取会抛错，`ctx.locale` 这类裸读会让 `apply` 在第一行就失败（`pm.client.test.mjs` 的 K11b/K11c 用一个抛错代理守卫这条规则）。样式只用主题 token。
 
 ### Pack 注册表与签名
 
@@ -313,7 +313,7 @@ node tests/pm.conformance.mjs         # 单套
 
 ## English
 
-This plugin packages the Ontos v2.0 specification as the `ontos` skill and projects a Ontos Hub onto DeepSeek Harness's own controllable objects through one fixed tool, `pm`.
+This plugin packages the ontos v2.0 specification as the `ontos` skill and projects an ontos Hub onto DeepSeek Harness's own controllable objects through one fixed tool, `pm`.
 
 `pm` exposes all constant verbs (`list/get/describe/relations/query/create/update/delete/invoke/watch/subscribe/batch/lease`) plus an intent layer (`plan`/`exec`) over **25 Matter kinds** — hub, tool, skill, job, session, agent, approval, fs, plugin, schedule, goal, workspace, permission, web, subagent, setting, command, mcp, team, pack, takeover, registry, execution, monitor and ui — covering tools, skills, jobs, sessions, agents, approvals, files, plugins, schedules, goals, workspaces, permissions, web access, subagents, settings, slash commands, MCP servers, agent-team tasks, Pack manifests, the local Pack registry, the execution ledger, observability and the host's own UI controls.
 

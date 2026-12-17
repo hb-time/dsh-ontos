@@ -1,6 +1,6 @@
-# Ontos — S03 / Dark Precision Engineering
+# ontos — S03 / Dark Precision Engineering
 
-The design system for the Ontos public site (`site/`) and the reference
+The design system for the ontos public site (`site/`) and the reference
 for the in-product utility panel. It is a quiet, instrument-like interface:
 precise typography, flat layered surfaces, hairline structure, a single white
 conversion action, and color reserved for state. Nothing decorative competes
@@ -26,7 +26,7 @@ variables and contains no color literals; `site/app.js` reads no palette values.
 
 ### Applied in the product
 
-The same system is applied to the DSH Web host and the Ontos panel by
+The same system is applied to the DSH Web host and the ontos panel by
 `installS03Theme()` in `packages/host/client.js`:
 
 - Registers the `s03-dark-precision` theme definition with the `theme` service
@@ -42,7 +42,7 @@ The same system is applied to the DSH Web host and the Ontos panel by
   restores the previous preference.
 - Injects `s03/dark-precision.css` for selection color, tabular numerals,
   thin scrollbars, and 2px `#7C88F5` focus-visible rings across host controls.
-- The Ontos panel (`.pmv2-*`) uses the S03 L0/L1/L2 surfaces, ink
+- The ontos panel (`.pmv2-*`) uses the S03 L0/L1/L2 surfaces, ink
   tiers, hairline borders, muted stage hues, and short state transitions
   directly; the five lane headers keep their 2px stage-color rule.
 - Measured in the live browser at 1440×900: `document.body` background
@@ -56,7 +56,7 @@ The same system is applied to the DSH Web host and the Ontos panel by
 
 Caveat: the plugin pins the host to dark while installed (by design, so the
 shell matches the S03 panel). A user who wants the stock Light/System
-appearance can disable the Ontos plugin; its disposer restores the
+  appearance can disable the ontos plugin; its disposer restores the
 previous preference.
 
 ---

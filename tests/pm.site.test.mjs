@@ -46,7 +46,13 @@ function contrast(a, b) {
 }
 
 const siteFiles = ['site/tokens.css', 'site/styles.css', 'site/app.js', 'site/index.html', 'site/favicon.svg', 'DESIGN.md']
-check('S01', siteFiles.every(file => existsSync(join(root, file))) && favicon.includes('<svg') && favicon.includes('viewBox'), 'site assets + DESIGN.md exist')
+const brandFiles = ['brand/ontos-mark.svg', 'brand/ontos-mark-mono.svg', 'brand/ontos-banner.svg', 'BRAND.md', 'packages/host/icon.svg']
+check('S01', siteFiles.every(file => existsSync(join(root, file))) && favicon.includes('<svg') && favicon.includes('viewBox')
+  && brandFiles.every(file => existsSync(join(root, file)))
+  && read('brand/ontos-mark-mono.svg').includes('M 15.38 4.75 A 8 8 0 1 0 19.72 14.1')
+  && read('packages/host/icon.svg').includes('M 15.38 4.75 A 8 8 0 1 0 19.72 14.1')
+  && favicon.includes('M 15.38 4.75 A 8 8 0 1 0 19.72 14.1')
+  && html.includes('aria-label="ontos home"') && !html.includes('aria-label="Ontos home"'), 'site assets + DESIGN.md + brand assets exist')
 
 const baseTokens = [
   ['bg-canvas', '#08090A'], ['bg-l1', '#0F1012'], ['bg-l2', '#16181C'], ['bg-l3', '#1E2128'],

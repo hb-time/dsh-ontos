@@ -2,7 +2,17 @@
   "name": "@local/ontos",
   "version": "0.2.0",
   "private": true,
-  "description": "Ontos host bundle: DSH skill + live Matter bus + Web client panel.",
+  "description": "ontos host bundle: DSH skill + live Matter bus + Web client panel.",
+  "author": "hb-time (https://github.com/hb-time)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hb-time/dsh-ontos.git",
+    "directory": "packages/host"
+  },
+  "homepage": "https://github.com/hb-time/dsh-ontos#readme",
+  "bugs": {
+    "url": "https://github.com/hb-time/dsh-ontos/issues"
+  },
   "type": "module",
   "exports": {
     ".": "./index.js",

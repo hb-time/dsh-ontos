@@ -3,7 +3,27 @@
   "private": true,
   "version": "0.2.0",
   "type": "module",
-  "description": "Ontos: a DSH plugin that projects controllable objects onto a Matter bus, packaged as a monorepo.",
+  "description": "ontos: a DSH plugin that projects controllable objects onto a Matter bus, packaged as a monorepo.",
+  "author": "hb-time (https://github.com/hb-time)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hb-time/dsh-ontos.git"
+  },
+  "homepage": "https://github.com/hb-time/dsh-ontos#readme",
+  "bugs": {
+    "url": "https://github.com/hb-time/dsh-ontos/issues"
+  },
+  "keywords": [
+    "ontos",
+    "matter-bus",
+    "deepseek-harness",
+    "dsh-plugin",
+    "multi-agent",
+    "observability",
+    "policy-as-code",
+    "workspace-board",
+    "orchestration"
+  ],
   "engines": {
     "node": ">=22"
   },
