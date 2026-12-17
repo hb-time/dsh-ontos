@@ -7789,6 +7789,7 @@ function makeLocaleFace(active) {
     setBoard()
 
     // Loading, offline and empty-workspace states.
+    module.__test.resetBoardCache()
     states.board[0] = { value: null, failed: true, error: 'channel 401' }
     const offlineView = renderBoardNow()
     const offlineNode = findAll(offlineView, node => node.props?.role === 'alert')[0]

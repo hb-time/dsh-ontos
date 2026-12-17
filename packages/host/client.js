@@ -5331,11 +5331,21 @@ window.__ModuleLoader__.load({
      */
     function createGlobalPanel(ctx) {
       const ReactRef = React
+      // Last successful board snapshot, kept across panel unmounts so reopening
+      // the panel paints the lane board immediately and refreshes in place.
+      let boardCache = null
 
-      function useLoader(loader, intervalMs) {
-        const [state, setState] = ReactRef.useState({ value: null, failed: false, error: '' })
+      function useLoader(loader, intervalMs, initial) {
+        const [state, setState] = ReactRef.useState(() => initial !== undefined && initial !== null
+          ? { value: initial, failed: false, error: '' }
+          : { value: null, failed: false, error: '' })
         const [nonce, setNonce] = ReactRef.useState(0)
-        const lastSig = ReactRef.useRef('')
+        const lastSig = ReactRef.useRef(null)
+        if (lastSig.current === null) {
+          if (initial !== undefined && initial !== null) {
+            try { lastSig.current = JSON.stringify(initial) ?? '' } catch { lastSig.current = '' }
+          } else lastSig.current = ''
+        }
         ReactRef.useEffect(() => {
           let alive = true
           let inFlight = false
@@ -12821,12 +12831,14 @@ window.__ModuleLoader__.load({
             if (inner.ok === false) return []
             return asArray(asRecord(inner.data).items).map(item => asRecord(item))
           }
-          return { ok: true, value: {
+          const snapshot = {
             boards: mattersOf(boardsOutcome),
             cards: mattersOf(cardsOutcome),
             edges: mattersOf(edgesOutcome),
-          } }
-        }, 5000)
+          }
+          boardCache = snapshot
+          return { ok: true, value: snapshot }
+        }, 5000, boardCache)
         const value = asRecord(loaded.value)
         // Ignore stale/non-workspace board rows (for example a "null" board
         // persisted by an older build for a pipeline outside any workspace).
@@ -14426,6 +14438,11 @@ window.__ModuleLoader__.load({
         ].filter(Boolean))
       }
 
+      // Display name for debugging only; keeps the board out of parent shell
+      // re-renders (dock heartbeat, pending badge, palette) when its props do
+      // not change.
+      const StableBoardTab = typeof ReactRef.memo === 'function' ? ReactRef.memo(BoardTab) : BoardTab
+
       function GlobalPanel() {
         const [tab, setTab] = ReactRef.useState(panelStore.get())
         ReactRef.useEffect(() => panelStore.subscribe(() => {
@@ -14436,6 +14453,14 @@ window.__ModuleLoader__.load({
           if (requested === 'pipeline' || requested === 'board') setMainViewState(requested)
         }), [])
         const monitor = useLoader(loadMonitor, 15000)
+        const stableHandlersRef = ReactRef.useRef(null)
+        if (stableHandlersRef.current === null) {
+          stableHandlersRef.current = {
+            openTask: (card, context) => openBoardTask(card, context),
+            openPalette: () => openPalette(),
+          }
+        }
+        const stableHandlers = stableHandlersRef.current
         // The panel, its tabs, and the dock follow a UI language switch.
         useLocaleRefresh(ctx)
         const pendingCount = Number(asRecord(asRecord(asRecord(monitor.value).metrics).approvals).pending) || 0
@@ -14687,7 +14712,7 @@ window.__ModuleLoader__.load({
           }, [
             h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS + BOARD_CSS),
             mainView === 'board'
-              ? h(BoardTab, { key: `board-${boardKey}`, onOpenTask: openBoardTask, onOpenPalette: openPalette, focusTask: boardFocus ?? undefined })
+              ? h(StableBoardTab, { key: `board-${boardKey}`, onOpenTask: stableHandlers.openTask, onOpenPalette: stableHandlers.openPalette, focusTask: boardFocus ?? undefined })
               : h(ToolsTab, {
                 key: `pipeline-${pinnedRoot ?? 'auto'}`,
                 initialRoot: pinnedRoot ?? undefined,
@@ -14871,9 +14896,11 @@ window.__ModuleLoader__.load({
       const [version, setVersion] = React.useState(0)
       React.useEffect(() => {
         // Second chance to bind a locale service that appeared after activate;
-        // then repaint once so the first paint's fallback language is replaced.
+        // repaint only when that actually changed the active dictionary (a
+        // mount with the locale already bound needs no extra render pass).
+        const before = localDictionary()
         try { installLocale(ctx) } catch { /* optional locale */ }
-        setVersion(current => current + 1)
+        if (localDictionary() !== before) setVersion(current => current + 1)
         const locale = serviceOf(ctx, 'locale')
         if (locale === undefined || locale === null || typeof locale.subscribe !== 'function') return undefined
         try {
@@ -15140,7 +15167,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
   scrollbar-color: var(--dsw-alias-scrollbar-bg-l1, #2A2E35) transparent;
 }
-body, body * {
+body {
   --dsw-shadow-lv1: 0 2px 8px rgba(0, 0, 0, 0.24);
   --dsw-shadow-lv2: 0 6px 18px rgba(0, 0, 0, 0.32);
   --dsw-shadow-lv3: 0 12px 32px rgba(0, 0, 0, 0.42);
@@ -15321,6 +15348,7 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
         formatMoney, formatCompact, budgetMetrics, cleanTaskTitle, shortIdOf, shortBranchOf, stageTextOf,
         conflictFilesOf, cardSpendTextOf, cardSpendInfoOf, cardRunBadgeOf, cardStageProgressOf, cardBlockingOf, linkCreatesCycle, activeMembersOf,
         readUiPrefs, writeUiPrefs, resetUiPrefs, UI_PREFS_KEY,
+        resetBoardCache: () => { boardCache = null },
         STAGES, ASSIGNABLE_STAGES, STAGE_COLORS, flipCards, motionAllowed,
         S03_THEME_ID, S03_THEME_TOKENS, S03_GLOBAL_CSS, S03_FONT_SANS, S03_FONT_MONO,
         archivedSessionIdsOf, eventLabel, formatOffset, timelineRows, timelineDetail, eventsOfSession,
