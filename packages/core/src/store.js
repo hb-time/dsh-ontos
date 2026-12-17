@@ -11,17 +11,92 @@ import { hlc } from './core.js'
 const MAX_EVENTS = 4000
 const DEFAULT_SYNC_INTERVAL_MS = 250
 
-/** Stable JSON for structural comparison (sorted keys). */
+/**
+ * Stable JSON for structural comparison (sorted keys). Written directly
+ * instead of cloning a sorted tree so frequent refresh comparisons allocate
+ * one string rather than an entire mirror of every snapshot.
+ */
 export function stableJson(value) {
-  return JSON.stringify(sortKeys(value))
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) {
+    let out = '['
+    for (let index = 0; index < value.length; index += 1) {
+      if (index > 0) out += ','
+      const part = stableJson(value[index])
+      out += part === undefined ? 'null' : part
+    }
+    return `${out}]`
+  }
+  const keys = Object.keys(value).sort()
+  let out = '{'
+  let first = true
+  for (const key of keys) {
+    const part = stableJson(value[key])
+    if (part === undefined) continue
+    if (!first) out += ','
+    first = false
+    out += `${JSON.stringify(key)}:${part}`
+  }
+  return `${out}}`
 }
 
-function sortKeys(value) {
-  if (Array.isArray(value)) return value.map(sortKeys)
-  if (value === null || typeof value !== 'object') return value
-  const out = {}
-  for (const key of Object.keys(value).sort()) out[key] = sortKeys(value[key])
-  return out
+/**
+ * Structural equality with JSON field semantics (object key order ignored,
+ * undefined object members skipped, array holes/undefined as null). This lets
+ * the hot reconcile path prove a snapshot unchanged without serializing it.
+ */
+function jsonEqual(a, b) {
+  if (a === b) return true
+  if (a === null || b === null) return false
+  if (typeof a !== typeof b) return false
+  if (typeof a !== 'object') {
+    if (typeof a === 'number' && Number.isNaN(a) && Number.isNaN(b)) return true
+    return false
+  }
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && jsonEqual(a.getTime(), b.getTime())
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let index = 0; index < a.length; index += 1) {
+      const left = a[index] === undefined ? null : a[index]
+      const right = b[index] === undefined ? null : b[index]
+      if (!jsonEqual(left, right)) return false
+    }
+    return true
+  }
+  let count = 0
+  for (const key of Object.keys(a)) {
+    const value = a[key]
+    if (value === undefined || typeof value === 'function' || typeof value === 'symbol') continue
+    count += 1
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !jsonEqual(value, b[key])) return false
+  }
+  for (const key of Object.keys(b)) {
+    const value = b[key]
+    if (value === undefined || typeof value === 'function' || typeof value === 'symbol') continue
+    if (!Object.prototype.hasOwnProperty.call(a, key)) return false
+    count -= 1
+  }
+  return count === 0
+}
+
+// Last serialized spec/status/traits/relations per stored matter. Refreshes
+// mostly observe unchanged objects; serializing only the fresh side of each
+// comparison avoids rebuilding the canonical form of the stored side too.
+const snapshots = new WeakMap()
+
+function snapshotOf(matter) {
+  const cached = snapshots.get(matter)
+  if (cached !== undefined) return cached
+  const fresh = {
+    spec: stableJson(matter.spec),
+    status: stableJson(matter.status),
+    traits: stableJson(matter.traits),
+    relations: stableJson(matter.relations),
+  }
+  snapshots.set(matter, fresh)
+  return fresh
 }
 
 function diffFields(prev, next) {
@@ -30,7 +105,7 @@ function diffFields(prev, next) {
   const keys = new Set([...Object.keys(prev ?? {}), ...Object.keys(next ?? {})])
   for (const key of keys) {
     if (prev?.[key] === undefined && next?.[key] === undefined) continue
-    if (stableJson(prev?.[key]) !== stableJson(next?.[key])) diff[key] = { from: prev?.[key], to: next?.[key] }
+    if (!jsonEqual(prev?.[key], next?.[key])) diff[key] = { from: prev?.[key], to: next?.[key] }
   }
   return diff
 }
@@ -97,11 +172,11 @@ export class PmStore {
    * a version because the store owns version arithmetic.
    */
   upsert(raw, opts = {}) {
-    const now = hlc(this.node)
     const prev = this.objects.get(raw.uri)
-    const observedAt = opts.observedAt ?? now
 
     if (prev === undefined) {
+      const now = hlc(this.node)
+      const observedAt = opts.observedAt ?? now
       const generation = Object.keys(raw.spec ?? {}).length > 0 ? 1 : 0
       const matter = {
         ...raw,
@@ -124,22 +199,37 @@ export class PmStore {
         spec: raw.spec ?? {},
         status: raw.status ?? {},
       }
+      snapshotOf(matter)
       this.objects.set(matter.uri, matter)
       this.emit('created', matter)
       return { matter, changed: true, event: 'created' }
     }
 
-    const specChanged = stableJson(prev.spec) !== stableJson(raw.spec ?? prev.spec)
-    const statusChanged = stableJson(prev.status) !== stableJson(raw.status ?? prev.status)
+    const prevSig = snapshotOf(prev)
+    const specChanged = raw.spec === undefined || raw.spec === null ? false : !jsonEqual(prev.spec, raw.spec)
+    const statusChanged = raw.status === undefined || raw.status === null ? false : !jsonEqual(prev.status, raw.status)
+    const traitsChanged = raw.traits === undefined || raw.traits === null ? false : !jsonEqual(prev.traits, raw.traits)
+    let relationsChanged
+    if (raw.relations === undefined || raw.relations === null) {
+      relationsChanged = prev.relations === undefined && prevSig.relations !== stableJson([])
+    } else {
+      relationsChanged = !jsonEqual(prev.relations, raw.relations)
+    }
     const lifecycleChanged = (raw.meta?.lifecycle ?? prev.meta.lifecycle) !== prev.meta.lifecycle
     const qualityChanged = (raw.meta?.quality ?? prev.meta.quality) !== prev.meta.quality
     const labelChanged = raw.label !== prev.label
-    const traitsChanged = stableJson(raw.traits ?? prev.traits) !== stableJson(prev.traits)
-    const relationsChanged = stableJson(raw.relations ?? prev.relations ?? []) !== stableJson(prev.relations ?? [])
     if (!specChanged && !statusChanged && !lifecycleChanged && !qualityChanged && !labelChanged && !traitsChanged && !relationsChanged) {
       return { matter: prev, changed: false }
     }
+    const nextSpec = specChanged ? stableJson(raw.spec) : prevSig.spec
+    const nextStatus = statusChanged ? stableJson(raw.status) : prevSig.status
+    const nextTraits = traitsChanged ? stableJson(raw.traits) : prevSig.traits
+    const nextRelations = relationsChanged
+      ? (raw.relations === undefined || raw.relations === null ? stableJson([]) : stableJson(raw.relations))
+      : prevSig.relations
 
+    const now = hlc(this.node)
+    const observedAt = opts.observedAt ?? now
     const generation = prev.meta.generation + (specChanged ? 1 : 0)
     const matter = {
       ...prev,
@@ -164,6 +254,12 @@ export class PmStore {
         conditions: raw.meta?.conditions ?? prev.meta.conditions ?? [],
       },
     }
+    snapshots.set(matter, {
+      spec: nextSpec,
+      status: nextStatus,
+      traits: nextTraits,
+      relations: nextRelations,
+    })
     this.objects.set(matter.uri, matter)
 
     let emitted = 'updated'

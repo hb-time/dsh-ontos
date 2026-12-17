@@ -32,6 +32,26 @@ export function settingsProvider(ctx) {
     meta: meta('settings', { version: 1 }),
     relations: [{ role: 'belongs_to', uri: 'pm://dsh/hub/self' }],
   })
+  // `settings.describe()` validates every active plugin schema and is by far
+  // the most expensive provider read. The descriptor set only changes when a
+  // settings document changes, so keep the converted snapshot between syncs
+  // and invalidate it from the settings service event (plus a slow TTL for
+  // services that do not emit events).
+  const CACHE_TTL_MS = 30_000
+  let cache
+  const invalidate = () => { cache = undefined }
+  if (typeof ctx?.on === 'function') {
+    try { ctx.on('settings/document-updated', invalidate) } catch { /* host without the event */ }
+  }
+  const items = () => {
+    if (settings === undefined) return []
+    const now = Date.now()
+    if (cache === undefined || now - cache.at >= CACHE_TTL_MS) {
+      const descriptors = settings.describe()
+      cache = { at: now, list: (Array.isArray(descriptors) ? descriptors : []).map(toMatter) }
+    }
+    return cache.list
+  }
   return {
     kind: 'setting',
     title: 'DSH settings namespace',
@@ -42,13 +62,10 @@ export function settingsProvider(ctx) {
       replace: { risk: 'R2', idempotent: true, allowedIn: ['ready'], returns: 'result' },
     },
     list() {
-      if (settings === undefined) return []
-      return settings.describe().map(toMatter)
+      return items()
     },
     get(hub, id) {
-      if (settings === undefined) return undefined
-      const descriptor = settings.describe().find(item => String(item.ns) === String(id))
-      return descriptor === undefined ? undefined : toMatter(descriptor)
+      return items().find(item => item.id === String(id))
     },
     async describe(hub, id, m) {
       return {
@@ -76,6 +93,7 @@ export function settingsProvider(ctx) {
       if (settings === undefined) return fail('NOT_SUPPORTED', 'settings service is not mounted')
       try {
         await settings.update(matter.id, patch ?? {}, matter.status.revision)
+        invalidate()
         return ok({ ns: matter.id, patch })
       } catch (error) {
         const conflict = String(error?.code ?? '') === 'SETTINGS_CONFLICT' || /conflict/i.test(String(error?.message))
@@ -91,6 +109,7 @@ export function settingsProvider(ctx) {
         if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return fail('INVALID_ARGUMENT', 'update requires patch object')
         try {
           await settings.update(m.id, patch, args?.expectedRevision ?? m.status.revision)
+          invalidate()
           return ok({ ns: m.id, patch }, { uri: m.uri })
         } catch (error) {
           const conflict = String(error?.code ?? '') === 'SETTINGS_CONFLICT' || /conflict/i.test(String(error?.message))
@@ -105,6 +124,7 @@ export function settingsProvider(ctx) {
         if (section === null || typeof section !== 'object' || Array.isArray(section)) return fail('INVALID_ARGUMENT', 'replace requires section object')
         try {
           await settings.replace(m.id, section, args?.expectedRevision ?? m.status.revision)
+          invalidate()
           return ok({ ns: m.id, section }, { uri: m.uri })
         } catch (error) {
           const conflict = String(error?.code ?? '') === 'SETTINGS_CONFLICT' || /conflict/i.test(String(error?.message))

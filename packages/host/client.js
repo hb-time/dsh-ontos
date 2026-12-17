@@ -17,6 +17,8 @@ window.__ModuleLoader__.load({
     const ACTION_ONLY_WIDGETS = new Set(['turn', 'prompt', 'session-nav', 'job', 'workspace'])
     const DOCK_SLOT = 'conversation.composer.dock'
     const POLL_INTERVAL_MS = 5000
+    const STATUS_POLL_MS = 15000
+    const APPROVAL_POLL_MS = 10000
     const STATUS_ROUTE = '/pm/status'
     const EVENTS_ROUTE = '/pm/events'
     const CHANNEL = '/pm-rpc'
@@ -2565,22 +2567,49 @@ window.__ModuleLoader__.load({
       function useLoader(loader, intervalMs) {
         const [value, setValue] = ReactRef.useState(null)
         const [failed, setFailed] = ReactRef.useState(false)
+        const lastSig = ReactRef.useRef('')
         ReactRef.useEffect(() => {
           let alive = true
+          let timer
+          const stop = () => { if (timer !== undefined) { clearInterval(timer); timer = undefined } }
+          const start = () => {
+            stop()
+            if (intervalMs > 0) timer = setInterval(run, intervalMs)
+          }
           const run = async () => {
             const outcome = await loader()
             if (!alive) return
             if (outcome && outcome.ok) {
-              setValue(outcome.value)
+              let sig = ''
+              try { sig = JSON.stringify(outcome.value) ?? String(outcome.value) } catch { sig = '' }
+              if (sig === '' || sig !== lastSig.current) {
+                lastSig.current = sig
+                setValue(outcome.value)
+              }
               setFailed(false)
             } else {
+              lastSig.current = ''
               setFailed(true)
             }
           }
-          run()
-          const timer = setInterval(run, intervalMs)
-          return () => { alive = false; clearInterval(timer) }
-        }, [])
+          const hidden = () => typeof document !== 'undefined' && document.hidden === true
+          if (!hidden()) { run(); start() }
+          const onVisibility = () => {
+            if (hidden()) { stop(); return }
+            run()
+            start()
+          }
+          if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', onVisibility)
+          }
+          return () => {
+            alive = false
+            stop()
+            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+              document.removeEventListener('visibilitychange', onVisibility)
+            }
+          }
+        }, [intervalMs])
         return { value, failed }
       }
 
@@ -2621,9 +2650,9 @@ window.__ModuleLoader__.load({
         const useSessionHook = typeof props?.useSession === 'function' ? props.useSession : () => undefined
         const usePanelHook = typeof props?.usePanelInfo === 'function' ? props.usePanelInfo : () => undefined
         const inputActions = props?.inputActions
-        const status = useLoader(loadStatus, POLL_INTERVAL_MS)
+        const status = useLoader(loadStatus, STATUS_POLL_MS)
         const controls = useLoader(loadControls, POLL_INTERVAL_MS)
-        const approvals = useLoader(loadPendingApprovals, POLL_INTERVAL_MS)
+        const approvals = useLoader(loadPendingApprovals, APPROVAL_POLL_MS)
         const pendingApprovals = Number(asRecord(approvals.value).pending) || 0
         const [events, setEvents] = ReactRef.useState(0)
         const [open, setOpen] = ReactRef.useState(false)
@@ -4205,7 +4234,7 @@ window.__ModuleLoader__.load({
       step()
     }
     const DOCK_MODES = ['queue', 'steer', 'inject']
-    const LANE_POLL_MS = 2000
+    const LANE_POLL_MS = 4000
     const MONITOR_ROUTE = '/pm/monitor'
     const LANE_COLORS = {
       IDLE: 'var(--dsw-alias-state-idle-primary)',
@@ -5306,9 +5335,16 @@ window.__ModuleLoader__.load({
       function useLoader(loader, intervalMs) {
         const [state, setState] = ReactRef.useState({ value: null, failed: false, error: '' })
         const [nonce, setNonce] = ReactRef.useState(0)
+        const lastSig = ReactRef.useRef('')
         ReactRef.useEffect(() => {
           let alive = true
           let inFlight = false
+          let timer
+          const stop = () => { if (timer !== undefined) { clearInterval(timer); timer = undefined } }
+          const start = () => {
+            stop()
+            if (intervalMs > 0) timer = setInterval(run, intervalMs)
+          }
           const run = async () => {
             // A slow poll must not land after a newer one and regress the view.
             if (inFlight) return
@@ -5317,12 +5353,35 @@ window.__ModuleLoader__.load({
             try { outcome = await loader() } catch (error) { outcome = { ok: false, error: String(error) } }
             inFlight = false
             if (!alive) return
-            if (outcome.ok) setState({ value: outcome.value, failed: false, error: '' })
-            else setState(current => ({ value: current.value, failed: true, error: String(outcome.error ?? '') }))
+            if (outcome.ok) {
+              let sig = ''
+              try { sig = JSON.stringify(outcome.value) ?? String(outcome.value) } catch { sig = '' }
+              if (sig === '' || sig !== lastSig.current) {
+                lastSig.current = sig
+                setState({ value: outcome.value, failed: false, error: '' })
+              }
+            } else {
+              lastSig.current = ''
+              setState(current => ({ value: current.value, failed: true, error: String(outcome.error ?? '') }))
+            }
           }
-          run()
-          const timer = intervalMs > 0 ? setInterval(run, intervalMs) : undefined
-          return () => { alive = false; if (timer !== undefined) clearInterval(timer) }
+          const hidden = () => typeof document !== 'undefined' && document.hidden === true
+          if (!hidden()) { run(); start() }
+          const onVisibility = () => {
+            if (hidden()) { stop(); return }
+            run()
+            start()
+          }
+          if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', onVisibility)
+          }
+          return () => {
+            alive = false
+            stop()
+            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+              document.removeEventListener('visibilitychange', onVisibility)
+            }
+          }
         }, [nonce, intervalMs])
         return {
           value: state.value,
@@ -5489,7 +5548,7 @@ window.__ModuleLoader__.load({
 
       // ── overview ─────────────────────────────────────────────────────────
       function OverviewTab() {
-        const monitor = useLoader(loadMonitor, 5000)
+        const monitor = useLoader(loadMonitor, 10000)
         const data = asRecord(monitor.value)
         const health = asRecord(data.health)
         const metrics = asRecord(data.metrics)
@@ -5549,7 +5608,7 @@ window.__ModuleLoader__.load({
 
       // ── executions ───────────────────────────────────────────────────────
       function ExecutionsTab() {
-        const ledger = useLoader(loadExecutions, 3000)
+        const ledger = useLoader(loadExecutions, 6000)
         const [selected, setSelected] = ReactRef.useState(null)
         const entries = asArray(asRecord(ledger.value).items)
         const rows = entries.map(entry => h('div', {
@@ -12767,7 +12826,7 @@ window.__ModuleLoader__.load({
             cards: mattersOf(cardsOutcome),
             edges: mattersOf(edgesOutcome),
           } }
-        }, 2500)
+        }, 5000)
         const value = asRecord(loaded.value)
         // Ignore stale/non-workspace board rows (for example a "null" board
         // persisted by an older build for a pipeline outside any workspace).
@@ -14376,7 +14435,7 @@ window.__ModuleLoader__.load({
           const requested = panelStore.takeMainView()
           if (requested === 'pipeline' || requested === 'board') setMainViewState(requested)
         }), [])
-        const monitor = useLoader(loadMonitor, 10_000)
+        const monitor = useLoader(loadMonitor, 15000)
         // The panel, its tabs, and the dock follow a UI language switch.
         useLocaleRefresh(ctx)
         const pendingCount = Number(asRecord(asRecord(asRecord(monitor.value).metrics).approvals).pending) || 0

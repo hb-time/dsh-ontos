@@ -18,10 +18,12 @@ function agentOf(ctx, sessionId) {
 /** `dsh/plugin` — installed bundles and their enable state. */
 export function pluginsProvider(ctx) {
   const manager = ctx.get('pluginManager')
-  // `listBundles` is a comparatively expensive manager call; the roster changes
-  // rarely, so a stale snapshot is served immediately and refreshed in the
-  // background (stale-while-revalidate).
-  const BUNDLE_TTL_MS = 10_000
+  // `listBundles` is a comparatively expensive manager call (manifest reads
+  // plus their YAML parses); the roster changes rarely, so a stale snapshot is
+  // served immediately and refreshed in the background (stale-while-revalidate).
+  // A plugin-manager mutation invalidates it at once, so a longer TTL never
+  // hides an install, upgrade or toggle.
+  const BUNDLE_TTL_MS = 60_000
   const bundleCache = { at: 0, bundles: undefined, refreshing: false }
   const refreshBundles = async () => {
     try {
@@ -29,6 +31,14 @@ export function pluginsProvider(ctx) {
       bundleCache.at = Date.now()
     } catch { /* keep the last good roster */ }
   }
+  const invalidateBundles = () => {
+    bundleCache.at = 0
+    if (bundleCache.bundles !== undefined && bundleCache.refreshing === false) {
+      bundleCache.refreshing = true
+      refreshBundles().finally(() => { bundleCache.refreshing = false })
+    }
+  }
+  try { ctx.on('plugin-manager/changed', invalidateBundles) } catch { /* host without the event */ }
   const bundlesOf = async () => {
     if (manager === undefined) return []
     if (bundleCache.bundles === undefined) {
@@ -107,11 +117,7 @@ export function pluginsProvider(ctx) {
       async set_enabled(hub, m, args) {
         if (typeof args?.enabled !== 'boolean') return fail('INVALID_ARGUMENT', 'set_enabled requires enabled:boolean')
         const result = await invokeDshTool(ctx, 'plugin_manager', { action: 'set_bundle', target: m.id, enabled: args.enabled })
-        bundleCache.at = 0
-        if (bundleCache.bundles !== undefined && bundleCache.refreshing === false) {
-          bundleCache.refreshing = true
-          refreshBundles().finally(() => { bundleCache.refreshing = false })
-        }
+        invalidateBundles()
         if (!result.ok) return result
         return ok(json(result.data), { uri: m.uri, message: result.message })
       },

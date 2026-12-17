@@ -48,8 +48,10 @@ export function createHttpProjection(ctx, hub, options = {}) {
   }
 
   const statusPayload = async () => {
-    // Refresh once so an idle server still reports current objects.
-    try { await hub.sync?.({}, { force: true }) } catch { /* report the last snapshot */ }
+    // Refresh once so an idle server still reports current objects. The
+    // ordinary sync throttle already turns this into a cheap no-op when a
+    // board read just reconciled the same snapshot.
+    try { await hub.sync?.({}) } catch { /* report the last snapshot */ }
     const stats = hub.store.stats()
     let takeovers = []
     try {
