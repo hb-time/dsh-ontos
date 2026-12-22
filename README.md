@@ -31,9 +31,9 @@ ontos 是一个运行在 **DeepSeek Harness (DSH)** 上的插件：把任意系�
 
 ```text
 packages/host      @local/ontos        DSH 插件：35 类 Provider、投影、Web 客户端、技能
-# 运行时内核 @ontos/core 已抽离到同级目录 /opt/dsh/Basic/ontos-core，以 workspace link 引入
 packages/console   @local/pm-console   Console DSL CLI（pmctl）
 site/              产品站点（S03，静态）
+# 运行时内核 @ontos/core 已抽离到同级目录 /opt/dsh/Basic/ontos-core，以 workspace link 引入
 ```
 
 ```text
