@@ -289,7 +289,7 @@ Rules:
 - **Risk matrix:** semantic `<table>` with visually hidden `<caption>`, column
   headers `Risk / Human / AI`, row headers `R0`–`R4`, and explicit
   `Allow`/`Ask`/`Deny` words alongside muted color swatches. Matrix reflects
-  `packages/core/src/policy.js`: Human allows R0–R3 and asks on R4; AI allows
+  `ontos-core/src/policy.js`（`@ontos/core`）: Human allows R0–R3 and asks on R4; AI allows
   R0–R1, asks on R2–R3, and denies R4.
 - **Target size:** buttons are at least 44px tall (hero CTA 48px, menu items
   44px); copy button 32px with an accessible label.

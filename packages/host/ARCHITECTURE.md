@@ -16,8 +16,8 @@ ontos/
 ├─ pnpm-workspace.yaml
 ├─ .gitignore
 ├─ packages/
-│  ├─ core/                  # @local/pm-core：与 DSH 无关的运行时内核
-│  │  └─ src/{core,store,runtime,policy,lease,intent,binding,control}.js
+│  ├─ core/                  # 已抽离：@ontos/core 在 /opt/dsh/Basic/ontos-core（同级独立仓库）
+│  │                         #   通过 workspace link 引入，不再位于 packages/ 下
 │  ├─ host/                  # @local/ontos：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
 │     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 五阶段管道/工作区任务板全局面板 + 共享聊天 dock + 次级抽屉 + 控制台 + 后台调和循环）
@@ -36,7 +36,7 @@ ontos/
 | 包 | 名称 | 依赖 | 说明 |
 |---|---|---|---|
 | `/opt/dsh/Basic/ontos-core` | `@ontos/core` | 无（纯 JS） | 独立仓库目录，可单独复用于非 DSH 宿主：Store/Hub/Policy/Lease/Intent/Binding/Control |
-| `packages/host` | `@local/ontos` | `@local/pm-core`（workspace） | 真正被 DSH 安装的包：声明 `dsh.bundle` 与 `dsh.client`，运行时把 Provider 挂到 core 的 Hub 上 |
+| `packages/host` | `@local/ontos` | `@ontos/core`（link） | 真正被 DSH 安装的包：声明 `dsh.bundle` 与 `dsh.client`，运行时把 Provider 挂到 core 的 Hub 上 |
 
 安装方式不变：把 `packages/host` 链接进 profile（`link:@local/ontos`），Loader 解析 `@local/ontos` → `packages/host`，包内 `node_modules/@ontos/core` 指向同级 `ontos-core`。
 
