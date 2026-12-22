@@ -20,7 +20,7 @@
  *     is what the console panel's waterfall view draws.
  */
 
-import { makeUri, meta } from '@local/pm-core/core.js'
+import { makeUri, meta } from '@ontos/core/core.js'
 
 /** Default ring capacity. */
 export const DEFAULT_EVENT_CAPACITY = 200

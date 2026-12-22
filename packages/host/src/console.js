@@ -31,7 +31,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { higherRisk } from '@local/pm-core/policy.js'
+import { higherRisk } from '@ontos/core/policy.js'
 
 const DEFAULT_BASE = '/pm-console'
 const MAX_SCRIPT_CHARS = 16_384

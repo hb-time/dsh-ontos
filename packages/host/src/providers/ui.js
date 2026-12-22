@@ -1,6 +1,6 @@
 /** Matter provider for Web UI controls (`pm://dsh/ui/<id>`). */
 
-import { fail, ok } from '@local/pm-core/core.js'
+import { fail, ok } from '@ontos/core/core.js'
 
 /** Static provider actions: the control-plane refresh plus the union of control actions. */
 const BASE_ACTIONS = {

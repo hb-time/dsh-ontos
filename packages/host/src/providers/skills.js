@@ -1,6 +1,6 @@
 /** Matter provider for DSH skills. */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 const MAX_BODY = 12000
 

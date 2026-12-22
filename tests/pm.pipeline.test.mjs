@@ -7,8 +7,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { makeUri, meta, parseUri } from '../packages/core/src/core.js'
-import { PmHub } from '../packages/core/src/runtime.js'
+import { makeUri, meta, parseUri } from '@ontos/core/core.js'
+import { PmHub } from '@ontos/core/runtime.js'
 import {
   ASSIGNABLE_STAGES, DEFAULT_ADVANCE_TEXT, STAGES, createPipelineProviders, stageOf,
 } from '../packages/host/src/providers/pipeline.js'

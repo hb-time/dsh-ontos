@@ -11,9 +11,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { PmStore, stableJson } from '../packages/core/src/store.js'
-import { makeUri, matter, meta } from '../packages/core/src/core.js'
-import { Bindings, BINDING_MODES } from '../packages/core/src/binding.js'
+import { PmStore, stableJson } from '@ontos/core/store.js'
+import { makeUri, matter, meta } from '@ontos/core/core.js'
+import { Bindings, BINDING_MODES } from '@ontos/core/binding.js'
 
 const ALPHA = makeUri('tool', 'alpha')
 const BETA = makeUri('tool', 'beta')

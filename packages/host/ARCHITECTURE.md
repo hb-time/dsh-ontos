@@ -1,6 +1,6 @@
 # Ontos 架构（当前实现 · monorepo）
 
-> 仓库结构：`packages/core`（与 DSH 无关的运行时内核）、`packages/host`（可安装的 DSH 插件包）、`tests/`（离线套件）、`scripts/`。下文中的路径均相对仓库根。
+> 仓库结构：运行时内核 `@ontos/core` 已抽离到同级目录 `/opt/dsh/Basic/ontos-core` 并以 workspace link 引入；本仓库保留 `packages/host`（可安装的 DSH 插件包）、`packages/console`、`tests/`（离线套件）、`scripts/`。下文中的路径均相对本仓库根。
 
 > 本文描述 `ontos-pack` 这个 DSH 插件在**当前**代码上的真实结构，不是规范愿景。规范原文在 `packages/host/skills/ontos/`，运行时行为以本文与代码为准。
 >
@@ -35,10 +35,10 @@ ontos/
 
 | 包 | 名称 | 依赖 | 说明 |
 |---|---|---|---|
-| `packages/core` | `@local/pm-core` | 无（纯 JS） | 可单独复用于非 DSH 宿主：Store/Hub/Policy/Lease/Intent/Binding/Control |
+| `/opt/dsh/Basic/ontos-core` | `@ontos/core` | 无（纯 JS） | 独立仓库目录，可单独复用于非 DSH 宿主：Store/Hub/Policy/Lease/Intent/Binding/Control |
 | `packages/host` | `@local/ontos` | `@local/pm-core`（workspace） | 真正被 DSH 安装的包：声明 `dsh.bundle` 与 `dsh.client`，运行时把 Provider 挂到 core 的 Hub 上 |
 
-安装方式不变：把 `packages/host` 链接进 profile（`link:@local/ontos`），Loader 解析 `@local/ontos` → `packages/host`，包内 `node_modules/@local/pm-core` 指向 `packages/core`。
+安装方式不变：把 `packages/host` 链接进 profile（`link:@local/ontos`），Loader 解析 `@local/ontos` → `packages/host`，包内 `node_modules/@ontos/core` 指向同级 `ontos-core`。
 
 ---
 
@@ -72,9 +72,9 @@ ontos/
 
 ### 2.2 运行时核心
 
-拆成两个包：**`packages/core/src/`** 是与宿主无关的内核，**`packages/host/src/`** 是 DSH 投影层。
+拆成两个包：**`ontos-core/src/`** 是与宿主无关的内核，**`packages/host/src/`** 是 DSH 投影层。
 
-`packages/core/src/`（@local/pm-core）
+`/opt/dsh/Basic/ontos-core/src/`（@ontos/core）
 
 | 模块 | 行数 | 职责 |
 |---|---|---|
@@ -416,7 +416,7 @@ factory(require)
 |---|---|
 | 新对象种类 | `packages/host/src/providers/<name>.js` 实现 `list/get/describe/actions`，在 `packages/host/index.js` providers 数组注册 |
 | 新 UI 控件 | `defaultControls()` 加描述（fields/actions/risk）+ `packages/host/client.js` 的 `fieldEntries` 与 `applyControl`/`applyAction` 各加一条分支 |
-| 新风险/策略 | `packages/core/src/policy.js` 的 MATRIX 与预算；Provider 用 `opRisk`/`actionRisk` 声明 |
+| 新风险/策略 | `ontos-core/src/policy.js` 的 MATRIX 与预算；Provider 用 `opRisk`/`actionRisk` 声明 |
 | 新投影 | 仿 `packages/host/src/mcp.js`（工具映射）或 `packages/host/src/http.js`（只读路由） |
 | 新 Pack 校验 | `packages/host/src/pack.js` 的 V1–V8 规则表 + 反例测试 |
 

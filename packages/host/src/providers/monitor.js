@@ -4,7 +4,7 @@
  * that forces one hub sync before the next read.
  */
 
-import { makeUri, meta, ok } from '@local/pm-core/core.js'
+import { makeUri, meta, ok } from '@ontos/core/core.js'
 
 import { monitorSnapshot } from '../monitor.js'
 

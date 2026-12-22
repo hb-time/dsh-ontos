@@ -6,14 +6,16 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      '@ontos/core':
+        specifier: link:/opt/dsh/Basic/ontos-core
+        version: link:../ontos-core
 
   packages/console: {}
 
-  packages/core: {}
-
   packages/host:
     dependencies:
-      '@local/pm-core':
-        specifier: workspace:*
-        version: link:../core
+      '@ontos/core':
+        specifier: link:/opt/dsh/Basic/ontos-core
+        version: link:../../../ontos-core

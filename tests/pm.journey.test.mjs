@@ -5,8 +5,8 @@
 // provider bus, policy gates and envelope shapes are exercised together.
 import assert from 'node:assert/strict'
 
-import { makeUri, meta } from '../packages/core/src/core.js'
-import { PmHub } from '../packages/core/src/runtime.js'
+import { makeUri, meta } from '@ontos/core/core.js'
+import { PmHub } from '@ontos/core/runtime.js'
 import { createPipelineProviders } from '../packages/host/src/providers/pipeline.js'
 
 const results = []

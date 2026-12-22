@@ -2,7 +2,7 @@
  * Matter providers for DSH MCP servers and the Agent Team task board.
  */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 const json = value => {
   try { return JSON.parse(JSON.stringify(value)) } catch { return String(value) }

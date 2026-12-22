@@ -45,6 +45,6 @@
     }
   },
   "dependencies": {
-    "@local/pm-core": "workspace:*"
+    "@ontos/core": "link:/opt/dsh/Basic/ontos-core"
   }
 }

@@ -1,6 +1,6 @@
 /** Matter provider for DSH's registered agent tools. */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 import { invokeDshTool } from '../invoke.js'
 
 const HIDDEN = new Set(['pm', 'run_code'])

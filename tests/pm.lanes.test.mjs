@@ -2,7 +2,7 @@
 // state, the pending-decision tracker, and the `dsh/approval` Matter provider.
 import assert from 'node:assert/strict'
 
-import { PmHub } from '../packages/core/src/runtime.js'
+import { PmHub } from '@ontos/core/runtime.js'
 import { createApprovalTracker, intentAnswer, validateAnswers } from '../packages/host/src/approvals.js'
 import { approvalsProvider } from '../packages/host/src/providers/approvals.js'
 import { agentsProvider, laneStateOf } from '../packages/host/src/providers/agents.js'

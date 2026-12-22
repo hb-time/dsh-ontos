@@ -10,8 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { makeUri, meta } from '../packages/core/src/core.js'
-import { PmHub } from '../packages/core/src/runtime.js'
+import { makeUri, meta } from '@ontos/core/core.js'
+import { PmHub } from '@ontos/core/runtime.js'
 import { createPipelineProviders } from '../packages/host/src/providers/pipeline.js'
 import { createBoardProviders, criticalPath, dagMetrics, orchestratorRoute } from '../packages/host/src/providers/board.js'
 

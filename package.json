@@ -33,5 +33,8 @@
   "scripts": {
     "test": "node scripts/run-tests.mjs",
     "test:conformance": "node tests/pm.conformance.mjs"
+  },
+  "devDependencies": {
+    "@ontos/core": "link:/opt/dsh/Basic/ontos-core"
   }
 }

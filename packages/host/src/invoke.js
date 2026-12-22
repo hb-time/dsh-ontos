@@ -7,7 +7,7 @@
  * caller's own execution context, which is what a nested PTC call does.
  */
 
-import { contentText, fail, mapToolError, ok } from '@local/pm-core/core.js'
+import { contentText, fail, mapToolError, ok } from '@ontos/core/core.js'
 
 let callCounter = 0
 

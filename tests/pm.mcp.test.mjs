@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { Readable, Writable } from 'node:stream'
 
-import { fail, ok } from '../packages/core/src/core.js'
+import { fail, ok } from '@ontos/core/core.js'
 import {
   MCP_TOOL_NAMES,
   MCP_TOOLS,

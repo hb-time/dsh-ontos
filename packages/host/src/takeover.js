@@ -18,7 +18,7 @@
  * interrupts expired takeovers with reason `ttl-expired`.
  */
 
-import { fail, makeUri, meta, ok, stripUndefined } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok, stripUndefined } from '@ontos/core/core.js'
 
 /** Event name emitted through `ctx.emit` for every takeover state change. */
 export const TAKEOVER_EVENT = 'ontos/takeover'

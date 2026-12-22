@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 
 import { createBus, createPmTool } from '../packages/host/index.js'
-import { fail, makeUri, meta, ok } from '../packages/core/src/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 const results = []
 function check(id, condition, detail = '') {

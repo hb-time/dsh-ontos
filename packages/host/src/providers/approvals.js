@@ -1,6 +1,6 @@
 /** Matter provider for pending human decisions: `pm://dsh/approval/<id>`. */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 const json = value => {
   try { return JSON.parse(JSON.stringify(value)) } catch { return String(value) }

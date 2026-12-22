@@ -1,6 +1,6 @@
 /** Matter provider for the PM execution ledger: one object per recorded call. */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 const BRIEF_LIMIT = 100
 

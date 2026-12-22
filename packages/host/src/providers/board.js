@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 import { normalizeModelRouting, sessionUsageOf } from './pipeline.js'
 
 const STAGES = ['ORCHESTRATE', 'EXECUTE', 'VALIDATE']

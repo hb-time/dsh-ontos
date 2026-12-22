@@ -1,6 +1,6 @@
 /** Matter provider for workspace files: bounded reads plus writes routed through DSH tools. */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 import { invokeDshTool } from '../invoke.js'
 
 const MAX_FILES = 120

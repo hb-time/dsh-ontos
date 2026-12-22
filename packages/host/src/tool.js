@@ -1,6 +1,6 @@
 /** The single agent-facing PM projection tool: one fixed tool, constant verbs. */
 
-import { fail, stripUndefined } from '@local/pm-core/core.js'
+import { fail, stripUndefined } from '@ontos/core/core.js'
 
 const VERBS = [
   'list', 'get', 'describe', 'relations', 'query',

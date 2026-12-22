@@ -8,7 +8,7 @@
  * throws into the caller.
  */
 
-import { hlc } from '@local/pm-core/core.js'
+import { hlc } from '@ontos/core/core.js'
 
 /** OTel reporter options: scope only; transports are selected by the host. */
 const REPORTER_OPTIONS = Object.freeze({

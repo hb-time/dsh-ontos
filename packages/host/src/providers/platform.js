@@ -3,7 +3,7 @@
  * workspace, permissions, web, and subagents.
  */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 import { invokeDshTool } from '../invoke.js'
 
 const json = value => {

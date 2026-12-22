@@ -3,7 +3,7 @@
 // event bridge (`dsh/event` + monitor counters).
 import assert from 'node:assert/strict'
 
-import { PmHub } from '../packages/core/src/runtime.js'
+import { PmHub } from '@ontos/core/runtime.js'
 import { monitorSnapshot } from '../packages/host/src/monitor.js'
 import { cwdProvider, modelProvider, workspaceRegistryProvider } from '../packages/host/src/providers/platform.js'
 import { sessionsProvider } from '../packages/host/src/providers/sessions.js'

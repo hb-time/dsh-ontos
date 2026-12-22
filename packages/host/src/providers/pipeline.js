@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
-import { fail, makeUri, meta, ok, stripUndefined } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok, stripUndefined } from '@ontos/core/core.js'
 
 /** Canonical stage order: ORCHESTRATE → EXECUTE → TOOLS → VALIDATE → HUMAN. */
 export const STAGES = Object.freeze(['ORCHESTRATE', 'EXECUTE', 'TOOLS', 'VALIDATE', 'HUMAN'])

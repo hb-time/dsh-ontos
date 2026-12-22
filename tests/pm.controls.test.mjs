@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
-import { ControlRegistry } from '../packages/core/src/control.js'
+import { ControlRegistry } from '@ontos/core/control.js'
 import { uiProvider } from '../packages/host/src/providers/ui.js'
 import { mountControlChannel } from '../packages/host/src/channel.js'
 

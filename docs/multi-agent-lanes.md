@@ -108,7 +108,7 @@ approval/request,user-questions/request
 
 ### 2.4 权限：人才能授权
 
-`humanOnly` 在策略层（`packages/core/src/policy.js`）双重校验：
+`humanOnly` 在策略层（`ontos-core/src/policy.js`）双重校验：
 
 1. `actor ∈ {human, local-operator}`；
 2. `exec.humanVerified === true`。

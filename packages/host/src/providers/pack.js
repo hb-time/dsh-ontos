@@ -15,7 +15,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 import { parseManifest, validateManifest, validateText } from '../pack.js'
 
 const PACK_FILE_PATTERN = /\.pack\.ya?ml$/

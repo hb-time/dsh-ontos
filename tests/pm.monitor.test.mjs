@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 
-import { PmHub } from '../packages/core/src/runtime.js'
+import { PmHub } from '@ontos/core/runtime.js'
 import { createPmTool } from '../packages/host/src/tool.js'
 import { mountControlChannel } from '../packages/host/src/channel.js'
 import { executeScript } from '../packages/host/src/console.js'

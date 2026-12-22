@@ -1,6 +1,6 @@
 /** Matter provider for DSH agents: observation, context injection, cancellation. */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 let messageCounter = 0
 

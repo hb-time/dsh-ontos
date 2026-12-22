@@ -15,7 +15,7 @@
  * node_modules, so this file imports relative ESM modules and `node:` builtins.
  */
 
-import { fail, ok, stripUndefined } from '@local/pm-core/core.js'
+import { fail, ok, stripUndefined } from '@ontos/core/core.js'
 
 /** MCP protocol version this minimal stdio server speaks. */
 export const MCP_PROTOCOL_VERSION = '2024-11-05'

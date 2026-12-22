@@ -1,6 +1,6 @@
 /** Matter provider for DSH background jobs. */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 const LIFECYCLE = { running: 'busy', stopping: 'busy', completed: 'ready', killed: 'retired', failed: 'fault' }
 

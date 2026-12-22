@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 
-import { makeUri } from '../packages/core/src/core.js'
+import { makeUri } from '@ontos/core/core.js'
 import {
   TAKEOVER_EVENT,
   TAKEOVER_PHASES,

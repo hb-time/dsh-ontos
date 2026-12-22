@@ -1,6 +1,6 @@
 /** Matter provider for the PM hub itself (`pm://dsh/hub/self`). */
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 /** Run one hub-level control action, normalising thrown errors into envelopes. */
 function hubAction(run) {

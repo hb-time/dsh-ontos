@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 
 const MAX_EVENTS = 50
 

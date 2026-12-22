@@ -18,7 +18,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 
-import { fail, makeUri, meta, ok } from '@local/pm-core/core.js'
+import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 import { verifyManifest } from '../registry.js'
 
 const REGISTRY_TRAITS = ['Describable', 'Configurable']
