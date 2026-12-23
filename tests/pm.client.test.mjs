@@ -251,9 +251,14 @@ function makeLocaleFace(active) {
   check('K13', threw === false, 'rendering never throws when /pm/status is unreachable')
   check('K14', rendered === null, 'renders nothing before the first status arrives')
   check('K14b', /ACTION_ONLY_WIDGETS/.test(source), 'action-only widgets are handled without a desired spec')
-  check('K14c', /data-pm-console-toggle/.test(source) && /data-pm-console-input/.test(source)
+  check('K14c', /data-pm-console': 'tab'/.test(source) && /data-pm-console-input/.test(source)
     && /data-pm-console-log/.test(source) && /'console\/execute'|"console\/execute"/.test(source.replace(/\\/g, '')),
-    'console panel wired to the authenticated channel')
+    'the panel console tab runs scripts over the authenticated channel')
+  const panelOpenReferences = (source.match(/data-pm-panel-open/g) ?? []).length
+  check('K14h', /data-pm-dock-jump/.test(source) && panelOpenReferences === 1
+    && !/data-pm-console-toggle/.test(source) && !/data-pm-panel-open[^\n]*tools/.test(source)
+    && !/dock\.objects|dock\.kinds|headline/.test(source),
+    `the composer dock is exactly one jump into the panel; panel-open refs=${panelOpenReferences}`)
   check('K14d', /console\/(commands|execute)/.test(source) && /PM-CONSOLE|console\.hint/.test(source),
     'console command surface present')
   check('K14e', /data-pm-panel-open/.test(source) && /data-pm-panel'?\s*:\s*'global'/.test(source)
@@ -382,7 +387,7 @@ function makeLocaleFace(active) {
   }
   module.apply(ctx)
   const {
-    laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel,
+    laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, resolveBootMainView,
     PANEL_TABS, PANEL_DRAWERS, LANES, STAGES, ASSIGNABLE_STAGES, STAGE_COLORS, archivedSessionIdsOf,
   } = module.__test
 
@@ -499,6 +504,14 @@ function makeLocaleFace(active) {
     `tab=${overview.props['data-pm-tab']} main=${overview.props['data-pm-main']} tabButtons=${tabButtons.length}`)
   check('K19b', showPanel(ctx, 'tools') === true && selected.at(-1) === 'ontos' && panelStore.get() === 'pipeline',
     'the dock shortcut opens the pipeline (the old tools tab is aliased)')
+  check('K19d', resolveBootMainView({ mainView: 'board' }, 'pipeline') === 'pipeline'
+    && resolveBootMainView({ mainView: 'pipeline' }, null) === 'pipeline'
+    && resolveBootMainView({}, undefined) === 'board'
+    && resolveBootMainView({ mainView: 'pipeline' }, 'board') === 'board',
+    'a pending view request wins over the stored main-view preference')
+  check('K19e', showPanel(ctx, 'pipeline', 's-demo') === true && selected.at(-1) === 'ontos'
+    && panelStore.takeSession() === 's-demo',
+    'the panel jump carries the conversation it was clicked from')
   const switched = renderPanel()
   check('K19c', switched.props['data-pm-tab'] === 'pipeline' && toolsElement(switched) !== undefined
     && findAll(switched, node => node.props?.['data-pm-drawer'] !== undefined).length === 0,
@@ -7534,11 +7547,14 @@ function makeLocaleFace(active) {
     // or the dock shortcut). The single-row board topbar replaces the old
     // global view bar.
     const firstPanel = renderPanel()
+    const genericBack = findAll(renderTools(), node => node.props?.['data-pm-back-board'] !== undefined)[0]
     check('K290', firstPanel.props['data-pm-main'] === 'pipeline'
       && findAll(firstPanel, node => node.props?.['data-pm-viewbar'] !== undefined).length === 0
       && toolsElement(firstPanel) !== undefined && boardElementOf(firstPanel) === undefined
-      && typeof firstPanel.props.onKeyDown === 'function',
-      `main=${firstPanel.props['data-pm-main']}`)
+      && typeof firstPanel.props.onKeyDown === 'function'
+      && genericBack !== undefined && /^← /.test(textOf(genericBack))
+      && /board|看板/i.test(textOf(genericBack)),
+      `main=${firstPanel.props['data-pm-main']} back=${textOf(genericBack)}`)
     // Ctrl+K opens the quick switcher; the board row returns to level 1.
     firstPanel.props.onKeyDown({ key: 'k', ctrlKey: true, preventDefault() {}, stopPropagation() {} })
     await flush()

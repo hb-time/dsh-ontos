@@ -25,9 +25,6 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'ontos'
 
     const en = {
-      'dock.label': 'ontos',
-      'dock.objects': '{count} objects',
-      'dock.kinds': '{count} kinds',
       'dock.takeover.phase': 'takeover: {phase}',
       'dock.takeover.step': 'takeover: {phase} {step}/{of}',
       'control.theme': 'Theme',
@@ -66,7 +63,7 @@ window.__ModuleLoader__.load({
       'console.clear': 'Clear',
       'console.hint': 'ontos Console — type a script and press Run (or ⏎). Try: status',
       'panel.title': 'ontos',
-      'panel.open': 'Global panel',
+      'panel.open': 'Open the ontos panel',
       'panel.tools': 'Lanes',
       'panel.back': 'Back to chat',
       'panel.refresh': 'Refresh',
@@ -987,9 +984,6 @@ window.__ModuleLoader__.load({
       "pipeline.backBoardHint": "Back to workspace board (restores view and filters)",
     }
     const zh = {
-      'dock.label': 'ontos',
-      'dock.objects': '{count} 个对象',
-      'dock.kinds': '{count} 类',
       'dock.takeover.phase': '接管：{phase}',
       'dock.takeover.step': '接管：{phase} {step}/{of}',
       'control.theme': '主题',
@@ -1028,7 +1022,7 @@ window.__ModuleLoader__.load({
       'console.clear': '清空',
       'console.hint': 'ontos 控制台：输入脚本后按「执行」或回车。试试：status',
       'panel.title': 'ontos',
-      'panel.open': '全局面板',
+      'panel.open': '打开 ontos 面板',
       'panel.tools': '泳道',
       'panel.back': '返回对话',
       'panel.refresh': '刷新',
@@ -2655,16 +2649,7 @@ window.__ModuleLoader__.load({
         const approvals = useLoader(loadPendingApprovals, APPROVAL_POLL_MS)
         const pendingApprovals = Number(asRecord(approvals.value).pending) || 0
         const [events, setEvents] = ReactRef.useState(0)
-        const [open, setOpen] = ReactRef.useState(false)
-        const [busy, setBusy] = ReactRef.useState('')
         const [error, setError] = ReactRef.useState('')
-        const [building, setBuilding] = ReactRef.useState('')
-        const [consoleOpen, setConsoleOpen] = ReactRef.useState(false)
-        const [consoleScript, setConsoleScript] = ReactRef.useState('')
-        const [consoleLog, setConsoleLog] = ReactRef.useState([])
-        const [consoleBusy, setConsoleBusy] = ReactRef.useState(false)
-        const [consoleHistory, setConsoleHistory] = ReactRef.useState([])
-        const [consoleHistoryAt, setConsoleHistoryAt] = ReactRef.useState(-1)
         // Keep the dock's copy in the same language as the rest of the UI.
         useLocaleRefresh(ctx)
 
@@ -2698,7 +2683,6 @@ window.__ModuleLoader__.load({
           const run = async () => {
             for (const entry of pending) {
               if (cancelled) return
-              setBusy(String(entry.id))
               const outcome = await applyControl(ctx, entry, sessionId, latest.current)
               await callHost(ctx, 'control/report', {
                 id: entry.id,
@@ -2707,305 +2691,61 @@ window.__ModuleLoader__.load({
               })
               if (!cancelled) setError(outcome.ok ? '' : `${entry.id}: ${outcome.error}`)
             }
-            if (!cancelled) setBusy('')
           }
           run()
           return () => { cancelled = true }
         }, [pendingSignature, sessionId])
 
-        const runConsole = async (text) => {
-          const script = String(text ?? consoleScript).trim()
-          if (script === '' || consoleBusy) return
-          setConsoleBusy(true)
-          setConsoleScript('')
-          setConsoleHistory(current => [...current, script].slice(-50))
-          setConsoleHistoryAt(-1)
-          setConsoleLog(current => [...current, `pm> ${script}`].slice(-200))
-          try {
-            const outcome = await callHost(ctx, 'console/execute', {
-              script,
-              ...sessionId === undefined ? {} : { session: sessionId },
-            })
-            if (!outcome.ok) {
-              setConsoleLog(current => [...current, `ERR ${outcome.error}`].slice(-200))
-              return
-            }
-            const value = asRecord(outcome.value)
-            const lines = typeof value.text === 'string' && value.text.length > 0
-              ? value.text.split('\n')
-              : ['(no output)']
-            setConsoleLog(current => [...current, ...lines].slice(-200))
-          } catch (failure) {
-            setConsoleLog(current => [...current, `ERR ${String(failure && failure.message ? failure.message : failure)}`].slice(-200))
-          } finally {
-            setConsoleBusy(false)
-          }
-        }
-
-        const consoleButtonStyle = {
-          ...selectStyle(), cursor: 'pointer', padding: '0 6px',
-        }
-
-        function renderConsole() {
-          return h('div', {
-            key: 'console',
-            'data-pm-console': 'panel',
-            style: {
-              display: 'flex', flexDirection: 'column', gap: 4,
-              borderTop: '1px dashed var(--dsw-alias-border-l1)',
-              padding: '4px 4px 2px', fontSize: 11, lineHeight: '18px',
-            },
-          }, [
-            h('div', { key: 'row', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-              h('span', { key: 'prompt', style: { opacity: 0.7, fontFamily: 'var(--dsw-alias-font-family-mono, monospace)' } }, 'pm>'),
-              h('input', {
-                key: 'script',
-                type: 'text',
-                'data-pm-console-input': '1',
-                value: consoleScript,
-                placeholder: translate('console.placeholder'),
-                spellCheck: false,
-                autoComplete: 'off',
-                onChange: event => { setConsoleScript(event.target.value); setConsoleHistoryAt(-1) },
-                onKeyDown: event => {
-                  // Enter also commits an IME candidate; never send the draft then.
-                  if (event.nativeEvent?.isComposing === true || event.keyCode === 229) return
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault()
-                    runConsole(event.currentTarget.value)
-                    return
-                  }
-                  if (event.key === 'ArrowUp' && consoleHistory.length > 0) {
-                    event.preventDefault()
-                    const next = consoleHistoryAt < 0 ? consoleHistory.length - 1 : Math.max(0, consoleHistoryAt - 1)
-                    setConsoleHistoryAt(next)
-                    setConsoleScript(consoleHistory[next])
-                  }
-                  if (event.key === 'ArrowDown' && consoleHistoryAt >= 0) {
-                    event.preventDefault()
-                    const next = consoleHistoryAt + 1
-                    if (next >= consoleHistory.length) { setConsoleHistoryAt(-1); setConsoleScript('') }
-                    else { setConsoleHistoryAt(next); setConsoleScript(consoleHistory[next]) }
-                  }
-                },
-                style: {
-                  ...selectStyle(), flex: 1, minWidth: 160, padding: '2px 6px',
-                  fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
-                },
-              }),
-              h('button', {
-                key: 'run', type: 'button', onClick: () => runConsole(consoleScript),
-                disabled: consoleBusy || consoleScript.trim() === '',
-                style: withDisabled(consoleButtonStyle, consoleBusy || consoleScript.trim() === ''),
-              }, consoleBusy ? '…' : translate('console.run')),
-              h('button', {
-                key: 'clear', type: 'button', onClick: () => setConsoleLog([]), style: consoleButtonStyle,
-              }, translate('console.clear')),
-            ]),
-            h('pre', {
-              key: 'log',
-              'data-pm-console-log': '1',
-              style: {
-                margin: 0, maxHeight: 190, overflow: 'auto',
-                fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
-                fontSize: 11, lineHeight: '17px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                color: 'var(--dsw-alias-label-secondary)',
-                background: 'var(--dsw-alias-bg-secondary, transparent)',
-                borderRadius: 'var(--dsw-radius-md)', padding: '4px 6px',
-              },
-            }, consoleLog.length === 0 ? translate('console.hint') : consoleLog.join('\n')),
-          ])
-        }
-
-        const objects = asNumber(statusData.objects)
-        const kinds = asArray(statusData.kinds).length
-        const binding = asText(statusData.binding) ?? 'real'
-        const headline = [
-          translate('dock.label'),
-          objects === undefined ? undefined : translate('dock.objects', { count: objects }),
-          kinds === 0 ? undefined : translate('dock.kinds', { count: kinds }),
-          binding,
-        ].filter(Boolean).join(' · ')
         const takeover = resolveTakeover(statusData, sessionId)
-        const dot = status.failed ? 'var(--dsw-alias-state-warn-primary, #d97706)' : 'var(--dsw-alias-state-success-primary, #16a34a)'
+        const failed = status.failed || controls.failed || error !== ''
+        const dot = failed ? 'var(--dsw-alias-state-warn-primary, #d97706)' : 'var(--dsw-alias-state-success-primary, #16a34a)'
         if (!status.value && !status.failed) return null
-
-        const controlRows = asArray(controlData.controls)
-        const toggle = h('button', {
-          key: 'toggle',
-          type: 'button',
-          onClick: () => setOpen(current => !current),
-          title: translate('control.open'),
-          style: {
-            font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
-            color: 'var(--dsw-alias-label-secondary)',
-            background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
-            borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
-          },
-        }, `${translate('control.open')}${controlRows.length > 0 ? ` (${controlRows.length})` : ''}`)
-
-        const bar = h('div', {
-          key: 'bar',
-          style: {
-            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-            fontSize: 12, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)',
-            padding: '2px 4px',
-          },
-          title: buildTitle(statusData, takeover, events, status.failed, controls.failed),
-          'data-pm-dock': 'status',
-          className: 'pmv2-dock',
+        // The composer dock carries one entry point and nothing else: a jump to
+        // the panel for this conversation. All status detail lives in the hover
+        // title; the panel itself owns the drawer surfaces.
+        const jumpTitle = [
+          translate('panel.open'),
+          buildTitle(statusData, takeover, events, status.failed, controls.failed),
+          error === '' ? undefined : error,
+        ].filter(Boolean).join(' · ')
+        return h('div', {
+          key: 'dock',
+          style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start' },
         }, [
           h('style', { key: 'motion', className: 'pmv2-motion' }, MOTION_CSS),
-          h('span', { key: 'dot', style: { width: 6, height: 6, borderRadius: 999, background: dot, flex: 'none' } }),
-          h('span', { key: 'label', style: { color: 'var(--dsw-alias-label-primary-dimmed)' } }, headline),
-          takeover === null ? null : h('span', { key: 'takeover' }, formatTakeover(takeover)),
-          busy === '' ? null : h('span', { key: 'busy', style: { opacity: 0.7 } }, `· ${busy}`),
-          error === '' ? null : h('span', { key: 'error', style: { color: 'var(--dsw-alias-state-warn-primary, #d97706)' } }, `· ${error}`),
-          controls.failed ? h('span', { key: 'coff', style: { opacity: 0.6 } }, `· ${translate('control.offline')}`) : null,
-          toggle,
           h('button', {
-            key: 'console-toggle',
+            key: 'panel-jump',
             type: 'button',
-            'data-pm-console-toggle': '1',
-            title: translate('console.title'),
-            onClick: () => {
-              const next = !consoleOpen
-              setConsoleOpen(next)
-              if (next) setOpen(true)
-            },
-            style: {
-              font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
-              color: 'var(--dsw-alias-label-secondary)',
-              background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
-              borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
-            },
-          }, translate('console.title')),
-          h('button', {
-            key: 'global-panel',
-            type: 'button',
+            className: 'pmv2-dock pmv2-dock-jump',
+            'data-pm-dock': 'status',
+            'data-pm-dock-jump': '1',
             'data-pm-panel-open': '1',
-            title: translate('panel.open'),
-            onClick: () => { if (!showPanel(ctx, 'overview')) setError(translate('panel.noLayout')) },
-            style: {
-              font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
-              color: 'var(--dsw-alias-label-secondary)',
-              background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
-              borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
-            },
-          }, translate('panel.open')),
-          h('button', {
-            key: 'lanes-panel',
-            type: 'button',
-            'data-pm-panel-open': 'tools',
-            title: translate('tools.title'),
             'data-pm-pending': String(pendingApprovals),
-            onClick: () => { if (!showPanel(ctx, 'tools')) setError(translate('panel.noLayout')) },
+            title: jumpTitle,
+            'aria-label': jumpTitle,
+            onClick: () => { if (!showPanel(ctx, 'pipeline', sessionId)) setError(translate('panel.noLayout')) },
             style: {
-              font: 'inherit', fontSize: 11, lineHeight: '16px', cursor: 'pointer',
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+              maxWidth: '100%', font: 'inherit', fontSize: 11, lineHeight: '18px', cursor: 'pointer',
               color: pendingApprovals > 0 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-label-secondary)',
               background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
-              borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
+              borderRadius: 999, padding: '0 9px',
+              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
             },
-          }, pendingApprovals > 0
-            ? `${translate('panel.openTools')} (${pendingApprovals})`
-            : translate('panel.openTools')),
-        ])
-
-        if (!open && !consoleOpen) return bar
-        const consolePanel = consoleOpen ? renderConsole() : null
-        if (!open) return h('div', { key: 'dock', style: { display: 'flex', flexDirection: 'column' } }, [bar, consolePanel].filter(Boolean))
-
-        const grid = h('div', {
-          key: 'grid',
-          style: {
-            display: 'flex', flexWrap: 'wrap', gap: 8, padding: '4px 4px 2px',
-            fontSize: 11, lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)',
-            borderTop: '1px dashed var(--dsw-alias-border-l1)',
-          },
-        }, controlRows.map(renderControl))
-
-        return h('div', { key: 'dock', style: { display: 'flex', flexDirection: 'column' } }, [bar, grid, consolePanel].filter(Boolean))
-
-        function renderControl(control) {
-          const id = asText(control.id) ?? 'control'
-          const widget = asText(control.widget) ?? id
-          const spec = asRecord(control.spec)
-          const fields = fieldEntries(control)
-          const label = translate(`control.${id}`) === `control.${id}` ? id : translate(`control.${id}`)
-          const children = [h('span', { key: 'name', style: { opacity: 0.8 } }, label)]
-          for (const [name, field] of fields) {
-            children.push(renderField(id, widget, name, field, spec))
-          }
-          for (const declared of actionNames(control)) {
-            children.push(h('button', {
-              key: `act-${declared}`,
-              type: 'button',
-              title: declared,
-              onClick: async () => {
-                setBuilding(id)
-                await callHost(ctx, 'control/action', { id, action: declared })
-                setBuilding('')
-              },
+          }, [
+            h('span', { key: 'dot', style: { width: 6, height: 6, borderRadius: 999, background: dot, flex: 'none' } }),
+            h('span', { key: 'label', style: { color: 'var(--dsw-alias-label-primary-dimmed)' } }, translate('panel.title')),
+            h('span', { key: 'arrow', 'aria-hidden': 'true', style: { opacity: 0.65, fontSize: 10, lineHeight: '10px' } }, '↗'),
+            pendingApprovals === 0 ? null : h('span', {
+              key: 'pending',
               style: {
-                font: 'inherit', fontSize: 11, cursor: 'pointer',
-                color: 'var(--dsw-alias-label-secondary)',
+                minWidth: 14, padding: '0 4px', borderRadius: 999, textAlign: 'center',
+                fontSize: 10, lineHeight: '14px', fontVariantNumeric: 'tabular-nums',
                 background: 'var(--dsw-alias-interactive-bg-hover)',
-                border: '1px solid var(--dsw-alias-border-l1)',
-                borderRadius: 'var(--dsw-radius-md)', padding: '0 5px',
               },
-            }, translate(`control.action.${declared}`)))
-          }
-          return h('span', {
-            key: `ctl-${id}`,
-            style: { display: 'inline-flex', alignItems: 'center', gap: 4 },
-          }, children)
-        }
-
-        function renderField(id, widget, name, field, spec) {
-          const value = spec[name]
-          const commit = async (next) => {
-            const nextSpec = { ...asRecord(controlById(id).spec), [name]: next }
-            setBuilding(id)
-            await callHost(ctx, 'control/update', { id, spec: nextSpec })
-            setBuilding('')
-          }
-          if (field.type === 'bool') {
-            return h('input', {
-              key: `f-${name}`, type: 'checkbox', checked: value === true,
-              onChange: event => commit(event.target.checked),
-              style: { margin: 0 },
-            })
-          }
-          if (Array.isArray(field.enum)) {
-            return h('select', {
-              key: `f-${name}`,
-              value: typeof value === 'string' ? value : '',
-              onChange: event => commit(event.target.value),
-              style: selectStyle(),
-            }, [h('option', { key: '', value: '' }, '—'), ...field.enum.map(option => h('option', { key: option, value: option }, option))])
-          }
-          if (field.type === 'integer') {
-            return h('input', {
-              key: `f-${name}`, type: 'number', value: Number.isFinite(value) ? value : '',
-              min: field.min, max: field.max,
-              onChange: event => {
-                const number = Number(event.target.value)
-                if (Number.isFinite(number)) commit(number)
-              },
-              style: { ...selectStyle(), width: 46 },
-            })
-          }
-          return h('input', {
-            key: `f-${name}`, type: 'text', value: typeof value === 'string' ? value : '',
-            size: name === 'text' ? 18 : 10,
-            onChange: event => commit(event.target.value),
-            style: { ...selectStyle(), width: name === 'text' ? 140 : 84 },
-          })
-        }
-
-        function controlById(id) {
-          return controlRows.find(row => asText(row.id) === id) ?? {}
-        }
+            }, String(pendingApprovals)),
+          ]),
+        ])
       }
 
       return StatusDock
@@ -4246,6 +3986,7 @@ window.__ModuleLoader__.load({
     const panelStore = {
       tab: 'pipeline',
       pendingMainView: null,
+      pendingSession: null,
       listeners: new Set(),
       get() { return this.tab },
       notify() {
@@ -4269,16 +4010,37 @@ window.__ModuleLoader__.load({
         this.pendingMainView = null
         return view
       },
+      /** Remember which conversation a dock shortcut was clicked from. */
+      requestSession(rootSessionId) {
+        const root = asText(rootSessionId)
+        this.pendingSession = root === undefined ? null : root
+      },
+      takeSession() {
+        const root = this.pendingSession
+        this.pendingSession = null
+        return root
+      },
       subscribe(listener) {
         this.listeners.add(listener)
         return () => this.listeners.delete(listener)
       },
     }
 
+    /**
+     * Boot view for the main-view state: a shortcut that fired before the
+     * panel was mounted left a pending request, which wins over the stored
+     * preference (`showPanel` selects the panel after setting that request).
+     */
+    function resolveBootMainView(prefs, requested) {
+      if (requested === 'pipeline' || requested === 'board') return requested
+      return asRecord(prefs).mainView === 'pipeline' ? 'pipeline' : 'board'
+    }
+
     /** Open the global panel on one tab; false when the shell has no panel slot. */
-    function showPanel(ctx, tab) {
+    function showPanel(ctx, tab, focusSession) {
       panelStore.set(tab)
       if (tab === 'tools' || tab === 'pipeline') panelStore.requestMainView('pipeline')
+      if (focusSession !== undefined) panelStore.requestSession(focusSession)
       const layout = serviceOf(ctx, 'layout')
       if (layout && typeof layout.selectPanel === 'function') {
         layout.selectPanel(PANEL_ID)
@@ -5691,10 +5453,11 @@ window.__ModuleLoader__.load({
             setLog(current => [...current, `ERR ${String(error && error.message ? error.message : error)}`].slice(-160))
           } finally { setBusy(false) }
         }
-        return h('div', { key: 'console', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+        return h('div', { key: 'console', 'data-pm-console': 'tab', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
           h('div', { key: 'row', style: { display: 'flex', gap: 6 } }, [
             h('input', {
               key: 'in', type: 'text', value: script, placeholder: translate('console.placeholder'),
+              'data-pm-console-input': '1',
               spellCheck: false,
               onChange: event => setScript(event.target.value),
               onKeyDown: event => {
@@ -5708,6 +5471,7 @@ window.__ModuleLoader__.load({
           ]),
           h('pre', {
             key: 'log',
+            'data-pm-console-log': '1',
             style: {
               margin: 0, minHeight: 160, maxHeight: 360, overflow: 'auto',
               fontFamily: 'var(--dsw-alias-font-family-mono, monospace)',
@@ -7607,7 +7371,7 @@ window.__ModuleLoader__.load({
               },
             }, [
               h('div', { key: 'left', style: { display: 'flex', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 } }, [
-                onBackBoard !== undefined && breadcrumb !== undefined && breadcrumb !== null
+                onBackBoard !== undefined
                   ? h('button', {
                     key: 'back-board', type: 'button', 'data-pm-back-board': '1',
                     title: translate('pipeline.backBoardHint'),
@@ -7617,7 +7381,9 @@ window.__ModuleLoader__.load({
                       overflow: 'hidden', whiteSpace: 'nowrap',
                     },
                     onClick: () => { onBackBoard() },
-                  }, [
+                  }, breadcrumb === undefined || breadcrumb === null ? [
+                    h('span', { key: 'ws', 'data-pm-back-workspace': headingWorkspace ?? '' }, `← ${translate('board.title')}`),
+                  ] : [
                     h('span', { key: 'ws', 'data-pm-back-workspace': headingWorkspace ?? '' }, translate('pipeline.backBoard', { title: headingWorkspace ?? translate('pipeline.workspaceUnassigned') })),
                     h('span', { key: 'sep', style: { color: 'var(--dsw-alias-label-secondary)', opacity: 0.6 } }, '/'),
                     h('span', {
@@ -14451,6 +14217,14 @@ window.__ModuleLoader__.load({
           // a drawer or switching tabs leaves the current main view alone.
           const requested = panelStore.takeMainView()
           if (requested === 'pipeline' || requested === 'board') setMainViewState(requested)
+          // A dock click while the panel is already mounted pins the
+          // conversation it came from, exactly like the boot path does.
+          const focusSession = panelStore.takeSession()
+          if (asText(focusSession) !== undefined) {
+            setPinnedRoot(focusSession)
+            setPinnedWorkspace(null)
+            setDrill(null)
+          }
         }), [])
         const monitor = useLoader(loadMonitor, 15000)
         const stableHandlersRef = ReactRef.useRef(null)
@@ -14467,13 +14241,20 @@ window.__ModuleLoader__.load({
         // Two-level panel: level 1 is the workspace board, level 2 pins one
         // task's five-lane pipeline in ToolsTab.
         const initialPrefs = ReactRef.useMemo(() => readUiPrefs(), [])
-        const [mainView, setMainViewState] = ReactRef.useState(initialPrefs.mainView === 'pipeline' ? 'pipeline' : 'board')
+        // A shortcut can ask for a specific view before the panel is mounted
+        // (`showPanel` selects the panel last), so the boot view consumes that
+        // pending request instead of replaying the stored preference.
+        const bootMainView = ReactRef.useMemo(() => resolveBootMainView(initialPrefs, panelStore.takeMainView()), [])
+        const [mainView, setMainViewState] = ReactRef.useState(bootMainView)
         const setMainView = view => {
           const next = view === 'board' ? 'board' : 'pipeline'
           writeUiPrefs({ mainView: next })
           setMainViewState(next)
         }
-        const [pinnedRoot, setPinnedRoot] = ReactRef.useState(null)
+        // A dock shortcut from a conversation opens that conversation's own
+        // five-lane pipeline instead of the first pipeline in the workspace.
+        const bootSession = ReactRef.useMemo(() => panelStore.takeSession(), [])
+        const [pinnedRoot, setPinnedRoot] = ReactRef.useState(bootSession ?? null)
         const [pinnedWorkspace, setPinnedWorkspace] = ReactRef.useState(null)
         const [boardKey, setBoardKey] = ReactRef.useState(0)
         const [boardFocus, setBoardFocus] = ReactRef.useState(null)
@@ -15344,7 +15125,7 @@ body ::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hov
       __test: {
         applyControl, applyAction, fieldEntries, actionNames, optionsFor: () => [],
         resolveTakeover, translate, installLocale, callHost, CHANNEL,
-        laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, PANEL_TABS, PANEL_DRAWERS, LANES,
+        laneOf, groupLanes, pendingOf, answerItem, panelStore, showPanel, resolveBootMainView, PANEL_TABS, PANEL_DRAWERS, LANES,
         formatMoney, formatCompact, budgetMetrics, cleanTaskTitle, shortIdOf, shortBranchOf, stageTextOf,
         conflictFilesOf, cardSpendTextOf, cardSpendInfoOf, cardRunBadgeOf, cardStageProgressOf, cardBlockingOf, linkCreatesCycle, activeMembersOf,
         readUiPrefs, writeUiPrefs, resetUiPrefs, UI_PREFS_KEY,
