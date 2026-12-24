@@ -45,6 +45,6 @@
     }
   },
   "dependencies": {
-    "@ontos/core": "link:../../ontos-core"
+    "@ontos/core": "link:../../../ontos-core"
   }
 }
