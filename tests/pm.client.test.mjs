@@ -2185,6 +2185,40 @@ function makeLocaleFace(active) {
     await flush()
   }
 
+  // ── P1b: a dispatched goal stays inspectable from the empty lane slot ────
+  {
+    const dispatchedGoal = '梳理发布清单：把三段计划拆成可验收的步骤'
+    states.tools[0] = laneState({ pipelines: [pipelineOf({
+      goal: dispatchedGoal,
+      goalDispatchedAt: timelineNow - 500,
+      stages: { EXECUTE: { state: 'idle', sessions: [] }, VALIDATE: { state: 'idle', sessions: [] } },
+    })] })
+    drainTimers()
+    await flush()
+    const goalView = renderTools()
+    const goalSlot = findAll(goalView, node => node.props?.['data-pm-stage-empty'] === 'EXECUTE')[0]
+    const goalNode = findAll(goalSlot ?? {}, node => node.props?.['data-pm-stage-goal'] === 'EXECUTE')[0]
+    check('K179b', goalSlot?.props['data-pm-stage-goal-visible'] === '1'
+      && goalNode !== undefined && textOf(goalNode).includes(dispatchedGoal)
+      && findAll(goalSlot, node => node.props?.['data-pm-stage-goal-open'] === 'EXECUTE').length === 1
+      && !/Subagents auto-mount/.test(textOf(goalSlot)),
+      `visible=${goalSlot?.props['data-pm-stage-goal-visible']} text=${String(textOf(goalSlot ?? {})).slice(0, 48)}`)
+    // The goal button opens the config drawer where the goal can be edited.
+    findAll(goalView, node => node.props?.['data-pm-stage-goal-open'] === 'EXECUTE')[0].props.onClick({ stopPropagation() {} })
+    await flush()
+    const configView = renderTools()
+    // Effects are not executed by this harness, so the goal editor's local
+    // draft stays at its mount value; the drawer summary carries the live goal.
+    check('K179c', findAll(configView, node => node.props?.['data-pm-config-detail'] !== undefined).length === 1
+      && findAll(configView, node => node.props?.['data-pm-config-summary-goal'] !== undefined)
+        .some(node => textOf(node).includes(dispatchedGoal))
+      && findAll(configView, node => node.props?.['data-pm-config-goal-save'] !== undefined).length === 1,
+      `inspector=${findAll(configView, node => node.props?.['data-pm-inspector'] !== undefined).map(node => node.props['data-pm-inspector']).join(',')} detail=${findAll(configView, node => node.props?.['data-pm-config-detail'] !== undefined).length} goal=${String(findAll(configView, node => node.props?.['data-pm-config-goal'] !== undefined)[0]?.props.value).slice(0, 20)}`)
+    states.tools[0] = laneState()
+    drainTimers()
+    await flush()
+  }
+
   // ── P2: blocking-lane alert, card lane pulses, root-card activity ─────────
   {
     const alertAskedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString()
@@ -7522,12 +7556,19 @@ function makeLocaleFace(active) {
       card(LEG, { column: 'validating', title: 'Legacy pipeline', legacy: true, sessionId: 'root-1', rootSessionId: 'root-1' }),
     ]
     const edges = [{ uri: 'pm://dsh/task_edge/edge-1', kind: 'dsh/task_edge', id: 'edge-1', status: { edgeId: 'edge-1', workspaceId: 'ws-1', fromTaskId: A, toTaskId: C, locked: false, lockedBy: null } }]
+    // Model catalog fixture: the settings picker sources real routes from
+    // `dsh/model`, mirroring the recording fetch used by non-board tests.
+    const boardModels = [
+      { uri: 'pm://dsh/model/p::m', kind: 'dsh/model', id: 'p::m', status: { provider: 'p', providerName: 'P', model: 'm', name: 'M', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }], defaultEffort: 'low' } } },
+      { uri: 'pm://dsh/model/q::n', kind: 'dsh/model', id: 'q::n', status: { provider: 'q', providerName: 'Q', model: 'n', name: 'N' } },
+    ]
     const setBoard = (patch = {}, overrides = {}) => {
       states.board[0] = {
         value: {
           boards: [{ uri: 'pm://dsh/workspace_board/ws-1', kind: 'dsh/workspace_board', id: 'ws-1', status: boardStatus(patch) }],
           cards: overrides.cards ?? cards,
           edges: overrides.edges ?? edges,
+          models: overrides.models ?? boardModels,
         },
         failed: false, error: '',
       }
@@ -8106,30 +8147,82 @@ function makeLocaleFace(active) {
     findAll(renderBoardNow(), node => node.props?.['data-pm-board-settings'] !== undefined)[0].props.onClick()
     const modelSettingsView = renderBoardNow()
     const modelInput = name => findAll(modelSettingsView, node => node.props?.['data-pm-board-input'] === name)[0]
-    check('K311', modelInput('metaProvider').props.value === 'open'
-      && modelInput('metaModel').props.value === 'v4' && modelInput('metaReasoning').props.value === 'high',
-      `model=${modelInput('metaProvider').props.value}/${modelInput('metaModel').props.value}/${modelInput('metaReasoning').props.value}`)
-    modelInput('metaModel').props.onChange({ target: { value: 'v4-mini' } })
-    modelInput('metaReasoning').props.onChange({ target: { value: '' } })
+    // The orchestrator route is a catalog picker now: the stored open/v4 route
+    // stays selectable as a custom option even though the fake catalog lists p/m
+    // and q/n, and the effort select keeps the stored 'high'.
+    const routeOptions = findAll(modelInput('metaModel'), node => node.type === 'option')
+      .map(node => node.props?.value)
+    // A custom (uncatalogued) route keeps its free-form effort value; selecting
+    // a catalog route switches the effort control to that model's list.
+    const effortOptions = findAll(modelInput('metaReasoning'), node => node.type === 'option')
+      .map(node => node.props?.value)
+    check('K311', modelInput('metaModel').props.value === 'open::v4'
+      && routeOptions.includes('p::m') && routeOptions.includes('q::n') && routeOptions.includes('open::v4')
+      && modelInput('metaReasoning').props.value === 'high'
+      && modelInput('metaReasoning').props.type === 'text'
+      && effortOptions.length === 0, 
+      `route=${modelInput('metaModel').props.value} options=${routeOptions.join(',')} effort=${modelInput('metaReasoning').props.value}`)
+    modelInput('metaModel').props.onChange({ target: { value: 'p::m' } })
+    const effortList = findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-effort-picker'] !== undefined)[0]
+    const effortListOptions = findAll(effortList, node => node.type === 'option').map(node => node.props?.value)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-effort-picker'] !== undefined)[0].props.onChange({ target: { value: '' } })
+    await flush()
+    check('K311d', effortList.props.type === undefined
+      && effortListOptions.includes('low') && effortListOptions.includes('medium') && effortListOptions.includes('high'),
+      `effort options=${effortListOptions.join(',')}`)
     boardCalls.length = 0
     findAll(renderBoardNow(), node => node.props?.['data-pm-board-save'] !== undefined)[0].props.onClick()
     await flush()
     const configureCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'configure')?.body
     check('K311b', configureCall !== undefined && configureCall.args.uri === 'pm://dsh/workspace_board/ws-1'
-      && JSON.stringify(configureCall.args.args.metaOrchestratorModel) === JSON.stringify({ provider: 'open', model: 'v4-mini' })
+      && JSON.stringify(configureCall.args.args.metaOrchestratorModel) === JSON.stringify({ provider: 'p', model: 'm' })
       && configureCall.args.args.wipLimit === 3
       && JSON.stringify(configureCall.args.args.workspaceBudget) === JSON.stringify({ maxCost: 2, maxFreshTokens: 10000 })
       && /Board settings saved\./.test(textOf(renderBoardNow())),
       `spec=${JSON.stringify(configureCall?.args.args)}`)
     findAll(renderBoardNow(), node => node.props?.['data-pm-board-settings'] !== undefined)[0].props.onClick()
     const blankSettings = renderBoardNow()
-    findAll(blankSettings, node => node.props?.['data-pm-board-input'] === 'metaProvider')[0].props.onChange({ target: { value: '' } })
+    findAll(blankSettings, node => node.props?.['data-pm-board-input'] === 'metaModel')[0].props.onChange({ target: { value: '' } })
     boardCalls.length = 0
     findAll(renderBoardNow(), node => node.props?.['data-pm-board-save'] !== undefined)[0].props.onClick()
     await flush()
     const clearedCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'configure')?.body
     check('K311c', clearedCall !== undefined && clearedCall.args.args.metaOrchestratorModel === null,
       `model=${JSON.stringify(clearedCall?.args.args.metaOrchestratorModel)}`)
+
+    // The orchestrator drawer owns an in-place model picker: the stored override
+    // preselects the route, switching routes swaps the reasoning list, and Apply
+    // writes the override through the board configure action.
+    setBoard({
+      plan: '',
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'running', model: { provider: 'open', model: 'v4', reasoningEffort: 'high', source: 'override' }, overrideModel: { provider: 'open', model: 'v4', reasoningEffort: 'high' }, lastGoal: 'Ship OAuth', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    const orchPickerView = renderBoardNow()
+    const orchModelSelect = findAll(orchPickerView, node => node.props?.['data-pm-orchestrator-model-select'] !== undefined)[0]
+    const orchModelChoices = findAll(orchModelSelect, node => node.type === 'option').map(node => node.props?.value)
+    check('K333', orchModelSelect !== undefined && orchModelSelect.props.value === 'open::v4'
+      && orchModelChoices.includes('p::m') && orchModelChoices.includes('open::v4')
+      && findAll(orchPickerView, node => node.props?.['data-pm-orchestrator-model-apply'] !== undefined).length === 1,
+      `value=${orchModelSelect?.props.value} choices=${orchModelChoices.join(',')}`)
+    orchModelSelect.props.onChange({ target: { value: 'p::m' } })
+    const orchEffortSelect = findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-effort-select'] !== undefined)[0]
+    const orchEffortChoices = findAll(orchEffortSelect, node => node.type === 'option').map(node => node.props?.value)
+    check('K333b', orchEffortSelect !== undefined && orchEffortSelect.props.type === undefined
+      && orchEffortChoices.includes('low') && orchEffortChoices.includes('medium')
+      && orchEffortChoices.includes('high') && orchEffortSelect.props.value === '',
+      `efforts=${orchEffortChoices.join(',')}`)
+    orchEffortSelect.props.onChange({ target: { value: 'medium' } })
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-model-apply'] !== undefined)[0].props.onClick()
+    await flush()
+    const orchSaveCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'configure')?.body
+    check('K333c', orchSaveCall !== undefined
+      && JSON.stringify(orchSaveCall.args.args.metaOrchestratorModel) === JSON.stringify({ provider: 'p', model: 'm', reasoningEffort: 'medium' })
+      && findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-drawer'] !== undefined).length === 0
+      && /Orchestrator model updated\./.test(textOf(renderBoardNow())),
+      `spec=${JSON.stringify(orchSaveCall?.args.args)}`)
 
     // Drag from a started task's tail connector to a row creates a dependency edge.
     const F = 'task-ffff6666'
@@ -8924,6 +9017,41 @@ function makeLocaleFace(active) {
       && new RegExp('\\.pmv2-board-card--dim\\s*\\{[^}]*opacity:\\s*0\\.35').test(boardCss),
       'card surface tokens are in the board stylesheet')
     findAll(ganttV3, node => node.props?.['data-pm-board-view'] === 'lanes')[0].props.onClick({ stopPropagation() {} })
+
+    // A failed orchestrator turn converges the plan to `failed`: the banner
+    // carries the provider error and offers a one-click retry on the last goal.
+    setBoard({
+      plan: { planId: 'plan-9', status: 'failed', goal: 'Ship OAuth', taskIds: [], edgeIds: [], taskCount: 0, edgeCount: 0 },
+      metaOrchestrator: {
+        sessionId: 's-orch', bound: true, status: 'error',
+        model: { provider: 'open', model: 'v4', source: 'default' }, overrideModel: null,
+        lastGoal: 'Ship OAuth', lastRequestAt: '2026-01-01T00:00:00.000Z',
+        lastError: '429: usage limit reached (monthly, resets in 2h)',
+      },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    const failedPlanView = renderBoardNow()
+    const failedBanner = findAll(failedPlanView, node => node.props?.['data-pm-board-plan'] === 'failed')[0]
+    check('K332', failedBanner !== undefined
+      && /Orchestrator failed: 429: usage limit reached/.test(textOf(failedBanner))
+      && findAll(failedBanner, node => node.props?.['data-pm-board-plan-retry'] !== undefined).length === 1
+      && findAll(failedBanner, node => node.props?.['data-pm-board-approve'] !== undefined).length === 0,
+      `banner=${textOf(failedBanner)}`)
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-board-plan-retry'] !== undefined)[0].props.onClick()
+    await flush()
+    const retryPlanCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'request_plan')?.body
+    check('K332b', retryPlanCall?.args?.uri === 'pm://dsh/workspace_board/ws-1'
+      && retryPlanCall?.args?.args?.goal === 'Ship OAuth',
+      `retry=${JSON.stringify(retryPlanCall?.args)}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    const failedOrch = renderBoardNow()
+    const errorChip = findAll(failedOrch, node => node.props?.['data-pm-orchestrator-status'] === 'error')[0]
+    check('K332c', errorChip !== undefined && /Error/.test(textOf(errorChip))
+      && findAll(failedOrch, node => node.props?.['data-pm-orchestrator-plan-retry'] !== undefined).length === 1
+      && /429: usage limit reached/.test(textOf(findAll(failedOrch, node => node.props?.['data-pm-orchestrator-drawer'] !== undefined)[0])),
+      `chip=${textOf(errorChip)}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
 
     uxPrefs.resetUiPrefs()
     if (uxStorageDescriptor === undefined) delete globalThis.localStorage

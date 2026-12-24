@@ -688,14 +688,62 @@ export function workspaceRegistryProvider(ctx) {
  * this kind stays read-only and cache-friendly.
  */
 export function modelProvider(ctx) {
-  const controller = ctx.get('sessionController')
+  // Resolved per call: the session controller registers after plugin bundles in
+  // DSH 0.3, so an eager capture leaves the catalog permanently empty.
+  const controllerOf = () => {
+    try { return typeof ctx?.get === 'function' ? ctx.get('sessionController') : undefined } catch { return undefined }
+  }
   const CATALOG_TTL_MS = 30_000
   let cache = { at: 0, catalog: undefined }
+  /** DSH 0.3 moved the catalog to the LLM registry: providers + per-provider models. */
+  const catalogFromLlm = async () => {
+    let llm
+    try { llm = typeof ctx?.get === 'function' ? ctx.get('llm') : undefined } catch { llm = undefined }
+    if (llm === undefined || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') return undefined
+    let providers = []
+    try { providers = llm.listProviders() } catch { providers = [] }
+    const groups = []
+    for (const provider of Array.isArray(providers) ? providers : []) {
+      const id = typeof provider?.id === 'string' ? provider.id : ''
+      if (id === '') continue
+      let models = []
+      try { models = await llm.listModels(id) } catch { models = [] }
+      const resolved = await Promise.all((Array.isArray(models) ? models : []).map(async model => {
+        let detail
+        try { detail = typeof llm.resolveModelInfo === 'function' ? await llm.resolveModelInfo(id, model.id) : undefined } catch { detail = undefined }
+        return {
+          id: model.id,
+          name: model.name,
+          description: model.description,
+          badge: detail?.badge ?? model.badge,
+          inputModalities: detail?.inputModalities ?? model.inputModalities,
+          ...(detail?.reasoning === undefined ? {} : { reasoning: detail.reasoning }),
+          ...(detail?.context === undefined ? {} : { context: detail.context }),
+        }
+      }))
+      groups.push({
+        id,
+        name: typeof provider.name === 'string' && provider.name !== '' ? provider.name : id,
+        models: resolved,
+      })
+    }
+    let fallback
+    try {
+      const defaults = typeof ctx?.get === 'function' ? ctx.get('agentDefaultModel') : undefined
+      const selection = defaults?.currentSelection?.()
+      if (selection !== undefined && typeof selection.provider === 'string' && typeof selection.model === 'string') {
+        fallback = { provider: selection.provider, model: selection.model }
+      }
+    } catch { fallback = undefined }
+    return { groups, ...(fallback === undefined ? {} : { default: fallback }) }
+  }
   const catalog = async () => {
-    if (controller === undefined || typeof controller.modelCatalog !== 'function') return undefined
     if (Date.now() - cache.at < CATALOG_TTL_MS) return cache.catalog
     try {
-      const value = await controller.modelCatalog()
+      const controller = controllerOf()
+      const value = typeof controller?.modelCatalog === 'function'
+        ? await controller.modelCatalog()
+        : await catalogFromLlm()
       cache = { at: Date.now(), catalog: value }
       return value
     } catch {

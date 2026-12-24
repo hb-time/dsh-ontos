@@ -495,10 +495,13 @@ export function createBoardProviders(ctx, options = {}) {
   const service = name => {
     try { return typeof ctx?.get === 'function' ? ctx.get(name) : ctx?.[name] } catch { return undefined }
   }
-  const registry = service('workspaceRegistry')
-  const controller = service('sessionController') ?? service('sessions')
-  const sessionsService = service('sessions')
-  const agentsService = service('agents')
+  // DSH 0.3 registers the session controller after plugin bundles activate, so
+  // services must be resolved at call time instead of captured at construction
+  // (a stale undefined here silently breaks launch / request_plan / model policy).
+  const registryOf = () => service('workspaceRegistry')
+  const controllerOf = () => service('sessionController') ?? service('sessions')
+  const sessionsOf = () => service('sessions')
+  const agentsOf = () => service('agents')
   const modelRouting = normalizeModelRouting(options.modelRouting)
   const control = options.control ?? options.pipelines?.control
   const store = openBoardState(options.stateFile === null ? undefined : options.stateFile)
@@ -508,6 +511,10 @@ export function createBoardProviders(ctx, options = {}) {
     ?? (typeof options.stateFile === 'string' && options.stateFile !== ''
       ? join(dirname(options.stateFile), 'worktrees')
       : join(options.stateFile === null ? '/tmp' : (process.env.DSH_HOME ?? join(process.env.HOME ?? '/tmp', '.dsh')), 'ontos', 'worktrees'))
+  // Orchestrator turn failures are logged on the session, not surfaced by the
+  // controller prompt call: remember the last scanned sequence so the watchdog
+  // converges a stuck plan without rescanning the whole log every tick.
+  const orchestratorFailureCache = new Map()
   const autoReconcile = options.autoReconcile !== false
   const watchdogIntervalMs = Math.max(20, Number(options.watchdogIntervalMs) || 1000)
   let watchdogHub = options.hub ?? null
@@ -528,7 +535,7 @@ export function createBoardProviders(ctx, options = {}) {
 
   // ── workspace / registry ────────────────────────────────────────────────
   const workspaces = () => {
-    try { return Array.isArray(registry?.list?.()) ? registry.list() : [] } catch { return [] }
+    try { const registry = registryOf(); return Array.isArray(registry?.list?.()) ? registry.list() : [] } catch { return [] }
   }
   const workspaceOf = id => workspaces().find(candidate => String(candidate.id) === String(id))
   const workspaceList = () => {
@@ -847,6 +854,7 @@ export function createBoardProviders(ctx, options = {}) {
   const orchestratorUsageOf = board => {
     const sessionId = board?.metaOrchestratorSessionId
     const empty = { sessionId: typeof sessionId === 'string' && sessionId !== '' ? sessionId : null, tokensUsed: 0, freshTokensUsed: 0, costUsed: 0, costIncomplete: false }
+    const sessionsService = sessionsOf()
     if (empty.sessionId === null || typeof sessionsService?.get !== 'function') return empty
     let session
     try { session = sessionsService.get(sessionId) } catch { session = undefined }
@@ -861,6 +869,68 @@ export function createBoardProviders(ctx, options = {}) {
         costIncomplete: usage.costIncomplete === true,
       }
     } catch { return empty }
+  }
+
+  /** Live default model selection (the route an unconfigured agent would use). */
+  const defaultSelectionRoute = () => {
+    try {
+      const defaults = typeof ctx?.get === 'function' ? ctx.get('agentDefaultModel') : undefined
+      const selection = typeof defaults?.currentSelection === 'function' ? defaults.currentSelection() : undefined
+      if (!isRecord(selection)) return null
+      const provider = textOf(selection.provider, 120)
+      const model = textOf(selection.model, 200)
+      if (provider === '' || model === '') return null
+      const effort = textOf(selection.reasoningEffort, 40)
+      return { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }), source: 'fallback' }
+    } catch { return null }
+  }
+
+  /**
+   * The last turn of the meta-orchestrator session, when it ended in failure.
+   * `prompt` only queues the message: a provider-side failure (usage limit,
+   * deprecated model, transport) lands as a `turn/end` error afterwards, so the
+   * plan would otherwise stay `planning` forever. Scans backwards from the live
+   * sequence and caches per session sequence.
+   */
+  const orchestratorFailureOf = board => {
+    const sessionId = board?.metaOrchestratorSessionId
+    if (typeof sessionId !== 'string' || sessionId === '') return null
+    const sessionsService = sessionsOf()
+    if (typeof sessionsService?.get !== 'function') return null
+    let session
+    try { session = sessionsService.get(sessionId) } catch { session = undefined }
+    if (session === undefined || session === null) return null
+    const seq = Number(session.seq)
+    if (!Number.isFinite(seq) || seq <= 0) return null
+    const cached = orchestratorFailureCache.get(sessionId)
+    if (cached !== undefined && cached.seq === seq) return cached.failure
+    let events = []
+    try {
+      events = typeof session.snapshotEvents === 'function'
+        ? session.snapshotEvents(Math.max(0, seq - 40), seq) ?? []
+        : []
+    } catch { events = [] }
+    let failure = null
+    for (const event of events) {
+      if (!isRecord(event) || event.type !== 'turn/end') continue
+      const reason = isRecord(event.data?.reason) ? event.data.reason : (isRecord(event.reason) ? event.reason : {})
+      const kind = textOf(reason.kind, 40)
+      if (kind !== 'error' && kind !== 'aborted') continue
+      const error = isRecord(reason.error) ? reason.error : {}
+      const message = textOf(error.message, 400) ?? (isRecord(reason.reason) ? textOf(reason.reason.message, 400) : undefined) ?? kind
+      const code = textOf(error.code, 80) ?? textOf(error.type, 80) ?? ''
+      const atSeq = Number.isFinite(Number(event.seq)) ? Number(event.seq) : Math.max(0, seq - 40) + events.indexOf(event)
+      failure = { kind, code, message, atSeq }
+    }
+    orchestratorFailureCache.set(sessionId, { seq, failure })
+    return failure
+  }
+
+  /** Failures worth one automatic retry on the live default route. */
+  const recoverableOrchestratorFailure = failure => {
+    if (!isRecord(failure)) return false
+    if (failure.kind === 'aborted') return true
+    return /429|usage limit|rate.?limit|quota|deprecat|overloaded|capacity/i.test(String(failure.message ?? ''))
   }
 
   const budgetStatus = (board, cards) => {
@@ -1143,7 +1213,7 @@ export function createBoardProviders(ctx, options = {}) {
       persist()
     }
 
-    if (typeof controller?.create !== 'function') {
+    if (typeof controllerOf()?.create !== 'function') {
       task.starting = false
       const warnings = cleanupWorktree(task, { deleteBranch: true })
       persist()
@@ -1158,7 +1228,7 @@ export function createBoardProviders(ctx, options = {}) {
     }
     let created
     try {
-      created = await controller.create({ cwd })
+      created = await controllerOf().create({ cwd })
     } catch (error) {
       task.starting = false
       task.worktree = undefined
@@ -1997,7 +2067,7 @@ export function createBoardProviders(ctx, options = {}) {
 
   const notifyOrchestrator = async (board, record) => {
     const sessionId = board.metaOrchestratorSessionId
-    if (typeof sessionId !== 'string' || sessionId === '' || typeof controller?.prompt !== 'function') return false
+    if (typeof sessionId !== 'string' || sessionId === '' || typeof controllerOf()?.prompt !== 'function') return false
     const text = [
       '[Workspace orchestrator event]',
       `Event: ${record.kind}`,
@@ -2008,7 +2078,7 @@ export function createBoardProviders(ctx, options = {}) {
       'Review this event and reply with concise advice or board adjustments. You may create repair task cards (createdBy:"meta_orchestrator") or dependency edges via the pm tool; never call humanOnly actions (accept_and_merge, emergency_stop_all, approve_plan, dismiss_plan).',
     ].join('\n').slice(0, 12000)
     try {
-      await controller.prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
+      await controllerOf().prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
       record.notifiedAt = nowIso()
       return true
     } catch (error) {
@@ -2041,6 +2111,78 @@ export function createBoardProviders(ctx, options = {}) {
       persist()
     }
     return record
+  }
+
+  /**
+   * Converge a stuck `planning` plan: the meta-orchestrator turn already failed
+   * but `prompt` does not report it, so the plan would wait forever. A
+   * recoverable provider failure (usage limit, deprecated model, transport) is
+   * retried once on the live default route; any other failure marks the plan
+   * failed with the last error so the UI can offer a retry.
+   */
+  const reconcileOrchestratorPlan = async (hub, workspaceId) => {
+    const board = state.boards[workspaceId]
+    if (!isRecord(board) || !isRecord(board.plan) || board.plan.status !== 'planning') return false
+    const failure = orchestratorFailureOf(board)
+    if (failure === null) return false
+    // A retry already consumed the turn that failed; the same historical
+    // `turn/end` must not fail the plan again while the new turn runs.
+    const retrySeq = Number(board.metaOrchestratorRetrySeq)
+    if (Number.isFinite(retrySeq) && retrySeq >= 0 && failure.atSeq <= retrySeq) return false
+    const message = String(failure.message ?? failure.kind).slice(0, 500)
+    const sessionId = textOf(board.metaOrchestratorSessionId, 200)
+    if (sessionId === '') return false
+    const configured = orchestratorRoute(modelRouting, board.metaOrchestratorModel)
+    const fallback = defaultSelectionRoute()
+    const canFallback = board.metaOrchestratorAutoRetry !== true
+      && recoverableOrchestratorFailure(failure)
+      && fallback !== null
+      && (configured === null || fallback.provider !== configured.provider || fallback.model !== configured.model)
+    if (canFallback) {
+      board.metaOrchestratorAutoRetry = true
+      board.metaOrchestratorRetrySeq = failure.atSeq
+      // The persisted override accepts only provider/model/reasoningEffort.
+      board.metaOrchestratorModel = {
+        provider: fallback.provider,
+        model: fallback.model,
+        ...(fallback.reasoningEffort === undefined ? {} : { reasoningEffort: fallback.reasoningEffort }),
+      }
+      board.metaOrchestratorLastError = `orchestrator turn failed (${failure.kind}); retrying on ${fallback.provider}/${fallback.model}: ${message}`.slice(0, 500)
+      try {
+        await recordOrchestratorEvent(hub, board, {
+          key: `orchestrator-fallback:${board.plan.planId}`,
+          kind: 'plan_fallback',
+          message: board.metaOrchestratorLastError,
+          suggestion: 'The orchestrator route was replaced by the live default model after a provider failure.',
+        })
+      } catch { /* event is advisory */ }
+      touchBoard(board)
+      persist()
+      const agent = agentsOf()?.get?.(sessionId)
+      if (agent?.model !== undefined && typeof agent.model.select === 'function') {
+        try {
+          agent.model.select({ provider: fallback.provider, model: fallback.model, ...(fallback.reasoningEffort === undefined ? {} : { reasoningEffort: fallback.reasoningEffort }) })
+        } catch { /* select failure surfaces as the next turn error */ }
+      }
+      try {
+        await controllerOf().prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, board.plan) }] }, new AbortController().signal)
+      } catch (error) {
+        board.plan.status = 'failed'
+        board.plan.decidedAt = nowIso()
+        board.plan.decidedBy = 'system'
+        board.metaOrchestratorLastError = String(error?.message ?? error).slice(0, 500)
+        touchBoard(board)
+        persist()
+      }
+      return true
+    }
+    board.plan.status = 'failed'
+    board.plan.decidedAt = nowIso()
+    board.plan.decidedBy = 'system'
+    board.metaOrchestratorLastError = message
+    touchBoard(board)
+    persist()
+    return true
   }
 
   const enforceTimeConstraintsUnlocked = async (hub, workspaceId, exec = {}) => {
@@ -2176,6 +2318,9 @@ export function createBoardProviders(ctx, options = {}) {
     const goal = textOf(args?.goal, 4000)
     if (goal === '') throw invalid('request_plan requires a non-empty goal')
     const board = ensureBoard(workspaceId)
+    // A previous dispatch whose orchestrator turn failed must not block the new
+    // goal behind an eternal `planning` state.
+    try { await reconcileOrchestratorPlan(hub, workspaceId) } catch { /* best effort */ }
     if (isRecord(board.plan) && board.plan.status === 'planning') throw conflicted('orchestrator is already preparing a plan for this workspace')
     if (isRecord(board.plan) && board.plan.status === 'pending') throw rejected('a plan is waiting for approval; approve or dismiss it before requesting another')
     const warnings = []
@@ -2183,10 +2328,10 @@ export function createBoardProviders(ctx, options = {}) {
     if (typeof sessionId !== 'string' || sessionId === '') {
       const previous = board.metaOrchestratorSessionId
       if (typeof previous === 'string' && previous !== '' && !board.orchestratorSessions.includes(previous)) board.orchestratorSessions.push(previous)
-      if (typeof controller?.create !== 'function') throw rejected('session controller is not mounted')
+      if (typeof controllerOf()?.create !== 'function') throw rejected('session controller is not mounted')
       const workspace = workspaceOf(workspaceId)
       let created
-      try { created = await controller.create({ cwd: workspace?.path }) } catch (error) {
+      try { created = await controllerOf().create({ cwd: workspace?.path }) } catch (error) {
         throw rejected(`orchestrator session creation failed: ${String(error?.message ?? error)}`)
       }
       sessionId = textOf(created?.sessionId ?? created?.id ?? created?.value?.sessionId, 200)
@@ -2201,12 +2346,13 @@ export function createBoardProviders(ctx, options = {}) {
     }
     const route = orchestratorRoute(modelRouting, board.metaOrchestratorModel)
     if (route !== null) {
+      const agentsService = agentsOf()
       const agent = agentsService?.get?.(sessionId)
       if (agent?.model !== undefined && typeof agent.model.select === 'function') {
         try {
           agent.model.select({ provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }) })
         } catch (error) { warnings.push(`orchestrator model select failed: ${String(error?.message ?? error)}`) }
-      } else if (agentsService?.get !== undefined) {
+      } else if (agentsService !== undefined) {
         warnings.push(`orchestrator agent ${sessionId} does not expose model selection`)
       }
     }
@@ -2224,13 +2370,15 @@ export function createBoardProviders(ctx, options = {}) {
       summary: null,
     }
     board.plan = plan
+    board.metaOrchestratorAutoRetry = false
+    board.metaOrchestratorRetrySeq = -1
     board.metaOrchestratorLastGoal = goal
     board.metaOrchestratorLastRequestAt = nowIso()
     board.metaOrchestratorLastError = null
     touchBoard(board)
     persist()
     try {
-      await controller.prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, plan) }] }, new AbortController().signal)
+      await controllerOf().prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, plan) }] }, new AbortController().signal)
     } catch (error) {
       const message = String(error?.message ?? error)
       plan.status = 'failed'
@@ -2977,9 +3125,14 @@ export function createBoardProviders(ctx, options = {}) {
   const runWatchdog = async () => {
     if (runtime.disposing === true || watchdogHub === null || typeof watchdogHub !== 'object') return
     for (const workspaceId of Object.keys(state.boards)) {
-      if (!boardHasTimeWork(workspaceId)) continue
+      const board = state.boards[workspaceId]
+      const hasPlan = isRecord(board) && isRecord(board.plan) && board.plan.status === 'planning'
+      if (!hasPlan && !boardHasTimeWork(workspaceId)) continue
       try {
-        await exclusive(workspaceId, () => enforceTimeConstraintsUnlocked(watchdogHub, workspaceId, { actor: 'system' }))
+        await exclusive(workspaceId, async () => {
+          if (boardHasTimeWork(workspaceId)) await enforceTimeConstraintsUnlocked(watchdogHub, workspaceId, { actor: 'system' })
+          if (hasPlan) await reconcileOrchestratorPlan(watchdogHub, workspaceId)
+        })
       } catch { /* best effort */ }
     }
   }

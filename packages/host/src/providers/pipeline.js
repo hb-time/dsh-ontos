@@ -5219,11 +5219,14 @@ function degradationNotes(ctx, services) {
  *   runtime and makes the providers inert.
  */
 export function createPipelineProviders(ctx, options = {}) {
-  const agents = serviceOf(ctx, 'agents')
-  const sessions = serviceOf(ctx, 'sessions')
-  const controller = controllerOf(ctx)
+  // DSH 0.3 mounts the session controller (and agents) after plugin bundles
+  // activate, so hold live lookups instead of a construction-time snapshot;
+  // otherwise launch/advance silently fail with "controller is not mounted".
+  const agentsOf = () => serviceOf(ctx, 'agents')
+  const sessionsOf = () => serviceOf(ctx, 'sessions')
+  const controllerOfLive = () => controllerOf(ctx)
   const runtime = createRuntime(options)
-  runtime.notes = degradationNotes(ctx, { agents, sessions, controller })
+  runtime.notes = degradationNotes(ctx, { agents: agentsOf(), sessions: sessionsOf(), controller: controllerOfLive() })
   // Token accounting is fed by the Host's `session/event` stream (assembled
   // assistant messages carry provider usage). Totals are attributed to the
   // pipeline root so they keep counting after an executor retires.
@@ -5231,11 +5234,17 @@ export function createPipelineProviders(ctx, options = {}) {
   runtime.lineageRoots = new Map()
   runtime.syntheticMeters = new Map()
   runtime.modelRouting = normalizeModelRouting(options.modelRouting)
-  runtime.sessions = sessions
+  Object.defineProperty(runtime, 'sessions', { configurable: true, get: () => sessionsOf() })
   runtime.meterCacheLimit = Number.isInteger(options.meterCacheLimit) && options.meterCacheLimit > 0 ? options.meterCacheLimit : undefined
   runtime.advanceRetryDelayMs = Number.isFinite(options.advanceRetryDelayMs) ? Math.max(1, Number(options.advanceRetryDelayMs)) : 1500
   runtime.advanceRetryAttempts = Number.isFinite(options.advanceRetryAttempts) ? Math.max(1, Math.min(5, Number(options.advanceRetryAttempts))) : 2
-  const env = { runtime, agents, controller, sessions, ctx }
+  const env = {
+    runtime,
+    ctx,
+    get agents() { return agentsOf() },
+    get controller() { return controllerOfLive() },
+    get sessions() { return sessionsOf() },
+  }
   /**
    * Test/diagnostic seam: feed one synthetic `assistant/message` into the
    * meter. Real hosts use pull-based metering (below) because `session/event`

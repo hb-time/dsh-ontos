@@ -246,6 +246,7 @@ function createHarness({ repoPath, workspaceId = 'ws-1', workspaceTitle = 'Demo 
         sessionController: controller,
         agents: agentsService,
         sessions: sessionsService,
+        agentDefaultModel: { currentSelection: () => ({ provider: 'acme', model: 'planner-2' }) },
       }[name]
     },
   }
@@ -1991,6 +1992,109 @@ function boardList(h, limit = 50) {
     && started?.ok === true && startedStatus?.column === 'running'
     && startedStatus?.activeMemberCount === 1,
   summary)
+  h.dispose()
+}
+
+{
+  // B60: a meta-orchestrator turn that failed (e.g. provider usage limit) must
+  // converge the stuck `planning` plan to `failed` with the provider message, so
+  // the banner stops pretending the plan is still being decomposed.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({
+    repoPath,
+    boardOptions: { modelRouting: ROUTING, autoReconcile: true, watchdogIntervalMs: 20 },
+  })
+  const req = await h.boardAction('request_plan', { goal: 'Ship a plan that hits the provider quota' })
+  const sessionId = req?.data?.sessionId
+  h.pushEvents(sessionId, [
+    { type: 'turn/start', seq: 0, data: { turn: 1 } },
+    { type: 'turn/end', seq: 1, data: { turn: 1, reason: { kind: 'error', error: { code: 'AUTH', message: '401 invalid api key' } } } },
+  ])
+  let st = await h.boardStatus()
+  for (let i = 0; i < 60 && st?.plan?.status !== 'failed'; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    st = await h.boardStatus()
+  }
+  const promptsBeforeRetry = h.prompts.length
+  const retry = await h.boardAction('request_plan', { goal: 'Retry after the failure' })
+  check('B60', req?.ok === true && req?.data?.status === 'planning'
+    && st?.plan?.status === 'failed' && st?.plan?.decidedBy === 'system'
+    && /401 invalid api key/.test(st?.metaOrchestrator?.lastError ?? '')
+    && st?.metaOrchestrator?.status === 'error'
+    && promptsBeforeRetry === 1
+    && retry?.ok === true && retry?.data?.status === 'planning' && retry?.data?.goal === 'Retry after the failure',
+  JSON.stringify({
+    plan: [st?.plan?.status, st?.plan?.decidedBy], error: st?.metaOrchestrator?.lastError,
+    status: st?.metaOrchestrator?.status, prompts: promptsBeforeRetry, retry: [retry?.ok, retry?.data?.status],
+  }))
+  h.dispose()
+}
+
+{
+  // B61: a recoverable failure (usage limit) retries once on the live default
+  // route, records the fallback event, and keeps the same plan instead of
+  // failing it.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({
+    repoPath,
+    boardOptions: { modelRouting: ROUTING, autoReconcile: true, watchdogIntervalMs: 20 },
+  })
+  const req = await h.boardAction('request_plan', { goal: 'Ship a plan that hits a usage limit' })
+  const sessionId = req?.data?.sessionId
+  h.pushEvents(sessionId, [
+    { type: 'turn/start', seq: 0, data: { turn: 1 } },
+    { type: 'turn/end', seq: 1, data: { turn: 1, reason: { kind: 'error', error: { message: '429: usage limit reached (monthly, resets in 2h)' } } } },
+  ])
+  let st = await h.boardStatus()
+  for (let i = 0; i < 60 && !h.modelSelections.some(pick => pick.route?.model === 'planner-2'); i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    st = await h.boardStatus()
+  }
+  await new Promise(resolve => setTimeout(resolve, 40))
+  st = await h.boardStatus()
+  const selection = h.modelSelections.find(pick => pick.sessionId === sessionId && pick.route?.model === 'planner-2')
+  const fallbackEvent = (st?.orchestratorEvents ?? []).find(event => event.kind === 'plan_fallback')
+  const pausedAfter = []
+  for (let i = 0; i < 20; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    pausedAfter.push((await h.boardStatus())?.plan?.status)
+  }
+  check('B61', req?.ok === true
+    && st?.plan?.status === 'planning' && st?.plan?.status !== 'failed'
+    && st?.metaOrchestrator?.model?.provider === 'acme' && st?.metaOrchestrator?.model?.model === 'planner-2'
+    && st?.metaOrchestrator?.model?.source === 'override'
+    && st?.metaOrchestrator?.overrideModel?.model === 'planner-2'
+    && selection !== undefined
+    && fallbackEvent !== undefined && /429/.test(fallbackEvent?.message ?? '')
+    && h.prompts.length === 2
+    && pausedAfter.every(status => status === 'planning'),
+  JSON.stringify({
+    route: st?.metaOrchestrator?.model, override: st?.metaOrchestrator?.overrideModel, status: st?.plan?.status, prompts: h.prompts.length,
+    fallback: fallbackEvent?.kind, selections: h.modelSelections.map(pick => pick.route),
+    after: pausedAfter.slice(0, 3),
+  }))
+  h.dispose()
+}
+
+{
+  // B62: the plan banner carries the failure text and lets the panel retry (the
+  // client contract asserts lastError is the single source for both surfaces).
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  const req = await h.boardAction('request_plan', { goal: 'Plan with a failed orchestrator turn' })
+  const sessionId = req?.data?.sessionId
+  h.pushEvents(sessionId, [
+    { type: 'turn/end', seq: 0, data: { turn: 1, reason: { kind: 'error', error: { message: '500 upstream exploded' } } } },
+  ])
+  const before = await h.boardStatus()
+  const retried = await h.boardAction('request_plan', { goal: 'Plan retried after the failure' })
+  const st = await h.boardStatus()
+  check('B62', req?.ok === true && retried?.ok === true
+    && st?.plan?.status === 'planning' && st?.metaOrchestrator?.lastGoal === 'Plan retried after the failure',
+  JSON.stringify({ before: before?.plan?.status, retried: [retried?.ok, retried?.data?.status], status: st?.plan?.status }))
   h.dispose()
 }
 

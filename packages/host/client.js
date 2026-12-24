@@ -832,6 +832,10 @@ window.__ModuleLoader__.load({
       "board.orchestratorProvider": "Provider",
       "board.orchestratorModelId": "Model",
       "board.orchestratorReasoning": "Reasoning effort",
+      "board.orchestratorPickModel": "Select a catalog model",
+      "board.orchestratorModelDefault": "Model default",
+      "board.orchestratorCustom": "custom route",
+      "board.orchestratorCatalogEmpty": "No model catalog available; the route falls back to model routing.",
       "board.orchestratorRoute": "Route: {provider}/{model} ({source})",
       "board.orchestratorStatus": "Orchestrator: {status}",
       "board.orchestratorSession": "Session",
@@ -845,6 +849,9 @@ window.__ModuleLoader__.load({
       "board.planApproved": "Plan approved: {tasks} task cards · {edges} dependencies",
       "board.planAutoStarted": "Autopilot started the plan: {tasks} task cards · {edges} dependencies",
       "board.planDismissed": "Plan dismissed by a human.",
+      "board.planFailed": "Orchestrator failed: {message}",
+      "board.planRetry": "Retry",
+      "board.orchestratorError": "Error",
       "board.planRequested": "Goal sent to the orchestrator.",
       "board.planApprovedMsg": "Plan approved and started.",
       "board.planDismissedMsg": "Plan dismissed.",
@@ -936,6 +943,7 @@ window.__ModuleLoader__.load({
       "board.allUnpricedHint": "All participating routes are unpriced; cost cannot be estimated.",
       "board.defaultsInherited": "Inherited defaults",
       "board.budgetSaved": "Budget updated.",
+      "board.orchestratorModelSaved": "Orchestrator model updated.",
       "board.close": "Close",
       "board.moreActions": "More actions",
       "board.confirmArchive": "Confirm archive",
@@ -1791,6 +1799,10 @@ window.__ModuleLoader__.load({
       "board.orchestratorProvider": "Provider",
       "board.orchestratorModelId": "模型",
       "board.orchestratorReasoning": "推理强度",
+      "board.orchestratorPickModel": "选择目录模型",
+      "board.orchestratorModelDefault": "模型默认",
+      "board.orchestratorCustom": "自定义路由",
+      "board.orchestratorCatalogEmpty": "暂无模型目录；路由回退到模型策略。",
       "board.orchestratorRoute": "路由：{provider}/{model}（{source}）",
       "board.orchestratorStatus": "总管状态：{status}",
       "board.orchestratorSession": "会话",
@@ -1804,6 +1816,9 @@ window.__ModuleLoader__.load({
       "board.planApproved": "方案已批准：{tasks} 张任务卡 · {edges} 条依赖",
       "board.planAutoStarted": "自动驾驶已启动方案：{tasks} 张任务卡 · {edges} 条依赖",
       "board.planDismissed": "方案已被人工驳回。",
+      "board.planFailed": "编排失败：{message}",
+      "board.planRetry": "重试",
+      "board.orchestratorError": "出错",
       "board.planRequested": "目标已发送给总管。",
       "board.planApprovedMsg": "方案已批准并启动。",
       "board.planDismissedMsg": "方案已驳回。",
@@ -1895,6 +1910,7 @@ window.__ModuleLoader__.load({
       "board.allUnpricedHint": "所有参与的模型路由均未定价，无法估算成本。",
       "board.defaultsInherited": "默认继承",
       "board.budgetSaved": "预算已更新。",
+      "board.orchestratorModelSaved": "总管模型已更新。",
       "board.close": "关闭",
       "board.moreActions": "更多操作",
       "board.confirmArchive": "确认归档",
@@ -3335,6 +3351,7 @@ window.__ModuleLoader__.load({
 .pmv2-board-viewbar { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); border-radius: var(--dsw-radius-sm, 6px); }
 .pmv2-board-plan { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 8px; border: 1px solid var(--dsw-alias-brand-primary); border-radius: var(--dsw-radius-md, 8px); font-size: 11px; line-height: 1.4; color: var(--ink-primary, var(--dsw-alias-label-primary)); }
 .pmv2-board-plan--pending { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
+.pmv2-board-plan--failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
 .pmv2-board-plan--auto_started, .pmv2-board-plan--approved { border-color: var(--dsw-alias-state-success-primary); }
 .pmv2-board-plan--dismissed { border-color: var(--dsw-alias-border-l2); color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
 .pmv2-board-plan-risk { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-size: 10px; }
@@ -8941,18 +8958,46 @@ window.__ModuleLoader__.load({
             ...(derived
               ? [stage === 'TOOLS' ? renderToolsStage(meta) : renderHumanStage(meta)]
               : (entries.length === 0
-                ? [h('div', {
-                  key: 'empty', 'data-pm-stage-empty': stage,
-                  style: {
-                    display: 'flex', flexDirection: 'column', gap: 5, padding: 8,
-                    border: '1px dashed var(--dsw-alias-border-l1)',
-                    borderRadius: 'var(--dsw-radius-sm)',
-                    ...captionStyle,
-                  },
-                }, [
-                  h('span', { key: 'text' }, translate(`pipeline.empty.${stage.toLowerCase()}`)),
-                  h('span', { key: 'hint', style: { opacity: 0.75 } }, translate('pipeline.emptyHint')),
-                ])]
+                ? [(() => {
+                  // A dispatched goal stays inspectable before anything runs:
+                  // the placeholder carries the goal text and opens the config
+                  // drawer (goal editing) instead of showing an anonymous slot.
+                  const goalText = asText(pipeline.goal) ?? ''
+                  // Only a goal that was actually dispatched becomes the slot:
+                  // an unlaunched pipeline keeps the generic guidance (its launch
+                  // bar already carries the goal).
+                  const launchedAt = Number(pipeline.goalDispatchedAt)
+                  const dispatched = Number.isFinite(launchedAt) && launchedAt > 0
+                  const goalShown = dispatched === false || goalText.trim() === '' ? '' : goalText.trim().replace(/\s+/g, ' ')
+                  const goalExcerpt = goalShown.length > 90 ? `${goalShown.slice(0, 90)}…` : goalShown
+                  return h('div', {
+                    key: 'empty', 'data-pm-stage-empty': stage,
+                    'data-pm-stage-goal-visible': goalExcerpt === '' ? '0' : '1',
+                    style: {
+                      display: 'flex', flexDirection: 'column', gap: 5, padding: 8,
+                      border: '1px dashed var(--dsw-alias-border-l1)',
+                      borderRadius: 'var(--dsw-radius-sm)',
+                      ...captionStyle,
+                    },
+                  }, [
+                    h('span', { key: 'text' }, translate(`pipeline.empty.${stage.toLowerCase()}`)),
+                    goalExcerpt === ''
+                      ? h('span', { key: 'hint', style: { opacity: 0.75 } }, translate('pipeline.emptyHint'))
+                      : h('div', { key: 'goal', 'data-pm-stage-goal': stage, style: { display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 } }, [
+                        h('span', { key: 'label', style: { opacity: 0.7, flex: 'none' } }, translate('pipeline.configSummaryGoal')),
+                        h('span', {
+                          key: 'text', title: goalShown,
+                          style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-primary)' },
+                        }, goalExcerpt),
+                        h('button', {
+                          key: 'open', type: 'button', 'data-pm-stage-goal-open': stage,
+                          title: translate('pipeline.configHint'),
+                          style: { ...buttonStyle, minHeight: 20, padding: '0 6px', fontSize: 10, flex: 'none' },
+                          onClick: event => { event?.stopPropagation?.(); setInspector({ kind: 'config' }); setNavOpen(false) },
+                        }, translate('pipeline.config')),
+                      ]),
+                  ])
+                })()]
                 : entries.map((entry, index) => entry.agent === undefined
                   ? h('div', {
                     key: entry.sessionId, 'data-pm-stage-card': stage, 'data-pm-session': entry.sessionId,
@@ -12583,10 +12628,11 @@ window.__ModuleLoader__.load({
       function BoardTab({ onOpenTask, onOpenPalette, initialWorkspace, focusTask } = {}) {
         const initialPrefs = ReactRef.useMemo(() => readUiPrefs(), [])
         const loaded = useLoader(async () => {
-          const [boardsOutcome, cardsOutcome, edgesOutcome] = await Promise.all([
+          const [boardsOutcome, cardsOutcome, edgesOutcome, modelsOutcome] = await Promise.all([
             callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/workspace_board', view: 'full', limit: 50 } }),
             callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/task_card', view: 'full', limit: 200 } }),
             callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/task_edge', view: 'full', limit: 400 } }),
+            callHost(ctx, 'pm/verb', { verb: 'list', args: { kind: 'dsh/model', view: 'status', limit: 200 } }),
           ])
           if (boardsOutcome.ok !== true) return { ok: false, error: String(boardsOutcome.error ?? '?') }
           const envelope = asRecord(boardsOutcome.value)
@@ -12601,6 +12647,7 @@ window.__ModuleLoader__.load({
             boards: mattersOf(boardsOutcome),
             cards: mattersOf(cardsOutcome),
             edges: mattersOf(edgesOutcome),
+            models: mattersOf(modelsOutcome),
           }
           boardCache = snapshot
           return { ok: true, value: snapshot }
@@ -12614,6 +12661,26 @@ window.__ModuleLoader__.load({
         })
         const allCards = asArray(value.cards)
         const allEdges = asArray(value.edges)
+        // Launched orchestration models come from the live DSH catalog, so the
+        // settings picker offers real routes instead of free-text guesses.
+        const modelRoutes = asArray(value.models).map(entry => {
+          const status = asRecord(asRecord(entry).status)
+          const provider = asText(status.provider) ?? ''
+          const model = asText(status.model) ?? ''
+          if (provider === '' || model === '') return undefined
+          return {
+            key: `${provider}::${model}`,
+            provider,
+            model,
+            label: `${asText(status.name) ?? model} · ${asText(status.providerName) ?? provider}`,
+            default: status.default === true,
+            efforts: asArray(asRecord(status.reasoning).efforts).map(asRecord)
+              .map(effort => asText(effort.id) ?? '')
+              .filter(id => id !== ''),
+            defaultEffort: asText(asRecord(status.reasoning).defaultEffort) ?? '',
+          }
+        }).filter(Boolean)
+        const modelDefaults = modelRoutes.filter(route => route.default === true)
         const [picked, setPickedState] = ReactRef.useState(() => asText(initialWorkspace) ?? initialPrefs.workspaceId ?? '')
         const [formOpen, setFormOpen] = ReactRef.useState(false)
         const [form, setForm] = ReactRef.useState({ title: '', goal: '', template: '', mode: '', priority: '5', timeoutMs: '', deadlineAt: '', depends: [] })
@@ -12640,6 +12707,7 @@ window.__ModuleLoader__.load({
         const [nowTick, setNowTick] = ReactRef.useState(0)
         const [orchOpen, setOrchOpen] = ReactRef.useState(false)
         const [orchGoal, setOrchGoal] = ReactRef.useState('')
+        const [orchPick, setOrchPick] = ReactRef.useState({ route: '', reasoning: '' })
         const [contractDraft, setContractDraft] = ReactRef.useState(null)
         const [dragSource, setDragSource] = ReactRef.useState('')
         const [hoverTipTaskId, setHoverTipTaskId] = ReactRef.useState('')
@@ -12792,7 +12860,8 @@ window.__ModuleLoader__.load({
         const ganttNowX = gantt === null ? 0 : gantt.nowX
         const orchRoute = asRecord(metaOrchestrator.model)
         const orchRouteText = asText(orchRoute.provider) === undefined ? '' : translate('board.orchestratorRoute', { provider: asText(orchRoute.provider) ?? '?', model: asText(orchRoute.model) ?? '?', source: asText(orchRoute.source) ?? 'default' })
-        const orchStatusText = translate('board.orchestratorStatus', { status: asText(metaOrchestrator.status) ?? 'unbound' })
+        const orchStatusRaw = asText(metaOrchestrator.status) ?? 'unbound'
+        const orchStatusText = orchStatusRaw === 'error' ? translate('board.orchestratorError') : translate('board.orchestratorStatus', { status: orchStatusRaw })
         const planPathText = ganttLayout(cards, edges, { now: nowMs, zoom: 'compact' }).criticalText
         const planPathLabel = planPathText === '' ? translate('board.criticalPathEmpty') : planPathText
         const planTaskCount = Number(plan.taskCount ?? asArray(plan.taskIds).length) || 0
@@ -12800,11 +12869,13 @@ window.__ModuleLoader__.load({
         const planParallel = Number(plan.maxParallelism ?? planSummary.maxParallelism ?? boardStatus.maxParallelism) || 0
         const planSummaryText = translate('board.planSummary', { tasks: String(planTaskCount), edges: String(planEdgeCount), parallel: String(planParallel), path: planPathLabel })
         const planRisks = asArray(planSummary.risks ?? plan.risks).map(String).filter(Boolean)
+        const planErrorText = asText(metaOrchestrator.lastError) ?? asText(plan.summary) ?? ''
         const planBannerText = planStatus === 'pending' ? translate('board.planPending', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
           : planStatus === 'planning' ? translate('board.planPlanning')
           : planStatus === 'approved' ? translate('board.planApproved', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
           : planStatus === 'auto_started' ? translate('board.planAutoStarted', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
           : planStatus === 'dismissed' ? translate('board.planDismissed')
+          : planStatus === 'failed' ? translate('board.planFailed', { message: planErrorText === '' ? 'unknown' : planErrorText })
           : planStatus
 
         const run = async (key, successKey, invoke) => {
@@ -13023,8 +13094,8 @@ window.__ModuleLoader__.load({
           const done = await run('contract-delete', 'board.contractDeleted', () => callHost(ctx, 'pm/verb', { verb: 'delete', args: { uri: edgeUriOf(selectedEdge) } }))
           if (done === true) { setSelectedEdgeId(''); setContractDraft(null) }
         }
-        const requestPlan = async () => {
-          const goal = orchGoal.trim()
+        const requestPlan = async (goalOverride) => {
+          const goal = String(typeof goalOverride === 'string' ? goalOverride : orchGoal).trim()
           if (goal === '') {
             setNote({ text: translate('board.errorPrefix', { message: translate('board.orchestratorGoal') }), error: true })
             return
@@ -13034,6 +13105,25 @@ window.__ModuleLoader__.load({
         }
         const approvePlan = () => boardAction('approve_plan', {}, 'board.planApprovedMsg')
         const dismissPlan = () => boardAction('dismiss_plan', {}, 'board.planDismissedMsg')
+        // The orchestrator drawer carries its own route picker so a model can be
+        // switched without opening the full settings form.
+        const openOrchestratorDrawer = () => {
+          const override = asRecord(metaOrchestrator.overrideModel)
+          const provider = asText(override.provider) ?? ''
+          const model = asText(override.model) ?? ''
+          setOrchPick({ route: provider !== '' && model !== '' ? `${provider}::${model}` : '', reasoning: asText(override.reasoningEffort) ?? '' })
+          setOrchOpen(true)
+        }
+        const applyOrchestratorModel = () => {
+          const route = String(orchPick.route ?? '')
+          const separator = route.indexOf('::')
+          const provider = separator === -1 ? route : route.slice(0, separator)
+          const model = separator === -1 ? '' : route.slice(separator + 2)
+          const reasoning = String(orchPick.reasoning ?? '').trim()
+          const next = provider !== '' && model !== '' ? { provider, model, ...(reasoning === '' ? {} : { reasoningEffort: reasoning }) } : null
+          setOrchOpen(false)
+          return boardAction('configure', { metaOrchestratorModel: next }, 'board.orchestratorModelSaved')
+        }
         const dropOnGanttRow = async (event, toTaskId) => {
           event?.preventDefault?.()
           let fromTaskId = dragSource
@@ -13843,7 +13933,57 @@ window.__ModuleLoader__.load({
               h('span', { key: 'status', className: 'pmv2-board-chip', 'data-pm-orchestrator-status': status }, orchStatusText),
               h('button', { key: 'x', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-close': '1', 'aria-label': translate('board.orchestratorClose'), onClick: () => setOrchOpen(false) }, '×'),
             ]),
-            orchRouteText === '' ? null : h('div', { key: 'route', className: 'pmv2-board-chip', 'data-pm-orchestrator-route': '1' }, orchRouteText),
+            h('div', { key: 'route', className: 'pmv2-board-chip', 'data-pm-orchestrator-route': '1' }, orchRouteText === '' ? translate('board.orchestratorInherit') : orchRouteText),
+            (() => {
+              const currentRoute = String(orchPick.route ?? '')
+              const routeKnown = modelRoutes.some(route => route.key === currentRoute)
+              const options = [
+                { key: '', label: translate('board.orchestratorInherit') },
+                ...modelRoutes.map(route => ({ key: route.key, label: `${route.label}${route.default ? ' ★' : ''}` })),
+                ...currentRoute !== '' && routeKnown === false
+                  ? [{ key: currentRoute, label: `${currentRoute} · ${translate('board.orchestratorCustom')}` }]
+                  : [],
+              ]
+              const selectedRow = modelRoutes.find(route => route.key === currentRoute)
+              const effortIds = selectedRow === undefined ? [] : selectedRow.efforts
+              const reasoningKnown = String(orchPick.reasoning ?? '') === '' || effortIds.includes(String(orchPick.reasoning ?? ''))
+              const effortOptions = [
+                { key: '', label: translate('board.orchestratorModelDefault') },
+                ...effortIds.map(id => ({ key: id, label: id })),
+                ...reasoningKnown === false ? [{ key: String(orchPick.reasoning ?? ''), label: `${String(orchPick.reasoning ?? '')} · ${translate('board.orchestratorCustom')}` }] : [],
+              ]
+              const quietInput = 'pmv2-board-input'
+              const modelChoice = modelRoutes.length === 0
+                ? h('span', { key: 'empty', className: 'pmv2-board-drawerhint', 'data-pm-orchestrator-catalog-empty': '1' }, translate('board.orchestratorCatalogEmpty'))
+                : field('orchPickModel', translate('board.orchestratorModelId'), h('select', {
+                  key: 'i', className: quietInput, value: currentRoute, style: { width: 220, minWidth: 160 },
+                  'data-pm-orchestrator-model-select': '1', 'aria-label': translate('board.orchestratorPickModel'),
+                  onChange: event => setOrchPick(current => ({ ...current, route: String(event?.target?.value ?? ''), reasoning: '' })),
+                }, options.map(option => h('option', { key: option.key, value: option.key }, option.label))))
+              let effortChoice = null
+              if (modelRoutes.length > 0) {
+                const reasoning = String(orchPick.reasoning ?? '')
+                effortChoice = selectedRow === undefined
+                  ? field('orchPickReasoning', translate('board.orchestratorReasoning'), h('input', {
+                    key: 'i', className: quietInput, type: 'text', value: reasoning, style: { width: 110 },
+                    'data-pm-orchestrator-effort-select': '1', 'aria-label': translate('board.orchestratorReasoning'),
+                    onChange: event => setOrchPick(current => ({ ...current, reasoning: String(event?.target?.value ?? '') })) }))
+                  : field('orchPickReasoning', translate('board.orchestratorReasoning'), h('select', {
+                    key: 'i', className: quietInput, value: reasoning, style: { width: 110 },
+                    'data-pm-orchestrator-effort-select': '1', 'aria-label': translate('board.orchestratorReasoning'),
+                    onChange: event => setOrchPick(current => ({ ...current, reasoning: String(event?.target?.value ?? '') })) },
+                  effortOptions.map(option => h('option', { key: option.key, value: option.key }, option.label))))
+              }
+              return h('div', { key: 'pick', className: 'pmv2-board-formrow', 'data-pm-orchestrator-picker': '1' }, [
+                h('span', { key: 't', className: 'pmv2-board-fieldtitle' }, translate('board.orchestratorModel')),
+                modelChoice,
+                effortChoice,
+                h('button', {
+                  key: 'apply', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary',
+                  'data-pm-orchestrator-model-apply': '1', disabled: busy !== '', onClick: applyOrchestratorModel,
+                }, translate(busy === 'configure' ? 'board.saving' : 'board.save')),
+              ].filter(Boolean))
+            })(),
             bound ? h('div', { key: 'session', className: 'pmv2-board-msg', 'data-pm-orchestrator-session': sessionId }, `${translate('board.orchestratorSession')}: ${sessionId}`) : h('p', { key: 'unbound', className: 'pmv2-board-msg', 'data-pm-orchestrator-unbound': '1' }, translate('board.orchestratorUnbound')),
             lastGoal === '' ? null : h('div', { key: 'lastgoal', className: 'pmv2-board-msg', 'data-pm-orchestrator-last-goal': '1' }, `${translate('board.orchestratorGoal')}: ${lastGoal}`),
             lastError === '' ? null : h('p', { key: 'err', className: 'pmv2-board-msg pmv2-board-msg--error', 'data-pm-orchestrator-error': '1', role: 'alert' }, lastError),
@@ -13861,6 +14001,7 @@ window.__ModuleLoader__.load({
               planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
                 ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-orchestrator-plan-summary': '1' }, planSummaryText)
                 : null,
+              planStatus === 'failed' ? h('button', { key: 'retry', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-plan-retry': '1', disabled: busy !== '', onClick: () => requestPlan(lastGoal) }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : 'board.planRetry')) : null,
               planRisks.length === 0 ? null : h('span', { key: 'risks', 'data-pm-orchestrator-plan-risks': '1' }, `${translate('board.planRisks')}: ${planRisks.join(' · ')}`),
             ].filter(Boolean)),
             h('div', { key: 'events-head', className: 'pmv2-board-msg' }, translate('board.orchestratorEvents')),
@@ -14025,6 +14166,7 @@ window.__ModuleLoader__.load({
           planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
             ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-board-plan-summary': '1' }, planSummaryText)
             : null,
+          planStatus === 'failed' ? h('button', { key: 'retry', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-plan-retry': '1', disabled: busy !== '', onClick: () => requestPlan(asText(metaOrchestrator.lastGoal) ?? '') }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : 'board.planRetry')) : null,
           planStatus === 'pending' ? h('button', { key: 'dismiss', type: 'button', className: 'pmv2-board-btn', 'data-pm-board-dismiss': '1', disabled: busy !== '', onClick: dismissPlan }, translate(busy === 'dismiss_plan' ? 'board.dismissing' : 'board.dismiss')) : null,
           planStatus === 'pending' ? h('button', { key: 'approve', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-approve': '1', disabled: busy !== '', onClick: approvePlan }, translate(busy === 'approve_plan' ? 'board.approving' : 'board.approve')) : null,
           planRisks.length === 0 ? null : h('span', { key: 'risks', className: 'pmv2-board-msg', 'data-pm-board-plan-risks': '1' }, `${translate('board.planRisks')}: ${planRisks.join(' · ')}`),
@@ -14087,7 +14229,7 @@ window.__ModuleLoader__.load({
             ]),
             h('div', { key: 'right', className: 'pmv2-board-headright' }, [
               h('button', { key: 'new', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--cta', 'data-pm-board-new': '1', disabled: busy !== '', onClick: () => { setFormOpen(open => !open); setSettingsOpen(false); setBudgetOpen(false); setOrchOpen(false) } }, `+ ${translate('board.newTask')}`),
-              h('button', { key: 'orch', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-open': '1', 'aria-pressed': orchOpen ? 'true' : 'false', disabled: busy !== '', onClick: () => { setOrchOpen(open => !open); setSelectedEdgeId(''); setContractDraft(null); setBudgetOpen(false); setSettingsOpen(false); setFormOpen(false) } }, translate('board.orchestratorOpen')),
+              h('button', { key: 'orch', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-open': '1', 'aria-pressed': orchOpen ? 'true' : 'false', disabled: busy !== '', onClick: () => { if (orchOpen) setOrchOpen(false); else openOrchestratorDrawer(); setSelectedEdgeId(''); setContractDraft(null); setBudgetOpen(false); setSettingsOpen(false); setFormOpen(false) } }, translate('board.orchestratorOpen')),
               paused === true || emergencyStopped === true
                 ? h('button', { key: 'resume', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--success', 'data-pm-board-resume': '1', disabled: busy !== '', onClick: () => { boardAction('resume_all', {}, 'board.resumed') } }, translate('board.resumeAll'))
                 : showPause
@@ -14179,12 +14321,66 @@ window.__ModuleLoader__.load({
                 translate('board.pauseOnTimeout'),
               ]),
             ]),
-            h('div', { key: 'orch-model', className: 'pmv2-board-formrow', 'data-pm-board-settings-orchestrator': '1' }, [
-              h('span', { key: 'title', className: 'pmv2-board-fieldtitle' }, translate('board.orchestratorModel')),
-              field('metaProvider', translate('board.orchestratorProvider'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.metaProvider, placeholder: translate('board.orchestratorInherit'), style: { width: 140 }, 'data-pm-board-input': 'metaProvider', onChange: event => setSettings(current => ({ ...current, metaProvider: String(event?.target?.value ?? '') })) })),
-              field('metaModel', translate('board.orchestratorModelId'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.metaModel, placeholder: translate('board.orchestratorInherit'), style: { width: 180 }, 'data-pm-board-input': 'metaModel', onChange: event => setSettings(current => ({ ...current, metaModel: String(event?.target?.value ?? '') })) })),
-              field('metaReasoning', translate('board.orchestratorReasoning'), h('input', { key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.metaReasoning, style: { width: 120 }, 'data-pm-board-input': 'metaReasoning', onChange: event => setSettings(current => ({ ...current, metaReasoning: String(event?.target?.value ?? '') })) })),
-            ]),
+            (() => {
+              const currentRoute = settings.metaProvider !== '' && settings.metaModel !== ''
+                ? `${settings.metaProvider}::${settings.metaModel}`
+                : ''
+              // A hand-written route from an older build stays visible as a
+              // custom option so saving it does not silently drop the override.
+              const routeKnown = modelRoutes.some(route => route.key === currentRoute)
+              const options = [
+                { key: '', label: translate('board.orchestratorInherit') },
+                ...modelRoutes.map(route => ({ key: route.key, label: `${route.label}${route.default ? ' ★' : ''}` })),
+                ...currentRoute !== '' && routeKnown === false
+                  ? [{ key: currentRoute, label: `${currentRoute} · ${translate('board.orchestratorCustom')}` }]
+                  : [],
+              ]
+              const selectedRow = modelRoutes.find(route => route.key === currentRoute)
+              const effortIds = selectedRow === undefined ? [] : selectedRow.efforts
+              const reasoningKnown = settings.metaReasoning === '' || effortIds.includes(settings.metaReasoning)
+              const effortOptions = [
+                { key: '', label: translate('board.orchestratorModelDefault') },
+                ...effortIds.map(id => ({ key: id, label: id })),
+                ...reasoningKnown === false ? [{ key: settings.metaReasoning, label: `${settings.metaReasoning} · ${translate('board.orchestratorCustom')}` }] : [],
+              ]
+              return h('div', { key: 'orch-model', className: 'pmv2-board-formrow', 'data-pm-board-settings-orchestrator': '1' }, [
+                h('span', { key: 'title', className: 'pmv2-board-fieldtitle' }, translate('board.orchestratorModel')),
+                modelRoutes.length === 0
+                  ? h('span', { key: 'empty', className: 'pmv2-board-drawerhint', 'data-pm-orchestrator-catalog-empty': '1' }, translate('board.orchestratorCatalogEmpty'))
+                  : field('metaModel', translate('board.orchestratorModelId'), h('select', {
+                    key: 'input', className: 'pmv2-board-input', value: currentRoute, style: { width: 260, minWidth: 180 },
+                    'data-pm-board-input': 'metaModel', 'data-pm-orchestrator-model-picker': '1',
+                    'aria-label': translate('board.orchestratorPickModel'),
+                    onChange: event => {
+                      const value = String(event?.target?.value ?? '')
+                      if (value === '') {
+                        setSettings(current => ({ ...current, metaProvider: '', metaModel: '', metaReasoning: '' }))
+                        return
+                      }
+                      const separator = value.indexOf('::')
+                      const provider = separator === -1 ? value : value.slice(0, separator)
+                      const model = separator === -1 ? '' : value.slice(separator + 2)
+                      setSettings(current => ({ ...current, metaProvider: provider, metaModel: model, metaReasoning: '' }))
+                    },
+                  }, options.map(option => h('option', { key: option.key, value: option.key }, option.label)))),
+                selectedRow === undefined
+                  // Custom routes are not in the catalog, so their effort has no
+                  // known list; keep it free-form instead of dropping the field.
+                  ? field('metaReasoning', translate('board.orchestratorReasoning'), h('input', {
+                    key: 'input', className: 'pmv2-board-input', type: 'text', value: settings.metaReasoning, style: { width: 130 },
+                    placeholder: translate('board.orchestratorModelDefault'),
+                    'data-pm-board-input': 'metaReasoning', 'data-pm-orchestrator-effort-picker': '1',
+                    'aria-label': translate('board.orchestratorReasoning'),
+                    onChange: event => setSettings(current => ({ ...current, metaReasoning: String(event?.target?.value ?? '') })),
+                  }))
+                  : field('metaReasoning', translate('board.orchestratorReasoning'), h('select', {
+                    key: 'input', className: 'pmv2-board-input', value: settings.metaReasoning, style: { width: 130 },
+                    'data-pm-board-input': 'metaReasoning', 'data-pm-orchestrator-effort-picker': '1',
+                    'aria-label': translate('board.orchestratorReasoning'),
+                    onChange: event => setSettings(current => ({ ...current, metaReasoning: String(event?.target?.value ?? '') })),
+                  }, effortOptions.map(option => h('option', { key: option.key, value: option.key }, option.label)))),
+              ].filter(Boolean))
+            })(),
             h('div', { key: 'actions', className: 'pmv2-board-toolbar' }, [
               h('button', { key: 'save', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-save': '1', disabled: busy !== '', onClick: () => { saveSettings() } }, translate(busy === 'configure' ? 'board.saving' : 'board.save')),
               h('button', { key: 'cancel', type: 'button', className: 'pmv2-board-btn', disabled: busy !== '', onClick: () => setSettingsOpen(false) }, translate('board.cancel')),
