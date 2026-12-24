@@ -31,6 +31,7 @@
     "packages/*"
   ],
   "scripts": {
+    "start": "node packages/host/standalone.js",
     "test": "node scripts/run-tests.mjs",
     "test:conformance": "node tests/pm.conformance.mjs"
   },

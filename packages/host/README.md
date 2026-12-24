@@ -212,6 +212,19 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 就绪判定**忽略未激活的不健康对象**——只有已激活（`ready` / `busy`）的对象才计入 `reasons`，避免退休中的插件或停用中的会话把整条总线判死。
 
+## 独立运行
+
+不启动 DeepSeek Harness 时，在仓库根目录执行：
+
+```bash
+pnpm install
+node packages/host/standalone.js
+```
+
+默认地址 `http://127.0.0.1:3091/`。同一进程提供面板、`/pm` 只读 HTTP/SSE、`/pm-rpc` 写通道，以及回环 Console。`--host` / `--port` / `--console-port`（或 `ONTOS_HOST` / `ONTOS_PORT` / `ONTOS_CONSOLE_PORT`）可改监听地址。非回环绑定不会把浏览器当成 owner，面板写操作会得到 401。
+
+独立模式仍走同一套 `createBus()`：YAML 从本包的 `yaml` 依赖解析；状态目录仍是 `$DSH_HOME/ontos`。当前工作目录会作为本地 workspace 出现在任务板上。需要 DSH 服务的 Provider 不会让进程崩溃：列表为空，动作返回 `NOT_SUPPORTED`。DSH 插件入口 `apply()` 不变。
+
 ## 怎么用
 
 - 发现：`pm(verb:"list")`；了解一类对象：`pm(verb:"describe", kind:"dsh/tool")`；了解一个对象：`pm(verb:"describe", uri:"pm://dsh/tool/bash")`。
@@ -271,10 +284,10 @@ profile 级配置文件 `$DSH_HOME/ontos/model-routing.json`（示例见 `exampl
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **21 套、1598 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **22 套、1611 项检查**。一键运行：
 
 ```bash
-node scripts/run-tests.mjs            # 21 套全跑，逐套打印一行摘要
+node scripts/run-tests.mjs            # 22 套全跑，逐套打印一行摘要
 node tests/pm.conformance.mjs         # 单套
 ```
 
@@ -298,6 +311,7 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
 | `pm.workspace-board.test.mjs` | 60/60 | 任务板/任务卡/依赖边对象与动作、DAG 依赖与环拒绝、交付契约同步/锁定、Git 工作树隔离与合并冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡与元编排历史会话排除（B59 长 prompt 清洗标题/存量、activeMemberCount）、持久化，以及 Phase 2 元编排计划/模型覆盖/预算/事件回流、Gantt 指标与契约同步、Phase 2.1 时间约束（timePolicy 继承/校验、EDF、截止闸门、看门狗超时暂停与事件去重、resume_all 拒绝/恢复、时间风险） |
 | `pm.site.test.mjs` | 30/30 | S03 落地页（`site/`）：token 契约与对比度、Hero/容器/区段节奏、单一 CTA、圆角/成立材质、动效、焦点环、禁用装饰、语义与锚点、5 泳道与代码 Tab、风险矩阵、证据数字、DESIGN.md 一致性 |
+| `pm.standalone.test.mjs` | 13/13 | 独立进程：面板页、React 静态资源、`/pm` 与 `/pm-rpc`、Pack YAML 校验、打包技能、DSH 工具面降级、Console 回环 |
 | `pm.smoke.mjs` / `ontos-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 
 ## 限制

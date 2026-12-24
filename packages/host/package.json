@@ -16,12 +16,15 @@
   "type": "module",
   "exports": {
     ".": "./index.js",
+    "./standalone": "./standalone.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "standalone.js",
+    "standalone-panel.js",
     "client.js",
     "src",
     "mcp-tools.json",
@@ -45,6 +48,9 @@
     }
   },
   "dependencies": {
-    "@ontos/core": "link:../../../ontos-core"
+    "@ontos/core": "link:../../../ontos-core",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "yaml": "^2.9.1"
   }
 }

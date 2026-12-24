@@ -7,8 +7,8 @@
 <p align="center"><strong>Precision control for every system.</strong></p>
 
 <p align="center">
-  <a href="./tests"><img src="https://img.shields.io/badge/tests-21%2F21%20passing-brightgreen" alt="tests"></a>
-  <a href="./tests"><img src="https://img.shields.io/badge/checks-1598-brightgreen" alt="checks"></a>
+  <a href="./tests"><img src="https://img.shields.io/badge/tests-22%20suites-brightgreen" alt="tests"></a>
+  <a href="./tests"><img src="https://img.shields.io/badge/checks-1611-brightgreen" alt="checks"></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/node-%3E%3D22-339933" alt="node"></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/runtime%20deps-0-blue" alt="runtime dependencies"></a>
 </p>
@@ -45,12 +45,25 @@ Matter 对象（pm://...） → Hub / Providers → 策略层 → pm 工具 / MC
 
 ## 快速开始
 
-要求 Node.js >= 22，无外部运行时依赖。
+要求 Node.js >= 22。`@ontos/core` 无运行时依赖；独立宿主使用 `yaml`、`react` 与 `react-dom` 提供 Pack 解析和面板渲染。DSH 插件路径仍由 Harness 提供 YAML 与浏览器运行时。
 
 ```bash
 pnpm install --offline        # 或 npm install
 node scripts/run-tests.mjs
 ```
+
+独立运行（不启动 DeepSeek Harness）：
+
+```bash
+pnpm install
+node packages/host/standalone.js
+# 或: pnpm start
+# 可选: --host 127.0.0.1 --port 3091 --console-port 3081
+```
+
+进程默认只监听 `127.0.0.1:3091`。浏览器打开 `http://127.0.0.1:3091/` 使用现有面板；只读 HTTP 在 `/pm/*`，写操作走同源 `POST /pm-rpc/*`。`pmctl` 仍打回环 Console（默认 `3081`，令牌在 `$DSH_HOME/ontos/console.token`，未设置 `DSH_HOME` 时回退 `~/.dsh`）。
+
+独立模式会注入本仓库的 `yaml` 解析器，并挂上不依赖 DSH 的对象：Hub、Pack、注册表、执行账本、监控、UI 控件、任务板与管道的本地状态，以及打包的 `ontos` 技能。当前工作目录会登记为一个本地 workspace，这样任务板可以打开；启动任务仍需要 Harness。工具、会话、Agent、任务、文件、审批等 DSH 服务投影保持为空；对这些对象的调用返回 `NOT_FOUND` 或 `NOT_SUPPORTED`，进程本身继续运行。任务卡可以创建，但 `start` / 招募仍需要 Harness 的 session controller。
 
 安装到 DSH：将 `packages/host` 以 `link:` 方式加入 Web profile 的依赖：
 
@@ -86,12 +99,12 @@ node scripts/run-tests.mjs
 ## 测试
 
 ```bash
-node scripts/run-tests.mjs                 # 全部 21 个套件
+node scripts/run-tests.mjs                 # 全部 22 个套件
 node tests/pm.workspace-board.test.mjs     # 单个套件
 node tests/pm.conformance.mjs
 ```
 
-当前基线：**21/21 套件通过，1598 项检查**（conformance 79、client 591、controls 75、registry 69、pipeline 292、pack 65、console 57、lanes 50、observe 55、executions 37、mcp 27、monitor 29、workspace-board 60、site 30 等）。测试矩阵与已知限制见 [docs/pipeline-delivery.md](./docs/pipeline-delivery.md) 与 [ARCHITECTURE.md](./packages/host/ARCHITECTURE.md)。
+当前基线：**22 套件，1611 项检查**（conformance 79、client 620、controls 75、registry 69、pipeline 292、pack 65、console 57、lanes 50、observe 55、executions 37、mcp 27、monitor 29、workspace-board 66、standalone 13、site 30 等）。冒烟套件仍指向本机 DSH 安装路径。测试矩阵与已知限制见 [docs/pipeline-delivery.md](./docs/pipeline-delivery.md) 与 [ARCHITECTURE.md](./packages/host/ARCHITECTURE.md)。
 
 ## 贡献
 
@@ -103,7 +116,7 @@ node tests/pm.conformance.mjs
 
 ## 状态
 
-- 21/21 离线套件全绿，1598 项检查通过；已在 DSH Web profile 下完成真实浏览器与鉴权通道验证。
+- 离线套件覆盖协议、面板、管道、任务板与独立运行；已在 DSH Web profile 下完成真实浏览器与鉴权通道验证。
 - 已知限制见 [packages/host/ARCHITECTURE.md](./packages/host/ARCHITECTURE.md) §12。
 
 ## License
