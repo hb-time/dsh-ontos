@@ -9,7 +9,7 @@ importers:
   .:
     devDependencies:
       '@ontos/core':
-        specifier: link:/opt/dsh/Basic/ontos-core
+        specifier: link:../ontos-core
         version: link:../ontos-core
 
   packages/console: {}
@@ -17,5 +17,5 @@ importers:
   packages/host:
     dependencies:
       '@ontos/core':
-        specifier: link:/opt/dsh/Basic/ontos-core
+        specifier: link:../../../ontos-core
         version: link:../../../ontos-core
