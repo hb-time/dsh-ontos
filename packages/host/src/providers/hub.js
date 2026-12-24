@@ -21,6 +21,22 @@ const ACTIONS = {
   telemetry: { risk: 'R0', returns: 'result', compensate: 'none' },
   mcp_tools: { risk: 'R0', returns: 'result', compensate: 'none' },
   sync_profile: { risk: 'R0', returns: 'result', compensate: 'none' },
+  schedule: { risk: 'R2', returns: 'result', compensate: 'none' },
+  collect: { risk: 'R0', returns: 'result', compensate: 'none' },
+}
+
+function serviceOf(ctx, name) {
+  try { return typeof ctx?.get === 'function' ? ctx.get(name) : ctx?.[name] } catch { return undefined }
+}
+
+function promptOf(args) {
+  return typeof args?.prompt === 'string' ? args.prompt.trim() : (typeof args?.text === 'string' ? args.text.trim() : '')
+}
+
+function workspaceOf(args) {
+  if (typeof args?.workspace === 'string' && args.workspace.trim().length > 0) return args.workspace.trim()
+  if (typeof args?.cwd === 'string' && args.cwd.trim().length > 0) return args.cwd.trim()
+  return undefined
 }
 
 export function hubProvider(ctx, hub) {
@@ -74,6 +90,8 @@ export function hubProvider(ctx, hub) {
       telemetry: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
       mcp_tools: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
       sync_profile: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result' },
+      schedule: { risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
+      collect: { risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none' },
     },
     list() { return [self()] },
     get() { return self() },
@@ -90,12 +108,33 @@ export function hubProvider(ctx, hub) {
           telemetry: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], args: { flush: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           mcp_tools: { bindingExempt: true, risk: 'R0', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
           sync_profile: { risk: 'R0', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none', description: 'Force one provider reconcile and report per-provider durations, to diagnose action latency' },
+          schedule: {
+            risk: 'R2', idempotent: false, allowedIn: ['ready'], returns: 'result', compensate: 'none',
+            args: {
+              prompt: { type: 'string', required: true, description: 'Task text sent to DSH.' },
+              workspace: { type: 'string', description: 'Workspace directory; defaults to the process cwd.' },
+              cwd: { type: 'string', description: 'Alias of workspace.' },
+              wait: { type: 'bool', description: 'Wait until the DSH run finishes before returning.' },
+              sessionId: { type: 'string', description: 'Resume a persisted headless session.' },
+            },
+            description: 'Start a DSH session/job with a prompt and workspace. Standalone uses `dsh --profile headless`; the plugin path uses the in-process session controller.',
+          },
+          collect: {
+            risk: 'R0', idempotent: true, allowedIn: ['ready'], returns: 'result', compensate: 'none',
+            args: {
+              jobId: { type: 'string' },
+              sessionId: { type: 'string' },
+              wait: { type: 'bool', description: 'Wait until the scheduled run settles.' },
+            },
+            description: 'Read status and the collected result of a scheduled DSH run.',
+          },
         },
         lifecycle: { states: ['ready'] },
         examples: [
           { verb: 'invoke', uri: m.uri, action: 'capture', args: {} },
           { verb: 'invoke', uri: m.uri, action: 'set_binding', args: { mode: 'shadow' } },
           { verb: 'invoke', uri: m.uri, action: 'sync_profile', args: {} },
+          { verb: 'invoke', uri: m.uri, action: 'schedule', args: { prompt: 'summarize this workspace', workspace: '.' } },
         ],
       }
     },
@@ -143,6 +182,71 @@ export function hubProvider(ctx, hub) {
       async mcp_tools(hub) {
         if (hub.mcp === undefined) return fail('NOT_SUPPORTED', 'MCP projection is not mounted')
         return ok({ tools: hub.mcp.listTools() })
+      },
+      async schedule(hub, m, args = {}) {
+        const prompt = promptOf(args)
+        if (prompt.length === 0) return fail('INVALID_ARGUMENT', 'schedule requires a non-empty prompt')
+        const workspace = workspaceOf(args)
+        const scheduler = serviceOf(ctx, 'dshScheduler')
+        if (scheduler !== undefined) {
+          if (scheduler.available !== true) {
+            return fail('NOT_SUPPORTED', scheduler.availability?.().message ?? 'DSH binary is not available')
+          }
+          try {
+            const started = await scheduler.start({
+              prompt,
+              cwd: workspace,
+              wait: args?.wait === true,
+              sessionId: typeof args?.sessionId === 'string' ? args.sessionId : undefined,
+            })
+            return ok({ ...started, scheduler: 'dsh-headless' }, { uri: m.uri })
+          } catch (error) {
+            const code = error?.code === 'INVALID_ARGUMENT' ? 'INVALID_ARGUMENT' : 'PRECONDITION_FAILED'
+            return fail(code, String(error?.message ?? error), { retryable: code !== 'INVALID_ARGUMENT' })
+          }
+        }
+        const controller = serviceOf(ctx, 'sessionController') ?? serviceOf(ctx, 'sessions')
+        if (controller === undefined || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
+          return fail('NOT_SUPPORTED', 'DSH session controller is not mounted and the DSH CLI scheduler is unavailable')
+        }
+        try {
+          const created = await controller.create(workspace === undefined ? {} : { cwd: workspace })
+          const sessionId = created?.sessionId ?? created?.id
+          if (typeof sessionId !== 'string' || sessionId.length === 0) {
+            return fail('PRECONDITION_FAILED', 'session creation returned no session id')
+          }
+          await controller.prompt({
+            requestId: `schedule-${Date.now()}`,
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: prompt }],
+          }, new AbortController().signal)
+          return ok({ sessionId, cwd: workspace ?? null, status: 'running', scheduler: 'dsh-plugin' }, { uri: m.uri })
+        } catch (error) {
+          return fail('PRECONDITION_FAILED', String(error?.message ?? error), { retryable: true })
+        }
+      },
+      async collect(hub, m, args = {}) {
+        const scheduler = serviceOf(ctx, 'dshScheduler')
+        if (scheduler !== undefined) {
+          const collected = args?.wait === true
+            ? await scheduler.collectWait({ jobId: args?.jobId, sessionId: args?.sessionId, wait: true })
+            : scheduler.collect({ jobId: args?.jobId, sessionId: args?.sessionId })
+          if (collected === undefined) return fail('NOT_FOUND', 'no scheduled DSH run matches that jobId or sessionId')
+          return ok(collected, { uri: m.uri })
+        }
+        const sessionId = typeof args?.sessionId === 'string' ? args.sessionId.trim() : ''
+        if (sessionId.length === 0) return fail('INVALID_ARGUMENT', 'collect requires sessionId when the CLI scheduler is not mounted')
+        try { await hub.sync({}, { force: true }) } catch { /* observation is best effort */ }
+        const session = hub.store.get(`pm://dsh/session/${sessionId}`)
+        if (session === undefined) return fail('NOT_FOUND', `session "${sessionId}" is not present`)
+        return ok({
+          sessionId,
+          status: session.status?.live === true ? 'running' : 'completed',
+          result: null,
+          scheduler: 'dsh-plugin',
+          session: session.status,
+        }, { uri: m.uri })
       },
     },
   }

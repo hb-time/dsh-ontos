@@ -1,14 +1,17 @@
 /**
  * Minimal Cordis-shaped context for the standalone host process.
  *
- * DeepSeek Harness services stay absent on purpose. Providers that need those
- * services already degrade to empty listings or `NOT_SUPPORTED`. The bundled
- * ontos skill is served locally because it does not need the Harness catalog.
+ * In-process Harness services stay absent. When the DSH CLI is available the
+ * context mounts a headless scheduler so task start and hub `schedule` can
+ * launch, follow, and collect a DSH run. The bundled ontos skill is served
+ * locally because it does not need the Harness catalog.
  */
 
 import { readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { mountDshScheduler } from './dsh-scheduler.js'
 
 const SKILL_NAME = 'ontos'
 const SKILL_DIRECTORY = resolve(fileURLToPath(new URL('../skills/ontos/', import.meta.url)))
@@ -50,19 +53,29 @@ export function createBundledSkills() {
 }
 
 /**
- * @param {{ webServer: object }} services
+ * @param {{ webServer: object, dshScheduler?: object, sessionController?: object }} services
  */
 export function createStandaloneContext(services = {}) {
   const skills = services.skills ?? createBundledSkills()
   const workspaceRegistry = services.workspaceRegistry ?? createLocalWorkspaceRegistry(services)
+  // A caller that already mounted an in-process session controller keeps it.
+  // Otherwise standalone schedules DSH through the CLI when the binary exists.
+  const scheduler = services.dshScheduler
+    ?? (services.sessionController === undefined ? mountDshScheduler({ env: services.env }) : undefined)
   const table = {
     webServer: services.webServer,
     skills,
     workspaceRegistry,
+    ...scheduler?.services ?? {},
+    ...services.sessionController === undefined ? {} : { sessionController: services.sessionController },
+    ...services.sessions === undefined ? {} : { sessions: services.sessions },
+    ...services.jobs === undefined ? {} : { jobs: services.jobs },
   }
   const disposers = []
+  if (typeof scheduler?.dispose === 'function') disposers.push(() => scheduler.dispose())
   return {
     skills,
+    scheduler,
     get(name) { return table[name] },
     effect(fn) {
       const dispose = typeof fn === 'function' ? fn() : undefined

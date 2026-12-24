@@ -75,7 +75,9 @@ export async function startStandalone(options = {}) {
       `http              ${runtime.url}/pm/status`,
       `rpc               ${runtime.url}/pm-rpc`,
       consoleEndpoint?.url === undefined ? 'console           (not listening)' : `console           ${consoleEndpoint.url}`,
-      'DSH-only kinds (tools, sessions, agents, jobs, fs, …) stay empty or return NOT_SUPPORTED.',
+      ctx.scheduler?.available === true
+        ? 'DSH scheduler     headless CLI (task start / hub schedule)'
+        : 'DSH scheduler     unavailable (DSH binary missing; start/schedule fail clearly)',
     ]
     console.log(lines.join('\n'))
   }

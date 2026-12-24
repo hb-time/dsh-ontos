@@ -7,8 +7,8 @@
 <p align="center"><strong>Precision control for every system.</strong></p>
 
 <p align="center">
-  <a href="./tests"><img src="https://img.shields.io/badge/tests-22%20suites-brightgreen" alt="tests"></a>
-  <a href="./tests"><img src="https://img.shields.io/badge/checks-1611-brightgreen" alt="checks"></a>
+  <a href="./tests"><img src="https://img.shields.io/badge/tests-23%20suites-brightgreen" alt="tests"></a>
+  <a href="./tests"><img src="https://img.shields.io/badge/checks-1623-brightgreen" alt="checks"></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/node-%3E%3D22-339933" alt="node"></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/runtime%20deps-0-blue" alt="runtime dependencies"></a>
 </p>
@@ -63,7 +63,7 @@ node packages/host/standalone.js
 
 进程默认只监听 `127.0.0.1:3091`。浏览器打开 `http://127.0.0.1:3091/` 使用现有面板；只读 HTTP 在 `/pm/*`，写操作走同源 `POST /pm-rpc/*`。`pmctl` 仍打回环 Console（默认 `3081`，令牌在 `$DSH_HOME/ontos/console.token`，未设置 `DSH_HOME` 时回退 `~/.dsh`）。
 
-独立模式会注入本仓库的 `yaml` 解析器，并挂上不依赖 DSH 的对象：Hub、Pack、注册表、执行账本、监控、UI 控件、任务板与管道的本地状态，以及打包的 `ontos` 技能。当前工作目录会登记为一个本地 workspace，这样任务板可以打开；启动任务仍需要 Harness。工具、会话、Agent、任务、文件、审批等 DSH 服务投影保持为空；对这些对象的调用返回 `NOT_FOUND` 或 `NOT_SUPPORTED`，进程本身继续运行。任务卡可以创建，但 `start` / 招募仍需要 Harness 的 session controller。
+独立模式会注入本仓库的 `yaml` 解析器，并挂上不依赖 DSH 的对象：Hub、Pack、注册表、执行账本、监控、UI 控件、任务板与管道的本地状态，以及打包的 `ontos` 技能。当前工作目录会登记为一个本地 workspace。若本机有 DSH CLI，任务卡 `start` 和 Hub `schedule` 会通过 `dsh --profile headless` 启动一次运行，随后可用 `collect` 取回结果；找不到 `dsh` 时这两步返回明确的 `NOT_SUPPORTED`。工具、Agent、文件、审批等进程内 DSH 服务投影仍为空。五阶段招募仍需要 Harness 的 session controller。调度步骤见 [docs/dsh-schedule.md](./docs/dsh-schedule.md)。
 
 安装到 DSH：将 `packages/host` 以 `link:` 方式加入 Web profile 的依赖：
 
@@ -88,6 +88,7 @@ node packages/host/standalone.js
 | [docs/features.md](./docs/features.md) | 完整能力清单与实现要点 |
 | [docs/pipeline-lanes.md](./docs/pipeline-lanes.md) | 五阶段信息管道、对象契约与面板主界面 |
 | [docs/workspace-board.md](./docs/workspace-board.md) | 工作区并行任务板：DAG、工作树隔离、合并闸门、预算与时间约束 |
+| [docs/dsh-schedule.md](./docs/dsh-schedule.md) | 通过 ontos 启动、跟踪并收取 DSH 会话/任务 |
 | [docs/pipeline-delivery.md](./docs/pipeline-delivery.md) | 交付对照表、验证证据与已知限制 |
 | [docs/observability-audit.md](./docs/observability-audit.md) | 可观测性审计与差距 |
 | [packages/host/ARCHITECTURE.md](./packages/host/ARCHITECTURE.md) | 分层、数据流、安全模型、测试矩阵与扩展点 |
@@ -99,12 +100,12 @@ node packages/host/standalone.js
 ## 测试
 
 ```bash
-node scripts/run-tests.mjs                 # 全部 22 个套件
+node scripts/run-tests.mjs                 # 全部 23 个套件
 node tests/pm.workspace-board.test.mjs     # 单个套件
 node tests/pm.conformance.mjs
 ```
 
-当前基线：**22 套件，1611 项检查**（conformance 79、client 620、controls 75、registry 69、pipeline 292、pack 65、console 57、lanes 50、observe 55、executions 37、mcp 27、monitor 29、workspace-board 66、standalone 13、site 30 等）。冒烟套件仍指向本机 DSH 安装路径。测试矩阵与已知限制见 [docs/pipeline-delivery.md](./docs/pipeline-delivery.md) 与 [ARCHITECTURE.md](./packages/host/ARCHITECTURE.md)。
+当前基线：**23 套件，1623 项检查**（conformance 79、client 620、controls 75、registry 69、pipeline 292、pack 65、console 57、lanes 50、observe 55、executions 37、mcp 27、monitor 29、workspace-board 66、standalone 13、schedule 12、site 30 等）。冒烟套件仍指向本机 DSH 安装路径。测试矩阵与已知限制见 [docs/pipeline-delivery.md](./docs/pipeline-delivery.md) 与 [ARCHITECTURE.md](./packages/host/ARCHITECTURE.md)。
 
 ## 贡献
 

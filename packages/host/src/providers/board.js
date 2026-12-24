@@ -508,6 +508,7 @@ export function createBoardProviders(ctx, options = {}) {
   // (a stale undefined here silently breaks launch / request_plan / model policy).
   const registryOf = () => service('workspaceRegistry')
   const controllerOf = () => service('sessionController') ?? service('sessions')
+  const schedulerOf = () => service('dshScheduler')
   const sessionsOf = () => service('sessions')
   const agentsOf = () => service('agents')
   const modelRouting = normalizeModelRouting(options.modelRouting)
@@ -799,6 +800,10 @@ export function createBoardProviders(ctx, options = {}) {
       return task.queued === true && deps.allDone ? 'ready_queued' : 'backlog'
     }
     if (task.starting === true) return 'running'
+    if (task.scheduler === 'dsh-headless') {
+      if (task.runStatus === 'completed' || task.runStatus === 'failed' || task.runStatus === 'killed') return 'human_review'
+      return 'running'
+    }
     if (!isRecord(pipe)) return 'running'
     if (pipe.paused === true) return 'human_review'
     if (pipe.validation?.verdict === 'pass') return 'human_review'
@@ -831,7 +836,11 @@ export function createBoardProviders(ctx, options = {}) {
       queueReason: task.queueReason ?? null,
       sessionId: task.sessionId ?? null,
       rootSessionId: task.legacy === true ? task.rootSessionId : task.sessionId ?? null,
-      pipelineUri: task.sessionId ? makeUri('pipeline', task.sessionId) : null,
+      pipelineUri: task.sessionId && task.scheduler !== 'dsh-headless' ? makeUri('pipeline', task.sessionId) : null,
+      scheduler: task.scheduler ?? null,
+      jobId: task.jobId ?? null,
+      runStatus: task.runStatus ?? null,
+      result: task.result ?? null,
       priority: intOf(task.priority, 0),
       createdBy: task.createdBy ?? 'human',
       estimate: Number(task.estimate) || 0,
@@ -1275,13 +1284,62 @@ export function createBoardProviders(ctx, options = {}) {
       persist()
     }
 
+    const cwd = worktree.mode === 'worktree' ? worktree.path : workspace.path
+    const scheduler = schedulerOf()
+    if (scheduler !== undefined) {
+      if (scheduler.available !== true) {
+        task.starting = false
+        const warnings = await cleanupWorktree(task, { deleteBranch: true })
+        persist()
+        return {
+          kind: 'failed',
+          taskId: task.taskId,
+          code: 'NOT_SUPPORTED',
+          message: scheduler.availability?.().message ?? 'DSH binary is not available',
+          warnings,
+        }
+      }
+      if (typeof cwd !== 'string' || cwd === '') {
+        task.starting = false
+        await cleanupWorktree(task, { deleteBranch: true })
+        persist()
+        return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: 'workspace path is unavailable for the task session' }
+      }
+      let started
+      try {
+        started = await scheduler.start({
+          prompt: task.goal || task.title,
+          cwd,
+          taskId: task.taskId,
+          label: task.title,
+        })
+      } catch (error) {
+        task.starting = false
+        task.worktree = undefined
+        const warnings = await cleanupWorktree({ worktree }, { deleteBranch: true })
+        persist()
+        return { kind: 'failed', taskId: task.taskId, code: error?.code === 'INVALID_ARGUMENT' ? 'INVALID_ARGUMENT' : 'PRECONDITION_FAILED', message: `DSH schedule failed: ${String(error?.message ?? error)}`, warnings }
+      }
+      task.sessionId = started.sessionId
+      task.jobId = started.jobId
+      task.scheduler = 'dsh-headless'
+      task.runStatus = started.status
+      task.result = started.result ?? null
+      task.starting = false
+      task.startedAt = nowIso()
+      task.queued = false
+      task.queueReason = null
+      task.launched = true
+      touchTask(task)
+      persist()
+      return { kind: 'started', taskId: task.taskId, sessionId: started.sessionId, jobId: started.jobId, worktree, launched: true, scheduler: 'dsh-headless', warnings: [] }
+    }
     if (typeof controllerOf()?.create !== 'function') {
       task.starting = false
       const warnings = await cleanupWorktree(task, { deleteBranch: true })
       persist()
       return { kind: 'failed', taskId: task.taskId, code: 'NOT_SUPPORTED', message: 'session controller is not mounted', warnings }
     }
-    const cwd = worktree.mode === 'worktree' ? worktree.path : workspace.path
     if (typeof cwd !== 'string' || cwd === '') {
       task.starting = false
       await cleanupWorktree(task, { deleteBranch: true })
@@ -1925,6 +1983,10 @@ export function createBoardProviders(ctx, options = {}) {
       const warnings = []
       const board = ensureBoard(workspaceId)
       let terminated = false
+      if (task.jobId && typeof schedulerOf()?.kill === 'function') {
+        try { schedulerOf().kill(task.jobId, textOf(args?.reason, 500) || 'archived from workspace board') } catch { /* already settled */ }
+        terminated = true
+      }
       if (task.sessionId && typeof control?.action === 'function') {
         let pipe
         try { await hub.sync(exec, { force: true }) } catch { /* inspect best effort */ }
@@ -3297,11 +3359,25 @@ export function createBoardProviders(ctx, options = {}) {
 
   const providers = [boardProvider, taskCardProvider, taskEdgeProvider]
   if (watchdogHub !== null && typeof watchdogHub === 'object' && autoReconcile === true && options.watchdog !== false) startWatchdog()
+  const stopScheduler = typeof schedulerOf()?.onSettled === 'function'
+    ? schedulerOf().onSettled(snapshot => {
+      if (typeof snapshot?.taskId !== 'string' || snapshot.taskId.length === 0) return
+      const task = state.tasks[snapshot.taskId]
+      if (task === undefined) return
+      task.runStatus = snapshot.status
+      task.result = snapshot.result ?? task.result ?? null
+      if (snapshot.status !== 'running' && snapshot.status !== 'stopping') task.starting = false
+      if (snapshot.status === 'failed' && task.launchError == null) task.launchError = snapshot.detail ?? 'DSH run failed'
+      touchTask(task)
+      persist()
+    })
+    : undefined
   return {
     providers,
     flush() { return persist() },
     dispose() {
       runtime.disposing = true
+      try { stopScheduler?.() } catch { /* teardown only */ }
       if (watchdogTimer !== null) { clearInterval(watchdogTimer); watchdogTimer = null }
       for (const timer of timers) clearTimeout(timer)
       timers.clear()

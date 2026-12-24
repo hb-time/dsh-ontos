@@ -246,19 +246,19 @@ const suiteFiles = readdirSync(join(root, 'tests')).filter(file => file.endsWith
 const suiteCount = suiteFiles.length
 const ledger = [...html.matchAll(/<dt>([^<]+)(?:<span>[^<]*<\/span>)?<\/dt>\s*<dd>([\d,]+)<\/dd>/g)]
   .map(match => ({ name: match[1].trim().replace(/&amp;/g, '&'), value: Number(match[2].replace(/,/g, '')) }))
-const ledgerGroups = ledger.filter(row => row.name !== '22 offline suites')
-const ledgerTotal = ledger.find(row => row.name === '22 offline suites')?.value
+const ledgerGroups = ledger.filter(row => row.name !== '23 offline suites')
+const ledgerTotal = ledger.find(row => row.name === '23 offline suites')?.value
 const ledgerSum = ledgerGroups.reduce((sum, row) => sum + row.value, 0)
-check('S22', suiteCount === 22
-  && /<span class="stat-value">1,611<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
-  && /<span class="evidence-number">1,611<\/span>/.test(html)
-  && ledgerTotal === 1611 && ledgerSum === 1611
+check('S22', suiteCount === 23
+  && /<span class="stat-value">1,623<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
+  && /<span class="evidence-number">1,623<\/span>/.test(html)
+  && ledgerTotal === 1623 && ledgerSum === 1623
   && ledgerGroups.length === 7
   && ledger.find(row => row.name === 'Client & controls')?.value === 666
   && ledger.find(row => row.name === 'Protocol conformance')?.value === 79
   && ledger.find(row => row.name === 'Pipeline & lanes')?.value === 342
-  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 339
-  && html.includes('22 offline suites') && !html.includes('1,419') && !html.includes('21 offline suites') && !html.includes('1,598') && !html.includes('1,610'),
+  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 351
+  && html.includes('23 offline suites') && !html.includes('1,419') && !html.includes('21 offline suites') && !html.includes('1,598') && !html.includes('1,610') && !html.includes('1,611'),
   `suite count ${suiteCount}, ledger ${ledgerSum} = total ${ledgerTotal}`)
 
 check('S23', /S03/.test(design) && /Dark Precision Engineering/.test(design)

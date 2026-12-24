@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-standalone-'))
+process.env.DSH_BIN = join(tmpdir(), 'pm-standalone-missing-dsh')
+process.env.PATH = ''
 
 const { startStandalone } = await import('../packages/host/standalone.js')
 
@@ -80,7 +82,7 @@ try {
   const launch = created.ok
     ? await runtime.hub.invoke(created.data.uri, 'start', {}, { actor: 'human', humanVerified: true })
     : created
-  check('S11b', created.ok === true && launch.ok === false && /session controller is not mounted|NOT_SUPPORTED|PRECONDITION_FAILED/.test(`${launch.code} ${launch.message ?? ''}`),
+  check('S11b', created.ok === true && launch.ok === false && launch.code === 'NOT_SUPPORTED' && String(launch.message ?? '').includes('DSH binary is not available'),
     `create=${created.code} start=${launch.code} ${launch.message ?? ''}`)
 
   check('S12', typeof runtime.console?.url === 'string' && runtime.console.url.includes('/pm-console'),
