@@ -8224,6 +8224,119 @@ function makeLocaleFace(active) {
       && /Orchestrator model updated\./.test(textOf(renderBoardNow())),
       `spec=${JSON.stringify(orchSaveCall?.args.args)}`)
 
+    // Dispatching while a plan waits replaces it, an empty goal explains itself,
+    // and planning can be cancelled from the drawer.
+    // The drawer survives re-renders, so open it only when it is closed.
+    const ensureOrchDrawer = () => {
+      const view = renderBoardNow()
+      if (findAll(view, node => node.props?.['data-pm-orchestrator-drawer'] !== undefined).length > 0) return
+      findAll(view, node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    }
+    setBoard({
+      plan: { planId: 'plan-old', status: 'pending', goal: 'Ship OAuth', taskIds: [], edgeIds: [], summary: {} },
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'awaiting_approval', lastGoal: 'Ship OAuth', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    ensureOrchDrawer()
+    const waitDrawer = renderBoardNow()
+    const waitSubmit = findAll(waitDrawer, node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0]
+    const waitGoalBox = findAll(waitDrawer, node => node.props?.['data-pm-orchestrator-goal'] !== undefined)[0]
+    boardCalls.length = 0
+    waitSubmit.props.onClick()
+    await flush()
+    const needGoalView = renderBoardNow()
+    check('K338', findAll(needGoalView, node => node.props?.['data-pm-orchestrator-submit'] !== undefined).length === 1
+      && findAll(needGoalView, node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0].props.title !== undefined
+      && boardCalls.length === 0
+      && /Enter a goal|填写.*目标/.test(textOf(needGoalView)),
+      `calls=${boardCalls.length} note=${textOf(needGoalView).slice(-80)}`)
+    waitGoalBox.props.onChange({ target: { value: 'Ship the next goal' } })
+    const replacedDrawer = renderBoardNow()
+    boardCalls.length = 0
+    findAll(replacedDrawer, node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0].props.onClick()
+    await flush()
+    const supersedeCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'request_plan')?.body
+    check('K338b', supersedeCall !== undefined && supersedeCall.args.args.goal === 'Ship the next goal'
+      && supersedeCall.args.args.supersede === true,
+      `args=${JSON.stringify(supersedeCall?.args.args)}`)
+    setBoard({
+      plan: { planId: 'plan-live', status: 'planning', goal: 'Ship OAuth', taskIds: [], edgeIds: [], requestedAt: new Date().toISOString() },
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'planning', lastGoal: 'Ship OAuth', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    ensureOrchDrawer()
+    const planningGoalBox = findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-goal'] !== undefined)[0]
+    planningGoalBox.props.onChange({ target: { value: 'Replace while planning' } })
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0].props.onClick()
+    await flush()
+    const replacedWhilePlanning = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'request_plan')?.body
+    check('K338d', replacedWhilePlanning !== undefined
+      && replacedWhilePlanning.args.args.goal === 'Replace while planning'
+      && replacedWhilePlanning.args.args.supersede === true,
+      `args=${JSON.stringify(replacedWhilePlanning?.args.args)}`)
+    boardCalls.length = 0
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-cancel'] !== undefined)[0].props.onClick()
+    await flush()
+    const cancelCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'dismiss_plan')?.body
+    check('K338c', cancelCall !== undefined && cancelCall.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && /cancel/i.test(textOf(renderBoardNow())),
+      `call=${cancelCall === undefined ? 'none' : JSON.stringify(cancelCall.args.args)}`)
+
+    // A dispatched goal can be entered before any task starts: the plan banner
+    // and the drawer both jump into the goal's pipeline with a board breadcrumb.
+    setBoard({
+      plan: { planId: 'plan-goal', status: 'pending', goal: 'Ship OAuth', taskIds: [], edgeIds: [], summary: {} },
+      metaOrchestrator: { sessionId: 's-goal', bound: true, status: 'awaiting_approval', lastGoal: 'Ship OAuth', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    const goalEntryView = renderBoardNow()
+    const goalBannerOpen = findAll(goalEntryView, node => node.props?.['data-pm-board-plan-open'] !== undefined)[0]
+    check('K339', goalBannerOpen !== undefined && goalBannerOpen.props['data-pm-board-plan-open'] === '1'
+      && findAll(goalEntryView, node => node.props?.['data-pm-board-plan-open'] !== undefined).length === 1,
+      `open=${goalBannerOpen === undefined ? 'missing' : 'ok'}`)
+    goalBannerOpen.props.onClick()
+    await flush()
+    const goalDrill = renderPanel()
+    const goalTools = toolsElement(goalDrill)
+    current = states.tools
+    hooks.reset()
+    const goalToolsView = goalTools.type(goalTools.props ?? {})
+    const goalBackTask = findAll(goalToolsView, node => node.props?.['data-pm-back-task'] !== undefined)[0]
+    const goalBackRoot = findAll(goalToolsView, node => node.props?.['data-pm-back-board'] !== undefined)[0]
+    check('K339b', goalTools !== undefined && goalTools.props.initialRoot === 's-goal'
+      && goalTools.props.initialWorkspace === 'ws-1'
+      && goalBackRoot !== undefined && goalBackTask !== undefined && /Ship OAuth/.test(textOf(goalBackTask)),
+      `root=${goalTools?.props.initialRoot} crumb=${textOf(goalBackTask)}`)
+    goalBackRoot.props.onClick()
+    await flush()
+    const backOnBoard = renderBoardNow()
+    ensureOrchDrawer()
+    const drawerSessionOpen = findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-session-open'] !== undefined)[0]
+    check('K339c', drawerSessionOpen !== undefined && drawerSessionOpen.props['data-pm-orchestrator-session-open'] === 's-goal',
+      `drawer=${drawerSessionOpen?.props['data-pm-orchestrator-session-open']}`)
+
+    // The model picker survives one empty catalog poll (no select/free-text
+    // flicker) and marks unsaved route changes.
+    setBoard({ plan: '', metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'ready', model: null, lastGoal: '', lastError: null }, orchestratorEvents: [] }, { cards: ganttCards })
+    ensureOrchDrawer()
+    setBoard({ plan: '', metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'ready', model: null, lastGoal: '', lastError: null }, orchestratorEvents: [] }, { cards: ganttCards, models: [] })
+    const cachedDrawer = renderBoardNow()
+    const fallbackSelect = findAll(cachedDrawer, node => node.props?.['data-pm-orchestrator-model-select'] !== undefined)[0]
+    const fallbackOptions = findAll(fallbackSelect, node => node.type === 'option').map(node => node.props?.value)
+    check('K340', fallbackSelect !== undefined && fallbackSelect.props.type === undefined
+      && fallbackSelect.props.style === undefined
+      && fallbackOptions.includes('p::m') && fallbackOptions.includes('q::n')
+      && findAll(cachedDrawer, node => node.props?.['data-pm-orchestrator-effort-select'] !== undefined)[0].props.type === 'text',
+      `options=${fallbackOptions.join(',')}`)
+    fallbackSelect.props.onChange({ target: { value: 'p::m' } })
+    const dirtyPickView = renderBoardNow()
+    const dirtyHint = findAll(dirtyPickView, node => String(node.props?.className ?? '').includes('pmv2-board-pickersource'))[0]
+    const effortNow = findAll(dirtyPickView, node => node.props?.['data-pm-orchestrator-effort-select'] !== undefined)[0]
+    check('K340b', dirtyHint !== undefined && /Unsaved change|未保存/.test(textOf(dirtyHint))
+      && effortNow !== undefined && effortNow.props.type === undefined,
+      `hint=${textOf(dirtyHint)}`)
+
     // Drag from a started task's tail connector to a row creates a dependency edge.
     const F = 'task-ffff6666'
     const Fcard = card(F, { title: 'New task', goal: 'New goal', column: 'backlog' })
@@ -9108,7 +9221,7 @@ function makeLocaleFace(active) {
     const drawerProgress = findAll(planningDrawer, node => node.props?.['data-pm-orchestrator-progress'] !== undefined)[0]
     const drawerSubmit = findAll(planningDrawer, node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0]
     check('K336', drawerProgress !== undefined && /waiting for the plan/.test(textOf(drawerProgress))
-      && drawerSubmit !== undefined && drawerSubmit.props.disabled === true && /Planning/.test(textOf(drawerSubmit)),
+      && drawerSubmit !== undefined && drawerSubmit.props.disabled === false && /Replace plan/.test(textOf(drawerSubmit)),
       `progress=${textOf(drawerProgress)} submit=${textOf(drawerSubmit)} disabled=${drawerSubmit?.props?.disabled}`)
     findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
     setBoard({

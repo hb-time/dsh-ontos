@@ -2161,6 +2161,44 @@ function boardList(h, limit = 50) {
   h.dispose()
 }
 
+{
+  // B66: re-dispatching a goal supersedes a plan that is still being prepared
+  // or waiting for approval, instead of failing behind the old plan.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
+  const first = await h.boardAction('request_plan', { goal: 'First goal' })
+  const blocked = await h.boardAction('request_plan', { goal: 'Second goal' })
+  const replaced = await h.boardAction('request_plan', { goal: 'Second goal', supersede: true })
+  const afterReplace = await h.boardStatus()
+  const task = await h.createTask({ title: 'Second goal task', goal: 'do the second goal', estimate: 1 }, AI)
+  const submit = await h.boardAction('submit_plan', {}, AI)
+  const pending = await h.boardStatus()
+  const pendingBlocked = await h.boardAction('request_plan', { goal: 'Third goal' })
+  const pendingReplaced = await h.boardAction('request_plan', { goal: 'Third goal', supersede: true })
+  const final = await h.boardStatus()
+  const supersedeEvents = (afterReplace?.orchestratorEvents ?? []).filter(event => event.kind === 'plan_superseded')
+  check('B66', first?.ok === true
+    && blocked?.ok === false && blocked?.code === 'CONFLICT'
+    && replaced?.ok === true && replaced?.data?.planId !== first?.data?.planId
+    && afterReplace?.plan?.status === 'planning' && afterReplace?.metaOrchestrator?.lastGoal === 'Second goal'
+    && supersedeEvents.length >= 1
+    && task?.ok === true && submit?.ok === true && pending?.plan?.status === 'pending'
+    && pendingBlocked?.ok === false && pendingBlocked?.code === 'PRECONDITION_FAILED'
+    && pendingReplaced?.ok === true && final?.plan?.status === 'planning'
+    && final?.plan?.goal === 'Third goal' && final?.plan?.planId !== pending?.plan?.planId
+    && (final?.orchestratorEvents ?? []).some(event => event.kind === 'plan_superseded'),
+  JSON.stringify({
+    blocked: blocked?.code,
+    replaced: replaced?.data?.status,
+    pending: pending?.plan?.status,
+    pendingBlocked: pendingBlocked?.code,
+    final: final?.plan?.status,
+    events: (final?.orchestratorEvents ?? []).map(event => event.kind),
+  }))
+  h.dispose()
+}
+
 // ── cleanup + summary ───────────────────────────────────────────────────────
 for (const dir of tempRoots) {
   try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ }

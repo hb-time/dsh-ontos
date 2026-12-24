@@ -2393,8 +2393,31 @@ export function createBoardProviders(ctx, options = {}) {
     // A previous dispatch whose orchestrator turn failed must not block the new
     // goal behind an eternal `planning` state.
     try { await reconcileOrchestratorPlan(hub, workspaceId) } catch { /* best effort */ }
-    if (isRecord(board.plan) && board.plan.status === 'planning') throw conflicted('orchestrator is already preparing a plan for this workspace')
-    if (isRecord(board.plan) && board.plan.status === 'pending') throw rejected('a plan is waiting for approval; approve or dismiss it before requesting another')
+    // A human re-dispatching a goal may want to replace the plan that is still
+    // waiting for approval (or one whose turn is stuck). Supersede replaces it
+    // explicitly instead of making the new goal wait behind an old plan.
+    const supersede = args?.supersede === true
+    if (isRecord(board.plan) && (board.plan.status === 'planning' || board.plan.status === 'pending')) {
+      if (supersede !== true) {
+        if (board.plan.status === 'planning') throw conflicted('orchestrator is already preparing a plan for this workspace')
+        throw rejected('a plan is waiting for approval; approve or dismiss it before requesting another')
+      }
+      board.plan.status = 'dismissed'
+      board.plan.decidedAt = nowIso()
+      board.plan.decidedBy = 'human'
+      board.plan.dismissReason = 'superseded by a new goal'
+      board.metaOrchestratorHeartbeatSeq = -1
+      board.metaOrchestratorHeartbeatAt = null
+      touchBoard(board)
+      persist()
+      try {
+        await recordOrchestratorEvent(hub, board, {
+          kind: 'plan_superseded',
+          message: `the goal was re-dispatched; the previous plan ${board.plan.planId} was abandoned`,
+          suggestion: 'The new goal is being decomposed now.',
+        })
+      } catch { /* event is advisory */ }
+    }
     const warnings = []
     let sessionId = board.metaOrchestratorSessionId
     if (typeof sessionId !== 'string' || sessionId === '') {
@@ -2587,6 +2610,8 @@ export function createBoardProviders(ctx, options = {}) {
     plan.status = 'dismissed'
     plan.decidedAt = nowIso()
     plan.decidedBy = 'human'
+    board.metaOrchestratorHeartbeatSeq = -1
+    board.metaOrchestratorHeartbeatAt = null
     touchBoard(board)
     persist()
     return { dismissed: true, plan: planSummary(board) }
@@ -2847,7 +2872,7 @@ export function createBoardProviders(ctx, options = {}) {
           pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
           emergency_stop_all: { risk: 'R3', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' } }, returns: 'result', compensate: 'none' },
-          request_plan: { risk: 'R1', idempotent: false, allowedIn: ['ready'], args: { goal: { type: 'string' } }, returns: 'result', compensate: 'none' },
+          request_plan: { risk: 'R1', idempotent: false, allowedIn: ['ready'], args: { goal: { type: 'string' }, supersede: { type: 'boolean' } }, returns: 'result', compensate: 'none' },
           submit_plan: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
           approve_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
           dismiss_plan: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
