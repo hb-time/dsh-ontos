@@ -28,26 +28,27 @@ import {
 } from './src/providers/platform.js'
 import { commandsProvider, settingsProvider } from './src/providers/settings.js'
 import { mcpProvider, teamProvider } from './src/providers/ops.js'
-import { packsProvider } from './src/providers/pack.js'
+import { packsProvider } from '@ontos/core/providers/pack.js'
 import { Bindings } from '@ontos/core/binding.js'
-import { createTelemetry, createEventBridge } from './src/telemetry.js'
+import { createTelemetry, createEventBridge } from '@ontos/core/telemetry.js'
 import { createTakeoverRegistry, takeoverProvider } from './src/takeover.js'
-import { createMcpProjection } from './src/mcp.js'
+import { createMcpProjection } from '@ontos/core/mcp.js'
 import { ControlRegistry } from '@ontos/core/control.js'
-import { uiProvider } from './src/providers/ui.js'
+import { uiProvider } from '@ontos/core/providers/ui.js'
 import { createHttpProjection } from './src/http.js'
 import { mountControlChannel } from './src/channel.js'
 import { createConsole } from './src/console.js'
-import { createExecutionLog, defaultExecutionsFile } from './src/executions.js'
-import { createRegistry } from './src/registry.js'
-import { registryProvider } from './src/providers/registry.js'
-import { executionsProvider } from './src/providers/executions.js'
-import { monitorProvider } from './src/providers/monitor.js'
+import { createExecutionLog, defaultExecutionsFile } from '@ontos/core/executions.js'
+import { createRegistry } from '@ontos/core/registry.js'
+import { registryProvider } from '@ontos/core/providers/registry.js'
+import { executionsProvider } from '@ontos/core/providers/executions.js'
+import { monitorProvider } from '@ontos/core/providers/monitor.js'
 import { createPipelineProviders } from './src/providers/pipeline.js'
 import { createBoardProviders } from './src/providers/board.js'
 import { approvalsProvider } from './src/providers/approvals.js'
 import { createApprovalTracker } from './src/approvals.js'
 import { createDshEventBridge, eventsProvider } from './src/events.js'
+import { configureDshPackYaml } from './src/pack-yaml.js'
 
 const PROVIDER_NAME = 'ontos'
 const SKILL_NAME = 'ontos'
@@ -283,24 +284,30 @@ function defaultControls() {
 }
 
 /**
- * Default registry document beside the Harness home; written only by `register`.
- * The Host process may not export DSH_HOME, so fall back to the `~/.dsh` default.
+ * State directory of this installation (`<DSH_HOME>/ontos`, `~/.dsh` fallback).
+ * The Host process may not export DSH_HOME, so the Harness default is mirrored.
  */
-function defaultRegistryFile() {
+function ontosStateDir() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return home.length > 0 ? join(home, 'ontos', 'registry.json') : undefined
+  return home.length > 0 ? join(home, 'ontos') : undefined
+}
+
+/** Default registry document beside the Harness home; written only by `register`. */
+function defaultRegistryFile() {
+  const dir = ontosStateDir()
+  return dir === undefined ? undefined : join(dir, 'registry.json')
 }
 
 /** Pipeline runtime state (assignments/pipes/artifacts) beside the registry. */
 function defaultPipelineStateFile() {
-  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return home.length > 0 ? join(home, 'ontos', 'pipeline-state.json') : undefined
+  const dir = ontosStateDir()
+  return dir === undefined ? undefined : join(dir, 'pipeline-state.json')
 }
 
 /** Workspace-level task board state beside the pipeline runtime state. */
 function defaultBoardStateFile() {
-  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return home.length > 0 ? join(home, 'ontos', 'workspace-board-state.json') : undefined
+  const dir = ontosStateDir()
+  return dir === undefined ? undefined : join(dir, 'workspace-board-state.json')
 }
 
 /**
@@ -349,12 +356,17 @@ export const inject = ['skills', 'tools']
  * Exported so a host or a test can mount extra providers on the same hub.
  */
 export function createBus(ctx, options = {}) {
+  // Pack manifests are YAML: point the dependency-free kernel at the parser
+  // that ships inside the Harness installation before any manifest is read.
+  configureDshPackYaml()
   const hub = new PmHub(ctx)
 
   // Execution ledger first: every later verb/tool/channel/console call records
   // here (the file is appended asynchronously and never blocks a call).
   const executions = createExecutionLog({
-    file: options.executionsFile === undefined ? defaultExecutionsFile() : options.executionsFile,
+    file: options.executionsFile === undefined
+      ? defaultExecutionsFile({ stateDir: ontosStateDir() })
+      : options.executionsFile,
     limit: options.executionLimit,
   })
   try { executions.hydrate() } catch { /* an unreadable ledger still records forward */ }

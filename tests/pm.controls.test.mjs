@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 import { ControlRegistry } from '@ontos/core/control.js'
-import { uiProvider } from '../packages/host/src/providers/ui.js'
+import { uiProvider } from '@ontos/core/providers/ui.js'
 import { mountControlChannel } from '../packages/host/src/channel.js'
 
 const results = []

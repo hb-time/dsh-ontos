@@ -16,7 +16,7 @@ import {
   MCP_TOOLS,
   createMcpProjection,
   serveMcpStdio,
-} from '../packages/host/src/mcp.js'
+} from '@ontos/core/mcp.js'
 
 const EXPECTED_TOOLS = [
   'matter_list', 'matter_get', 'matter_describe', 'matter_relations',

@@ -8,9 +8,9 @@ import { createPmTool } from '../packages/host/src/tool.js'
 import { mountControlChannel } from '../packages/host/src/channel.js'
 import { executeScript } from '../packages/host/src/console.js'
 import { createHttpProjection } from '../packages/host/src/http.js'
-import { createExecutionLog } from '../packages/host/src/executions.js'
-import { monitorProvider } from '../packages/host/src/providers/monitor.js'
-import { classifyExecutionFailures, deriveAlerts, monitorSnapshot } from '../packages/host/src/monitor.js'
+import { createExecutionLog } from '@ontos/core/executions.js'
+import { monitorProvider } from '@ontos/core/providers/monitor.js'
+import { classifyExecutionFailures, deriveAlerts, monitorSnapshot } from '@ontos/core/monitor.js'
 
 const results = []
 function check(id, condition, detail = '') {

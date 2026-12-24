@@ -20,8 +20,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createRegistry, signManifest, verifyManifest, verifyPackDir } from '../packages/host/src/registry.js'
-import { registryProvider } from '../packages/host/src/providers/registry.js'
+import { createRegistry, signManifest, verifyManifest, verifyPackDir } from '@ontos/core/registry.js'
+import { registryProvider } from '@ontos/core/providers/registry.js'
+import { configureDshPackYaml } from '../packages/host/src/pack-yaml.js'
+
+// Signed manifests are YAML: the kernel borrows the Harness installation parser.
+configureDshPackYaml()
 
 const EXAMPLES_DIR = fileURLToPath(new URL('../packages/host/skills/ontos/examples/', import.meta.url))
 

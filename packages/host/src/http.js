@@ -8,7 +8,7 @@
  * channel instead (see `channel.js`).
  */
 
-import { monitorSnapshot } from './monitor.js'
+import { monitorSnapshot } from '@ontos/core/monitor.js'
 
 const SSE_HEARTBEAT_MS = 15_000
 const MAX_SSE_CLIENTS = 32

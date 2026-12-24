@@ -45,6 +45,6 @@
     }
   },
   "dependencies": {
-    "@ontos/core": "link:/opt/dsh/Basic/ontos-core"
+    "@ontos/core": "link:../../ontos-core"
   }
 }

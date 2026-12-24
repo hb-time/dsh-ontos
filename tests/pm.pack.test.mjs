@@ -19,8 +19,13 @@ import {
   parseManifest,
   validateManifest,
   validateText,
-} from '../packages/host/src/pack.js'
-import { packsProvider } from '../packages/host/src/providers/pack.js'
+} from '@ontos/core/pack.js'
+import { packsProvider } from '@ontos/core/providers/pack.js'
+import { configureDshPackYaml } from '../packages/host/src/pack-yaml.js'
+
+// The kernel is dependency-free: the host supplies the Harness installation's
+// YAML parser anchors before any manifest is parsed.
+configureDshPackYaml()
 
 const EXAMPLES_DIR = fileURLToPath(new URL('../packages/host/skills/ontos/examples/', import.meta.url))
 const EXAMPLE_NAMES = ['eda', 'ui', 'bench', 'gh', 'bringup']

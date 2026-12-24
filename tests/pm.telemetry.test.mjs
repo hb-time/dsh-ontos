@@ -2,7 +2,7 @@
 // Fake Cordis contexts only: no running Harness and no OTel SDK are required.
 import assert from 'node:assert/strict'
 
-import { createEventBridge, createTelemetry } from '../packages/host/src/telemetry.js'
+import { createEventBridge, createTelemetry } from '@ontos/core/telemetry.js'
 
 let passed = 0
 let failed = 0

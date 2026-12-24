@@ -86,7 +86,7 @@
 
 ### MCP 投影（12 工具）
 
-`mcp-tools.json` 与 `src/mcp.js` 提供规范 §8.1.1 的 12 个固定 MCP 工具（`matter_list/get/describe/relations/crud/batch/watch/monitor/lease` + `console_plan/exec` + `session_control`），可映射到 hub 动词；`serveMcpStdio` 实现最小 JSON-RPC 2.0 stdio 服务器（initialize / tools/list / tools/call / ping）。
+`mcp-tools.json` 与 `@ontos/core/mcp.js` 提供规范 §8.1.1 的 12 个固定 MCP 工具（`matter_list/get/describe/relations/crud/batch/watch/monitor/lease` + `console_plan/exec` + `session_control`），可映射到 hub 动词；`serveMcpStdio` 实现最小 JSON-RPC 2.0 stdio 服务器（initialize / tools/list / tools/call / ping）。
 
 ### Console DSL（`pmctl`）
 
@@ -182,11 +182,11 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 ### Pack 注册表与签名
 
-默认注册表文件在 `$DSH_HOME/ontos/registry.json`（Host 未导出 `DSH_HOME` 时回退 `~/.dsh`）；`registryFile: null` 表示仅内存。`src/registry.js` 维护 `{version, updatedAt, packs[]}` 注册表：每条含 `manifestSha256`、可选 `publicKey` / `signature` / `algorithm:'ed25519'`。`verifyManifest` 返回 `OK`、`DIGEST_MISMATCH`、`SIGNATURE_INVALID`、`UNSIGNED`、`NO_KEY`；`refresh()` 把条目标记为 `verified` / `stale` / `missing`。provider `dsh/registry` 暴露 `verify` / `refresh` / `register`。
+默认注册表文件在 `$DSH_HOME/ontos/registry.json`（Host 未导出 `DSH_HOME` 时回退 `~/.dsh`）；`registryFile: null` 表示仅内存。`@ontos/core/registry.js` 维护 `{version, updatedAt, packs[]}` 注册表：每条含 `manifestSha256`、可选 `publicKey` / `signature` / `algorithm:'ed25519'`。`verifyManifest` 返回 `OK`、`DIGEST_MISMATCH`、`SIGNATURE_INVALID`、`UNSIGNED`、`NO_KEY`；`refresh()` 把条目标记为 `verified` / `stale` / `missing`。provider `dsh/registry` 暴露 `verify` / `refresh` / `register`。
 
 ### 遥测
 
-`src/telemetry.js` 维护规范 §10.3 命名的指标（`pm_calls_total`、`pm_call_duration_ms`、`pm_events_total`、`pm_lease_active` 等），在 `ctx.get('otel')` 可用时导出 OTel record，否则退化为内存计数；`createEventBridge` 把 store 事件广播为 Cordis 事件 `ontos/event`。
+`@ontos/core/telemetry.js` 维护规范 §10.3 命名的指标（`pm_calls_total`、`pm_call_duration_ms`、`pm_events_total`、`pm_lease_active` 等），在 `ctx.get('otel')` 可用时导出 OTel record，否则退化为内存计数；`createEventBridge` 把 store 事件广播为 Cordis 事件 `ontos/event`。
 
 ### 执行记录（Execution Ledger）
 
@@ -323,4 +323,4 @@ Writes pass a role × risk policy: AI may perform R0–R1 directly, must `dryRun
 
 **Also implemented.** Saga compensation with reverse-order rollback, shadow/replay bindings, UI takeover feedback, a runtime Pack registry with V1–V8 manifest validation and sha256/Ed25519 verification, an execution ledger covering all four entry points, and OTel metric export (degrading to in-memory counters when no OTel service is present). Tool risk levels remain heuristic and labelled as such.
 
-The repository is a monorepo: the host-independent runtime kernel `@ontos/core` (Store / Hub / Policy / Lease / Intent / Binding / Control) lives in the sibling package `/opt/dsh/Basic/ontos-core`, linked as a workspace dependency; `packages/host` is the installable DSH plugin, and `packages/console` is the `pmctl` CLI. See `ARCHITECTURE.md` for the layering, the security model and the known limitations.
+The repository is a monorepo: the host-independent runtime kernel `@ontos/core` (Store / Hub / Policy / Lease / Intent / Binding / Control) lives in the sibling package `../ontos-core`, linked as a workspace dependency; `packages/host` is the installable DSH plugin, and `packages/console` is the `pmctl` CLI. See `ARCHITECTURE.md` for the layering, the security model and the known limitations.

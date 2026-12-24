@@ -12,9 +12,9 @@ import { createPmTool } from '../packages/host/src/tool.js'
 import { mountControlChannel } from '../packages/host/src/channel.js'
 import { executeScript } from '../packages/host/src/console.js'
 import { createHttpProjection } from '../packages/host/src/http.js'
-import { createMcpProjection } from '../packages/host/src/mcp.js'
-import { createExecutionLog } from '../packages/host/src/executions.js'
-import { executionsProvider } from '../packages/host/src/providers/executions.js'
+import { createMcpProjection } from '@ontos/core/mcp.js'
+import { createExecutionLog } from '@ontos/core/executions.js'
+import { executionsProvider } from '@ontos/core/providers/executions.js'
 
 const results = []
 function check(id, condition, detail = '') {

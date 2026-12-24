@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 
 import { PmHub } from '@ontos/core/runtime.js'
-import { monitorSnapshot } from '../packages/host/src/monitor.js'
+import { monitorSnapshot } from '@ontos/core/monitor.js'
 import { cwdProvider, modelProvider, workspaceRegistryProvider } from '../packages/host/src/providers/platform.js'
 import { sessionsProvider } from '../packages/host/src/providers/sessions.js'
 import { agentsProvider } from '../packages/host/src/providers/agents.js'

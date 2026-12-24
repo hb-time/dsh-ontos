@@ -21,7 +21,7 @@ ontos/
 │  ├─ host/                  # @local/ontos：可安装的 DSH 插件包
 │     ├─ index.js            # Cordis 入口（apply/createBus）
 │     ├─ client.js           # Web 客户端模块（状态条 + 17 控件 + 五阶段管道/工作区任务板全局面板 + 共享聊天 dock + 次级抽屉 + 控制台 + 后台调和循环）
-│     ├─ src/{channel,http,mcp,pack,registry,takeover,telemetry,tool,invoke,console,executions,monitor,approvals}.js
+│     ├─ src/{channel,http,takeover,tool,invoke,console,approvals,pack-yaml,events}.js
 │     ├─ src/providers/pipeline.js  # dsh/pipeline | dsh/pipe | dsh/artifact | dsh/stage（五阶段信息管道）+ 管道控制面
 │     ├─ src/providers/board.js     # dsh/workspace_board | dsh/task_card | dsh/task_edge（工作区并行任务板）
 │     ├─ src/providers/*.js  # 其余 28 个对象种类的 Provider
@@ -87,22 +87,31 @@ ontos/
 | `binding.js` | 318 | `real`/`replay`/`shadow` 三种绑定模式与写入门 |
 | `control.js` | 293 | 控制注册表：desired `spec`、`revision`、浏览器回报 `appliedRevision`、一次性动作队列 |
 
+内核还承载不依赖宿主的协议与观测层（`/opt/dsh/Basic/ontos-core/src/`）：
+
+| 模块 | 职责 |
+|---|---|
+| `pack.js` | `pm.pack.yaml` 解析（YAML→JSON 回退）+ V1–V8 校验器；Parser 由宿主注入（零依赖） |
+| `registry.js` | Pack 注册表：sha256 摘要 + Ed25519 签名/校验 + refresh 状态 |
+| `executions.js` | 执行记录：JSONL 追加 + 内存环（1000 条 / 8MB 轮转）、查询/统计/清理 |
+| `monitor.js` | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
+| `mcp.js` | MCP 投影：12 工具映射到动词 + 最小 stdio JSON-RPC 服务器 |
+| `telemetry.js` | §10.3 指标（calls/duration/events/lease）、OTel 可选导出、宿主事件桥数据面 |
+| `console.js` | Console DSL（§8.2）：分词、解析、plan/exec、结果渲染与帮助（传输面由宿主实现） |
+| `providers/{pack,registry,executions,monitor,ui}.js` | 这些 Provider 只读写内核状态，与宿主无关，随内核发布 |
+
 `packages/host/src/`（@local/ontos）
 
 | 模块 | 行数 | 职责 |
 |---|---|---|
 | `tool.js` | 289 | 唯一 `pm` 工具定义：参数校验、乐观锁、指标记录、错误映射 |
 | `invoke.js` | 83 | 通过 DSH 工具服务转发调用（Provider 复用内置工具） |
-| `telemetry.js` | 256 | §10.3 指标（calls/duration/events/lease）、OTel 可选导出、`ontos/event` 事件桥 |
 | `takeover.js` | 761 | UI 接管状态机（begin/progress/awaiting/celebrate/end/interrupt）+ TTL 自动结束 |
 | `channel.js` | 371 | 鉴权写回通道 `POST /pm-rpc/<endpoint>`：DSH 路由传入 owner Peer（旧宿主无 Peer 时回退 `connection.admit`）→ 策略路径 |
-| `http.js` | 344 | 只读投影：`/pm/status`、`/pm/objects`、`/pm/events`(SSE)，字段脱敏；探针端点由 `monitor.js` 提供 |
-| `console.js` | 864 | Console DSL：分词/解析/执行 + **独立回环 HTTP 端点**（bearer token） |
-| `mcp.js` | 684 | MCP 投影：12 工具映射到动词 + 最小 stdio JSON-RPC 服务器 |
-| `pack.js` | 764 | `pm.pack.yaml` 解析（YAML→JSON 回退）+ V1–V8 校验器 |
-| `registry.js` | 618 | Pack 注册表：sha256 摘要 + Ed25519 签名/校验 + refresh 状态 |
-| `executions.js` | 202 | 执行记录：JSONL 追加 + 内存环（1000 条 / 8MB 轮转）、查询/统计/清理 |
-| `monitor.js` | 160 | 可观测快照：health（readiness + reasons）、metrics、派生 alerts、最近事件 |
+| `http.js` | 344 | 只读投影：`/pm/status`、`/pm/objects`、`/pm/events`(SSE)，字段脱敏；探针快照来自 `@ontos/core/monitor.js` |
+| `console.js` | 864 | Console 传输面：回环 HTTP 端点（bearer token）+ Web 发现路由；DSL 引擎在 `@ontos/core/console.js` |
+> 以下模块在该插件的 DSH 层保留；通用部分已迁入 `@ontos/core`：`telemetry.js`、`mcp.js`、`pack.js`、`registry.js`、`executions.js`、`monitor.js` 以及 Provider `pack/registry/executions/monitor/ui`。Host 的 `pack-yaml.js` 只负责把 Harness 安装里的 `yaml` 解析器锚点交给内核。
+
 | `approvals.js` | ~300 | 待决决定追踪器：以 **`prepend`** 透传监听器加入 `approval/request` 与 `user-questions/request`，与 PM 决定竞速（Web 远端 answerer 先注册且结算后不调用 `next()`，后注册的监听器会被饿死） |
 
 ### 2.3 Provider（`packages/host/src/providers/`，共 35 个对象种类）
@@ -121,11 +130,11 @@ ontos/
 | `platform.js` | `dsh/plugin`、`dsh/schedule`、`dsh/goal`、`dsh/cwd`、**`dsh/model`（Host 模型目录，35 条路由实测）**、**`dsh/workspace`（Host Workspace 注册表：行对象 + `registry` 板；rename/delete/reorder/move_session/archive/pin 等，归档/删除/create 为 humanOnly）**、`dsh/permission`、`dsh/web`、`dsh/subagent` | 822 |
 | `settings.js` | `dsh/setting`、`dsh/command` | 165 |
 | `ops.js` | `dsh/mcp`、`dsh/team` | 203 |
-| `pack.js` | `dsh/pack`（validate/reload） | 289 |
-| `registry.js` | `dsh/registry`（verify/refresh/register） | 344 |
-| `ui.js` | `dsh/ui`（17 个控件，spec/status 收敛 + 动作） | 120 |
-| `executions.js` | `dsh/execution`（clear/summarize） | 105 |
-| `monitor.js` | `dsh/monitor`（refresh；metrics 增加 `dshEvents` 桥计数，环形丢事件时给出 `PM_HOST_EVENTS_DROPPED`） | 66 |
+| `@ontos/core/providers/pack.js` | `dsh/pack`（validate/reload） | 289 |
+| `@ontos/core/providers/registry.js` | `dsh/registry`（verify/refresh/register） | 344 |
+| `@ontos/core/providers/ui.js` | `dsh/ui`（17 个控件，spec/status 收敛 + 动作） | 120 |
+| `@ontos/core/providers/executions.js` | `dsh/execution`（clear/summarize） | 105 |
+| `@ontos/core/providers/monitor.js` | `dsh/monitor`（refresh；metrics 增加 `dshEvents` 桥计数，环形丢事件时给出 `PM_HOST_EVENTS_DROPPED`） | 66 |
 | `../events.js` | **`dsh/event`（DSH Host 事件桥：29 个精选事件 → 有界环形缓冲；waterfall 事件透传 `next()` 并记录 start/end + 实测耗时；只投影脱敏身份事实）** | 373 |
 | `../takeover.js` | `dsh/takeover`（状态机动作） | — |
 
@@ -326,10 +335,10 @@ POST /pm-rpc/<endpoint>
 |---|---|---|
 | `pm` 工具 | 13 动词 + plan/exec | AI 的唯一入口；返回标准 envelope（code/hint/retryable/details） |
 | MCP | 12 个固定工具 | `pm_status`/`pm_list`/`pm_get`/`pm_describe`/`pm_create`/`pm_update`/`pm_delete`/`pm_invoke`/`pm_plan`/`pm_exec`/`pm_lease`/`pm_subscribe`；附最小 stdio 服务器 |
-| 监控 | 聚合对象 + 探针端点 | `packages/host/src/monitor.js`：`monitorSnapshot(hub)` 派生 health（ready + reasons）、metrics（hub 遥测 + 对象统计 + 执行统计 + 租约）、alerts（sync 错误/bad quality/近期失败执行/非 real 绑定/待决决定）与最近 25 条事件；同一快照服务 `dsh/monitor` Provider、`/pm/monitor`、`/pm/healthz`、`/pm/readyz`、`/pm/metrics` |
+| 监控 | 聚合对象 + 探针端点 | `@ontos/core/monitor.js`：`monitorSnapshot(hub)` 派生 health（ready + reasons）、metrics（hub 遥测 + 对象统计 + 执行统计 + 租约）、alerts（sync 错误/bad quality/近期失败执行/非 real 绑定/待决决定）与最近 25 条事件；同一快照服务 `dsh/monitor` Provider、`/pm/monitor`、`/pm/healthz`、`/pm/readyz`、`/pm/metrics` |
 | 待决决定 | `dsh/approval` + 面板 | `approvals.js` 透传加入 DSH 两条阻塞瀑布并投影为 `pm://dsh/approval/<id>`（approve/reject/answer，humanOnly）；`dsh/agent.status.pending` 与 `metrics.approvals` 同源 |
-| 执行记录 | JSONL + 内存环 | `packages/host/src/executions.js`：`pm` 工具、`/pm-rpc` 通道、Console DSL、MCP 四类入口在 `PmHub.recordCall` 与各入口处各记一条 `{seq,id,at,source,verb,uri,action,actor,ok,code,durationMs}`；落盘 `$DSH_HOME/ontos/executions.jsonl`（8MB 轮转），读面为 `dsh/execution` Provider、`/pm/executions`（脱敏）、面板通道 `executions` 与 Console `history` |
-| Console | EBNF 脚本 + `pmctl` + 面板 | `packages/host/src/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；loopback `POST /pm-console` 需 Bearer 令牌（`$DSH_HOME/ontos/console.token`，0600）；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
+| 执行记录 | JSONL + 内存环 | `@ontos/core/executions.js`：`pm` 工具、`/pm-rpc` 通道、Console DSL、MCP 四类入口在 `PmHub.recordCall` 与各入口处各记一条 `{seq,id,at,source,verb,uri,action,actor,ok,code,durationMs}`；落盘 `$DSH_HOME/ontos/executions.jsonl`（8MB 轮转），读面为 `dsh/execution` Provider、`/pm/executions`（脱敏）、面板通道 `executions` 与 Console `history` |
+| Console | EBNF 脚本 + `pmctl` + 面板 | 语法与执行引擎在 `@ontos/core/console.js`：`get/ls/describe/rel/new/set/del/call/watch/unwatch/lease/focus/plan/dry/batch/status/help` 与 intent 回落；`packages/host/src/console.js` 只提供传输面（loopback `POST /pm-console` 需 Bearer 令牌，`$DSH_HOME/ontos/console.token`，0600）与 Web 发现路由；Web 面板通过鉴权 `/pm-rpc/console/execute` 复用同一执行器，所有语句落到 Hub 动词并经过策略层 |
 | HTTP | `/pm/status`、`/pm/objects`、`/pm/events` | 只读、有界（limit≤500）、SSE 心跳 15s / ≤32 客户端 |
 | RPC | `/pm-rpc/*` | 鉴权写回（面板专用） |
 | Pack | `pm.pack.yaml` V1–V8 | 目录扫描 + 校验 + 注册表（sha256/Ed25519） |
@@ -417,8 +426,8 @@ factory(require)
 | 新对象种类 | `packages/host/src/providers/<name>.js` 实现 `list/get/describe/actions`，在 `packages/host/index.js` providers 数组注册 |
 | 新 UI 控件 | `defaultControls()` 加描述（fields/actions/risk）+ `packages/host/client.js` 的 `fieldEntries` 与 `applyControl`/`applyAction` 各加一条分支 |
 | 新风险/策略 | `ontos-core/src/policy.js` 的 MATRIX 与预算；Provider 用 `opRisk`/`actionRisk` 声明 |
-| 新投影 | 仿 `packages/host/src/mcp.js`（工具映射）或 `packages/host/src/http.js`（只读路由） |
-| 新 Pack 校验 | `packages/host/src/pack.js` 的 V1–V8 规则表 + 反例测试 |
+| 新投影 | 仿 `@ontos/core/mcp.js`（工具映射）或 `packages/host/src/http.js`（DSH 只读路由） |
+| 新 Pack 校验 | `@ontos/core/pack.js` 的 V1–V8 规则表 + 反例测试 |
 
 ---
 
