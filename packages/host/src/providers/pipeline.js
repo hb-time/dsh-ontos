@@ -1529,7 +1529,19 @@ function sessionRecord(id, session, agent, approvalPending) {
   }
 }
 
+const observationShare = new WeakMap()
+
 function observeStore(hub) {
+  if (hub?.syncing === true) {
+    const hit = observationShare.get(hub)
+    if (hit !== undefined && hit.pass === hub.syncPass) return hit.value
+  }
+  const value = scanStore(hub)
+  if (hub?.syncing === true) observationShare.set(hub, { pass: hub.syncPass, value })
+  return value
+}
+
+function scanStore(hub) {
   let matters
   try {
     const all = hub?.store?.all?.()

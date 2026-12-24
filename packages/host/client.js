@@ -24,6 +24,26 @@ window.__ModuleLoader__.load({
     const CHANNEL = '/pm-rpc'
     const PANEL_ID = 'ontos'
 
+    // Structural equality for poll snapshots. Avoids serializing the full
+    // result on every successful poll just to decide whether to repaint.
+    function sameSnapshot(left, right) {
+      if (left === right) return true
+      if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return left === right
+      const leftArray = Array.isArray(left)
+      if (leftArray !== Array.isArray(right)) return false
+      if (leftArray) {
+        if (left.length !== right.length) return false
+        for (let i = 0; i < left.length; i++) if (!sameSnapshot(left[i], right[i])) return false
+        return true
+      }
+      const keys = Object.keys(left)
+      if (keys.length !== Object.keys(right).length) return false
+      for (const key of keys) {
+        if (!Object.prototype.hasOwnProperty.call(right, key) || !sameSnapshot(left[key], right[key])) return false
+      }
+      return true
+    }
+
     const en = {
       'dock.takeover.phase': 'takeover: {phase}',
       'dock.takeover.step': 'takeover: {phase} {step}/{of}',
@@ -2613,7 +2633,8 @@ window.__ModuleLoader__.load({
       function useLoader(loader, intervalMs) {
         const [value, setValue] = ReactRef.useState(null)
         const [failed, setFailed] = ReactRef.useState(false)
-        const lastSig = ReactRef.useRef('')
+        const lastValue = ReactRef.useRef(undefined)
+        const hasLast = ReactRef.useRef(false)
         ReactRef.useEffect(() => {
           let alive = true
           let timer
@@ -2626,15 +2647,17 @@ window.__ModuleLoader__.load({
             const outcome = await loader()
             if (!alive) return
             if (outcome && outcome.ok) {
-              let sig = ''
-              try { sig = JSON.stringify(outcome.value) ?? String(outcome.value) } catch { sig = '' }
-              if (sig === '' || sig !== lastSig.current) {
-                lastSig.current = sig
+              let unchanged = false
+              try { unchanged = hasLast.current === true && sameSnapshot(lastValue.current, outcome.value) } catch { unchanged = false }
+              if (!unchanged) {
+                lastValue.current = outcome.value
+                hasLast.current = true
                 setValue(outcome.value)
               }
               setFailed(false)
             } else {
-              lastSig.current = ''
+              hasLast.current = false
+              lastValue.current = undefined
               setFailed(true)
             }
           }
@@ -5180,12 +5203,8 @@ window.__ModuleLoader__.load({
           ? { value: initial, failed: false, error: '' }
           : { value: null, failed: false, error: '' })
         const [nonce, setNonce] = ReactRef.useState(0)
-        const lastSig = ReactRef.useRef(null)
-        if (lastSig.current === null) {
-          if (initial !== undefined && initial !== null) {
-            try { lastSig.current = JSON.stringify(initial) ?? '' } catch { lastSig.current = '' }
-          } else lastSig.current = ''
-        }
+        const lastValue = ReactRef.useRef(initial !== undefined && initial !== null ? initial : undefined)
+        const hasLast = ReactRef.useRef(initial !== undefined && initial !== null)
         ReactRef.useEffect(() => {
           let alive = true
           let inFlight = false
@@ -5204,14 +5223,16 @@ window.__ModuleLoader__.load({
             inFlight = false
             if (!alive) return
             if (outcome.ok) {
-              let sig = ''
-              try { sig = JSON.stringify(outcome.value) ?? String(outcome.value) } catch { sig = '' }
-              if (sig === '' || sig !== lastSig.current) {
-                lastSig.current = sig
+              let unchanged = false
+              try { unchanged = hasLast.current === true && sameSnapshot(lastValue.current, outcome.value) } catch { unchanged = false }
+              if (!unchanged) {
+                lastValue.current = outcome.value
+                hasLast.current = true
                 setState({ value: outcome.value, failed: false, error: '' })
               }
             } else {
-              lastSig.current = ''
+              hasLast.current = false
+              lastValue.current = undefined
               setState(current => ({ value: current.value, failed: true, error: String(outcome.error ?? '') }))
             }
           }

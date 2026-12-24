@@ -19,10 +19,11 @@
  * flow stays visible without being modified.
  */
 
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import { fail, makeUri, meta, ok } from '@ontos/core/core.js'
 import { normalizeModelRouting, sessionUsageOf } from './pipeline.js'
 
@@ -472,9 +473,13 @@ function openBoardState(stateFile) {
   return { state, write }
 }
 
-function git(cwd, args, { timeout = 30000 } = {}) {
+const execFileAsync = promisify(execFile)
+
+// Awaitable git. Same argv, timeout, and maxBuffer as the previous sync helper,
+// so worktree start/merge no longer block the event loop while callers wait.
+async function git(cwd, args, { timeout = 30000 } = {}) {
   try {
-    const stdout = execFileSync('git', ['-C', cwd, ...args], {
+    const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout,
@@ -482,9 +487,12 @@ function git(cwd, args, { timeout = 30000 } = {}) {
     })
     return { ok: true, stdout: String(stdout).trim(), stderr: '' }
   } catch (error) {
+    const status = Number.isInteger(error?.status)
+      ? error.status
+      : Number.isInteger(error?.code) ? error.code : -1
     return {
       ok: false,
-      status: Number.isInteger(error?.status) ? error.status : -1,
+      status,
       stdout: String(error?.stdout ?? '').trim(),
       stderr: String(error?.stderr ?? '').trim() || String(error?.message ?? error),
     }
@@ -615,25 +623,25 @@ export function createBoardProviders(ctx, options = {}) {
   const downstreamEdgesOf = (workspaceId, taskId) => edgeList(workspaceId).filter(edge => edge.fromTaskId === taskId)
 
   // ── worktree / git ──────────────────────────────────────────────────────
-  const gitInfo = workspacePath => {
+  const gitInfo = async workspacePath => {
     if (typeof workspacePath !== 'string' || workspacePath === '' || !existsSync(workspacePath)) {
       return { mode: 'shared_fallback', reason: 'workspace path is unavailable' }
     }
-    const inside = git(workspacePath, ['rev-parse', '--is-inside-work-tree'])
+    const inside = await git(workspacePath, ['rev-parse', '--is-inside-work-tree'])
     if (!inside.ok || inside.stdout !== 'true') return { mode: 'shared_fallback', reason: 'workspace is not a git work tree' }
-    const top = git(workspacePath, ['rev-parse', '--show-toplevel'])
+    const top = await git(workspacePath, ['rev-parse', '--show-toplevel'])
     if (!top.ok || top.stdout === '') return { mode: 'shared_fallback', reason: 'cannot resolve git repository root' }
     const repoRoot = top.stdout
-    const branch = git(repoRoot, ['symbolic-ref', '--short', 'HEAD'])
+    const branch = await git(repoRoot, ['symbolic-ref', '--short', 'HEAD'])
     if (!branch.ok || branch.stdout === '') return { mode: 'shared_fallback', reason: 'detached HEAD; no base branch to merge back into' }
-    const head = git(repoRoot, ['rev-parse', 'HEAD'])
+    const head = await git(repoRoot, ['rev-parse', 'HEAD'])
     return { mode: 'worktree', repoRoot, baseBranch: branch.stdout, baseCommit: head.ok ? head.stdout : undefined }
   }
 
   const branchFor = taskId => `pm/task-${safeSegment(taskId)}`
   const worktreePathFor = (workspaceId, taskId) => join(worktreeRoot, safeSegment(workspaceId), safeSegment(taskId))
 
-  const cleanupWorktree = (task, { deleteBranch = false } = {}) => {
+  const cleanupWorktree = async (task, { deleteBranch = false } = {}) => {
     const wt = task.worktree
     if (!isRecord(wt) || wt.mode !== 'worktree' || !wt.repoRoot || !wt.path) {
       if (isRecord(wt)) { wt.cleaned = true; wt.cleanedAt = nowIso() }
@@ -641,14 +649,14 @@ export function createBoardProviders(ctx, options = {}) {
     }
     const warnings = []
     if (wt.status === 'merged' || wt.status === 'archived' || deleteBranch === true || task.mergedAt) {
-      const removed = git(wt.repoRoot, ['worktree', 'remove', '--force', wt.path])
+      const removed = await git(wt.repoRoot, ['worktree', 'remove', '--force', wt.path])
       if (!removed.ok) {
         try { rmSync(wt.path, { recursive: true, force: true }) } catch { /* best effort */ }
-        git(wt.repoRoot, ['worktree', 'prune'])
+        await git(wt.repoRoot, ['worktree', 'prune'])
         warnings.push(`worktree remove: ${removed.stderr || removed.stdout}`)
       }
       if (wt.branch) {
-        const deleted = git(wt.repoRoot, ['branch', deleteBranch ? '-D' : '-D', wt.branch])
+        const deleted = await git(wt.repoRoot, ['branch', deleteBranch ? '-D' : '-D', wt.branch])
         if (!deleted.ok) warnings.push(`branch cleanup: ${deleted.stderr || deleted.stdout}`)
       }
     }
@@ -657,15 +665,15 @@ export function createBoardProviders(ctx, options = {}) {
     return warnings
   }
 
-  const archiveWorktree = (task, status) => {
+  const archiveWorktree = async (task, status) => {
     const wt = task.worktree
     if (!isRecord(wt)) return []
     const warnings = []
     if (wt.mode === 'worktree' && wt.repoRoot && wt.path) {
-      const removed = git(wt.repoRoot, ['worktree', 'remove', '--force', wt.path])
+      const removed = await git(wt.repoRoot, ['worktree', 'remove', '--force', wt.path])
       if (!removed.ok) {
         try { rmSync(wt.path, { recursive: true, force: true }) } catch { /* best effort */ }
-        git(wt.repoRoot, ['worktree', 'prune'])
+        await git(wt.repoRoot, ['worktree', 'prune'])
         warnings.push(`worktree remove: ${removed.stderr || removed.stdout}`)
       }
       // The branch is retained for audit; only the checkout is removed.
@@ -700,7 +708,21 @@ export function createBoardProviders(ctx, options = {}) {
     return matter?.status
   }
 
+  let boardSharePass = -1
+  let boardShareRoots
+  let boardShareCards = new Map()
+  const boardShareActive = hub => {
+    if (hub?.syncing !== true) return false
+    if (boardSharePass !== hub.syncPass) {
+      boardSharePass = hub.syncPass
+      boardShareRoots = undefined
+      boardShareCards = new Map()
+    }
+    return true
+  }
+
   const legacyRoots = hub => {
+    if (boardShareActive(hub) && boardShareRoots !== undefined) return boardShareRoots
     const roots = []
     try {
       for (const matter of hub.store.all()) {
@@ -712,6 +734,7 @@ export function createBoardProviders(ctx, options = {}) {
         roots.push({ rootId, workspaceId, matter })
       }
     } catch { /* no store yet */ }
+    if (boardShareActive(hub)) boardShareRoots = roots
     return roots
   }
 
@@ -1018,15 +1041,19 @@ export function createBoardProviders(ctx, options = {}) {
   }
 
   const cardsForWorkspace = (hub, workspaceId, board = ensureBoard(workspaceId)) => {
+    const shareKey = String(workspaceId)
+    if (boardShareActive(hub) && boardShareCards.has(shareKey)) return boardShareCards.get(shareKey)
     const edges = edgeList(workspaceId)
     const explicit = taskList(workspaceId).map(task => ({ task, legacy: false }))
     const legacy = legacyMatters(hub, workspaceId).map(root => ({ task: legacyTaskOf(root, hub), legacy: true, matter: root.matter }))
-    return [...explicit, ...legacy].map(entry => {
+    const cards = [...explicit, ...legacy].map(entry => {
       const task = entry.task
       const pipe = entry.legacy ? (entry.matter?.status ?? pipeStatusOf(hub, entry.task.rootSessionId)) : (task.sessionId ? pipeStatusOf(hub, task.sessionId) : undefined)
       const deps = depsOf(task, edges)
       return { task, pipe, deps, edges, summary: taskSummary(task, pipe, deps, edges, board), legacy: entry.legacy }
     })
+    if (boardShareActive(hub)) boardShareCards.set(shareKey, cards)
+    return cards
   }
 
   const wipCountOf = cards => cards.filter(card => card.summary.column === 'running' || card.summary.column === 'validating').length
@@ -1088,7 +1115,7 @@ export function createBoardProviders(ctx, options = {}) {
         if (contract.deliverables?.length) lines.push(`  Deliverables: ${contract.deliverables.join('; ')}`)
         if (contract.verifyCriteria?.length) lines.push(`  Verify: ${contract.verifyCriteria.join('; ')}`)
         if (up?.worktree?.mergeCommit && up?.worktree?.repoRoot) {
-          const stat = git(up.worktree.repoRoot, ['show', '--stat', '--format=%h %s', up.worktree.mergeCommit])
+          const stat = await git(up.worktree.repoRoot, ['show', '--stat', '--format=%h %s', up.worktree.mergeCommit])
           if (stat.ok && stat.stdout !== '') lines.push(`  Merge diff:\n${stat.stdout.split('\n').slice(0, 24).map(line => `    ${line}`).join('\n')}`)
         }
         const upstreamPipe = up?.sessionId ? pipeStatusOf(hub, up.sessionId) : undefined
@@ -1213,7 +1240,7 @@ export function createBoardProviders(ctx, options = {}) {
     }
 
     const workspace = workspaceOf(workspaceId) ?? { id: workspaceId, path: undefined, title: workspaceId }
-    const info = gitInfo(workspace.path)
+    const info = await gitInfo(workspace.path)
     let worktree
     task.starting = true
     task.queued = false
@@ -1231,7 +1258,7 @@ export function createBoardProviders(ctx, options = {}) {
       const branch = branchFor(task.taskId)
       const path = worktreePathFor(workspaceId, task.taskId)
       try { mkdirSync(dirname(path), { recursive: true }) } catch { /* git reports the failure */ }
-      const added = git(info.repoRoot, ['worktree', 'add', '-b', branch, path, info.baseBranch])
+      const added = await git(info.repoRoot, ['worktree', 'add', '-b', branch, path, info.baseBranch])
       if (!added.ok) {
         task.starting = false
         persist()
@@ -1250,14 +1277,14 @@ export function createBoardProviders(ctx, options = {}) {
 
     if (typeof controllerOf()?.create !== 'function') {
       task.starting = false
-      const warnings = cleanupWorktree(task, { deleteBranch: true })
+      const warnings = await cleanupWorktree(task, { deleteBranch: true })
       persist()
       return { kind: 'failed', taskId: task.taskId, code: 'NOT_SUPPORTED', message: 'session controller is not mounted', warnings }
     }
     const cwd = worktree.mode === 'worktree' ? worktree.path : workspace.path
     if (typeof cwd !== 'string' || cwd === '') {
       task.starting = false
-      cleanupWorktree(task, { deleteBranch: true })
+      await cleanupWorktree(task, { deleteBranch: true })
       persist()
       return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: 'workspace path is unavailable for the task session' }
     }
@@ -1267,7 +1294,7 @@ export function createBoardProviders(ctx, options = {}) {
     } catch (error) {
       task.starting = false
       task.worktree = undefined
-      const warnings = cleanupWorktree({ worktree }, { deleteBranch: true })
+      const warnings = await cleanupWorktree({ worktree }, { deleteBranch: true })
       persist()
       return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: `session creation failed: ${String(error?.message ?? error)}`, warnings }
     }
@@ -1275,7 +1302,7 @@ export function createBoardProviders(ctx, options = {}) {
     if (sessionId === '') {
       task.starting = false
       task.worktree = undefined
-      cleanupWorktree({ worktree }, { deleteBranch: true })
+      await cleanupWorktree({ worktree }, { deleteBranch: true })
       persist()
       return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: 'session creation returned no session id' }
     }
@@ -1812,20 +1839,20 @@ export function createBoardProviders(ctx, options = {}) {
       let mergeCommit
       if (isRecord(wt) && wt.mode === 'worktree') {
         if (!wt.repoRoot || !wt.branch || !wt.path) return { ok: false, code: 'PRECONDITION_FAILED', message: 'worktree metadata is incomplete; cannot merge' }
-        const status = git(wt.repoRoot, ['status', '--porcelain'])
+        const status = await git(wt.repoRoot, ['status', '--porcelain'])
         if (!status.ok) return { ok: false, code: 'PRECONDITION_FAILED', message: `cannot inspect main worktree: ${status.stderr || status.stdout}` }
         if (status.stdout !== '') {
           return { ok: false, code: 'PRECONDITION_FAILED', message: 'main worktree has uncommitted changes; commit or stash them before merging', details: { dirty: status.stdout.split('\n').slice(0, 12) } }
         }
-        const current = git(wt.repoRoot, ['symbolic-ref', '--short', 'HEAD'])
+        const current = await git(wt.repoRoot, ['symbolic-ref', '--short', 'HEAD'])
         if (!current.ok || current.stdout !== wt.baseBranch) {
           return { ok: false, code: 'PRECONDITION_FAILED', message: `main worktree is not on the base branch "${wt.baseBranch}"`, details: { current: current.ok ? current.stdout : null, baseBranch: wt.baseBranch } }
         }
-        const result = git(wt.repoRoot, ['merge', '--no-ff', '--no-edit', wt.branch])
+        const result = await git(wt.repoRoot, ['merge', '--no-ff', '--no-edit', wt.branch])
         if (!result.ok) {
-          const conflicts = git(wt.repoRoot, ['diff', '--name-only', '--diff-filter=U'])
+          const conflicts = await git(wt.repoRoot, ['diff', '--name-only', '--diff-filter=U'])
           const conflictFiles = conflicts.stdout.split('\n').map(line => line.trim()).filter(Boolean)
-          git(wt.repoRoot, ['merge', '--abort'])
+          await git(wt.repoRoot, ['merge', '--abort'])
           wt.status = 'conflict'
           wt.conflictFiles = conflictFiles
           wt.mergeAttempts = intOf(wt.mergeAttempts, 0) + 1
@@ -1849,7 +1876,7 @@ export function createBoardProviders(ctx, options = {}) {
             hint: 'Resolve the conflict manually (merge the branch in the workspace), then press accept again or archive the task.',
           }
         }
-        mergeCommit = git(wt.repoRoot, ['rev-parse', 'HEAD']).stdout
+        mergeCommit = (await git(wt.repoRoot, ['rev-parse', 'HEAD'])).stdout
         wt.status = 'merged'
         wt.mergeCommit = mergeCommit
         wt.mergedAt = nowIso()
@@ -1870,7 +1897,7 @@ export function createBoardProviders(ctx, options = {}) {
         else terminated = true
       }
       if (isRecord(wt) && wt.mode === 'worktree') {
-        const cleanupWarnings = cleanupWorktree(task, { deleteBranch: true })
+        const cleanupWarnings = await cleanupWorktree(task, { deleteBranch: true })
         warnings.push(...cleanupWarnings)
       } else if (isRecord(wt)) {
         wt.cleaned = true
@@ -1909,7 +1936,7 @@ export function createBoardProviders(ctx, options = {}) {
         }
       }
       if (task.worktree !== undefined) {
-        const wtWarnings = archiveWorktree(task, 'archived')
+        const wtWarnings = await archiveWorktree(task, 'archived')
         warnings.push(...wtWarnings)
       }
       task.archivedAt = nowIso()
