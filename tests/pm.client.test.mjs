@@ -9053,6 +9053,97 @@ function makeLocaleFace(active) {
       `chip=${textOf(errorChip)}`)
     findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
 
+    // Planning feedback: elapsed seconds, the plan goal chip, the label-based
+    // critical path and in-drawer approval while the banner is occluded.
+    const planningSince = new Date(Date.now() - 65000).toISOString()
+    setBoard({
+      plan: { planId: 'plan-p', status: 'planning', goal: 'Ship OAuth', taskIds: [], edgeIds: [], requestedAt: planningSince },
+      metaOrchestrator: {
+        sessionId: 's-orch', bound: true, status: 'planning', planningSince,
+        model: { provider: 'open', model: 'v4', source: 'default' }, overrideModel: null,
+        lastGoal: 'Ship OAuth', lastRequestAt: planningSince, lastError: '',
+      },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    const planningView = renderBoardNow()
+    const planningBanner = findAll(planningView, node => node.props?.['data-pm-board-plan'] === 'planning')[0]
+    const planGoalChip = findAll(planningView, node => node.props?.['data-pm-board-plan-goal'] !== undefined)[0]
+    const planningChip = findAll(planningView, node => node.props?.['data-pm-board-goal'] === 'planning')[0]
+    const planningClock = findAll(planningView, node => node.props?.['data-pm-board-planning'] !== undefined)[0]
+    check('K334', planningBanner !== undefined
+      && /waiting for the plan · \d+s/.test(textOf(planningBanner))
+      && planGoalChip !== undefined && /Ship OAuth/.test(textOf(planGoalChip))
+      && planningChip !== undefined && /Ship OAuth/.test(textOf(planningChip))
+      && planningClock !== undefined && /6[0-9]s/.test(textOf(planningClock)),
+      `banner=${textOf(planningBanner)} chip=${textOf(planningChip)} clock=${textOf(planningClock)}`)
+    setBoard({
+      plan: { planId: 'plan-a', status: 'pending', goal: 'Ship OAuth', taskIds: [A, C], edgeIds: ['edge-1'], summary: { criticalPathLabels: ['Prep API', 'Wire UI'] } },
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'running', model: { provider: 'open', model: 'v4', source: 'default' }, lastGoal: 'Ship OAuth', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    const labelView = renderBoardNow()
+    const planSummaryChip = findAll(labelView, node => node.props?.['data-pm-board-plan-summary'] !== undefined)[0]
+    check('K334b', planSummaryChip !== undefined && /Prep API → Wire UI/.test(textOf(planSummaryChip))
+      && !/Build auth API/.test(textOf(planSummaryChip)),
+      `summary=${textOf(planSummaryChip)}`)
+    const setGoalChip = findAll(labelView, node => node.props?.['data-pm-board-goal'] === 'set')[0]
+    check('K335', setGoalChip !== undefined && /Ship OAuth/.test(textOf(setGoalChip))
+      && setGoalChip.props.title !== undefined && /Ship OAuth/.test(setGoalChip.props.title),
+      `goal=${textOf(setGoalChip)}`)
+    setBoard({
+      plan: '',
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'idle', model: null, lastGoal: '', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    const emptyGoalChip = findAll(renderBoardNow(), node => node.props?.['data-pm-board-goal'] === 'empty')[0]
+    check('K335b', emptyGoalChip !== undefined && /No goal yet/.test(textOf(emptyGoalChip)),
+      `empty=${textOf(emptyGoalChip)}`)
+    setBoard({
+      plan: { planId: 'plan-p', status: 'planning', goal: 'Ship OAuth', taskIds: [], edgeIds: [], requestedAt: planningSince },
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'planning', planningSince, model: null, lastGoal: 'Ship OAuth', lastRequestAt: planningSince, lastError: '' },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    const planningDrawer = findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-drawer'] !== undefined)[0]
+    const drawerProgress = findAll(planningDrawer, node => node.props?.['data-pm-orchestrator-progress'] !== undefined)[0]
+    const drawerSubmit = findAll(planningDrawer, node => node.props?.['data-pm-orchestrator-submit'] !== undefined)[0]
+    check('K336', drawerProgress !== undefined && /waiting for the plan/.test(textOf(drawerProgress))
+      && drawerSubmit !== undefined && drawerSubmit.props.disabled === true && /Planning/.test(textOf(drawerSubmit)),
+      `progress=${textOf(drawerProgress)} submit=${textOf(drawerSubmit)} disabled=${drawerSubmit?.props?.disabled}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
+    setBoard({
+      plan: { planId: 'plan-a', status: 'pending', goal: 'Ship OAuth', taskIds: [A, C], edgeIds: ['edge-1'], summary: { criticalPathLabels: ['Prep API', 'Wire UI'] } },
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'running', model: null, lastGoal: 'Ship OAuth', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    const pendingDrawer = renderBoardNow()
+    const drawerApprove = findAll(pendingDrawer, node => node.props?.['data-pm-orchestrator-approve'] !== undefined)[0]
+    const drawerDismiss = findAll(pendingDrawer, node => node.props?.['data-pm-orchestrator-dismiss'] !== undefined)[0]
+    check('K336b', drawerApprove !== undefined && drawerDismiss !== undefined,
+      `approve=${drawerApprove !== undefined} dismiss=${drawerDismiss !== undefined}`)
+    boardCalls.length = 0
+    drawerApprove.props.onClick()
+    await flush()
+    const drawerApproveCall = boardCalls.find(call => call.body.verb === 'invoke' && call.body.args.action === 'approve_plan')?.body
+    check('K336c', drawerApproveCall !== undefined && drawerApproveCall.args.uri === 'pm://dsh/workspace_board/ws-1'
+      && JSON.stringify(drawerApproveCall.args.args) === '{}',
+      `call=${JSON.stringify(drawerApproveCall?.args)}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
+    setBoard({
+      plan: '',
+      metaOrchestrator: { sessionId: 's-orch', bound: true, status: 'running', model: { provider: 'open', model: 'v4', reasoningEffort: 'high', source: 'override' }, overrideModel: { provider: 'open', model: 'v4', reasoningEffort: 'high' }, lastGoal: 'Ship OAuth', lastError: null },
+      orchestratorEvents: [],
+    }, { cards: ganttCards })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-model-select'] !== undefined)[0].props.onChange({ target: { value: 'p::m' } })
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-open'] !== undefined)[0].props.onClick()
+    const reseededModel = findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-model-select'] !== undefined)[0]
+    check('K337', reseededModel !== undefined && reseededModel.props.value === 'open::v4',
+      `reseeded=${reseededModel?.props?.value}`)
+    findAll(renderBoardNow(), node => node.props?.['data-pm-orchestrator-close'] !== undefined)[0].props.onClick()
+
     uxPrefs.resetUiPrefs()
     if (uxStorageDescriptor === undefined) delete globalThis.localStorage
     else Object.defineProperty(globalThis, 'localStorage', uxStorageDescriptor)

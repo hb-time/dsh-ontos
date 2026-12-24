@@ -863,6 +863,14 @@ window.__ModuleLoader__.load({
       "board.planRisks": "Risks",
       "board.planCritical": "Critical path",
       "board.planGateNote": "Meta-Orchestrator tasks start only after the plan is approved (or immediately under autopilot).",
+      "board.goalLabel": "Goal",
+      "board.noGoal": "No goal yet",
+      "board.planningFor": "planning · {seconds}s",
+      "board.planWaitingFor": "waiting for the plan · {seconds}s",
+      "board.orchestratorPlanning": "Planning…",
+      "board.orchestratorProgress": "The orchestrator is decomposing this goal; the board stays usable while the plan is prepared.",
+      "board.planGoal": "Plan goal",
+      "board.timeout": "The host did not answer within {seconds}s; retry.",
       "board.criticalPath": "Critical path: {path}",
       "board.criticalPathEmpty": "none",
       "board.ganttEmpty": "No tasks to plot.",
@@ -1830,6 +1838,14 @@ window.__ModuleLoader__.load({
       "board.planRisks": "风险",
       "board.planCritical": "关键路径",
       "board.planGateNote": "总管创建的任务只有在方案被批准后才会启动（自动驾驶模式则立即启动）。",
+      "board.goalLabel": "目标",
+      "board.noGoal": "尚未下发目标",
+      "board.planningFor": "规划中 · {seconds}秒",
+      "board.planWaitingFor": "等待方案 · {seconds}秒",
+      "board.orchestratorPlanning": "规划中…",
+      "board.orchestratorProgress": "总管正在拆解该目标，规划期间看板仍可正常使用。",
+      "board.planGoal": "计划目标",
+      "board.timeout": "宿主 {seconds} 秒内未响应，请重试。",
       "board.criticalPath": "关键路径：{path}",
       "board.criticalPathEmpty": "无",
       "board.ganttEmpty": "没有可绘制的任务。",
@@ -3465,6 +3481,15 @@ window.__ModuleLoader__.load({
 .pmv2-board-capsulefill { display: block; height: 100%; border-radius: 2px; background: var(--dsw-alias-brand-primary); }
 .pmv2-board-capsule--warn .pmv2-board-capsulefill { background: var(--dsw-alias-state-warn-primary); }
 .pmv2-board-capsule--error .pmv2-board-capsulefill { background: var(--dsw-alias-state-error-primary); }
+
+.pmv2-board-goalchip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 300px; padding: 3px 10px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 999px; background: rgb(18, 21, 28); color: rgba(226, 232, 240, 0.72); font-size: 11.5px; line-height: 1.5; cursor: pointer; overflow: hidden; }
+.pmv2-board-goalchip:hover, .pmv2-board-goalchip:focus-visible { border-color: rgba(129, 140, 248, 0.6); color: rgb(243, 244, 246); }
+.pmv2-board-goalchip.is-empty { color: rgba(148, 163, 184, 0.8); }
+.pmv2-board-goalchip.is-planning { border-color: rgba(129, 140, 248, 0.45); color: rgb(199, 210, 254); }
+.pmv2-board-goalchip.is-error { border-color: rgba(248, 113, 113, 0.45); color: rgb(252, 165, 165); }
+.pmv2-board-goalchiplabel { flex: 0 0 auto; color: rgba(148, 163, 184, 0.9); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.pmv2-board-goalchipvalue { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmv2-board-goalchipclock { flex: 0 0 auto; color: rgb(165, 180, 252); font-variant-numeric: tabular-nums; }
 .pmv2-board-spacer { flex: 1 1 auto; min-width: 2px; }
 .pmv2-board-head .pmv2-board-btn { min-height: 28px; padding: 4px 9px; }
 .pmv2-board-iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 28px; padding: 0 !important; font-size: 13px; line-height: 1; }
@@ -12708,6 +12733,7 @@ window.__ModuleLoader__.load({
         const [orchOpen, setOrchOpen] = ReactRef.useState(false)
         const [orchGoal, setOrchGoal] = ReactRef.useState('')
         const [orchPick, setOrchPick] = ReactRef.useState({ route: '', reasoning: '' })
+        const [orchPickDirty, setOrchPickDirty] = ReactRef.useState(false)
         const [contractDraft, setContractDraft] = ReactRef.useState(null)
         const [dragSource, setDragSource] = ReactRef.useState('')
         const [hoverTipTaskId, setHoverTipTaskId] = ReactRef.useState('')
@@ -12849,10 +12875,16 @@ window.__ModuleLoader__.load({
         const edgeIdOf = edge => asText(asRecord(asRecord(edge).status).edgeId) ?? asText(asRecord(edge).id) ?? ''
         const edgeUriOf = edge => asText(asRecord(edge).uri) ?? `pm://dsh/task_edge/${encodeURIComponent(edgeIdOf(edge))}`
         const metaOrchestrator = asRecord(boardStatus.metaOrchestrator)
+        const nowMsRaw = Date.now()
         const plan = asRecord(boardStatus.plan)
         const planStatus = asText(plan.status) ?? ''
         const planPending = planStatus === 'pending'
         const planSummary = asRecord(plan.summary)
+        const planGoal = asText(plan.goal) ?? asText(metaOrchestrator.lastGoal) ?? ''
+        const planningSince = asText(metaOrchestrator.planningSince) ?? asText(plan.requestedAt) ?? ''
+        const planningSinceMs = planningSince === '' ? Number.NaN : new Date(planningSince).getTime()
+        const planSeconds = Number.isFinite(planningSinceMs) ? Math.max(0, Math.round((nowMsRaw - planningSinceMs) / 1000)) : 0
+        const planLabels = asArray(planSummary.criticalPathLabels).map(String).filter(Boolean)
         const orchestratorEvents = asArray(boardStatus.orchestratorEvents).map(asRecord)
         const selectedEdge = edges.find(edge => edgeIdOf(edge) === selectedEdgeId)
         const nowMs = Date.now() + nowTick * 0
@@ -12863,7 +12895,7 @@ window.__ModuleLoader__.load({
         const orchStatusRaw = asText(metaOrchestrator.status) ?? 'unbound'
         const orchStatusText = orchStatusRaw === 'error' ? translate('board.orchestratorError') : translate('board.orchestratorStatus', { status: orchStatusRaw })
         const planPathText = ganttLayout(cards, edges, { now: nowMs, zoom: 'compact' }).criticalText
-        const planPathLabel = planPathText === '' ? translate('board.criticalPathEmpty') : planPathText
+        const planPathLabel = planLabels.length > 0 ? planLabels.join(' → ') : (planPathText === '' ? translate('board.criticalPathEmpty') : planPathText)
         const planTaskCount = Number(plan.taskCount ?? asArray(plan.taskIds).length) || 0
         const planEdgeCount = Number(plan.edgeCount ?? asArray(plan.edgeIds).length) || 0
         const planParallel = Number(plan.maxParallelism ?? planSummary.maxParallelism ?? boardStatus.maxParallelism) || 0
@@ -12871,7 +12903,7 @@ window.__ModuleLoader__.load({
         const planRisks = asArray(planSummary.risks ?? plan.risks).map(String).filter(Boolean)
         const planErrorText = asText(metaOrchestrator.lastError) ?? asText(plan.summary) ?? ''
         const planBannerText = planStatus === 'pending' ? translate('board.planPending', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
-          : planStatus === 'planning' ? translate('board.planPlanning')
+          : planStatus === 'planning' ? translate('board.planWaitingFor', { seconds: String(planSeconds) })
           : planStatus === 'approved' ? translate('board.planApproved', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
           : planStatus === 'auto_started' ? translate('board.planAutoStarted', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
           : planStatus === 'dismissed' ? translate('board.planDismissed')
@@ -12882,8 +12914,16 @@ window.__ModuleLoader__.load({
           if (busy !== '') return false
           setBusy(key)
           setNote(null)
+          // A host call that never settles would leave every board control
+          // disabled forever; bound it so the note surfaces a retryable error.
+          let timer = null
+          const timeout = new Promise(resolve => {
+            timer = setTimeout(() => resolve({ ok: false, error: translate('board.timeout', { seconds: '120' }) }), 120000)
+            if (typeof timer?.unref === 'function') timer.unref()
+          })
           let outcome
-          try { outcome = await invoke() } catch (error) { outcome = { ok: false, error: String(error?.message ?? error) } }
+          try { outcome = await Promise.race([invoke(), timeout]) } catch (error) { outcome = { ok: false, error: String(error?.message ?? error) } }
+          if (timer !== null) clearTimeout(timer)
           setBusy('')
           if (outcome.ok !== true) {
             setNote({ text: translate('board.errorPrefix', { message: String(outcome.error ?? '?') }), error: true })
@@ -13112,8 +13152,22 @@ window.__ModuleLoader__.load({
           const provider = asText(override.provider) ?? ''
           const model = asText(override.model) ?? ''
           setOrchPick({ route: provider !== '' && model !== '' ? `${provider}::${model}` : '', reasoning: asText(override.reasoningEffort) ?? '' })
+          setOrchPickDirty(false)
           setOrchOpen(true)
         }
+        // The override can change from another surface (settings form, meta
+        // orchestrator fallback) while the drawer stays open: mirror it until a
+        // human edits the picker locally.
+        const orchOverrideKey = `${asText(asRecord(metaOrchestrator.overrideModel).provider) ?? ''}::${asText(asRecord(metaOrchestrator.overrideModel).model) ?? ''}::${asText(asRecord(metaOrchestrator.overrideModel).reasoningEffort) ?? ''}`
+        ReactRef.useEffect(() => {
+          if (orchOpen !== true || orchPickDirty === true) return
+          const override = asRecord(metaOrchestrator.overrideModel)
+          const provider = asText(override.provider) ?? ''
+          const model = asText(override.model) ?? ''
+          const route = provider !== '' && model !== '' ? `${provider}::${model}` : ''
+          const reasoning = asText(override.reasoningEffort) ?? ''
+          setOrchPick(current => (String(current.route ?? '') === route && String(current.reasoning ?? '') === reasoning ? current : { route, reasoning }))
+        }, [orchOpen, orchPickDirty, orchOverrideKey])
         const applyOrchestratorModel = () => {
           const route = String(orchPick.route ?? '')
           const separator = route.indexOf('::')
@@ -13934,6 +13988,7 @@ window.__ModuleLoader__.load({
               h('button', { key: 'x', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-close': '1', 'aria-label': translate('board.orchestratorClose'), onClick: () => setOrchOpen(false) }, '×'),
             ]),
             h('div', { key: 'route', className: 'pmv2-board-chip', 'data-pm-orchestrator-route': '1' }, orchRouteText === '' ? translate('board.orchestratorInherit') : orchRouteText),
+            planStatus === 'planning' ? h('p', { key: 'progress', className: 'pmv2-board-msg', 'data-pm-orchestrator-progress': '1', role: 'status' }, `${translate('board.planWaitingFor', { seconds: String(planSeconds) })} · ${translate('board.orchestratorProgress')}`) : null,
             (() => {
               const currentRoute = String(orchPick.route ?? '')
               const routeKnown = modelRoutes.some(route => route.key === currentRoute)
@@ -13958,7 +14013,7 @@ window.__ModuleLoader__.load({
                 : field('orchPickModel', translate('board.orchestratorModelId'), h('select', {
                   key: 'i', className: quietInput, value: currentRoute, style: { width: 220, minWidth: 160 },
                   'data-pm-orchestrator-model-select': '1', 'aria-label': translate('board.orchestratorPickModel'),
-                  onChange: event => setOrchPick(current => ({ ...current, route: String(event?.target?.value ?? ''), reasoning: '' })),
+                  onChange: event => { setOrchPickDirty(true); setOrchPick(current => ({ ...current, route: String(event?.target?.value ?? ''), reasoning: '' })) },
                 }, options.map(option => h('option', { key: option.key, value: option.key }, option.label))))
               let effortChoice = null
               if (modelRoutes.length > 0) {
@@ -13967,11 +14022,11 @@ window.__ModuleLoader__.load({
                   ? field('orchPickReasoning', translate('board.orchestratorReasoning'), h('input', {
                     key: 'i', className: quietInput, type: 'text', value: reasoning, style: { width: 110 },
                     'data-pm-orchestrator-effort-select': '1', 'aria-label': translate('board.orchestratorReasoning'),
-                    onChange: event => setOrchPick(current => ({ ...current, reasoning: String(event?.target?.value ?? '') })) }))
+                    onChange: event => { setOrchPickDirty(true); setOrchPick(current => ({ ...current, reasoning: String(event?.target?.value ?? '') })) } }))
                   : field('orchPickReasoning', translate('board.orchestratorReasoning'), h('select', {
                     key: 'i', className: quietInput, value: reasoning, style: { width: 110 },
                     'data-pm-orchestrator-effort-select': '1', 'aria-label': translate('board.orchestratorReasoning'),
-                    onChange: event => setOrchPick(current => ({ ...current, reasoning: String(event?.target?.value ?? '') })) },
+                    onChange: event => { setOrchPickDirty(true); setOrchPick(current => ({ ...current, reasoning: String(event?.target?.value ?? '') })) } },
                   effortOptions.map(option => h('option', { key: option.key, value: option.key }, option.label))))
               }
               return h('div', { key: 'pick', className: 'pmv2-board-formrow', 'data-pm-orchestrator-picker': '1' }, [
@@ -13993,15 +14048,20 @@ window.__ModuleLoader__.load({
               h('textarea', { key: 'i', className: 'pmv2-board-input', rows: 3, 'data-pm-orchestrator-goal': '1', value: orchGoal, placeholder: translate('board.orchestratorGoalPlaceholder'), onChange: event => setOrchGoal(String(event?.target?.value ?? '')) }),
             ]),
             h('div', { key: 'submit-row', className: 'pmv2-board-toolbar' }, [
-              h('button', { key: 'submit', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-orchestrator-submit': '1', disabled: busy !== '', onClick: requestPlan }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : 'board.orchestratorSubmit')),
+              h('button', { key: 'submit', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-orchestrator-submit': '1', disabled: busy !== '' || planStatus === 'planning', onClick: requestPlan }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : planStatus === 'planning' ? 'board.orchestratorPlanning' : 'board.orchestratorSubmit')),
             ]),
             planStatus === '' ? null : h('div', { key: 'plan', className: `pmv2-board-plan pmv2-board-plan--${planStatus}`, 'data-pm-orchestrator-plan': planStatus }, [
               h('span', { key: 'title', className: 'pmv2-board-planlabel' }, translate('board.plan')),
               h('span', { key: 'text', 'data-pm-orchestrator-plan-text': '1' }, planBannerText),
+              planGoal === '' ? null : h('span', { key: 'goal', className: 'pmv2-board-msg', 'data-pm-orchestrator-plan-goal': '1' }, `${translate('board.planGoal')}: ${planGoal}`),
               planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
                 ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-orchestrator-plan-summary': '1' }, planSummaryText)
                 : null,
               planStatus === 'failed' ? h('button', { key: 'retry', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-plan-retry': '1', disabled: busy !== '', onClick: () => requestPlan(lastGoal) }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : 'board.planRetry')) : null,
+              planStatus === 'pending' ? h('div', { key: 'decide', className: 'pmv2-board-toolbar' }, [
+                h('button', { key: 'approve', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-orchestrator-approve': '1', disabled: busy !== '', onClick: approvePlan }, translate(busy === 'approve_plan' ? 'board.approving' : 'board.approve')),
+                h('button', { key: 'dismiss', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-dismiss': '1', disabled: busy !== '', onClick: dismissPlan }, translate(busy === 'dismiss_plan' ? 'board.dismissing' : 'board.dismiss')),
+              ]) : null,
               planRisks.length === 0 ? null : h('span', { key: 'risks', 'data-pm-orchestrator-plan-risks': '1' }, `${translate('board.planRisks')}: ${planRisks.join(' · ')}`),
             ].filter(Boolean)),
             h('div', { key: 'events-head', className: 'pmv2-board-msg' }, translate('board.orchestratorEvents')),
@@ -14163,6 +14223,7 @@ window.__ModuleLoader__.load({
 
         const planBanner = planStatus === '' ? null : h('div', { key: 'plan-banner', className: `pmv2-board-plan pmv2-board-plan--${planStatus}`, 'data-pm-board-plan': planStatus, role: 'status' }, [
           h('span', { key: 'label', className: 'pmv2-board-planlabel', 'data-pm-board-plan-text': '1' }, planBannerText),
+          planGoal === '' ? null : h('span', { key: 'goal', className: 'pmv2-board-chip', 'data-pm-board-plan-goal': '1' }, `${translate('board.planGoal')}: ${planGoal}`),
           planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
             ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-board-plan-summary': '1' }, planSummaryText)
             : null,
@@ -14227,6 +14288,19 @@ window.__ModuleLoader__.load({
                 h('span', { key: 'fill', className: 'pmv2-board-capsulefill', style: { width: `${barPct}%` } }),
               ]),
             ]),
+            h('button', {
+              key: 'goalchip', type: 'button',
+              className: `pmv2-board-goalchip${planStatus === 'planning' ? ' is-planning' : ''}${planStatus === 'failed' ? ' is-error' : ''}${planGoal === '' ? ' is-empty' : ''}`,
+              'data-pm-board-goal': planGoal === '' ? 'empty' : planStatus === 'planning' ? 'planning' : 'set',
+              'data-pm-board-goal-seconds': planStatus === 'planning' ? String(planSeconds) : undefined,
+              title: planGoal === '' ? translate('board.noGoal') : `${translate('board.goalLabel')}: ${planGoal}`,
+              'aria-label': translate('board.goalLabel'), disabled: busy !== '',
+              onClick: () => { openOrchestratorDrawer(); setSelectedEdgeId(''); setContractDraft(null); setBudgetOpen(false); setSettingsOpen(false); setFormOpen(false) },
+            }, [
+              h('span', { key: 'label', className: 'pmv2-board-goalchiplabel' }, translate('board.goalLabel')),
+              h('span', { key: 'text', className: 'pmv2-board-goalchipvalue', 'data-pm-board-goal-text': '1' }, planGoal === '' ? translate('board.noGoal') : (planGoal.length > 36 ? `${planGoal.slice(0, 36)}…` : planGoal)),
+              planStatus === 'planning' ? h('span', { key: 'clock', className: 'pmv2-board-goalchipclock', 'data-pm-board-planning': '1' }, translate('board.planningFor', { seconds: String(planSeconds) })) : null,
+            ].filter(Boolean)),
             h('div', { key: 'right', className: 'pmv2-board-headright' }, [
               h('button', { key: 'new', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--cta', 'data-pm-board-new': '1', disabled: busy !== '', onClick: () => { setFormOpen(open => !open); setSettingsOpen(false); setBudgetOpen(false); setOrchOpen(false) } }, `+ ${translate('board.newTask')}`),
               h('button', { key: 'orch', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-open': '1', 'aria-pressed': orchOpen ? 'true' : 'false', disabled: busy !== '', onClick: () => { if (orchOpen) setOrchOpen(false); else openOrchestratorDrawer(); setSelectedEdgeId(''); setContractDraft(null); setBudgetOpen(false); setSettingsOpen(false); setFormOpen(false) } }, translate('board.orchestratorOpen')),

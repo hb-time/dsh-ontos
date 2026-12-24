@@ -517,6 +517,10 @@ export function createBoardProviders(ctx, options = {}) {
   const orchestratorFailureCache = new Map()
   const autoReconcile = options.autoReconcile !== false
   const watchdogIntervalMs = Math.max(20, Number(options.watchdogIntervalMs) || 1000)
+  // A planning turn proves it is alive by advancing the orchestrator session
+  // sequence. Providers that hit a usage limit can stall without ever writing
+  // a `turn/end` error event, which used to leave the plan spinning forever.
+  const orchestratorStallMs = Math.max(1000, Number(options.orchestratorStallMs) || 180000)
   let watchdogHub = options.hub ?? null
   let watchdogTimer = null
   const runtime = {
@@ -569,6 +573,8 @@ export function createBoardProviders(ctx, options = {}) {
         metaOrchestratorLastGoal: null,
         metaOrchestratorLastRequestAt: null,
         metaOrchestratorLastError: null,
+        metaOrchestratorHeartbeatSeq: -1,
+        metaOrchestratorHeartbeatAt: null,
         plan: null,
         orchestratorEvents: [],
         createdAt: nowIso(),
@@ -595,6 +601,8 @@ export function createBoardProviders(ctx, options = {}) {
     if (typeof board.metaOrchestratorLastGoal !== 'string') board.metaOrchestratorLastGoal = null
     if (typeof board.metaOrchestratorLastRequestAt !== 'string') board.metaOrchestratorLastRequestAt = null
     if (typeof board.metaOrchestratorLastError !== 'string') board.metaOrchestratorLastError = null
+    if (!Number.isFinite(Number(board.metaOrchestratorHeartbeatSeq))) board.metaOrchestratorHeartbeatSeq = -1
+    if (typeof board.metaOrchestratorHeartbeatAt !== 'string') board.metaOrchestratorHeartbeatAt = null
     if (!isRecord(board.plan)) board.plan = null
     if (!Array.isArray(board.orchestratorEvents)) board.orchestratorEvents = []
     return board
@@ -892,6 +900,33 @@ export function createBoardProviders(ctx, options = {}) {
    * plan would otherwise stay `planning` forever. Scans backwards from the live
    * sequence and caches per session sequence.
    */
+  /** Current orchestrator session sequence, or -1 when it cannot be read. */
+  const orchestratorSeqOf = board => {
+    const sessionId = board?.metaOrchestratorSessionId
+    if (typeof sessionId !== 'string' || sessionId === '') return -1
+    const sessionsService = sessionsOf()
+    if (typeof sessionsService?.get !== 'function') return -1
+    let session
+    try { session = sessionsService.get(sessionId) } catch { session = undefined }
+    const seq = Number(session?.seq)
+    return Number.isFinite(seq) && seq > 0 ? seq : -1
+  }
+
+  /** Timestamp the current planning turn last showed progress at. */
+  const orchestratorHeartbeatSinceMs = board => {
+    const candidates = [
+      board?.metaOrchestratorHeartbeatAt,
+      board?.metaOrchestratorLastRequestAt,
+      isRecord(board?.plan) ? board.plan.requestedAt : null,
+    ]
+    for (const value of candidates) {
+      if (typeof value !== 'string' || value === '') continue
+      const ms = new Date(value).getTime()
+      if (Number.isFinite(ms)) return ms
+    }
+    return Number.NaN
+  }
+
   const orchestratorFailureOf = board => {
     const sessionId = board?.metaOrchestratorSessionId
     if (typeof sessionId !== 'string' || sessionId === '') return null
@@ -1502,6 +1537,11 @@ export function createBoardProviders(ctx, options = {}) {
         lastGoal: board.metaOrchestratorLastGoal ?? null,
         lastRequestAt: board.metaOrchestratorLastRequestAt ?? null,
         lastError: board.metaOrchestratorLastError ?? null,
+        heartbeatAt: board.metaOrchestratorHeartbeatAt ?? null,
+        planningSince: planRecord?.status === 'planning'
+          ? (board.metaOrchestratorHeartbeatAt ?? board.metaOrchestratorLastRequestAt ?? planRecord.requestedAt ?? null)
+          : null,
+        stallMs: orchestratorStallMs,
         usage: orchestratorUsageOf(board),
       },
       orchestratorEvents: clone(board.orchestratorEvents ?? []),
@@ -2123,15 +2163,47 @@ export function createBoardProviders(ctx, options = {}) {
   const reconcileOrchestratorPlan = async (hub, workspaceId) => {
     const board = state.boards[workspaceId]
     if (!isRecord(board) || !isRecord(board.plan) || board.plan.status !== 'planning') return false
+    const sessionId = textOf(board.metaOrchestratorSessionId, 200)
+    if (sessionId === '') return false
     const failure = orchestratorFailureOf(board)
-    if (failure === null) return false
+    if (failure === null) {
+      // Progress heartbeat: a live planning turn keeps advancing the session
+      // sequence. A turn stalled by a provider quota has no `turn/end` error to
+      // read, so the absence of progress is the only failure signal we get.
+      const liveSeq = orchestratorSeqOf(board)
+      if (liveSeq !== -1 && liveSeq > Number(board.metaOrchestratorHeartbeatSeq ?? -1)) {
+        board.metaOrchestratorHeartbeatSeq = liveSeq
+        board.metaOrchestratorHeartbeatAt = nowIso()
+        touchBoard(board)
+        persist()
+        return false
+      }
+      const sinceMs = orchestratorHeartbeatSinceMs(board)
+      if (!Number.isFinite(sinceMs)) return false
+      const stalledMs = Date.now() - sinceMs
+      if (stalledMs < orchestratorStallMs) return false
+      const message = `orchestrator produced no progress for ${Math.round(stalledMs / 1000)}s; the plan was abandoned. Retry the goal when the provider is available`.slice(0, 500)
+      board.plan.status = 'failed'
+      board.plan.decidedAt = nowIso()
+      board.plan.decidedBy = 'system'
+      board.metaOrchestratorLastError = message
+      try {
+        await recordOrchestratorEvent(hub, board, {
+          key: `orchestrator-stalled:${board.plan.planId}`,
+          kind: 'plan_stalled',
+          message,
+          suggestion: 'Retry the goal, or pick a faster orchestrator model in the orchestrator drawer.',
+        })
+      } catch { /* event is advisory */ }
+      touchBoard(board)
+      persist()
+      return true
+    }
     // A retry already consumed the turn that failed; the same historical
     // `turn/end` must not fail the plan again while the new turn runs.
     const retrySeq = Number(board.metaOrchestratorRetrySeq)
     if (Number.isFinite(retrySeq) && retrySeq >= 0 && failure.atSeq <= retrySeq) return false
     const message = String(failure.message ?? failure.kind).slice(0, 500)
-    const sessionId = textOf(board.metaOrchestratorSessionId, 200)
-    if (sessionId === '') return false
     const configured = orchestratorRoute(modelRouting, board.metaOrchestratorModel)
     const fallback = defaultSelectionRoute()
     const canFallback = board.metaOrchestratorAutoRetry !== true
@@ -2385,10 +2457,15 @@ export function createBoardProviders(ctx, options = {}) {
       plan.decidedAt = nowIso()
       plan.decidedBy = 'system'
       board.metaOrchestratorLastError = message.slice(0, 500)
+      board.metaOrchestratorHeartbeatSeq = -1
+      board.metaOrchestratorHeartbeatAt = null
       touchBoard(board)
       persist()
       throw rejected(`orchestrator prompt failed: ${message}`)
     }
+    board.metaOrchestratorHeartbeatSeq = orchestratorSeqOf(board)
+    board.metaOrchestratorHeartbeatAt = nowIso()
+    touchBoard(board)
     persist()
     return {
       planId: plan.planId,

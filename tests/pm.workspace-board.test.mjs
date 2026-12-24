@@ -264,6 +264,7 @@ function createHarness({ repoPath, workspaceId = 'ws-1', workspaceTitle = 'Demo 
     watchdog: boardOptions.watchdog,
     watchdogIntervalMs: boardOptions.watchdogIntervalMs,
     modelRouting: boardOptions.modelRouting,
+    orchestratorStallMs: boardOptions.orchestratorStallMs,
   })
   for (const provider of [...pipelines.providers, ...board.providers]) hub.registerProvider(provider)
 
@@ -2095,6 +2096,68 @@ function boardList(h, limit = 50) {
   check('B62', req?.ok === true && retried?.ok === true
     && st?.plan?.status === 'planning' && st?.metaOrchestrator?.lastGoal === 'Plan retried after the failure',
   JSON.stringify({ before: before?.plan?.status, retried: [retried?.ok, retried?.data?.status], status: st?.plan?.status }))
+  h.dispose()
+}
+
+{
+  // B64: a planning turn that stops making progress (provider quota stalls with
+  // no `turn/end` error) must not keep the plan spinning: the watchdog abandons
+  // it with the goal preserved so the panel can retry.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({
+    repoPath,
+    boardOptions: { modelRouting: ROUTING, autoReconcile: true, watchdogIntervalMs: 20, orchestratorStallMs: 1000 },
+  })
+  const req = await h.boardAction('request_plan', { goal: 'Plan that the provider silently stalls' })
+  let st = await h.boardStatus()
+  for (let i = 0; i < 80 && st?.plan?.status === 'planning'; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    st = await h.boardStatus()
+  }
+  const stalledEvent = (st?.orchestratorEvents ?? []).find(event => event.kind === 'plan_stalled')
+  check('B64', req?.ok === true
+    && st?.plan?.status === 'failed' && st?.plan?.decidedBy === 'system'
+    && /no progress/.test(st?.metaOrchestrator?.lastError ?? '')
+    && st?.metaOrchestrator?.lastGoal === 'Plan that the provider silently stalls'
+    && stalledEvent !== undefined && /no progress/.test(stalledEvent.message ?? '')
+    && st?.metaOrchestrator?.planningSince === null,
+  JSON.stringify({
+    plan: [st?.plan?.status, st?.plan?.decidedBy], error: (st?.metaOrchestrator?.lastError ?? '').slice(0, 60),
+    goal: st?.metaOrchestrator?.lastGoal, event: stalledEvent?.kind, planningSince: st?.metaOrchestrator?.planningSince,
+  }))
+  h.dispose()
+}
+
+{
+  // B65: a turn that keeps advancing its session sequence counts as progress:
+  // the heartbeat keeps refreshing so the plan stays `planning` past the stall
+  // window instead of being abandoned.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({
+    repoPath,
+    boardOptions: { modelRouting: ROUTING, autoReconcile: true, watchdogIntervalMs: 20, orchestratorStallMs: 1000 },
+  })
+  const req = await h.boardAction('request_plan', { goal: 'Plan whose orchestrator keeps streaming progress' })
+  const sessionId = req?.data?.sessionId
+  const started = Date.now()
+  const seen = []
+  let seq = 0
+  while (Date.now() - started < 1400) {
+    seq += 1
+    h.pushEvents(sessionId, [{ type: 'message', seq: seq - 1, data: { text: `progress ${seq}` } }])
+    await new Promise(resolve => setTimeout(resolve, 200))
+    const st = await h.boardStatus()
+    seen.push(st?.plan?.status)
+  }
+  const final = await h.boardStatus()
+  check('B65', req?.ok === true
+    && seen.every(status => status === 'planning')
+    && final?.plan?.status === 'planning'
+    && final?.metaOrchestrator?.planStatus !== 'failed'
+    && h.prompts.length === 1,
+  JSON.stringify({ seen: seen.slice(0, 4), final: final?.plan?.status, prompts: h.prompts.length }))
   h.dispose()
 }
 
