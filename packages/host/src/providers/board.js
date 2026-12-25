@@ -1412,7 +1412,23 @@ export function createBoardProviders(ctx, options = {}) {
 
     const cwd = worktree.mode === 'worktree' ? worktree.path : workspace.path
     const scheduler = schedulerOf()
-    if (scheduler !== undefined) {
+    const pipelineReady = typeof agentsOf()?.get === 'function'
+      && typeof service('subagents')?.startActivation === 'function'
+    if (scheduler !== undefined && scheduler.available !== true) {
+      task.starting = false
+      const warnings = await cleanupWorktree(task, { deleteBranch: true })
+      persist()
+      return {
+        kind: 'failed',
+        taskId: task.taskId,
+        code: 'NOT_SUPPORTED',
+        message: scheduler.availability?.().message ?? 'DSH binary is not available',
+        warnings,
+      }
+    }
+    // A mounted agent runtime runs the card through the five-stage pipeline.
+    // The one-shot headless start stays for hosts that only have the CLI.
+    if (scheduler !== undefined && pipelineReady !== true) {
       if (scheduler.available !== true) {
         task.starting = false
         const warnings = await cleanupWorktree(task, { deleteBranch: true })
@@ -1972,6 +1988,22 @@ export function createBoardProviders(ctx, options = {}) {
     return ok(result)
   }
 
+  const closeTaskSessions = sessionId => {
+    const controller = controllerOf()
+    if (typeof controller?.close !== 'function' || typeof sessionId !== 'string' || sessionId === '') return
+    const ids = new Set([sessionId])
+    try {
+      for (const agent of agentsOf()?.list?.() ?? []) {
+        const id = String(agent?.session?.id ?? agent?.id ?? '')
+        const parent = agent?.session?.header?.parentSession
+        if (id !== '' && parent === sessionId) ids.add(id)
+      }
+    } catch { /* closing is best effort */ }
+    for (const id of ids) {
+      try { controller.close({ sessionId: id }) } catch { /* already closed */ }
+    }
+  }
+
   const acceptAndMerge = async (hub, taskId, exec) => {
     const initial = state.tasks[taskId]
     if (initial === undefined) return fail('NOT_FOUND', `task ${taskId} does not exist`)
@@ -2086,6 +2118,7 @@ export function createBoardProviders(ctx, options = {}) {
         if (stop?.ok === false) warnings.push(`pipeline terminate failed: ${stop.message ?? stop.code}`)
         else terminated = true
       }
+      closeTaskSessions(task.sessionId)
       if (isRecord(wt) && wt.mode === 'worktree') {
         const cleanupWarnings = await cleanupWorktree(task, { deleteBranch: true })
         warnings.push(...cleanupWarnings)
@@ -2131,6 +2164,7 @@ export function createBoardProviders(ctx, options = {}) {
           terminated = true
         }
       }
+      closeTaskSessions(task.sessionId)
       if (task.worktree !== undefined) {
         const wtWarnings = await archiveWorktree(task, 'archived')
         warnings.push(...wtWarnings)
@@ -2756,7 +2790,9 @@ export function createBoardProviders(ctx, options = {}) {
     }
     const warnings = []
     let sessionId = board.metaOrchestratorSessionId
-    if (typeof sessionId !== 'string' || sessionId === '') {
+    const orchestratorMounted = typeof sessionId === 'string' && sessionId !== ''
+      && sessionsOf()?.get?.(sessionId) !== undefined
+    if (!orchestratorMounted) {
       const previous = board.metaOrchestratorSessionId
       if (typeof previous === 'string' && previous !== '' && !board.orchestratorSessions.includes(previous)) board.orchestratorSessions.push(previous)
       if (typeof controllerOf()?.create !== 'function') throw rejected('session controller is not mounted')

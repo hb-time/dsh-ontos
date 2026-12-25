@@ -96,7 +96,7 @@ export async function startStandalone(options = {}) {
       options.pluginLine = `plugin            bundled hub unavailable (${String(error?.message ?? error)})`
     }
   }
-  const ctx = createStandaloneContext({ webServer, cwd: workspace, tools: bridge?.tools })
+  const ctx = createStandaloneContext({ webServer, cwd: workspace, tools: bridge?.tools, pipelineHarness: true })
   const hub = createBus(ctx, {
     registryFile: files.registryFile,
     executionsFile: files.executionsFile,

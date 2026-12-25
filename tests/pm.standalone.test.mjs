@@ -1,9 +1,13 @@
 // Standalone app: panel and Console start together, state stays outside the source tree.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { createBus } from '../packages/host/index.js'
+import { createStandaloneContext } from '../packages/host/src/standalone-context.js'
+import { createStandaloneWebServer } from '../packages/host/src/standalone-server.js'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-standalone-dsh-'))
@@ -186,6 +190,73 @@ await new Promise((resolve, reject) => {
 }).catch(error => {
   check('S14', false, String(error?.message ?? error))
 })
+
+// Pipeline harness: a started card launches a live root, stages can be
+// recruited, pipe deliver works, and accept_and_merge needs a VALIDATE pass.
+{
+  const HUMAN = { actor: 'human', humanVerified: true }
+  const work = mkdtempSync(join(tmpdir(), 'pm-harness-'))
+  const fakeDsh = join(work, 'fake-dsh.mjs')
+  writeFileSync(fakeDsh, `#!${process.execPath}
+import { stdin } from 'node:process'
+const chunks = []
+for await (const chunk of stdin) chunks.push(chunk)
+const prompt = Buffer.concat(chunks).toString('utf8')
+const flag = process.argv.indexOf('--session-id')
+const sessionId = flag >= 0 && process.argv[flag + 1] ? process.argv[flag + 1] : 'session-fake-' + Date.now() + '-' + Math.random().toString(16).slice(2)
+process.stdout.write(JSON.stringify({ type: 'session', sessionId, cwd: process.cwd() }) + '\\n')
+process.stdout.write(JSON.stringify({ type: 'text', text: 'echo:' + prompt.trim().slice(0, 80) }) + '\\n')
+process.stdout.write(JSON.stringify({ type: 'final', sessionId, reason: 'completed', text: 'echo:' + prompt.trim().slice(0, 80) }) + '\\n')
+`)
+  chmodSync(fakeDsh, 0o755)
+  const ctx = createStandaloneContext({
+    webServer: createStandaloneWebServer(),
+    cwd: work,
+    pipelineHarness: true,
+    env: { ...process.env, DSH_BIN: fakeDsh, DSH_HOME: mkdtempSync(join(tmpdir(), 'pm-harness-home-')), ONTOS_MODEL_CHECK: '0' },
+  })
+  const bus = createBus(ctx, { registryFile: null, executionsFile: null, pipelineStateFile: null, workspaceBoardStateFile: null, console: { token: null } })
+  const waitFor = async (predicate, timeoutMs = 8000) => {
+    const startedAt = Date.now()
+    while (Date.now() - startedAt < timeoutMs) {
+      if (await predicate()) return true
+      await new Promise(resolve => setTimeout(resolve, 40))
+    }
+    return false
+  }
+  const created = await bus.create('dsh/task_card', { workspaceId: 'local', title: 'pipeline card', goal: 'reply with harness-ok', mode: 'direct' }, HUMAN)
+  const startedCard = created.ok ? await bus.invoke(created.data.uri, 'start', {}, HUMAN) : created
+  const rootId = startedCard.data?.sessionId
+  const settled = rootId === undefined ? false : await waitFor(async () => {
+    await bus.sync(HUMAN, { force: true })
+    const session = await bus.get(`pm://dsh/session/${rootId}`, { view: 'full' })
+    const pipe = await bus.get(`pm://dsh/pipeline/${rootId}`, { view: 'full' })
+    const members = pipe.data?.status?.stages?.EXECUTE?.sessions ?? []
+    return session.data?.status?.live === true && members.length > 0
+  })
+  const pipeline = rootId === undefined ? startedCard : await bus.get(`pm://dsh/pipeline/${rootId}`, { view: 'full' })
+  const executeMembers = pipeline.data?.status?.stages?.EXECUTE?.sessions ?? []
+  check('S19', startedCard.ok === true && startedCard.data?.launched === true && startedCard.data?.scheduler !== 'dsh-headless' && settled && executeMembers.length > 0,
+    `start=${startedCard.code} settled=${settled} execute=${executeMembers.length} ${startedCard.message ?? ''}`)
+  const recruited = rootId === undefined ? startedCard : await bus.invoke(`pm://dsh/pipeline/${rootId}`, 'recruit', { stage: 'VALIDATE', title: '验收 · 探针', instruction: 'Check the deliverable.' }, HUMAN)
+  await bus.sync(HUMAN, { force: true })
+  const sent = rootId === undefined ? startedCard : await bus.invoke(`pm://dsh/pipe/${rootId}`, 'send', { from: 'EXECUTE', to: 'VALIDATE', text: 'deliverable is ready' }, HUMAN)
+  const delivered = rootId === undefined ? startedCard : await bus.invoke(`pm://dsh/pipe/${rootId}`, 'deliver', {}, HUMAN)
+  check('S20', recruited.ok === true && sent.ok === true && delivered.ok === true && (delivered.data?.delivered ?? 0) >= 1,
+    `recruit=${recruited.code} deliver=${delivered.code} ${delivered.message ?? ''} delivered=${delivered.data?.delivered}`)
+  const selected = rootId === undefined ? startedCard : await bus.invoke(`pm://dsh/session/${rootId}`, 'select_model', { provider: 'llm-relay', model: 'M31F' }, HUMAN)
+  const drafted = rootId === undefined ? startedCard : await bus.invoke(`pm://dsh/pipeline/${rootId}`, 'draft_artifact', { title: 'harness note', content: 'draft body' }, HUMAN)
+  const artifacts = await bus.list({ kind: 'dsh/artifact', view: 'full', limit: 20 })
+  check('S21', selected.ok === true && drafted.ok === true && (artifacts.data?.total ?? 0) >= 1,
+    `select=${selected.code} ${selected.message ?? ''} draft=${drafted.code} artifacts=${artifacts.data?.total}`)
+  const verdict = rootId === undefined ? startedCard : await bus.invoke(`pm://dsh/pipeline/${rootId}`, 'verdict', { verdict: 'pass', note: 'harness validation passed' }, HUMAN)
+  const merged = created.ok ? await bus.invoke(created.data.uri, 'accept_and_merge', {}, HUMAN) : created
+  await bus.sync(HUMAN, { force: true })
+  const closed = rootId === undefined ? startedCard : await bus.get(`pm://dsh/session/${rootId}`, { view: 'full' })
+  check('S22', verdict.ok === true && merged.ok === true && merged.data?.merged === true && closed.data?.status?.live === false,
+    `verdict=${verdict.code} merge=${merged.code} ${merged.message ?? ''} live=${closed.data?.status?.live}`)
+  ctx.dispose()
+}
 
 const failed = results.filter(result => !result.ok)
 console.log(`\n${results.length - failed.length}/${results.length} standalone checks passed`)

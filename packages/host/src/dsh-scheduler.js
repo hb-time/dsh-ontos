@@ -64,6 +64,7 @@ function liveSession(record) {
     id: record.id,
     seq: record.seq,
     header: record.header,
+    live: record.live === true,
     surface: { nodes: record.events.map((_, index) => index) },
     snapshotEvents(from = 0, to = record.seq) {
       const start = Math.max(0, Number(from) || 0)
@@ -307,6 +308,11 @@ export function createDshScheduler(options = {}) {
         exitCode: code ?? 1,
         detail: ok ? null : (job.detail || job.stderr.trim() || `DSH headless exited with code ${code}`),
       })
+    })
+    child.stdin.on('error', error => {
+      if (error?.code !== 'EPIPE') {
+        finishJob(job, { status: 'failed', exitCode: 1, detail: String(error?.message ?? error) })
+      }
     })
     child.stdin.end(prompt)
 

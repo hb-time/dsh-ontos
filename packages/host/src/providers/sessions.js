@@ -98,7 +98,7 @@ function goalOf(goals, agent) {
  */
 function toMatter(id, input = {}) {
   const session = input.session
-  const live = session !== undefined
+  const live = session !== undefined && session.live !== false
   const header = input.header ?? session?.header ?? {}
   const seq = live ? Number(session.seq ?? 0) : undefined
   const visibleNodes = live ? session.surface?.nodes?.length ?? 0 : undefined
@@ -493,7 +493,7 @@ export function sessionsProvider(ctx) {
           } catch {
             return fail('NOT_SUPPORTED', 'this session does not expose event snapshots')
           }
-          return ok({ live: true, events: projectEvents(events), seq: Number(session.seq ?? 0) }, { uri: m.uri })
+          return ok({ live: session.live !== false, events: projectEvents(events), seq: Number(session.seq ?? 0) }, { uri: m.uri })
         }
         // A cold session's log is read on demand; the tail window is still bounded.
         if (query === undefined || typeof query.readSession !== 'function') {
@@ -540,8 +540,8 @@ export function sessionsProvider(ctx) {
           }
           const window = transcriptRows(events, limit)
           return ok({
-            live: true,
-            readOnly: false,
+            live: session.live !== false,
+            readOnly: session.live === false,
             seq: Number(session.seq ?? 0),
             ...window,
           }, { uri: m.uri })

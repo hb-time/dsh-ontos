@@ -12,6 +12,7 @@ import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { mountDshScheduler } from './dsh-scheduler.js'
+import { mountStandaloneHarness } from './standalone-harness.js'
 
 const SKILL_NAME = 'ontos'
 const SKILL_DIRECTORY = resolve(fileURLToPath(new URL('../skills/ontos/', import.meta.url)))
@@ -71,7 +72,7 @@ export function createBundledSkills() {
 }
 
 /**
- * @param {{ webServer: object, dshScheduler?: object, sessionController?: object }} services
+ * @param {{ webServer: object, dshScheduler?: object, sessionController?: object, pipelineHarness?: boolean }} services
  */
 export function createStandaloneContext(services = {}) {
   const skills = services.skills ?? createBundledSkills()
@@ -80,17 +81,35 @@ export function createStandaloneContext(services = {}) {
   // Otherwise standalone schedules DSH through the CLI when the binary exists.
   const scheduler = services.dshScheduler
     ?? (services.sessionController === undefined ? mountDshScheduler({ env: services.env }) : undefined)
+  // The standalone panel runs task cards through the five-stage pipeline.
+  // Tests that only exercise the one-shot CLI leave this off so a card start
+  // still follows the headless scheduler path.
+  const harness = services.pipelineHarness === true && scheduler !== undefined
+    ? mountStandaloneHarness({
+      scheduler,
+      schedulerSessions: scheduler.services?.sessions,
+      schedulerQuery: scheduler.services?.sessionQuery,
+    })
+    : undefined
   const table = {
     webServer: services.webServer,
     skills,
     workspaceRegistry,
     ...scheduler?.services ?? {},
+    ...harness === undefined ? {} : {
+      sessions: harness.sessions,
+      sessionQuery: harness.sessionQuery,
+      sessionController: harness.sessionController,
+      agents: harness.agents,
+      subagents: harness.subagents,
+    },
     ...services.sessionController === undefined ? {} : { sessionController: services.sessionController },
     ...services.sessions === undefined ? {} : { sessions: services.sessions },
     ...services.jobs === undefined ? {} : { jobs: services.jobs },
     ...services.tools === undefined ? {} : { tools: services.tools },
   }
   const disposers = []
+  if (typeof harness?.dispose === 'function') disposers.push(() => harness.dispose())
   if (typeof scheduler?.dispose === 'function') disposers.push(() => scheduler.dispose())
   return {
     skills,

@@ -397,6 +397,11 @@ export function attachBundledHarness(hub, bridge) {
     const invoked = await localInvoke(uri, action, args, exec)
     if (invoked?.ok === true || !HARNESS_KINDS.has(kindOfUri(uri))) return invoked
     if (invoked?.code !== 'NOT_FOUND' && invoked?.code !== 'NOT_SUPPORTED') return invoked
+    // A local pipeline object is owned by this hub. Forwarding its
+    // NOT_SUPPORTED result made pipe deliver look like NOT_FOUND on the
+    // bundled host, which does not have that pipe.
+    const local = await localGet(uri)
+    if (local?.ok === true) return invoked
     return bridge.verb('invoke', { uri, action, args })
   }
 }
