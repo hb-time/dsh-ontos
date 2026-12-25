@@ -5,10 +5,9 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { defaultAppHome, ensureAppHome } from './app-home.js'
@@ -96,22 +95,6 @@ function defaultInstall({ runtimeDir, packageName, version, env }) {
   })
 }
 
-function sourceDshHome(env = process.env, isolatedHome) {
-  const explicit = typeof env.ONTOS_DSH_SOURCE_HOME === 'string' ? env.ONTOS_DSH_SOURCE_HOME.trim() : ''
-  if (explicit.length > 0) return resolve(explicit)
-  const current = typeof env.DSH_HOME === 'string' ? env.DSH_HOME.trim() : ''
-  if (current.length > 0 && resolve(current) !== resolve(isolatedHome)) return resolve(current)
-  return join(homedir(), '.dsh')
-}
-
-function copyIfPresent(from, to, mode) {
-  if (!existsSync(from)) return false
-  mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
-  copyFileSync(from, to)
-  if (mode !== undefined) chmodSync(to, mode)
-  return true
-}
-
 function profileHasPlugin(profileDir) {
   const manifest = readJson(join(profileDir, 'package.json'))
   const bundles = manifest?.dsh?.profile?.bundles
@@ -120,7 +103,8 @@ function profileHasPlugin(profileDir) {
 
 /**
  * Create the isolated DSH home, web-based ontos profile, headless profile,
- * model patch, and built-in plugin. Does not write the source DSH home.
+ * and built-in plugin. Model credentials are written later by Ontos setup.
+ * Does not read or write the user's existing DSH home.
  */
 export function ensureBundledProfile(options = {}) {
   const home = ensureAppHome(options.home ?? defaultAppHome(options.env))
@@ -139,10 +123,6 @@ export function ensureBundledProfile(options = {}) {
   }
   runner(['--profile', 'headless', '--dump-config'])
 
-  const sourceHome = sourceDshHome(options.env ?? process.env, paths.dshHome)
-  const modelCopied = copyModelConfig(sourceHome, paths)
-  const credentialCopied = copyIfPresent(join(sourceHome, '.env'), join(paths.dshHome, '.env'), 0o600)
-
   if (!profileHasPlugin(paths.profileDir)) {
     runner(['plugin', '--profile', BUNDLED_PROFILE, 'add', HOST_PACKAGE])
   }
@@ -153,24 +133,9 @@ export function ensureBundledProfile(options = {}) {
     dshHome: paths.dshHome,
     profile: BUNDLED_PROFILE,
     plugin: ONTOS_PLUGIN,
-    modelCopied,
-    credentialCopied,
-    sourceHome,
+    modelCopied: false,
+    credentialCopied: false,
   }
-}
-
-function copyModelConfig(sourceHome, paths) {
-  const headlessPatch = join(sourceHome, 'profiles', 'headless', 'cordis.patch.yml')
-  const settings = join(sourceHome, 'settings.yaml')
-  let copied = false
-  if (existsSync(headlessPatch)) {
-    copied = copyIfPresent(headlessPatch, join(paths.headlessDir, 'cordis.patch.yml')) || copied
-    copied = copyIfPresent(headlessPatch, join(paths.profileDir, 'cordis.patch.yml')) || copied
-  }
-  if (existsSync(settings)) {
-    copied = copyIfPresent(settings, join(paths.dshHome, 'settings.yaml')) || copied
-  }
-  return copied
 }
 
 function portFree(host, port) {

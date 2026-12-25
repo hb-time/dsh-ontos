@@ -58,7 +58,7 @@ pnpm start
 
 启动日志会打印 `panel`、`bundled DSH`、`dsh home` 和 `plugin`。默认面板是 `http://127.0.0.1:3091/`，Console 是 `http://127.0.0.1:3092/pm-console`。自带 DSH 使用附近的空闲端口，并避开 `3080`/`3081`/`3091`/`3092`。若默认面板端口已被占用，进程会改用附近的空闲端口。浏览器打开 `panel` 地址即可看到任务板。停止：在该终端按 Ctrl-C，自带 DSH 会一起退出。
 
-模型配置会从本机已有的 DSH home 复制过来，默认是 `~/.dsh`，包括 `profiles/headless/cordis.patch.yml` 和 `.env`（若存在）。可用 `ONTOS_DSH_SOURCE_HOME` 指定来源。密钥只复制、不提交、不打印。如果本机没有可用的模型或密钥，应用仍会启动，并在日志里写明 `DSH model config is missing`。
+全新安装不会从原来的 DSH home 自动复制模型。启动后打开日志里的 `setup` 地址，或运行 `node packages/host/standalone.js setup-model --base-url http://llm-relay.service --model M31F --import-local-key`，由 Ontos 把 relay、模型和密钥写入 `$ONTOS_HOME/dsh`。`--import-local-key` 只读取本机 DSH env 中的 `LLM_RELAY_API_KEY`，不改 `~/.dsh`，也不打印密钥。配置后重启 Ontos。如果还没有模型或密钥，应用仍会启动，并在日志里写明 `DSH model config is missing`。
 
 可选参数：`--host 127.0.0.1 --port 3091 --console-port 3092 --workspace /path/to/project`。应用数据写在 `$ONTOS_HOME`，不写进源码树。从本仓库目录启动时，任务板工作区默认是 `$ONTOS_HOME/workspace`；在其他目录启动时使用当前目录。
 

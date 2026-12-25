@@ -102,6 +102,15 @@
       return
     }
     ReactDOM.createRoot(root).render(React.createElement(main.component))
+    fetch('/setup/status').then((response) => response.json()).then((body) => {
+      if (body && body.configured === true) return
+      if (document.getElementById('ontos-model-setup-banner') !== null) return
+      const banner = document.createElement('div')
+      banner.id = 'ontos-model-setup-banner'
+      banner.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:40;padding:10px 14px;background:#14171B;border:1px solid #2A3038;color:#F4F5F6'
+      banner.innerHTML = '模型尚未配置。打开 <a href="/setup" style="color:#F4F5F6">/setup</a> 通过 Ontos 配置自带 DSH 的模型。'
+      document.body.appendChild(banner)
+    }).catch(() => {})
   } catch (error) {
     fail(String(error && error.message ? error.message : error))
   }

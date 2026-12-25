@@ -67,6 +67,8 @@ DSH model config is missing
 
 检查读取 `$DSH_HOME/profiles/headless/cordis.patch.yml`（或 `$DSH_HOME/settings.yaml`）里的模型名，以及该配置声明的 `apiKeyEnv` 是否出现在启动环境或 `$DSH_HOME/.env`。检查过程不打印密钥。
 
+独立应用的模型由 Ontos 自己写入 `$ONTOS_HOME/dsh`：浏览器打开 `/setup`，或运行 `node packages/host/standalone.js setup-model`。启动过程不会从用户原来的 DSH home 复制配置。
+
 ## 仍依赖进程内 DSH 的部分
 
 - 五阶段管道的 `launch` / `recruit` / `advance`

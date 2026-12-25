@@ -1,5 +1,5 @@
 // Bundled DSH: install when missing, isolate the profile, and leave the user DSH home alone.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,6 +10,7 @@ import {
   ensureBundledProfile,
   ensureDshInstalled,
 } from '../packages/host/src/dsh-bundle.js'
+import { applyModelSetup, bundledModelStatus } from '../packages/host/src/model-setup.js'
 
 const results = []
 function check(id, condition, detail = '') {
@@ -84,6 +85,9 @@ const profile = ensureBundledProfile({
     if (args[0] === '--profile' && args[1] === 'headless') {
       mkdirSync(paths.headlessDir, { recursive: true })
       writeFileSync(join(paths.headlessDir, 'package.json'), '{"name":"dsh-profile-headless"}\n')
+      if (!existsSync(join(paths.headlessDir, 'cordis.patch.yml'))) {
+        writeFileSync(join(paths.headlessDir, 'cordis.patch.yml'), '# default headless profile\n')
+      }
     }
     if (args[0] === 'plugin') {
       const manifest = JSON.parse(readFileSync(join(paths.profileDir, 'package.json'), 'utf8'))
@@ -101,14 +105,34 @@ const copiedPatch = readFileSync(join(paths.headlessDir, 'cordis.patch.yml'), 'u
 check('B03', profile.profile === 'ontos' && ontosManifest.dsh.profile.bundles.includes('@local/ontos')
   && calls.some(call => call.includes('plugin --profile ontos add')),
   `bundles=${ontosManifest.dsh.profile.bundles.join(',')} calls=${calls.join(' | ')}`)
-check('B04', copiedPatch.includes('M31F') && copiedPatch.includes('LLM_RELAY_API_KEY') && !copiedPatch.includes('fixture-not-a-real-key')
-  && profile.modelCopied === true && profile.credentialCopied === true,
+check('B04', !copiedPatch.includes('M31F') && !copiedPatch.includes('fixture-not-a-real-key')
+  && profile.modelCopied === false && profile.credentialCopied === false
+  && existsSync(join(paths.dshHome, '.env')) === false
+  && readFileSync(join(source, 'profiles', 'headless', 'cordis.patch.yml'), 'utf8').includes('M31F'),
   `modelCopied=${profile.modelCopied} credentialCopied=${profile.credentialCopied}`)
 check('B05', readFileSync(join(userHome, 'profiles', 'web', 'package.json'), 'utf8') === userWebBefore
   && profile.dshHome.startsWith(home) && !profile.dshHome.startsWith(userHome),
   `dshHome=${profile.dshHome}`)
 check('B06', calls.some(call => call.includes('--from-default-profile web')) && calls.some(call => call.includes('--profile headless')),
   calls.join(' | '))
+
+const beforeSetup = bundledModelStatus(home, { ONTOS_DSH_SOURCE_HOME: source })
+const applied = applyModelSetup(home, {
+  baseURL: 'http://llm-relay.service',
+  provider: 'llm-relay',
+  model: 'M31F',
+  importLocalKey: true,
+}, { ONTOS_DSH_SOURCE_HOME: source })
+const setupPatch = readFileSync(join(paths.headlessDir, 'cordis.patch.yml'), 'utf8')
+const setupEnv = readFileSync(join(paths.dshHome, '.env'), 'utf8')
+check('B07', beforeSetup.configured === false && applied.configured === true && applied.model === 'M31F'
+  && applied.baseURL === 'http://llm-relay.service' && !JSON.stringify(applied).includes('fixture-not-a-real-key'),
+  `configured=${applied.configured} model=${applied.model}`)
+check('B08', setupPatch.includes('model: M31F') && setupPatch.includes('baseURL: http://llm-relay.service')
+  && setupEnv.includes('LLM_RELAY_API_KEY=fixture-not-a-real-key')
+  && (statSync(join(paths.dshHome, '.env')).mode & 0o777) === 0o600
+  && readFileSync(join(source, '.env'), 'utf8') === 'LLM_RELAY_API_KEY=fixture-not-a-real-key\n',
+  'setup wrote bundled home and left the source DSH env unchanged')
 
 const failed = results.filter(result => !result.ok)
 console.log(`\n${results.length - failed.length}/${results.length} bundle checks passed`)

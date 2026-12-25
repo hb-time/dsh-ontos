@@ -16,6 +16,7 @@ import { appStateFiles, defaultAppHome, ensureAppHome, resolveAppWorkspace } fro
 import { dshAvailability } from './src/dsh-cli.js'
 import { attachBundledHarness, connectBundledHub, prepareBundledDsh, probeBundledPlugin, startBundledDsh } from './src/dsh-bundle.js'
 import { dshModelConfig } from './src/dsh-model.js'
+import { bundledModelStatus, mountModelSetup, runSetupModelCli } from './src/model-setup.js'
 import { createStandaloneContext } from './src/standalone-context.js'
 import { createStandaloneWebServer, startStandaloneHttpServer } from './src/standalone-server.js'
 
@@ -83,6 +84,7 @@ export async function startStandalone(options = {}) {
     })
 
   const webServer = createStandaloneWebServer()
+  mountModelSetup(webServer, { home })
   let bridge
   if (options.bundled?.url !== undefined) {
     try {
@@ -148,16 +150,21 @@ export async function startStandalone(options = {}) {
       ? `DSH scheduler     unavailable (${binary.message})`
       : model.configured !== true
         ? `DSH scheduler     unavailable (${model.message})`
-        : 'DSH scheduler     headless CLI (task start / hub schedule)'
+        : `DSH scheduler     headless CLI ${model.provider ?? ''} ${model.model ?? ''}`.replace(/\s+/g, ' ').trim()
+    const setupStatus = bundledModelStatus(home)
     const lines = [
       `ontos             ${runtime.url}/`,
       `panel             ${runtime.url}/`,
+      `setup             ${runtime.url}/setup`,
       `http              ${runtime.url}/pm/status`,
       `rpc               ${runtime.url}/pm-rpc`,
       consoleEndpoint?.url === undefined ? 'console           (not listening)' : `console           ${consoleEndpoint.url}`,
       `data              ${home}`,
       `workspace         ${workspace}`,
       scheduleLine,
+      setupStatus.configured === true
+        ? `model             ${setupStatus.provider ?? ''} ${setupStatus.model ?? ''} ${setupStatus.baseURL ?? ''}`.replace(/\s+/g, ' ').trim()
+        : 'model             missing; open /setup',
       options.bundled?.url === undefined
         ? 'bundled DSH      (not started)'
         : `bundled DSH      ${options.bundled.url} profile ${options.bundled.profile ?? 'ontos'}`,
@@ -177,57 +184,73 @@ function isDirectRun() {
 }
 
 if (isDirectRun()) {
-  const host = readFlag(process.argv, '--host', process.env.ONTOS_HOST ?? '127.0.0.1')
-  const portFlag = readFlag(process.argv, '--port', process.env.ONTOS_PORT)
-  const consoleFlag = readFlag(process.argv, '--console-port', process.env.ONTOS_CONSOLE_PORT)
-  const workspace = readFlag(process.argv, '--workspace', process.env.ONTOS_WORKSPACE)
-  const port = parsePort(portFlag, DEFAULT_PANEL_PORT)
-  const consolePort = parsePort(consoleFlag, DEFAULT_CONSOLE_PORT)
-  try {
-    let bundled
-    let pluginLine = 'plugin            bundled DSH install skipped'
-    if (process.env.ONTOS_BUNDLE_DSH !== '0') {
+  if (process.argv.includes('setup-model') || process.argv.includes('--setup-model')) {
+    try {
       const home = ensureAppHome(defaultAppHome())
-      try {
-        const prepared = await prepareBundledDsh({ home })
-        process.env.DSH_BIN = prepared.binary
-        process.env.DSH_HOME = prepared.dshHome
-        bundled = await startBundledDsh({
-          home,
-          avoid: [port, consolePort].filter(value => Number.isInteger(value) && value > 0),
-        })
-        let probe = await probeBundledPlugin(bundled)
-        for (let attempt = 0; attempt < 10 && probe.ok !== true; attempt += 1) {
-          await new Promise(resolveWait => setTimeout(resolveWait, 300))
-          probe = await probeBundledPlugin(bundled)
+      const status = runSetupModelCli(process.argv, process.env, home)
+      console.log(`model setup       ${status.configured ? 'configured' : 'incomplete'}`)
+      console.log(`provider          ${status.provider ?? ''}`)
+      console.log(`model             ${status.model ?? ''}`)
+      console.log(`baseURL           ${status.baseURL ?? ''}`)
+      console.log(`dsh home          ${status.dshHome}`)
+      if (status.configured !== true) process.exitCode = 1
+    } catch (error) {
+      console.error(`ontos model setup failed: ${String(error?.message ?? error)}`)
+      process.exit(1)
+    }
+  } else {
+    const host = readFlag(process.argv, '--host', process.env.ONTOS_HOST ?? '127.0.0.1')
+    const portFlag = readFlag(process.argv, '--port', process.env.ONTOS_PORT)
+    const consoleFlag = readFlag(process.argv, '--console-port', process.env.ONTOS_CONSOLE_PORT)
+    const workspace = readFlag(process.argv, '--workspace', process.env.ONTOS_WORKSPACE)
+    const port = parsePort(portFlag, DEFAULT_PANEL_PORT)
+    const consolePort = parsePort(consoleFlag, DEFAULT_CONSOLE_PORT)
+    try {
+      let bundled
+      let pluginLine = 'plugin            bundled DSH install skipped'
+      if (process.env.ONTOS_BUNDLE_DSH !== '0') {
+        const home = ensureAppHome(defaultAppHome())
+        try {
+          const prepared = await prepareBundledDsh({ home })
+          process.env.DSH_BIN = prepared.binary
+          process.env.DSH_HOME = prepared.dshHome
+          bundled = await startBundledDsh({
+            home,
+            avoid: [port, consolePort].filter(value => Number.isInteger(value) && value > 0),
+          })
+          let probe = await probeBundledPlugin(bundled)
+          for (let attempt = 0; attempt < 10 && probe.ok !== true; attempt += 1) {
+            await new Promise(resolveWait => setTimeout(resolveWait, 300))
+            probe = await probeBundledPlugin(bundled)
+          }
+          pluginLine = probe.ok
+            ? `plugin            @local/ontos loaded (${probe.composed ? 'panel composed' : 'hub ready'})`
+            : `plugin            ontos plugin did not answer /pm/status (${probe.status})`
+          if (prepared.installed) console.error(`installed ${prepared.version} into ${prepared.paths.runtimeDir}`)
+        } catch (error) {
+          pluginLine = `plugin            bundled DSH unavailable (${String(error?.message ?? error)})`
+          console.error(pluginLine)
         }
-        pluginLine = probe.ok
-          ? `plugin            @local/ontos loaded (${probe.composed ? 'panel composed' : 'hub ready'})`
-          : `plugin            ontos plugin did not answer /pm/status (${probe.status})`
-        if (prepared.installed) console.error(`installed ${prepared.version} into ${prepared.paths.runtimeDir}`)
-      } catch (error) {
-        pluginLine = `plugin            bundled DSH unavailable (${String(error?.message ?? error)})`
-        console.error(pluginLine)
       }
+      const runtime = await startStandalone({
+        host,
+        port,
+        consolePort,
+        workspace,
+        portExplicit: portFlag !== undefined,
+        consolePortExplicit: consoleFlag !== undefined,
+        bundled,
+        pluginLine,
+      })
+      const stop = async () => {
+        await runtime.close()
+        process.exit(0)
+      }
+      process.on('SIGINT', stop)
+      process.on('SIGTERM', stop)
+    } catch (error) {
+      console.error(`ontos failed to start: ${String(error?.message ?? error)}`)
+      process.exit(1)
     }
-    const runtime = await startStandalone({
-      host,
-      port,
-      consolePort,
-      workspace,
-      portExplicit: portFlag !== undefined,
-      consolePortExplicit: consoleFlag !== undefined,
-      bundled,
-      pluginLine,
-    })
-    const stop = async () => {
-      await runtime.close()
-      process.exit(0)
-    }
-    process.on('SIGINT', stop)
-    process.on('SIGTERM', stop)
-  } catch (error) {
-    console.error(`ontos failed to start: ${String(error?.message ?? error)}`)
-    process.exit(1)
   }
 }
