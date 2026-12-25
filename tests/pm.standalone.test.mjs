@@ -112,6 +112,7 @@ await new Promise((resolve, reject) => {
       DSH_BIN: process.env.DSH_BIN,
       PATH: '',
       ONTOS_MODEL_CHECK: '0',
+      ONTOS_BUNDLE_DSH: '0',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })

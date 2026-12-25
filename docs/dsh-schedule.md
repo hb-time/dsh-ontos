@@ -16,11 +16,10 @@ ontos 可以把一次 DSH 运行当成可启动、可跟踪、可收取结果的
 独立应用示例：
 
 ```bash
-# 终端 1：面板和 Console 一起启动。默认 3091 / 3092，避开 3080/3081
+# 终端 1：安装缺失的 DSH，配置自带 profile，并同时启动面板和 Console
 pnpm start
 
-# 终端 2：需要 DSH CLI 和 headless 模型配置。可设 DSH_BIN，否则查找 PATH 与本机 npx 安装
-export DSH_BIN=/path/to/dsh
+# 终端 2：调度走启动进程准备好的自带 DSH home。不要改用户原来的 ~/.dsh
 ONTOS_HOME="${ONTOS_HOME:-$HOME/.ontos}" node packages/console/bin/pmctl.js 'invoke pm://dsh/hub/self schedule {"prompt":"summarize this workspace","workspace":"/path/to/repo","wait":true}'
 ```
 
@@ -38,7 +37,7 @@ ONTOS_HOME="${ONTOS_HOME:-$HOME/.ontos}" node packages/console/bin/pmctl.js 'inv
 Harness 已挂载 `sessionController`。任务卡 `start` 仍创建会话并启动五阶段管道。Hub `schedule` 走同一套 `create` + `prompt`，不额外拉起 CLI。
 
 **独立模式**  
-`createStandaloneContext()` 挂上 CLI 调度器。调度器执行：
+`pnpm start` 先确保 `$ONTOS_HOME/dsh-runtime` 里有 `@deepseek-ai/dsh@0.3.0-rc.4`，再把 profile `ontos` 和 `@local/ontos` 写进 `$ONTOS_HOME/dsh`。调度器使用这份自带二进制，并设置 `DSH_HOME=$ONTOS_HOME/dsh`。`createStandaloneContext()` 挂上 CLI 调度器。调度器执行：
 
 ```text
 dsh --profile headless --json --permission-mode workspace-write --approval-policy never -
@@ -56,7 +55,7 @@ dsh --profile headless --json --permission-mode workspace-write --approval-polic
 DSH binary is not available; set DSH_BIN to the dsh executable or install dsh on PATH
 ```
 
-查找顺序：`DSH_BIN` → `PATH` 中的 `dsh` → `$DSH_INSTALL_DIR/bin/dsh` → `~/.local/bin/dsh` → `~/.npm/_npx/*/node_modules/.bin/dsh`。
+`pnpm start` 会先安装自带 DSH，并把 `DSH_BIN` 指到 `$ONTOS_HOME/dsh-runtime/node_modules/.bin/dsh`。其他入口的查找顺序仍是：`DSH_BIN` → `PATH` 中的 `dsh` → `$DSH_INSTALL_DIR/bin/dsh` → `~/.local/bin/dsh` → `~/.npm/_npx/*/node_modules/.bin/dsh`。
 
 ## 模型配置缺失
 
@@ -74,4 +73,4 @@ DSH model config is missing
 - live agent、审批、工具、文件系统等 Harness 服务投影
 - 插件路径上的子会话与模型切换
 
-这些能力需要把 ontos 装进 DSH profile，而不是只靠 headless CLI。
+自带 Web profile 会启动并加载 `@local/ontos`。独立面板会把该 profile 已经提供的 Harness 对象接到自己的总线上。五阶段管道的进程内招募仍取决于这份 profile 当时挂上的 Harness 服务；任务卡启动继续走 headless 调度，结果留在任务卡上。

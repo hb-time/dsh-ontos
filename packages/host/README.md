@@ -284,10 +284,10 @@ profile 级配置文件 `$DSH_HOME/ontos/model-routing.json`（示例见 `exampl
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **23 套、1628 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **24 套、1634 项检查**。一键运行：
 
 ```bash
-node scripts/run-tests.mjs            # 23 套全跑，逐套打印一行摘要
+node scripts/run-tests.mjs            # 24 套全跑，逐套打印一行摘要
 node tests/pm.conformance.mjs         # 单套
 ```
 
@@ -311,7 +311,8 @@ node tests/pm.conformance.mjs         # 单套
 | `pm.telemetry.test.mjs` | 8/8 | 指标与事件桥 |
 | `pm.workspace-board.test.mjs` | 60/60 | 任务板/任务卡/依赖边对象与动作、DAG 依赖与环拒绝、交付契约同步/锁定、Git 工作树隔离与合并冲突 abort、shared_fallback、WIP 排队与自动续派、工作区预算耗尽与基线重置、暂停/恢复/急停、legacy 只读卡与元编排历史会话排除（B59 长 prompt 清洗标题/存量、activeMemberCount）、持久化，以及 Phase 2 元编排计划/模型覆盖/预算/事件回流、Gantt 指标与契约同步、Phase 2.1 时间约束（timePolicy 继承/校验、EDF、截止闸门、看门狗超时暂停与事件去重、resume_all 拒绝/恢复、时间风险） |
 | `pm.site.test.mjs` | 30/30 | S03 落地页（`site/`）：token 契约与对比度、Hero/容器/区段节奏、单一 CTA、圆角/成立材质、动效、焦点环、禁用装饰、语义与锚点、5 泳道与代码 Tab、风险矩阵、证据数字、DESIGN.md 一致性 |
-| `pm.standalone.test.mjs` | 13/13 | 独立进程：面板页、React 静态资源、`/pm` 与 `/pm-rpc`、Pack YAML 校验、打包技能、DSH 工具面降级、Console 回环；无 DSH CLI 时任务 start 明确失败 |
+| `pm.standalone.test.mjs` | 15/15 | 独立进程：面板页、React 静态资源、`/pm` 与 `/pm-rpc`、Pack YAML 校验、打包技能、DSH 工具面降级、Console 回环；无 DSH CLI 时任务 start 明确失败 |
+| `pm.bundle.test.mjs` | 6/6 | 自带 DSH：缺失时安装、已安装则跳过、独立 profile 装入 `@local/ontos`、复制模型名与凭据名、不改用户 Web profile |
 | `pm.schedule.test.mjs` | 12/12 | Hub `schedule`/`collect`、任务卡 CLI start、缺二进制失败、插件 session controller 路径、完成后仍可 get 会话 |
 | `pm.smoke.mjs` / `ontos-pack.smoke.mjs` | 冒烟 | 端到端调用、文件清单与 Markdown 链接 |
 

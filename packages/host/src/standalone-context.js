@@ -70,12 +70,14 @@ export function createStandaloneContext(services = {}) {
     ...services.sessionController === undefined ? {} : { sessionController: services.sessionController },
     ...services.sessions === undefined ? {} : { sessions: services.sessions },
     ...services.jobs === undefined ? {} : { jobs: services.jobs },
+    ...services.tools === undefined ? {} : { tools: services.tools },
   }
   const disposers = []
   if (typeof scheduler?.dispose === 'function') disposers.push(() => scheduler.dispose())
   return {
     skills,
     scheduler,
+    tools: table.tools,
     get(name) { return table[name] },
     effect(fn) {
       const dispose = typeof fn === 'function' ? fn() : undefined

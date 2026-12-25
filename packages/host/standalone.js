@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { createBus } from './index.js'
 import { appStateFiles, defaultAppHome, ensureAppHome, resolveAppWorkspace } from './src/app-home.js'
 import { dshAvailability } from './src/dsh-cli.js'
+import { attachBundledHarness, connectBundledHub, prepareBundledDsh, probeBundledPlugin, startBundledDsh } from './src/dsh-bundle.js'
 import { dshModelConfig } from './src/dsh-model.js'
 import { createStandaloneContext } from './src/standalone-context.js'
 import { createStandaloneWebServer, startStandaloneHttpServer } from './src/standalone-server.js'
@@ -82,7 +83,15 @@ export async function startStandalone(options = {}) {
     })
 
   const webServer = createStandaloneWebServer()
-  const ctx = createStandaloneContext({ webServer, cwd: workspace })
+  let bridge
+  if (options.bundled?.url !== undefined) {
+    try {
+      bridge = await connectBundledHub(options.bundled)
+    } catch (error) {
+      options.pluginLine = `plugin            bundled hub unavailable (${String(error?.message ?? error)})`
+    }
+  }
+  const ctx = createStandaloneContext({ webServer, cwd: workspace, tools: bridge?.tools })
   const hub = createBus(ctx, {
     registryFile: files.registryFile,
     executionsFile: files.executionsFile,
@@ -96,6 +105,7 @@ export async function startStandalone(options = {}) {
       recordFile: files.recordFile,
     },
   })
+  if (bridge !== undefined) attachBundledHarness(hub, bridge)
   const http = startStandaloneHttpServer({
     webServer,
     host,
@@ -116,6 +126,7 @@ export async function startStandalone(options = {}) {
     port: address.port,
     url: address.url,
     console: consoleEndpoint,
+    bundled: options.bundled,
     dsh: {
       binary: binary.available === true,
       model: model.configured === true,
@@ -127,6 +138,7 @@ export async function startStandalone(options = {}) {
       try { hub.console?.dispose?.() } catch { /* teardown only */ }
       try { hub.detachBridge?.() } catch { /* teardown only */ }
       try { ctx.dispose?.() } catch { /* teardown only */ }
+      try { await options.bundled?.stop?.() } catch { /* teardown only */ }
       http.dispose()
     },
   }
@@ -146,9 +158,14 @@ export async function startStandalone(options = {}) {
       `data              ${home}`,
       `workspace         ${workspace}`,
       scheduleLine,
+      options.bundled?.url === undefined
+        ? 'bundled DSH      (not started)'
+        : `bundled DSH      ${options.bundled.url} profile ${options.bundled.profile ?? 'ontos'}`,
+      options.bundled?.dshHome === undefined ? undefined : `dsh home          ${options.bundled.dshHome}`,
+      options.pluginLine ?? 'plugin            ontos plugin status unknown',
       'stop              Ctrl-C',
     ]
-    console.log(lines.join('\n'))
+    console.log(lines.filter(line => typeof line === 'string').join('\n'))
   }
   return runtime
 }
@@ -167,6 +184,32 @@ if (isDirectRun()) {
   const port = parsePort(portFlag, DEFAULT_PANEL_PORT)
   const consolePort = parsePort(consoleFlag, DEFAULT_CONSOLE_PORT)
   try {
+    let bundled
+    let pluginLine = 'plugin            bundled DSH install skipped'
+    if (process.env.ONTOS_BUNDLE_DSH !== '0') {
+      const home = ensureAppHome(defaultAppHome())
+      try {
+        const prepared = await prepareBundledDsh({ home })
+        process.env.DSH_BIN = prepared.binary
+        process.env.DSH_HOME = prepared.dshHome
+        bundled = await startBundledDsh({
+          home,
+          avoid: [port, consolePort].filter(value => Number.isInteger(value) && value > 0),
+        })
+        let probe = await probeBundledPlugin(bundled)
+        for (let attempt = 0; attempt < 10 && probe.ok !== true; attempt += 1) {
+          await new Promise(resolveWait => setTimeout(resolveWait, 300))
+          probe = await probeBundledPlugin(bundled)
+        }
+        pluginLine = probe.ok
+          ? `plugin            @local/ontos loaded (${probe.composed ? 'panel composed' : 'hub ready'})`
+          : `plugin            ontos plugin did not answer /pm/status (${probe.status})`
+        if (prepared.installed) console.error(`installed ${prepared.version} into ${prepared.paths.runtimeDir}`)
+      } catch (error) {
+        pluginLine = `plugin            bundled DSH unavailable (${String(error?.message ?? error)})`
+        console.error(pluginLine)
+      }
+    }
     const runtime = await startStandalone({
       host,
       port,
@@ -174,6 +217,8 @@ if (isDirectRun()) {
       workspace,
       portExplicit: portFlag !== undefined,
       consolePortExplicit: consoleFlag !== undefined,
+      bundled,
+      pluginLine,
     })
     const stop = async () => {
       await runtime.close()
