@@ -2669,7 +2669,17 @@ export function createBoardProviders(ctx, options = {}) {
     touchBoard(board)
     persist()
     try {
-      await controllerOf().prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, plan) }] }, new AbortController().signal)
+      const prompted = await controllerOf().prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, plan) }] }, new AbortController().signal)
+      const actual = textOf(prompted?.sessionId, 200)
+      if (actual !== '' && actual !== sessionId) {
+        if (!board.orchestratorSessions.includes(sessionId)) board.orchestratorSessions.push(sessionId)
+        board.metaOrchestratorSessionId = actual
+        if (!board.orchestratorSessions.includes(actual)) board.orchestratorSessions.push(actual)
+        const workspaceObject = workspaceOf(workspaceId)
+        if (workspaceObject?.attachSession !== undefined) {
+          try { await workspaceObject.attachSession(actual) } catch (error) { warnings.push(`workspace attach failed: ${String(error?.message ?? error)}`) }
+        }
+      }
     } catch (error) {
       const message = String(error?.message ?? error)
       plan.status = 'failed'

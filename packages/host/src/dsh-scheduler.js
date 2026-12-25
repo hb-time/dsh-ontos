@@ -404,12 +404,15 @@ export function createDshScheduler(options = {}) {
         ? request.content.filter(part => part?.type === 'text').map(part => part.text).join('\n')
         : textOf(request.text)
       const pending = sessions.get(sessionId)
+      // Headless is one process per turn. A finished or placeholder session
+      // cannot be resumed with --session-id, so the next prompt starts fresh.
+      const resume = pending !== undefined && pending.pending !== true && pending.live === true
       const started = await start({
         prompt: text,
         cwd: pending?.header?.cwd,
-        sessionId: pending?.pending === true ? undefined : sessionId,
+        sessionId: resume ? sessionId : undefined,
       })
-      if (pending?.pending === true && started.sessionId !== sessionId) sessions.delete(sessionId)
+      if (pending !== undefined && started.sessionId !== sessionId) sessions.delete(sessionId)
       return { accepted: true, sessionId: started.sessionId, jobId: started.jobId }
     },
     async cancel(request = {}) {

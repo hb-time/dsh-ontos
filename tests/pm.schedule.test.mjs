@@ -115,6 +115,19 @@ function busWith(env) {
   ctx.dispose()
 }
 
+// A second orchestrator turn must not reuse a finished headless session id.
+{
+  const { ctx, hub } = busWith({ ...process.env, DSH_BIN: fakeDsh })
+  const controller = ctx.get('sessionController')
+  const created = await controller.create({ cwd: work })
+  const first = await controller.prompt({ sessionId: created.sessionId, content: [{ type: 'text', text: 'first turn' }] })
+  const second = await controller.prompt({ sessionId: first.sessionId, content: [{ type: 'text', text: 'second turn' }] })
+  check('D10b', typeof first.sessionId === 'string' && first.sessionId !== created.sessionId
+    && typeof second.sessionId === 'string' && second.sessionId !== first.sessionId,
+    `created=${created.sessionId} first=${first.sessionId} second=${second.sessionId}`)
+  ctx.dispose()
+}
+
 // ── in-process plugin controller still schedules without the CLI ───────────
 {
   const created = []
