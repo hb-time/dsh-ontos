@@ -1826,8 +1826,8 @@ function boardList(h, limit = 50) {
 }
 
 {
-  // B55: pauseOnTimeout=true pauses the board and blocks resume while the task
-  // is overdue; extending the timeout clears the block and timePaused.
+  // B55: pauseOnTimeout=true pauses the board. A human resume restarts the
+  // timeout window so the interrupted work can continue without a manual extend.
   const root = tempRoot()
   const repoPath = makeRepo(join(root, 'repo'))
   const h = createHarness({ repoPath, boardOptions: { modelRouting: ROUTING } })
@@ -1838,8 +1838,6 @@ function boardList(h, limit = 50) {
   const enforced = await h.boardAction('enforce_time', {}, HUMAN)
   const cTimedOut = await h.cardStatus(taskId)
   const stPaused = await h.boardStatus()
-  const blockedResume = await h.boardAction('resume_all', {}, HUMAN)
-  const extended = await h.hub.update(h.taskUri(taskId), { timeoutMs: 60_000 }, HUMAN)
   const resumed = await h.boardAction('resume_all', {}, HUMAN)
   const stResumed = await h.boardStatus()
   const cResumed = await h.cardStatus(taskId)
@@ -1848,15 +1846,13 @@ function boardList(h, limit = 50) {
     && cTimedOut?.timedOut === true
     && stPaused?.paused === true && stPaused?.timePaused === true && stPaused?.pausedBy === 'auto'
     && /task time budget exceeded/.test(stPaused?.pauseReason ?? '')
-    && blockedResume.ok === false && blockedResume.code === 'PRECONDITION_FAILED'
-    && blockedResume.details?.overdue?.some(item => item.taskId === taskId)
-    && extended.ok === true && resumed.ok === true
+    && resumed.ok === true
     && stResumed?.paused === false && stResumed?.timePaused === false
     && cResumed?.timedOut === false && cResumed?.paused === false,
   JSON.stringify({
     enforced: enforced.data, timedOut: [cTimedOut?.timedOut, cTimedOut?.overdue],
     board: [stPaused?.paused, stPaused?.timePaused, stPaused?.pausedBy, stPaused?.pauseReason],
-    blocked: [blockedResume.code, blockedResume.details?.overdue], resumed: [resumed.ok, stResumed?.paused, stResumed?.timePaused],
+    resumed: [resumed.ok, resumed.code, stResumed?.paused, stResumed?.timePaused, cResumed?.timedOut, cResumed?.overdue],
   }))
   h.dispose()
 }

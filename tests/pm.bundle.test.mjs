@@ -90,11 +90,17 @@ const profile = ensureBundledProfile({
       }
     }
     if (args[0] === 'plugin') {
-      const manifest = JSON.parse(readFileSync(join(paths.profileDir, 'package.json'), 'utf8'))
+      const profileName = args[args.indexOf('--profile') + 1]
+      const dir = profileName === 'headless' ? paths.headlessDir : paths.profileDir
+      const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+      manifest.dependencies = manifest.dependencies ?? {}
+      manifest.dsh = manifest.dsh ?? {}
+      manifest.dsh.profile = manifest.dsh.profile ?? { bundles: [] }
+      manifest.dsh.profile.bundles = Array.isArray(manifest.dsh.profile.bundles) ? manifest.dsh.profile.bundles : []
       manifest.dependencies['@local/ontos'] = `link:${args.at(-1)}`
-      manifest.dsh.profile.bundles.push('@local/ontos')
-      writeFileSync(join(paths.profileDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-      mkdirSync(join(paths.profileDir, 'node_modules', '@local', 'ontos'), { recursive: true })
+      if (!manifest.dsh.profile.bundles.includes('@local/ontos')) manifest.dsh.profile.bundles.push('@local/ontos')
+      writeFileSync(join(dir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+      mkdirSync(join(dir, 'node_modules', '@local', 'ontos'), { recursive: true })
     }
     return { status: 0 }
   },
@@ -102,9 +108,12 @@ const profile = ensureBundledProfile({
 
 const ontosManifest = JSON.parse(readFileSync(join(paths.profileDir, 'package.json'), 'utf8'))
 const copiedPatch = readFileSync(join(paths.headlessDir, 'cordis.patch.yml'), 'utf8')
+const headlessManifest = JSON.parse(readFileSync(join(paths.headlessDir, 'package.json'), 'utf8'))
 check('B03', profile.profile === 'ontos' && ontosManifest.dsh.profile.bundles.includes('@local/ontos')
-  && calls.some(call => call.includes('plugin --profile ontos add')),
-  `bundles=${ontosManifest.dsh.profile.bundles.join(',')} calls=${calls.join(' | ')}`)
+  && headlessManifest.dsh?.profile?.bundles?.includes('@local/ontos')
+  && calls.some(call => call.includes('plugin --profile ontos add'))
+  && calls.some(call => call.includes('plugin --profile headless add')),
+  `bundles=${ontosManifest.dsh.profile.bundles.join(',')} headless=${(headlessManifest.dsh?.profile?.bundles ?? []).join(',')} calls=${calls.join(' | ')}`)
 check('B04', !copiedPatch.includes('M31F') && !copiedPatch.includes('fixture-not-a-real-key')
   && profile.modelCopied === false && profile.credentialCopied === false
   && existsSync(join(paths.dshHome, '.env')) === false

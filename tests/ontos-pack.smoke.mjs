@@ -2,10 +2,12 @@
 //   "$DSH_NODE_EXECUTABLE" /opt/dsh/Basic/ontos/tests/ontos-pack.smoke.mjs
 import { createRequire } from 'node:module'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const BUNDLE = '/opt/dsh/Basic/ontos/packages/host'
-const require = createRequire('/opt/dsh/.npm/_npx/1e7f6d9597241db0/node_modules/')
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
+const BUNDLE = join(repo, 'packages', 'host')
+const require = createRequire(join(BUNDLE, 'package.json'))
 const { parse: parseYaml } = require('yaml')
 
 let failures = 0

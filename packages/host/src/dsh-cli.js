@@ -1,7 +1,8 @@
 /**
  * Locate the DeepSeek Harness CLI and describe a missing binary clearly.
  *
- * Scheduling from standalone ontos talks to `dsh --profile headless`. The
+ * Scheduling from standalone ontos talks to `dsh --profile headless`. That
+ * profile loads `@local/ontos` so the orchestrator can call `pm`. The
  * in-process DSH plugin path never calls this module.
  */
 

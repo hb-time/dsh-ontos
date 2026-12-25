@@ -1,7 +1,9 @@
 /**
  * Out-of-process DSH scheduler for hosts that do not mount the Harness
  * session controller. Each run is `dsh --profile headless --json` in the
- * requested workspace. Headless opens no ports.
+ * requested workspace. Headless opens no ports. The bundled headless profile
+ * loads `@local/ontos`, and the launch environment points `pm` at the
+ * standalone panel hub.
  */
 
 import { spawn } from 'node:child_process'
@@ -257,7 +259,12 @@ export function createDshScheduler(options = {}) {
     try {
       child = spawnProcess(binary, args, {
         cwd,
-        env: { ...env },
+        env: {
+          ...env,
+          ...typeof env.ONTOS_AGENT_RPC === 'string' && env.ONTOS_AGENT_RPC !== ''
+            ? { ONTOS_AGENT_RPC: env.ONTOS_AGENT_RPC, ONTOS_AGENT_TOKEN: env.ONTOS_AGENT_TOKEN ?? '' }
+            : {},
+        },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
     } catch (error) {

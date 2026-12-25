@@ -870,6 +870,7 @@ window.__ModuleLoader__.load({
       "board.planPlanning": "Orchestrator is decomposing the goal…",
       "board.planApproved": "Plan approved: {tasks} task cards · {edges} dependencies",
       "board.planAutoStarted": "Autopilot started the plan: {tasks} task cards · {edges} dependencies",
+      "board.planCompleted": "Plan finished: {tasks} task cards · {edges} dependencies",
       "board.planDismissed": "Plan dismissed by a human.",
       "board.planFailed": "Orchestrator failed: {message}",
       "board.planRetry": "Retry",
@@ -1857,6 +1858,7 @@ window.__ModuleLoader__.load({
       "board.planPlanning": "总管正在拆解目标…",
       "board.planApproved": "方案已批准：{tasks} 张任务卡 · {edges} 条依赖",
       "board.planAutoStarted": "自动驾驶已启动方案：{tasks} 张任务卡 · {edges} 条依赖",
+      "board.planCompleted": "方案已完成：{tasks} 张任务卡 · {edges} 条依赖",
       "board.planDismissed": "方案已被人工驳回。",
       "board.planFailed": "编排失败：{message}",
       "board.planRetry": "重试",
@@ -3415,7 +3417,7 @@ window.__ModuleLoader__.load({
 .pmv2-board-plan { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 8px; border: 1px solid var(--dsw-alias-brand-primary); border-radius: var(--dsw-radius-md, 8px); font-size: 11px; line-height: 1.4; color: var(--ink-primary, var(--dsw-alias-label-primary)); }
 .pmv2-board-plan--pending { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
 .pmv2-board-plan--failed { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
-.pmv2-board-plan--auto_started, .pmv2-board-plan--approved { border-color: var(--dsw-alias-state-success-primary); }
+.pmv2-board-plan--auto_started, .pmv2-board-plan--approved, .pmv2-board-plan--completed { border-color: var(--dsw-alias-state-success-primary); }
 .pmv2-board-plan--dismissed { border-color: var(--dsw-alias-border-l2); color: var(--ink-secondary, var(--dsw-alias-label-secondary)); }
 .pmv2-board-plan-risk { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 999px; background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); font-size: 10px; }
 .pmv2-board-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 40; width: 380px; max-width: 94vw; display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); border-left: 1px solid var(--border-hairline, var(--dsw-alias-border-l1)); box-shadow: var(--shadow-overlay, 0 8px 30px rgba(0, 0, 0, 0.25)); font-variant-numeric: tabular-nums; }
@@ -11134,8 +11136,12 @@ window.__ModuleLoader__.load({
           ?? visiblePipelineStatuses[0]
         // A root override only survives while its pipeline is visible in the
         // selected workspace; switching workspaces falls back to the first one.
+        // A board drill-down is the exception: keep the task's own root even if
+        // that pipeline is archived, so Child B does not open Child A.
+        const drilledRoot = asText(initialRoot)
         const overrideVisible = rootOverride !== null
-          && visiblePipelineStatuses.some(entry => asText(entry.rootSessionId) === rootOverride)
+          && (visiblePipelineStatuses.some(entry => asText(entry.rootSessionId) === rootOverride)
+            || (drilledRoot !== undefined && rootOverride === drilledRoot))
         const pipelineRoot = overrideVisible
           ? rootOverride
           : asText(activePipeline?.rootSessionId)
@@ -11177,7 +11183,8 @@ window.__ModuleLoader__.load({
             },
           }
         }
-        const selectedPipeline = pipelineStatuses.find(entry => asText(entry.rootSessionId) === pipelineRoot) ?? activePipeline
+        const selectedPipeline = pipelineStatuses.find(entry => asText(entry.rootSessionId) === pipelineRoot)
+          ?? (drilledRoot !== undefined && pipelineRoot === drilledRoot ? undefined : activePipeline)
         const pipeline = selectedPipeline ?? synthesizeStages()
         const stageStatus = asRecord(pipeline.stages)
         /** Sessions pinned to one stage, joined with their live agent status. */
@@ -12993,6 +13000,7 @@ window.__ModuleLoader__.load({
           : planStatus === 'planning' ? translate('board.planWaitingFor', { seconds: String(planSeconds) })
           : planStatus === 'approved' ? translate('board.planApproved', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
           : planStatus === 'auto_started' ? translate('board.planAutoStarted', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
+          : planStatus === 'completed' ? translate('board.planCompleted', { tasks: String(planTaskCount), edges: String(planEdgeCount) })
           : planStatus === 'dismissed' ? translate('board.planDismissed')
           : planStatus === 'failed' ? translate('board.planFailed', { message: planErrorText === '' ? 'unknown' : planErrorText })
           : planStatus
@@ -14173,7 +14181,7 @@ window.__ModuleLoader__.load({
               h('span', { key: 'title', className: 'pmv2-board-planlabel' }, translate('board.plan')),
               h('span', { key: 'text', 'data-pm-orchestrator-plan-text': '1' }, planBannerText),
               planGoal === '' ? null : h('span', { key: 'goal', className: 'pmv2-board-msg', 'data-pm-orchestrator-plan-goal': '1' }, `${translate('board.planGoal')}: ${planGoal}`),
-              planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
+              planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started' || planStatus === 'completed'
                 ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-orchestrator-plan-summary': '1' }, planSummaryText)
                 : null,
               planStatus === 'failed' ? h('button', { key: 'retry', type: 'button', className: 'pmv2-board-btn', 'data-pm-orchestrator-plan-retry': '1', disabled: busy !== '', onClick: () => requestPlan(lastGoal) }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : 'board.planRetry')) : null,
@@ -14348,7 +14356,7 @@ window.__ModuleLoader__.load({
             onClick: () => onOpenGoalSession?.({ sessionId: asText(metaOrchestrator.sessionId) ?? '', title: planGoal || (asText(metaOrchestrator.lastGoal) ?? ''), workspaceId }),
           }, translate('board.planOpenGoal')),
           planGoal === '' ? null : h('span', { key: 'goal', className: 'pmv2-board-chip', 'data-pm-board-plan-goal': '1' }, `${translate('board.planGoal')}: ${planGoal}`),
-          planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started'
+          planStatus === 'pending' || planStatus === 'approved' || planStatus === 'auto_started' || planStatus === 'completed'
             ? h('span', { key: 'summary', className: 'pmv2-board-chip', 'data-pm-board-plan-summary': '1' }, planSummaryText)
             : null,
           planStatus === 'failed' ? h('button', { key: 'retry', type: 'button', className: 'pmv2-board-btn pmv2-board-btn--primary', 'data-pm-board-plan-retry': '1', disabled: busy !== '', onClick: () => requestPlan(asText(metaOrchestrator.lastGoal) ?? '') }, translate(busy === 'request_plan' ? 'board.orchestratorSubmitting' : 'board.planRetry')) : null,

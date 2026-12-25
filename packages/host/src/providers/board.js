@@ -118,7 +118,8 @@ const taskTimeOf = (task, nowMs = Date.now()) => {
   const deadlineMs = Number.isFinite(rawDeadline) ? rawDeadline : null
   const deadlineAt = deadlineMs === null ? null : new Date(deadlineMs).toISOString()
   const startedMs = typeof task?.startedAt === 'string' && task.startedAt !== '' ? Date.parse(task.startedAt) : NaN
-  const timeoutDueMs = timeoutMs > 0 && Number.isFinite(startedMs) ? startedMs + timeoutMs : null
+  const anchorMs = typeof task?.timeoutAnchorAt === 'string' && task.timeoutAnchorAt !== '' ? Date.parse(task.timeoutAnchorAt) : startedMs
+  const timeoutDueMs = timeoutMs > 0 && Number.isFinite(anchorMs) ? anchorMs + timeoutMs : null
   const dueCandidates = [deadlineMs, timeoutDueMs].filter(value => value !== null)
   const dueMs = dueCandidates.length > 0 ? Math.min(...dueCandidates) : null
   const active = Boolean(task) && !task.mergedAt && !task.archivedAt
@@ -840,7 +841,7 @@ export function createBoardProviders(ctx, options = {}) {
       scheduler: task.scheduler ?? null,
       jobId: task.jobId ?? null,
       runStatus: task.runStatus ?? null,
-      result: task.result ?? null,
+      result: taskResultOf(task, pipe) ?? null,
       priority: intOf(task.priority, 0),
       createdBy: task.createdBy ?? 'human',
       estimate: Number(task.estimate) || 0,
@@ -888,6 +889,81 @@ export function createBoardProviders(ctx, options = {}) {
       deadlineMissedAt: time.deadlineMissedAt,
       createdAt: task.createdAt ?? null,
       updatedAt: task.updatedAt ?? null,
+    }
+  }
+
+  const sessionReplyOf = sessionId => {
+    if (typeof sessionId !== 'string' || sessionId === '') return null
+    const sessionsService = sessionsOf()
+    let session
+    try { session = sessionsService?.get?.(sessionId) } catch { session = undefined }
+    if (session === undefined || session === null) return null
+    let events = []
+    try {
+      const end = Number(session.seq ?? 0)
+      events = typeof session.snapshotEvents === 'function'
+        ? session.snapshotEvents(0, Number.isFinite(end) ? end : 0)
+        : (Array.isArray(session.events) ? session.events : [])
+    } catch { events = Array.isArray(session.events) ? session.events : [] }
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      const data = event?.data ?? event
+      const text = typeof data?.text === 'string' ? data.text.trim()
+        : typeof event?.text === 'string' ? event.text.trim()
+          : ''
+      const type = String(event?.type ?? data?.type ?? '')
+      if (text !== '' && (type === 'text' || type === 'final' || type === 'assistant/message' || type.includes('assistant'))) {
+        return text.slice(0, 4000)
+      }
+    }
+    return null
+  }
+
+  const taskResultOf = (task, pipe) => {
+    if (typeof task?.result === 'string' && task.result.trim() !== '') return task.result
+    const fromExecute = Array.isArray(pipe?.stages?.EXECUTE?.sessions)
+      ? [...pipe.stages.EXECUTE.sessions].reverse().map(member => member?.lastRun?.text).find(text => typeof text === 'string' && text.trim() !== '')
+      : undefined
+    if (typeof fromExecute === 'string') return fromExecute.trim().slice(0, 4000)
+    const fromRoot = sessionReplyOf(task?.sessionId)
+    if (fromRoot !== null) return fromRoot
+    const note = typeof pipe?.validation?.note === 'string' ? pipe.validation.note.trim() : ''
+    return note === '' ? (task?.result ?? null) : note.slice(0, 4000)
+  }
+
+  const planTaskFinished = (task, pipe) => {
+    if (task?.mergedAt || task?.archivedAt) return true
+    if (task?.scheduler === 'dsh-headless' && task.runStatus === 'completed') return true
+    if (pipe?.terminated === true && pipe?.validation?.verdict === 'pass') return true
+    return false
+  }
+
+  const refreshPlanCompletion = (hub, board) => {
+    const plan = board?.plan
+    if (!isRecord(plan) || (plan.status !== 'approved' && plan.status !== 'auto_started' && plan.status !== 'completed')) return
+    const taskIds = Array.isArray(plan.taskIds) ? plan.taskIds : []
+    if (taskIds.length === 0) return
+    const tasks = taskIds.map(id => state.tasks[id]).filter(Boolean)
+    if (tasks.length === 0) return
+    const finished = tasks.every(task => {
+      const pipe = task.sessionId ? pipeStatusOf(hub, task.sessionId) : undefined
+      const result = taskResultOf(task, pipe)
+      if ((task.result === null || task.result === undefined || task.result === '') && typeof result === 'string' && result !== '') {
+        task.result = result
+        touchTask(task)
+      }
+      return planTaskFinished(task, pipe)
+    })
+    if (finished && plan.status !== 'completed') {
+      plan.status = 'completed'
+      plan.completedAt = nowIso()
+      touchBoard(board)
+      persist()
+    } else if (!finished && plan.status === 'completed') {
+      plan.status = plan.autoStarted === true ? 'auto_started' : 'approved'
+      plan.completedAt = null
+      touchBoard(board)
+      persist()
     }
   }
 
@@ -1573,6 +1649,7 @@ export function createBoardProviders(ctx, options = {}) {
       if (time.timedOut) timeSummary.timedOut.push(item)
       if (time.overdue) timeSummary.overdue.push(item)
     }
+    refreshPlanCompletion(hub, board)
     const plan = planSummary(board)
     const metrics = dagMetrics(taskList(workspaceId), edgeList(workspaceId))
     const route = orchestratorRoute(modelRouting, board.metaOrchestratorModel)
@@ -1584,7 +1661,9 @@ export function createBoardProviders(ctx, options = {}) {
         ? 'planning'
         : planRecord?.status === 'pending'
           ? 'awaiting_approval'
-          : planRecord?.status === 'approved' || planRecord?.status === 'auto_started'
+          : planRecord?.status === 'completed'
+            ? 'finished'
+            : planRecord?.status === 'approved' || planRecord?.status === 'auto_started'
             ? 'running'
             : board.metaOrchestratorLastError
               ? 'error'
@@ -1972,6 +2051,8 @@ export function createBoardProviders(ctx, options = {}) {
     const { ok: _ok, ...data } = merged
     let downstream
     try { downstream = await promoteWorkspace(hub, workspaceId, exec) } catch { downstream = { started: [], queued: [], failed: [] } }
+    const board = state.boards[workspaceId]
+    if (isRecord(board)) refreshPlanCompletion(hub, board)
     return ok({ ...data, downstream })
   }
 
@@ -2017,6 +2098,8 @@ export function createBoardProviders(ctx, options = {}) {
     const { ok: _ok, ...data } = archived
     let downstream
     try { downstream = await promoteWorkspace(hub, workspaceId, exec) } catch { downstream = { started: [], queued: [], failed: [] } }
+    const board = state.boards[workspaceId]
+    if (isRecord(board)) refreshPlanCompletion(hub, board)
     return ok({ ...data, downstream })
   }
 
@@ -2071,6 +2154,27 @@ export function createBoardProviders(ctx, options = {}) {
     const boardDeadline = boardTimeOf(board, nowMs)
     if (boardDeadline.passed) {
       return fail('PRECONDITION_FAILED', `autopilot deadline ${boardDeadline.deadlineAt} has passed; extend or clear timePolicy.deadlineAt before resuming`, { details: { deadlineAt: boardDeadline.deadlineAt } })
+    }
+    // A human resume after a timeout pause continues the interrupted work.
+    // Restart the timeout window from now so the click is not blocked on a
+    // manual timeout edit. A workspace deadline still has to be cleared.
+    if (board.timePaused === true) {
+      for (const card of cards) {
+        if (card.legacy) continue
+        const task = card.task
+        if (task.mergedAt || task.archivedAt) continue
+        const time = taskTimeOf(task, nowMs)
+        if (time.timedOut !== true && time.overdue !== true) continue
+        if (time.deadlineAt !== null && time.timeoutDueAt !== null && Date.parse(time.deadlineAt) <= Date.parse(time.timeoutDueAt) && Date.parse(time.deadlineAt) <= nowMs) continue
+        if (time.timeoutMs > 0 && (time.timedOutKind === 'timeout' || time.deadlineAt === null)) {
+          task.timeoutAnchorAt = new Date(nowMs).toISOString()
+          delete task.timedOutAt
+          delete task.timedOutDueAt
+          delete task.timedOutKind
+          touchTask(task)
+        }
+      }
+      persist()
     }
     const overdue = cards
       .filter(card => {
@@ -2596,7 +2700,7 @@ export function createBoardProviders(ctx, options = {}) {
     const board = ensureBoard(workspaceId)
     const plan = board.plan
     if (!isRecord(plan)) throw rejected('no planning session is active; call request_plan first')
-    if (plan.status === 'approved' || plan.status === 'auto_started') {
+    if (plan.status === 'approved' || plan.status === 'auto_started' || plan.status === 'completed') {
       return { alreadySubmitted: true, plan: planSummary(board), downstream: { started: [], queued: [], failed: [] } }
     }
     if (plan.status === 'dismissed' || plan.status === 'failed') throw rejected(`the current plan was ${plan.status}; request a new plan`)
@@ -3372,6 +3476,8 @@ export function createBoardProviders(ctx, options = {}) {
       if (snapshot.status !== 'running' && snapshot.status !== 'stopping') task.starting = false
       if (snapshot.status === 'failed' && task.launchError == null) task.launchError = snapshot.detail ?? 'DSH run failed'
       touchTask(task)
+      const board = state.boards[task.workspaceId]
+      if (isRecord(board) && watchdogHub !== null) refreshPlanCompletion(watchdogHub, board)
       persist()
     })
     : undefined

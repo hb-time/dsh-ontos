@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 import { PmHub } from '@ontos/core/runtime.js'
 import { createPmTool } from './src/tool.js'
+import { agentRpcConfigured, createRemotePmTool } from './src/agent-rpc.js'
 import { agentsProvider } from './src/providers/agents.js'
 import { fsProvider } from './src/providers/fs.js'
 import { hubProvider } from './src/providers/hub.js'
@@ -553,6 +554,14 @@ export function createBus(ctx, options = {}) {
 
 /** Register the bundled skill and the live PM projection of DSH capabilities. */
 export function apply(ctx) {
+  // Scheduled headless runs load this plugin only to expose `pm`. The board
+  // lives in the standalone panel, so those sessions forward to that hub
+  // instead of opening a second bus over the bundled DSH home.
+  if (agentRpcConfigured()) {
+    ctx.effect(() => ctx.skills.registerProvider(() => createProvider()), 'ontos.skill-provider')
+    ctx.effect(() => ctx.tools.register(createRemotePmTool()), 'ontos.pm-tool')
+    return
+  }
   // The real host composition opts into the loopback console endpoint; test and
   // preview hosts that call `createBus` directly stay port-free.
   const hub = createBus(ctx, { console: { serve: true } })

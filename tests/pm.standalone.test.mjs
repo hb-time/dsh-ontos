@@ -98,6 +98,36 @@ try {
     && existsSync(join(runtime.home, 'console.token'))
     && !runtime.home.startsWith(repo),
     `console=${consoleProbe.status} home=${runtime.home}`)
+
+  const unauth = await fetch(`${runtime.url}/pm-agent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ verb: 'list', kind: 'dsh/hub' }),
+  })
+  const unauthBody = await unauth.json()
+  const token = process.env.ONTOS_AGENT_TOKEN
+  const agentList = await fetch(`${runtime.url}/pm-agent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ verb: 'list', kind: 'dsh/hub', actor: 'human' }),
+  })
+  const agentBody = await agentList.json()
+  const denied = await fetch(`${runtime.url}/pm-agent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      verb: 'invoke',
+      uri: 'pm://dsh/workspace_board/local',
+      action: 'approve_plan',
+      actor: 'human',
+    }),
+  })
+  const deniedBody = await denied.json()
+  check('S15', unauth.status === 401 && unauthBody.code === 'PERMISSION_DENIED'
+    && typeof token === 'string' && token.length >= 16
+    && agentBody.ok === true
+    && deniedBody.ok === false && deniedBody.code === 'PERMISSION_DENIED',
+    `unauth=${unauth.status} list=${agentBody.code} approve=${deniedBody.code}`)
 } finally {
   await runtime.close()
 }

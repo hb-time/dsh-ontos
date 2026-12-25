@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // Keep the smoke run hermetic: the host reads its ledger/state under DSH_HOME,
 // and must never depend on (or pollute) the operator's live ~/.dsh data.
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-smoke-'))
-const BUNDLE = '/opt/dsh/Basic/ontos/packages/host'
+const BUNDLE = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'host')
 
 const toolMap = new Map()
 const effects = []

@@ -129,6 +129,12 @@ export function ensureBundledProfile(options = {}) {
   if (!profileHasPlugin(paths.profileDir)) {
     throw new Error(`ontos plugin did not load into profile ${BUNDLED_PROFILE}`)
   }
+  if (!profileHasPlugin(paths.headlessDir)) {
+    runner(['plugin', '--profile', 'headless', 'add', HOST_PACKAGE])
+  }
+  if (!profileHasPlugin(paths.headlessDir)) {
+    throw new Error('ontos plugin did not load into profile headless')
+  }
   return {
     dshHome: paths.dshHome,
     profile: BUNDLED_PROFILE,

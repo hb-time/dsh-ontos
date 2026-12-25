@@ -3491,6 +3491,39 @@ const CAPABILITY_ROUTING = {
   scenario.dispose()
 }
 
+{
+  // An archived/non-live root with persisted pipeline state stays listable, so
+  // opening Child B does not have to fall back to another live pipeline.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-pipeline-archived-'))
+  const statePath = join(dir, 'pipeline-state.json')
+  const liveSeeds = [
+    sessionMatter('child-a', { title: 'Child A' }),
+    agentMatter('child-a'),
+    sessionMatter('child-b', { title: 'Child B' }),
+    agentMatter('child-b'),
+  ]
+  const writer = buildHub(fakeCtx({ agents: fakeAgents(['child-a', 'child-b']), sessionController: fakeController() }), liveSeeds, { stateFile: statePath })
+  await writer.hub.sync({}, { force: true })
+  const matterB = await writer.hub.get(makeUri('pipeline', 'child-b'))
+  await writer.pipelineProvider.actions.pause(writer.hub, matterB.data, { reason: 'archived child' })
+  writer.flush()
+  writer.dispose()
+  const archivedSeeds = [
+    sessionMatter('child-a', { title: 'Child A' }),
+    agentMatter('child-a'),
+    sessionMatter('child-b', { title: 'Child B', live: false }),
+  ]
+  const reader = buildHub(fakeCtx({ agents: fakeAgents(['child-a']), sessionController: fakeController() }), archivedSeeds, { stateFile: statePath })
+  await reader.hub.sync({}, { force: true })
+  const listed = await reader.hub.list({ kind: 'dsh/pipeline', view: 'full' })
+  const ids = (listed.data?.items ?? []).map(item => item.id).sort()
+  const childB = listed.data?.items?.find(item => item.id === 'child-b')
+  check('P166', ids.includes('child-a') && ids.includes('child-b') && childB?.status?.title === 'Child B',
+    `pipelines=${ids.join(',')} title=${childB?.status?.title}`)
+  reader.dispose()
+  rmSync(dir, { recursive: true, force: true })
+}
+
 // ── summary ─────────────────────────────────────────────────────────────────
 const passed = results.filter(result => result.ok).length
 assert.equal(passed, results.length, `${results.length - passed} pipeline checks failed`)

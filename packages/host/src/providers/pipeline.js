@@ -1662,6 +1662,26 @@ function topLevelSessionIds(observation) {
   return observation.order.filter(id => isTopLevelSession(observation.records.get(id)))
 }
 
+/** Live roots plus persisted pipelines whose session is no longer live. */
+function pipelineRootIds(runtime, observation) {
+  const ids = []
+  const seen = new Set()
+  const consider = id => {
+    if (typeof id !== 'string' || id === '' || seen.has(id)) return
+    const record = recordFor(observation, id)
+    if (!isTopLevelSession(record)) return
+    seen.add(id)
+    ids.push(id)
+  }
+  for (const id of topLevelSessionIds(observation)) consider(id)
+  for (const id of observation.sessions.keys()) {
+    if (runtime.pipelines.has(id) || runtime.pipes.has(id)) consider(id)
+  }
+  for (const id of runtime.pipelines.keys()) consider(id)
+  for (const id of runtime.pipes.keys()) consider(id)
+  return ids
+}
+
 function autoExecuteIds(rootSessionId, observation) {
   const ids = []
   for (const id of observation.order) {
@@ -3805,7 +3825,7 @@ function pipelineProvider(env) {
       try {
         if (runtime.disposed === true) return []
         const observation = observeStore(hub)
-        const matters = topLevelSessionIds(observation).map(rootSessionId => toPipelineMatter(runtime, rootSessionId, observation))
+        const matters = pipelineRootIds(runtime, observation).map(rootSessionId => toPipelineMatter(runtime, rootSessionId, observation))
         scheduleCruise(runtime, env, hub)
         return matters
       } catch {
@@ -4655,13 +4675,42 @@ function pipelineProvider(env) {
         if (rootSessionId === undefined) return fail('INVALID_ARGUMENT', 'pipeline matter has no id')
         const state = ensurePipelineState(runtime, rootSessionId)
         const wasPaused = state.paused === true
+        const pausedReason = state.pausedReason ?? null
         if (wasPaused) {
           state.paused = false
           state.pausedReason = null
           touchPipeline(runtime, state)
           persistNow(runtime)
         }
-        return ok({ paused: false, wasPaused }, { uri: m.uri })
+        const delivery = wasPaused ? deliverPipeMessages(runtime, env, hub, rootSessionId) : { ok: true, delivered: 0, undelivered: 0 }
+        let cruiseRestored = false
+        if (wasPaused && state.cruise !== undefined && /paused/.test(String(state.cruise.stopped ?? ''))) {
+          state.cruise.enabled = true
+          state.cruise.stopped = null
+          cruiseRestored = true
+          touchPipeline(runtime, state)
+          persistNow(runtime)
+        }
+        const advanced = []
+        const timedOutPause = /time budget exceeded|autopilot deadline/.test(String(pausedReason ?? ''))
+        if (wasPaused && timedOutPause) {
+          const observation = observeStore(hub)
+          const status = pipelineStatus(runtime, rootSessionId, observation)
+          const stage = STAGES.find(name => status.stages?.[name]?.state === 'running')
+            ?? (status.validation?.verdict === 'pass' ? undefined : 'ORCHESTRATE')
+          if (stage !== undefined && stage !== 'TOOLS' && stage !== 'HUMAN') {
+            const nudged = await performAdvance(runtime, env, hub, rootSessionId, stage, DEFAULT_ADVANCE_TEXT)
+            if (nudged?.ok === true) advanced.push(...(nudged.advanced ?? []))
+          }
+        }
+        return ok({
+          paused: false,
+          wasPaused,
+          delivered: delivery?.delivered ?? 0,
+          undelivered: delivery?.undelivered ?? 0,
+          cruiseRestored,
+          advanced,
+        }, { uri: m.uri })
       },
 
       async recruit(hub, m, args = {}) {
@@ -5027,7 +5076,7 @@ function stageProvider(env, pipeline, pipe) {
         if (runtime.disposed === true) return []
         const observation = observeStore(hub)
         const stages = []
-        for (const rootSessionId of topLevelSessionIds(observation)) {
+        for (const rootSessionId of pipelineRootIds(runtime, observation)) {
           const status = pipelineStatus(runtime, rootSessionId, observation)
           for (const stage of STAGES) stages.push(toStageMatter(runtime, rootSessionId, stage, observation, status))
         }

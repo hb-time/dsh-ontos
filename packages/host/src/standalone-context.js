@@ -26,10 +26,28 @@ export function createLocalWorkspaceRegistry(options = {}) {
     title: options.title ?? (basename(path) || 'local'),
     path,
     sessionIds: [],
+    async setTitle(title) {
+      workspace.title = String(title)
+    },
+    async attachSession(sessionId) {
+      const id = String(sessionId)
+      if (!workspace.sessionIds.includes(id)) workspace.sessionIds.push(id)
+    },
+    async insertSessionBefore(sessionId) {
+      await workspace.attachSession(sessionId)
+    },
   }
+  const archivedSessionIds = new Set()
+  const pinnedSessionIds = new Set()
   return {
     list: () => [workspace],
     get: id => (String(id) === workspace.id ? workspace : undefined),
+    archivedSessionIds,
+    pinnedSessionIds,
+    async pinSession(sessionId) { pinnedSessionIds.add(String(sessionId)) },
+    async unpinSession(sessionId) { pinnedSessionIds.delete(String(sessionId)) },
+    async archiveSession(sessionId) { archivedSessionIds.add(String(sessionId)) },
+    async unarchiveSession(sessionId) { archivedSessionIds.delete(String(sessionId)) },
   }
 }
 

@@ -7,11 +7,13 @@
  *   node packages/host/standalone.js --port 3091 --console-port 3092
  */
 
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createBus } from './index.js'
+import { mountAgentRpc } from './src/agent-rpc.js'
 import { appStateFiles, defaultAppHome, ensureAppHome, resolveAppWorkspace } from './src/app-home.js'
 import { dshAvailability } from './src/dsh-cli.js'
 import { attachBundledHarness, connectBundledHub, prepareBundledDsh, probeBundledPlugin, startBundledDsh } from './src/dsh-bundle.js'
@@ -85,6 +87,7 @@ export async function startStandalone(options = {}) {
 
   const webServer = createStandaloneWebServer()
   mountModelSetup(webServer, { home })
+  const agentToken = randomBytes(24).toString('hex')
   let bridge
   if (options.bundled?.url !== undefined) {
     try {
@@ -108,6 +111,7 @@ export async function startStandalone(options = {}) {
     },
   })
   if (bridge !== undefined) attachBundledHarness(hub, bridge)
+  mountAgentRpc(webServer, hub, agentToken)
   const http = startStandaloneHttpServer({
     webServer,
     host,
@@ -115,6 +119,10 @@ export async function startStandalone(options = {}) {
     admitOwner: loopback,
   })
   const address = await http.ready
+  // Scheduled headless sessions inherit this process environment and call the
+  // panel hub. Set it only after listen, and never log the token.
+  process.env.ONTOS_AGENT_RPC = address.url.replace(/\/$/, '')
+  process.env.ONTOS_AGENT_TOKEN = agentToken
   const consoleEndpoint = await hub.console?.ready?.catch?.(() => undefined)
   const binary = dshAvailability()
   const model = dshModelConfig()
