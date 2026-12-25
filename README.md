@@ -8,12 +8,12 @@
 
 <p align="center">
   <a href="./tests"><img src="https://img.shields.io/badge/tests-23%20suites-brightgreen" alt="tests"></a>
-  <a href="./tests"><img src="https://img.shields.io/badge/checks-1623-brightgreen" alt="checks"></a>
+  <a href="./tests"><img src="https://img.shields.io/badge/checks-1628-brightgreen" alt="checks"></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/node-%3E%3D22-339933" alt="node"></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/runtime%20deps-0-blue" alt="runtime dependencies"></a>
 </p>
 
-ontos 是一个运行在 **DeepSeek Harness (DSH)** 上的插件：把任意系统的可操控对象投影为一条统一的 **Matter 总线**——恒定地址（`pm://<pack>/<kind>/<id>`）、恒定动词、可观测状态、受策略约束的写入。它把 DSH 自身、多智能体五阶段管道与工作区并行任务板统一为可查询、可编排、可审计的对象。
+ontos 可以独立运行，也可以作为 **DeepSeek Harness (DSH)** 插件加载。它把任意系统的可操控对象投影为一条统一的 **Matter 总线**——恒定地址（`pm://<pack>/<kind>/<id>`）、恒定动词、可观测状态、受策略约束的写入。独立应用直接提供面板和 Console；装进 DSH 后，同一套对象也覆盖 Harness 自身、多智能体五阶段管道与工作区并行任务板。
 
 ## 特性
 
@@ -45,25 +45,22 @@ Matter 对象（pm://...） → Hub / Providers → 策略层 → pm 工具 / MC
 
 ## 快速开始
 
-要求 Node.js >= 22。`@ontos/core` 无运行时依赖；独立宿主使用 `yaml`、`react` 与 `react-dom` 提供 Pack 解析和面板渲染。DSH 插件路径仍由 Harness 提供 YAML 与浏览器运行时。
+要求 Node.js >= 22。`@ontos/core` 无运行时依赖；独立应用使用 `yaml`、`react` 与 `react-dom` 提供 Pack 解析和面板渲染。DSH 插件路径仍由 Harness 提供 YAML 与浏览器运行时。
 
-```bash
-pnpm install --offline        # 或 npm install
-node scripts/run-tests.mjs
-```
-
-独立运行（不启动 DeepSeek Harness）：
+一条命令启动独立应用（不需要先启动 DeepSeek Harness）：
 
 ```bash
 pnpm install
-node packages/host/standalone.js
-# 或: pnpm start
-# 可选: --host 127.0.0.1 --port 3091 --console-port 3081
+pnpm start
 ```
 
-进程默认只监听 `127.0.0.1:3091`。浏览器打开 `http://127.0.0.1:3091/` 使用现有面板；只读 HTTP 在 `/pm/*`，写操作走同源 `POST /pm-rpc/*`。`pmctl` 仍打回环 Console（默认 `3081`，令牌在 `$DSH_HOME/ontos/console.token`，未设置 `DSH_HOME` 时回退 `~/.dsh`）。
+`pnpm start` 会同时拉起面板和 Console。默认面板是 `http://127.0.0.1:3091/`，Console 是 `http://127.0.0.1:3092/pm-console`。若默认端口已被占用，进程会改用附近的空闲端口，并避开 `3080`/`3081`。浏览器打开启动日志里的 `panel` 地址即可看到任务板。停止：在该终端按 Ctrl-C。
 
-独立模式会注入本仓库的 `yaml` 解析器，并挂上不依赖 DSH 的对象：Hub、Pack、注册表、执行账本、监控、UI 控件、任务板与管道的本地状态，以及打包的 `ontos` 技能。当前工作目录会登记为一个本地 workspace。若本机有 DSH CLI，任务卡 `start` 和 Hub `schedule` 会通过 `dsh --profile headless` 启动一次运行，随后可用 `collect` 取回结果；找不到 `dsh` 时这两步返回明确的 `NOT_SUPPORTED`。工具、Agent、文件、审批等进程内 DSH 服务投影仍为空。五阶段招募仍需要 Harness 的 session controller。调度步骤见 [docs/dsh-schedule.md](./docs/dsh-schedule.md)。
+可选参数：`--host 127.0.0.1 --port 3091 --console-port 3092 --workspace /path/to/project`。数据写在 `$ONTOS_HOME`（默认 `~/.ontos`），不写进源码树。从本仓库目录启动时，任务板工作区默认是 `$ONTOS_HOME/workspace`；在其他目录启动时使用当前目录。
+
+任务卡「创建」后点「启动任务」，或 Hub `schedule`，会在本机已有 `dsh` 且 headless 模型配置齐全时调用 `dsh --profile headless`。结果写在任务卡上，也会出现在 `collect` 里。找不到 DSH 时失败信息包含 `DSH binary is not available`；模型或密钥未配置时包含 `DSH model config is missing`。`dsh` 不在 PATH 时可设 `DSH_BIN`。调度细节见 [docs/dsh-schedule.md](./docs/dsh-schedule.md)。
+
+独立应用自己提供面板、只读 HTTP、`/pm-rpc` 和 Console。工具、Agent、文件、审批、五阶段招募仍需要把 ontos 装进 DSH。DSH 插件路径保持不变。
 
 安装到 DSH：将 `packages/host` 以 `link:` 方式加入 Web profile 的依赖：
 
@@ -77,7 +74,7 @@ node packages/host/standalone.js
 
 - **AI / MCP**：`pm` 工具与 12 个 MCP 工具，覆盖 `list/get/describe/relations/create/update/invoke/...` 等恒定动词。
 - **Web 面板**：侧边栏 `ontos` 入口打开工作区任务板；点击已启动任务卡下钻到五阶段管道，面包屑返回；未启动草稿卡打开右侧编辑抽屉。
-- **Console**：Web 面板内 `/pm-console`（令牌 `$DSH_HOME/ontos/console.token`），或 CLI `node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'`。
+- **Console**：独立应用把令牌写在 `$ONTOS_HOME/console.token`（默认 `~/.ontos`）。插件路径仍用 `$DSH_HOME/ontos/console.token`。CLI：`node packages/console/bin/pmctl.js 'status; ls kind:dsh/ui'`。
 - **HTTP**：只读 `/pm/status`、`/pm/objects`、`/pm/events`；写操作走鉴权 `POST /pm-rpc/<endpoint>`。
 - **产品站点**：`python3 -m http.server 8130 --bind 127.0.0.1`，打开 `http://127.0.0.1:8130/site/`。
 
@@ -105,7 +102,7 @@ node tests/pm.workspace-board.test.mjs     # 单个套件
 node tests/pm.conformance.mjs
 ```
 
-当前基线：**23 套件，1623 项检查**（conformance 79、client 620、controls 75、registry 69、pipeline 292、pack 65、console 57、lanes 50、observe 55、executions 37、mcp 27、monitor 29、workspace-board 66、standalone 13、schedule 12、site 30 等）。冒烟套件仍指向本机 DSH 安装路径。测试矩阵与已知限制见 [docs/pipeline-delivery.md](./docs/pipeline-delivery.md) 与 [ARCHITECTURE.md](./packages/host/ARCHITECTURE.md)。
+当前基线：**23 套件，1628 项检查**（conformance 79、client 621、controls 75、registry 69、pipeline 292、pack 65、console 57、lanes 50、observe 55、executions 37、mcp 27、monitor 29、workspace-board 66、standalone 15、schedule 14、site 30 等）。冒烟套件仍指向本机 DSH 安装路径。测试矩阵与已知限制见 [docs/pipeline-delivery.md](./docs/pipeline-delivery.md) 与 [ARCHITECTURE.md](./packages/host/ARCHITECTURE.md)。
 
 ## 贡献
 

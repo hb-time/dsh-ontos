@@ -17,6 +17,7 @@ function check(id, condition, detail = '') {
 const HUMAN = { actor: 'human', humanVerified: true }
 const work = mkdtempSync(join(tmpdir(), 'pm-schedule-'))
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-schedule-home-'))
+process.env.ONTOS_MODEL_CHECK = '0'
 
 const fakeDsh = join(work, 'fake-dsh.mjs')
 writeFileSync(fakeDsh, `#!/usr/bin/env node
@@ -149,6 +150,23 @@ function busWith(env) {
 }
 
 check('D12', DSH_MISSING_MESSAGE.includes('DSH binary is not available'), DSH_MISSING_MESSAGE)
+
+// ── missing model config fails clearly ────────────────────────────────────
+{
+  const previous = process.env.ONTOS_MODEL_CHECK
+  delete process.env.ONTOS_MODEL_CHECK
+  const { ctx, hub } = busWith({ ...process.env, DSH_BIN: fakeDsh, ONTOS_MODEL_CHECK: undefined, DSH_HOME: mkdtempSync(join(tmpdir(), 'pm-schedule-nomodel-')) })
+  const scheduled = await hub.invoke('pm://dsh/hub/self', 'schedule', { prompt: 'needs a model', workspace: work }, HUMAN)
+  check('D13', scheduled.ok === false && scheduled.code === 'NOT_SUPPORTED' && String(scheduled.message).includes('DSH model config is missing'),
+    `${scheduled.code} ${scheduled.message ?? ''}`)
+  const created = await hub.create('dsh/task_card', { workspaceId: 'local', title: 'missing model', goal: 'should fail' }, HUMAN)
+  const started = created.ok ? await hub.invoke(created.data.uri, 'start', {}, HUMAN) : created
+  check('D14', created.ok === true && started.ok === false && String(started.message).includes('DSH model config is missing'),
+    `create=${created.code} start=${started.code} ${started.message ?? ''}`)
+  ctx.dispose()
+  if (previous === undefined) delete process.env.ONTOS_MODEL_CHECK
+  else process.env.ONTOS_MODEL_CHECK = previous
+}
 
 const failed = results.filter(result => !result.ok)
 console.log(`\n${results.length - failed.length}/${results.length} schedule checks passed`)

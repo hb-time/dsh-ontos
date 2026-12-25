@@ -808,6 +808,8 @@ window.__ModuleLoader__.load({
       "board.terminated": "Task terminated.",
       "board.deleted": "Task deleted.",
       "board.started": "Task started.",
+      "board.result": "Result",
+      "board.runFailed": "Run failed",
       "board.promoted": "Ready tasks promoted.",
       "board.configured": "Board settings saved.",
       "board.paused": "All tasks paused.",
@@ -1793,6 +1795,8 @@ window.__ModuleLoader__.load({
       "board.terminated": "任务已终止。",
       "board.deleted": "任务已删除。",
       "board.started": "任务已启动。",
+      "board.result": "结果",
+      "board.runFailed": "运行失败",
       "board.promoted": "已推进就绪任务。",
       "board.configured": "看板设置已保存。",
       "board.paused": "已暂停全部任务。",
@@ -3633,6 +3637,8 @@ window.__ModuleLoader__.load({
 .pmv2-board-cardchips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .pmv2-board-cardchips .pmv2-board-chip { font-size: 10px; line-height: 16px; padding: 0 5px; }
 .pmv2-board-cardtooltip { position: absolute; left: 8px; right: 8px; top: calc(100% + 4px); z-index: 30; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; background: rgb(11, 13, 18); color: rgb(209, 213, 219); font-size: 11px; line-height: 1.45; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; max-height: 180px; overflow: hidden; }
+.pmv2-board-cardresult { margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); color: rgb(209, 213, 219); font-size: 11px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pmv2-board-cardresult--error { color: rgb(248, 113, 113); background: rgba(248, 113, 113, 0.08); }
 .pmv2-board-cardmenu { display: flex; flex-direction: column; gap: 2px; padding: 4px; border: 1px solid var(--border-hover, var(--dsw-alias-border-l2)); border-radius: var(--dsw-radius-md, 8px); background: var(--bg-l1, var(--dsw-alias-bg-layer-1)); box-shadow: var(--shadow-overlay, 0 8px 24px rgba(0, 0, 0, 0.25)); }
 .pmv2-board-menuitem { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; border: 0; border-radius: var(--dsw-radius-sm, 6px); background: transparent; color: var(--ink-primary, var(--dsw-alias-label-primary)); font: inherit; font-size: 10.5px; line-height: 1.3; text-align: left; cursor: pointer; }
 .pmv2-board-menuitem:hover:not(:disabled) { background: var(--bg-l2, var(--dsw-alias-bg-layer-2)); }
@@ -13474,6 +13480,8 @@ window.__ModuleLoader__.load({
             worktreeMode === '' ? null : h('span', { key: 'wt', 'data-pm-task-worktree': worktreeMode }, [h('b', { key: 'b' }, `${translate('board.worktree')}:`), ` ${worktreeMode === 'worktree' ? `${translate('board.branch')} ${asText(worktree.branch) ?? '?'}` : translate('board.sharedFallback')}${asText(worktree.status) === undefined ? '' : ` · ${asText(worktree.status)}`}`]),
             conflictFiles.length === 0 ? null : h('span', { key: 'cf', 'data-pm-task-conflict-files': '1' }, `⚠ ${conflictFiles.join(', ')}`),
             contractLines.length === 0 ? null : h('span', { key: 'contract', 'data-pm-task-contract': '1' }, [h('b', { key: 'b' }, `${translate('board.contract')}:`), ` ${contractLines.join(' · ')}`]),
+            asText(status.result) === undefined ? null : h('span', { key: 'result', 'data-pm-task-result': '1' }, [h('b', { key: 'b' }, `${translate('board.result')}:`), ` ${asText(status.result)}`]),
+            asText(status.launchError) === undefined ? null : h('span', { key: 'run-error', 'data-pm-task-run-error': '1' }, [h('b', { key: 'b' }, `${translate('board.runFailed')}:`), ` ${asText(status.launchError)}`]),
           ].filter(Boolean))
         }
 
@@ -13497,9 +13505,11 @@ window.__ModuleLoader__.load({
           const canDraft = !started && !legacy && !merged && !archived
           const conflictFiles = conflictFilesOf(status)
           const hasConflict = conflictFiles.length > 0 || asText(worktree.status) === 'conflict'
+          const headless = asText(status.scheduler) === 'dsh-headless'
           const openCard = event => {
             event?.stopPropagation?.()
             setMenuTaskId('')
+            if (headless) { setExpanded(current => current === taskId ? '' : taskId); return }
             if (started && rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(card, { workspaceTitle: asText(boardStatus.title) ?? '' }); return }
             if (canDraft) { openDraft(card); return }
             if (rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(card, { workspaceTitle: asText(boardStatus.title) ?? '' }); return }
@@ -13673,6 +13683,16 @@ window.__ModuleLoader__.load({
             h('circle', { key: 'b', cx: '7', cy: '7', r: '1.25', fill: 'currentColor' }),
             h('circle', { key: 'c', cx: '11.5', cy: '7', r: '1.25', fill: 'currentColor' }),
           ]))
+          const resultText = asText(status.result) ?? ''
+          const runError = asText(status.launchError) ?? ''
+          const resultNode = resultText === '' && runError === ''
+            ? null
+            : h('p', {
+              key: 'result',
+              className: `pmv2-board-cardresult${runError !== '' && resultText === '' ? ' pmv2-board-cardresult--error' : ''}`,
+              'data-pm-task-result': resultText === '' ? 'error' : '1',
+              title: resultText || runError,
+            }, resultText || runError)
           const detail = !isOpen ? null : renderTaskDetail(status, taskId)
           const portState = side => {
             if (dragSource !== '') {
@@ -13738,6 +13758,7 @@ window.__ModuleLoader__.load({
               more,
             ].filter(Boolean)),
             schedule,
+            resultNode,
             foot,
             actions,
             menu,

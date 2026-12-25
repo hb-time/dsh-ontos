@@ -1,12 +1,16 @@
-// Standalone host: panel shell, HTTP/RPC, and verbs that do not need DSH.
-import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+// Standalone app: panel and Console start together, state stays outside the source tree.
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-standalone-'))
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'pm-standalone-dsh-'))
+process.env.ONTOS_HOME = mkdtempSync(join(tmpdir(), 'pm-standalone-home-'))
 process.env.DSH_BIN = join(tmpdir(), 'pm-standalone-missing-dsh')
 process.env.PATH = ''
+process.env.ONTOS_MODEL_CHECK = '0'
 
 const { startStandalone } = await import('../packages/host/standalone.js')
 
@@ -16,7 +20,7 @@ function check(id, condition, detail = '') {
   console.log(`${condition ? 'PASS' : 'FAIL'}  ${id}${detail ? `  — ${detail}` : ''}`)
 }
 
-const runtime = await startStandalone({ port: 0, consolePort: 0, quiet: true })
+const runtime = await startStandalone({ port: 0, consolePort: 0, quiet: true, home: process.env.ONTOS_HOME })
 
 try {
   const panel = await fetch(`${runtime.url}/`)
@@ -25,7 +29,8 @@ try {
     `panel status=${panel.status}`)
 
   const client = await fetch(`${runtime.url}/client.js`)
-  check('S02', client.status === 200 && (await client.text()).includes('__ModuleLoader__'),
+  const clientText = await client.text()
+  check('S02', client.status === 200 && clientText.includes('__ModuleLoader__') && clientText.includes('data-pm-task-result'),
     `client status=${client.status}`)
 
   const react = await fetch(`${runtime.url}/vendor/react.js`)
@@ -87,9 +92,69 @@ try {
 
   check('S12', typeof runtime.console?.url === 'string' && runtime.console.url.includes('/pm-console'),
     `console=${runtime.console?.url}`)
+
+  const consoleProbe = await fetch(runtime.console.url)
+  check('S13', consoleProbe.status === 401 && runtime.home === process.env.ONTOS_HOME
+    && existsSync(join(runtime.home, 'console.token'))
+    && !runtime.home.startsWith(repo),
+    `console=${consoleProbe.status} home=${runtime.home}`)
 } finally {
   await runtime.close()
 }
+
+await new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, ['packages/host/standalone.js', '--port', '0', '--console-port', '0'], {
+    cwd: repo,
+    env: {
+      ...process.env,
+      ONTOS_HOME: mkdtempSync(join(tmpdir(), 'pm-standalone-cli-')),
+      DSH_HOME: process.env.DSH_HOME,
+      DSH_BIN: process.env.DSH_BIN,
+      PATH: '',
+      ONTOS_MODEL_CHECK: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = ''
+  let stderr = ''
+  const timer = setTimeout(() => {
+    child.kill('SIGTERM')
+    reject(new Error(`standalone CLI did not become ready: ${stdout}\n${stderr}`))
+  }, 15000)
+  child.stdout.setEncoding('utf8')
+  child.stderr.setEncoding('utf8')
+  child.stdout.on('data', chunk => { stdout += chunk })
+  child.stderr.on('data', chunk => { stderr += chunk })
+  child.on('error', error => {
+    clearTimeout(timer)
+    reject(error)
+  })
+  const ready = async () => {
+    const panel = stdout.match(/panel\s+(http:\/\/127\.0\.0\.1:\d+)\//)
+    const consoleLine = stdout.match(/console\s+(http:\/\/127\.0\.0\.1:\d+\/pm-console)/)
+    if (panel === null || consoleLine === null) return false
+    const page = await fetch(`${panel[1]}/`)
+    const board = await fetch(`${panel[1]}/pm-rpc/pm/verb`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ verb: 'list', args: { kind: 'dsh/workspace_board', view: 'full', limit: 5 } }),
+    })
+    const boardJson = await board.json()
+    const consoleRes = await fetch(consoleLine[1])
+    check('S14', page.status === 200 && boardJson.ok === true && (boardJson.value?.data?.total ?? 0) >= 1 && consoleRes.status === 401
+      && stdout.includes('data ') && !stdout.includes(repo + '/ontos'),
+      `page=${page.status} boards=${boardJson.value?.data?.total} console=${consoleRes.status}`)
+    child.kill('SIGTERM')
+    return true
+  }
+  child.stdout.on('data', () => { ready().then(done => { if (done) clearTimeout(timer) }).catch(reject) })
+  child.on('close', () => {
+    clearTimeout(timer)
+    resolve()
+  })
+}).catch(error => {
+  check('S14', false, String(error?.message ?? error))
+})
 
 const failed = results.filter(result => !result.ok)
 console.log(`\n${results.length - failed.length}/${results.length} standalone checks passed`)

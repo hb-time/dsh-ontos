@@ -218,12 +218,12 @@ Console 端点无令牌一律 `401 {"code":"UNAUTHORIZED"}`；带令牌时以 `l
 
 ```bash
 pnpm install
-node packages/host/standalone.js
+pnpm start
 ```
 
-默认地址 `http://127.0.0.1:3091/`。同一进程提供面板、`/pm` 只读 HTTP/SSE、`/pm-rpc` 写通道，以及回环 Console。`--host` / `--port` / `--console-port`（或 `ONTOS_HOST` / `ONTOS_PORT` / `ONTOS_CONSOLE_PORT`）可改监听地址。非回环绑定不会把浏览器当成 owner，面板写操作会得到 401。
+默认面板 `http://127.0.0.1:3091/`，Console `http://127.0.0.1:3092/pm-console`。同一进程提供面板、`/pm` 只读 HTTP/SSE、`/pm-rpc` 写通道和回环 Console。`--host` / `--port` / `--console-port` / `--workspace`（或 `ONTOS_HOST` / `ONTOS_PORT` / `ONTOS_CONSOLE_PORT` / `ONTOS_WORKSPACE`）可改监听地址和工作区。非回环绑定不会把浏览器当成 owner，面板写操作会得到 401。
 
-独立模式仍走同一套 `createBus()`：YAML 从本包的 `yaml` 依赖解析；状态目录仍是 `$DSH_HOME/ontos`。当前工作目录会作为本地 workspace 出现在任务板上。需要进程内 DSH 服务的 Provider 不会让进程崩溃：列表为空，动作返回 `NOT_SUPPORTED`。若 DSH CLI 可用，任务卡 `start` 与 Hub `schedule` 通过 headless 配置启动 DSH，并用 `collect` 收取结果；CLI 缺失时失败信息会写明需要 `DSH_BIN` 或 PATH 上的 `dsh`。DSH 插件入口 `apply()` 不变。详见 [docs/dsh-schedule.md](../../docs/dsh-schedule.md)。
+独立应用仍走同一套 `createBus()`：YAML 从本包的 `yaml` 依赖解析。状态目录是 `$ONTOS_HOME`（默认 `~/.ontos`），不写进源码树。需要进程内 DSH 服务的 Provider 不会让进程崩溃：列表为空，动作返回 `NOT_SUPPORTED`。若 DSH CLI 和 headless 模型配置都可用，任务卡 `start` 与 Hub `schedule` 通过 headless 配置启动 DSH；结果出现在任务卡上，也可用 `collect` 收取。CLI 缺失时失败信息写明需要 `DSH_BIN` 或 PATH 上的 `dsh`；模型配置缺失时写明 `DSH model config is missing`。DSH 插件入口 `apply()` 仍把状态写在 `$DSH_HOME/ontos`。详见 [docs/dsh-schedule.md](../../docs/dsh-schedule.md)。
 
 ## 怎么用
 
@@ -284,7 +284,7 @@ profile 级配置文件 `$DSH_HOME/ontos/model-routing.json`（示例见 `exampl
 
 ## 一致性测试
 
-全部离线套件都跑在模拟 Cordis 上下文上，共 **23 套、1623 项检查**。一键运行：
+全部离线套件都跑在模拟 Cordis 上下文上，共 **23 套、1628 项检查**。一键运行：
 
 ```bash
 node scripts/run-tests.mjs            # 23 套全跑，逐套打印一行摘要

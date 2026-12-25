@@ -1,18 +1,26 @@
 #!/usr/bin/env node
 /**
- * Standalone Ontos host: panel, read-only HTTP/SSE, `/pm-rpc`, loopback
- * Console, and the Matter verbs that do not need DeepSeek Harness.
+ * Standalone Ontos application: panel and Console come up together.
  *
+ *   pnpm start
  *   node packages/host/standalone.js
- *   node packages/host/standalone.js --port 3091 --host 127.0.0.1
+ *   node packages/host/standalone.js --port 3091 --console-port 3092
  */
 
+import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createBus } from './index.js'
+import { appStateFiles, defaultAppHome, ensureAppHome, resolveAppWorkspace } from './src/app-home.js'
+import { dshAvailability } from './src/dsh-cli.js'
+import { dshModelConfig } from './src/dsh-model.js'
 import { createStandaloneContext } from './src/standalone-context.js'
 import { createStandaloneWebServer, startStandaloneHttpServer } from './src/standalone-server.js'
+
+const DEFAULT_PANEL_PORT = 3091
+const DEFAULT_CONSOLE_PORT = 3092
+const RESERVED_PORTS = new Set([3080, 3081])
 
 function readFlag(argv, name, fallback) {
   const index = argv.indexOf(name)
@@ -27,37 +35,92 @@ function parsePort(value, fallback) {
   return Number.isInteger(port) && port >= 0 ? port : fallback
 }
 
+function portFree(host, port) {
+  return new Promise(resolvePort => {
+    const server = createServer()
+    server.once('error', () => resolvePort(false))
+    server.listen(port, host, () => {
+      server.close(() => resolvePort(true))
+    })
+  })
+}
+
+async function pickPort(host, preferred, { explicit, avoid = [] } = {}) {
+  if (preferred === 0) return 0
+  const blocked = new Set([...RESERVED_PORTS, ...avoid])
+  if (explicit === true) {
+    if (blocked.has(preferred) && preferred !== 0) {
+      throw new Error(`port ${preferred} is reserved or already chosen; pass a free --port / --console-port`)
+    }
+    return preferred
+  }
+  for (let port = preferred; port < preferred + 20; port += 1) {
+    if (blocked.has(port)) continue
+    if (await portFree(host, port)) return port
+  }
+  throw new Error(`no free port near ${preferred} on ${host}`)
+}
+
 /**
  * Start the standalone host.
- * @param {{ host?: string, port?: number, consolePort?: number, quiet?: boolean }} [options]
+ * @param {{ host?: string, port?: number, consolePort?: number, quiet?: boolean, cwd?: string, workspace?: string, home?: string }} [options]
  */
 export async function startStandalone(options = {}) {
   const host = options.host ?? '127.0.0.1'
   const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+  const home = ensureAppHome(options.home ?? defaultAppHome())
+  const files = appStateFiles(home)
+  const workspace = resolveAppWorkspace({ cwd: options.cwd, workspace: options.workspace })
+  const requestedPort = options.port ?? DEFAULT_PANEL_PORT
+  const requestedConsole = options.consolePort ?? DEFAULT_CONSOLE_PORT
+  const port = await pickPort(host, requestedPort, { explicit: options.portExplicit === true })
+  const consolePort = requestedConsole === 0
+    ? 0
+    : await pickPort(host, requestedConsole, {
+      explicit: options.consolePortExplicit === true,
+      avoid: port === 0 ? [] : [port],
+    })
+
   const webServer = createStandaloneWebServer()
-  const ctx = createStandaloneContext({ webServer, cwd: options.cwd })
+  const ctx = createStandaloneContext({ webServer, cwd: workspace })
   const hub = createBus(ctx, {
+    registryFile: files.registryFile,
+    executionsFile: files.executionsFile,
+    pipelineStateFile: files.pipelineStateFile,
+    workspaceBoardStateFile: files.workspaceBoardStateFile,
+    worktreeRoot: files.worktreeRoot,
     console: {
       serve: true,
-      ...options.consolePort === undefined ? {} : { port: options.consolePort },
+      port: consolePort,
+      tokenFile: files.tokenFile,
+      recordFile: files.recordFile,
     },
   })
   const http = startStandaloneHttpServer({
     webServer,
     host,
-    port: options.port ?? 3091,
+    port,
     admitOwner: loopback,
   })
   const address = await http.ready
   const consoleEndpoint = await hub.console?.ready?.catch?.(() => undefined)
+  const binary = dshAvailability()
+  const model = dshModelConfig()
 
   const runtime = {
     hub,
     ctx,
+    home,
+    workspace,
     host: address.host,
     port: address.port,
     url: address.url,
     console: consoleEndpoint,
+    dsh: {
+      binary: binary.available === true,
+      model: model.configured === true,
+      message: binary.available !== true ? binary.message : model.message,
+    },
     async close() {
       try { hub.channel?.dispose?.() } catch { /* teardown only */ }
       try { hub.http?.dispose?.() } catch { /* teardown only */ }
@@ -69,15 +132,21 @@ export async function startStandalone(options = {}) {
   }
 
   if (options.quiet !== true) {
+    const scheduleLine = binary.available !== true
+      ? `DSH scheduler     unavailable (${binary.message})`
+      : model.configured !== true
+        ? `DSH scheduler     unavailable (${model.message})`
+        : 'DSH scheduler     headless CLI (task start / hub schedule)'
     const lines = [
-      `ontos standalone  ${runtime.url}/`,
+      `ontos             ${runtime.url}/`,
       `panel             ${runtime.url}/`,
       `http              ${runtime.url}/pm/status`,
       `rpc               ${runtime.url}/pm-rpc`,
       consoleEndpoint?.url === undefined ? 'console           (not listening)' : `console           ${consoleEndpoint.url}`,
-      ctx.scheduler?.available === true
-        ? 'DSH scheduler     headless CLI (task start / hub schedule)'
-        : 'DSH scheduler     unavailable (DSH binary missing; start/schedule fail clearly)',
+      `data              ${home}`,
+      `workspace         ${workspace}`,
+      scheduleLine,
+      'stop              Ctrl-C',
     ]
     console.log(lines.join('\n'))
   }
@@ -92,13 +161,28 @@ function isDirectRun() {
 
 if (isDirectRun()) {
   const host = readFlag(process.argv, '--host', process.env.ONTOS_HOST ?? '127.0.0.1')
-  const port = parsePort(readFlag(process.argv, '--port', process.env.ONTOS_PORT), 3091)
-  const consolePort = parsePort(readFlag(process.argv, '--console-port', process.env.ONTOS_CONSOLE_PORT), undefined)
-  const runtime = await startStandalone({ host, port, consolePort })
-  const stop = async () => {
-    await runtime.close()
-    process.exit(0)
+  const portFlag = readFlag(process.argv, '--port', process.env.ONTOS_PORT)
+  const consoleFlag = readFlag(process.argv, '--console-port', process.env.ONTOS_CONSOLE_PORT)
+  const workspace = readFlag(process.argv, '--workspace', process.env.ONTOS_WORKSPACE)
+  const port = parsePort(portFlag, DEFAULT_PANEL_PORT)
+  const consolePort = parsePort(consoleFlag, DEFAULT_CONSOLE_PORT)
+  try {
+    const runtime = await startStandalone({
+      host,
+      port,
+      consolePort,
+      workspace,
+      portExplicit: portFlag !== undefined,
+      consolePortExplicit: consoleFlag !== undefined,
+    })
+    const stop = async () => {
+      await runtime.close()
+      process.exit(0)
+    }
+    process.on('SIGINT', stop)
+    process.on('SIGTERM', stop)
+  } catch (error) {
+    console.error(`ontos failed to start: ${String(error?.message ?? error)}`)
+    process.exit(1)
   }
-  process.on('SIGINT', stop)
-  process.on('SIGTERM', stop)
 }

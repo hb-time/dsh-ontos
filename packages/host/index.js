@@ -501,6 +501,7 @@ export function createBus(ctx, options = {}) {
       control: pipelines.control,
       hub,
       modelRouting,
+      ...options.worktreeRoot === undefined ? {} : { worktreeRoot: options.worktreeRoot },
     })
     const providers = [
       hubProvider(ctx, hub),

@@ -21,6 +21,9 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
+  "bin": {
+    "ontos": "./standalone.js"
+  },
   "files": [
     "index.js",
     "standalone.js",

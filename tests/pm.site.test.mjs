@@ -250,15 +250,15 @@ const ledgerGroups = ledger.filter(row => row.name !== '23 offline suites')
 const ledgerTotal = ledger.find(row => row.name === '23 offline suites')?.value
 const ledgerSum = ledgerGroups.reduce((sum, row) => sum + row.value, 0)
 check('S22', suiteCount === 23
-  && /<span class="stat-value">1,623<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
-  && /<span class="evidence-number">1,623<\/span>/.test(html)
-  && ledgerTotal === 1623 && ledgerSum === 1623
+  && /<span class="stat-value">1,628<\/span><span class="stat-label">Offline checks<\/span>/.test(html)
+  && /<span class="evidence-number">1,628<\/span>/.test(html)
+  && ledgerTotal === 1628 && ledgerSum === 1628
   && ledgerGroups.length === 7
-  && ledger.find(row => row.name === 'Client & controls')?.value === 666
+  && ledger.find(row => row.name === 'Client & controls')?.value === 667
   && ledger.find(row => row.name === 'Protocol conformance')?.value === 79
   && ledger.find(row => row.name === 'Pipeline & lanes')?.value === 342
-  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 351
-  && html.includes('23 offline suites') && !html.includes('1,419') && !html.includes('21 offline suites') && !html.includes('1,598') && !html.includes('1,610') && !html.includes('1,611'),
+  && ledger.find(row => row.name.startsWith('Other suites'))?.value === 355
+  && html.includes('23 offline suites') && !html.includes('1,419') && !html.includes('21 offline suites') && !html.includes('1,598') && !html.includes('1,623'),
   `suite count ${suiteCount}, ledger ${ledgerSum} = total ${ledgerTotal}`)
 
 check('S23', /S03/.test(design) && /Dark Precision Engineering/.test(design)

@@ -13,15 +13,15 @@ ontos 可以把一次 DSH 运行当成可启动、可跟踪、可收取结果的
 | 任务卡 `start` | `invoke pm://dsh/task_card/<id> start` | 独立模式下若没有进程内 session controller，用任务目标和工作区路径启动 DSH |
 | 会话 / 任务对象 | `get pm://dsh/session/<id>`、`get pm://dsh/job/<id>`、`invoke … output` | 跟踪会话与作业输出 |
 
-独立进程示例：
+独立应用示例：
 
 ```bash
-# 终端 1：避开已被占用的 3080/3081
-node packages/host/standalone.js --port 3091 --console-port 3092
+# 终端 1：面板和 Console 一起启动。默认 3091 / 3092，避开 3080/3081
+pnpm start
 
-# 终端 2：需要 DSH CLI。可设 DSH_BIN，否则从 PATH 查找 dsh
+# 终端 2：需要 DSH CLI 和 headless 模型配置。可设 DSH_BIN，否则查找 PATH 与本机 npx 安装
 export DSH_BIN=/path/to/dsh
-node packages/console/bin/pmctl.js 'invoke pm://dsh/hub/self schedule {"prompt":"summarize this workspace","workspace":"/path/to/repo","wait":true}'
+ONTOS_HOME="${ONTOS_HOME:-$HOME/.ontos}" node packages/console/bin/pmctl.js 'invoke pm://dsh/hub/self schedule {"prompt":"summarize this workspace","workspace":"/path/to/repo","wait":true}'
 ```
 
 未走 Console 时，同一动作也可 `POST /pm-rpc/pm/verb`：
@@ -46,7 +46,7 @@ dsh --profile headless --json --permission-mode workspace-write --approval-polic
 
 工作目录是给定 workspace。`--json` 的首条 `session` 事件给出 `sessionId`，结束时的 `final` 事件给出结果。headless 不监听端口。
 
-任务卡在这条路径上跳过五阶段管道：卡片记录 `scheduler: dsh-headless`、`jobId`、`runStatus` 和 `result`。运行中列在 `running`，结束后进入 `human_review`。
+任务卡在这条路径上跳过五阶段管道：卡片记录 `scheduler: dsh-headless`、`jobId`、`runStatus` 和 `result`。运行中列在 `running`，结束后进入 `human_review`。调度结果直接显示在任务卡上；点开卡片会展开同一段结果，而不是进入空的五阶段视图。
 
 ## DSH 缺失
 
@@ -56,7 +56,17 @@ dsh --profile headless --json --permission-mode workspace-write --approval-polic
 DSH binary is not available; set DSH_BIN to the dsh executable or install dsh on PATH
 ```
 
-查找顺序：`DSH_BIN` → `PATH` 中的 `dsh` → `$DSH_INSTALL_DIR/bin/dsh`。
+查找顺序：`DSH_BIN` → `PATH` 中的 `dsh` → `$DSH_INSTALL_DIR/bin/dsh` → `~/.local/bin/dsh` → `~/.npm/_npx/*/node_modules/.bin/dsh`。
+
+## 模型配置缺失
+
+DSH 二进制在，但 headless 模型或对应 API key 未配置时，`schedule` 和任务 `start` 返回 `NOT_SUPPORTED`，消息包含：
+
+```text
+DSH model config is missing
+```
+
+检查读取 `$DSH_HOME/profiles/headless/cordis.patch.yml`（或 `$DSH_HOME/settings.yaml`）里的模型名，以及该配置声明的 `apiKeyEnv` 是否出现在启动环境或 `$DSH_HOME/.env`。检查过程不打印密钥。
 
 ## 仍依赖进程内 DSH 的部分
 

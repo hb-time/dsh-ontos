@@ -30,6 +30,9 @@
   "workspaces": [
     "packages/*"
   ],
+  "bin": {
+    "ontos": "./packages/host/standalone.js"
+  },
   "scripts": {
     "start": "node packages/host/standalone.js",
     "test": "node scripts/run-tests.mjs",

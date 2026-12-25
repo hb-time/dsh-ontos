@@ -201,7 +201,9 @@ export function hubProvider(ctx, hub) {
             })
             return ok({ ...started, scheduler: 'dsh-headless' }, { uri: m.uri })
           } catch (error) {
-            const code = error?.code === 'INVALID_ARGUMENT' ? 'INVALID_ARGUMENT' : 'PRECONDITION_FAILED'
+            const code = error?.code === 'INVALID_ARGUMENT'
+              ? 'INVALID_ARGUMENT'
+              : (error?.code === 'DSH_MISSING' || error?.code === 'DSH_MODEL_MISSING' ? 'NOT_SUPPORTED' : 'PRECONDITION_FAILED')
             return fail(code, String(error?.message ?? error), { retryable: code !== 'INVALID_ARGUMENT' })
           }
         }

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 
 import { DSH_MISSING_MESSAGE, dshAvailability } from './dsh-cli.js'
+import { dshModelConfig } from './dsh-model.js'
 
 const START_TIMEOUT_MS = 20_000
 const MAX_EVENTS = 400
@@ -96,17 +97,29 @@ export function createDshScheduler(options = {}) {
   const listeners = new Set()
 
   function availability() {
-    return dshAvailability(env)
+    const binary = dshAvailability(env)
+    if (binary.available !== true) return binary
+    const model = dshModelConfig(env)
+    if (model.configured !== true) {
+      return { available: false, binary: binary.binary, message: model.message, model }
+    }
+    return { ...binary, model }
   }
 
   function requireBinary() {
-    const state = availability()
-    if (state.available !== true) {
-      const error = new Error(state.message ?? DSH_MISSING_MESSAGE)
+    const binary = dshAvailability(env)
+    if (binary.available !== true) {
+      const error = new Error(binary.message ?? DSH_MISSING_MESSAGE)
       error.code = 'DSH_MISSING'
       throw error
     }
-    return state.binary
+    const model = dshModelConfig(env)
+    if (model.configured !== true) {
+      const error = new Error(model.message ?? 'DSH model config is missing')
+      error.code = 'DSH_MODEL_MISSING'
+      throw error
+    }
+    return binary.binary
   }
 
   function emitSettled(job) {

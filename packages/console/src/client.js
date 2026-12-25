@@ -1,16 +1,25 @@
 /** Thin client for the Ontos console endpoint (used by pmctl). */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 /** Default console URL when the host record is missing. */
 export const DEFAULT_URL = 'http://127.0.0.1:3081/pm-console'
 
+/** Standalone app state, then the DSH plugin state directory. */
+export function defaultOntosStateDir() {
+  const explicit = typeof process.env.ONTOS_HOME === 'string' ? process.env.ONTOS_HOME.trim() : ''
+  if (explicit.length > 0) return explicit
+  const appHome = join(homedir(), '.ontos')
+  if (existsSync(join(appHome, 'console.json')) || existsSync(join(appHome, 'console.token'))) return appHome
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  return join(home, 'ontos')
+}
+
 /** Host record written by the console projection on activation. */
 export function defaultRecordFile() {
-  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'ontos', 'console.json')
+  return join(defaultOntosStateDir(), 'console.json')
 }
 
 /** Resolve the console endpoint: explicit url, host record, then the default. */
@@ -25,8 +34,7 @@ export function resolveUrl(options = {}) {
 
 /** Default token file written by the host on first activation. */
 export function defaultTokenFile() {
-  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'ontos', 'console.token')
+  return join(defaultOntosStateDir(), 'console.token')
 }
 
 /** Resolve the bearer token from an explicit value, a file, or the DSH home. */

@@ -1318,7 +1318,10 @@ export function createBoardProviders(ctx, options = {}) {
         task.worktree = undefined
         const warnings = await cleanupWorktree({ worktree }, { deleteBranch: true })
         persist()
-        return { kind: 'failed', taskId: task.taskId, code: error?.code === 'INVALID_ARGUMENT' ? 'INVALID_ARGUMENT' : 'PRECONDITION_FAILED', message: `DSH schedule failed: ${String(error?.message ?? error)}`, warnings }
+        const code = error?.code === 'INVALID_ARGUMENT'
+          ? 'INVALID_ARGUMENT'
+          : (error?.code === 'DSH_MISSING' || error?.code === 'DSH_MODEL_MISSING' ? 'NOT_SUPPORTED' : 'PRECONDITION_FAILED')
+        return { kind: 'failed', taskId: task.taskId, code, message: code === 'NOT_SUPPORTED' ? String(error?.message ?? error) : `DSH schedule failed: ${String(error?.message ?? error)}`, warnings }
       }
       task.sessionId = started.sessionId
       task.jobId = started.jobId

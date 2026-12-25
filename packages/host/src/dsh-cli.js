@@ -5,7 +5,8 @@
  * in-process DSH plugin path never calls this module.
  */
 
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
 export const DSH_MISSING_MESSAGE = 'DSH binary is not available; set DSH_BIN to the dsh executable or install dsh on PATH'
@@ -22,7 +23,7 @@ function isExecutable(path) {
 
 /**
  * Resolve the DSH executable.
- * Order: `DSH_BIN`, `PATH` (`dsh`), then `$DSH_INSTALL_DIR/bin/dsh`.
+ * Order: `DSH_BIN`, `PATH` (`dsh`), `$DSH_INSTALL_DIR/bin/dsh`, `~/.local/bin/dsh`, then the npm npx cache.
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {string|undefined}
  */
@@ -42,6 +43,17 @@ export function resolveDshBinary(env = process.env) {
     const candidate = join(installDir, 'bin', 'dsh')
     if (isExecutable(candidate)) return candidate
   }
+
+  const localBin = join(homedir(), '.local', 'bin', 'dsh')
+  if (isExecutable(localBin)) return localBin
+
+  const npxRoot = join(homedir(), '.npm', '_npx')
+  try {
+    for (const entry of readdirSync(npxRoot)) {
+      const candidate = join(npxRoot, entry, 'node_modules', '.bin', 'dsh')
+      if (isExecutable(candidate)) return candidate
+    }
+  } catch { /* no npx cache */ }
   return undefined
 }
 
