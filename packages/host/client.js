@@ -13517,7 +13517,7 @@ window.__ModuleLoader__.load({
           const openCard = event => {
             event?.stopPropagation?.()
             setMenuTaskId('')
-            if (headless) { setExpanded(current => current === taskId ? '' : taskId); return }
+            if (headless && started !== true) { setExpanded(current => current === taskId ? '' : taskId); return }
             if (started && rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(card, { workspaceTitle: asText(boardStatus.title) ?? '' }); return }
             if (canDraft) { openDraft(card); return }
             if (rootId !== undefined && typeof onOpenTask === 'function') { onOpenTask(card, { workspaceTitle: asText(boardStatus.title) ?? '' }); return }

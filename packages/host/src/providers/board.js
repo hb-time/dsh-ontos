@@ -2196,6 +2196,7 @@ export function createBoardProviders(ctx, options = {}) {
   const resumeAll = async (hub, workspaceId, args, exec) => {
     const board = ensureBoard(workspaceId)
     const cards = cardsForWorkspace(hub, workspaceId, board)
+    const timedOutResume = board.timePaused === true
     const budget = budgetStatus(board, cards)
     if (budget.exceeded) {
       return fail('PRECONDITION_FAILED', 'workspace budget is still exhausted; raise the budget or reset its usage before resuming', { details: { budget } })
@@ -2250,6 +2251,40 @@ export function createBoardProviders(ctx, options = {}) {
       const result = await control.action(hub, card.task.sessionId, 'resume', {}, exec)
       if (result?.ok === false) warnings.push(`${card.task.taskId}: ${result.message ?? result.code}`)
       else resumed.push(card.task.sessionId)
+    }
+    // Headless timeout kills the one-shot process. Resume has to start the
+    // unfinished task again; a pipeline resume alone cannot revive that run.
+    const scheduler = schedulerOf()
+    for (const card of timedOutResume ? cards : []) {
+      const task = card.task
+      if (task.scheduler !== 'dsh-headless' || task.mergedAt || task.archivedAt) continue
+      if (task.runStatus === 'completed') continue
+      if (task.runStatus !== 'killed' && task.runStatus !== 'failed') continue
+      if (typeof scheduler?.start !== 'function') continue
+      const cwd = task.worktree?.mode === 'worktree' ? task.worktree.path : workspaceOf(workspaceId)?.path
+      if (typeof cwd !== 'string' || cwd === '') {
+        warnings.push(`${task.taskId}: workspace path is unavailable for the resumed run`)
+        continue
+      }
+      const prior = typeof task.result === 'string' && task.result.trim() !== '' ? task.result.trim().slice(0, 500) : ''
+      const prompt = [
+        'The previous run of this task was interrupted because its time budget was exceeded.',
+        'Continue the same task and finish the original goal. Do not start a different task.',
+        `Goal: ${task.goal || task.title}`,
+        prior === '' ? '' : `Partial result before the interrupt: ${prior}`,
+      ].filter(Boolean).join('\n')
+      try {
+        const started = await scheduler.start({ prompt, cwd, taskId: task.taskId, label: task.title })
+        task.sessionId = started.sessionId
+        task.jobId = started.jobId
+        task.runStatus = started.status
+        task.launchError = null
+        task.starting = false
+        touchTask(task)
+        resumed.push(started.sessionId)
+      } catch (error) {
+        warnings.push(`${task.taskId}: ${String(error?.message ?? error)}`)
+      }
     }
     board.paused = false
     board.pausedAt = null
