@@ -1055,12 +1055,12 @@ export function createBoardProviders(ctx, options = {}) {
     } catch { events = [] }
     let failure = null
     for (const event of events) {
-      if (!isRecord(event) || event.type !== 'turn/end') continue
-      const reason = isRecord(event.data?.reason) ? event.data.reason : (isRecord(event.reason) ? event.reason : {})
-      const kind = textOf(reason.kind, 40)
+      const ended = orchestratorTurnEndOf(event)
+      if (ended === null) continue
+      const kind = ended.kind
       if (kind !== 'error' && kind !== 'aborted') continue
-      const error = isRecord(reason.error) ? reason.error : {}
-      const message = textOf(error.message, 400) ?? (isRecord(reason.reason) ? textOf(reason.reason.message, 400) : undefined) ?? kind
+      const error = ended.error
+      const message = textOf(error.message, 400) ?? kind
       const code = textOf(error.code, 80) ?? textOf(error.type, 80) ?? ''
       const atSeq = Number.isFinite(Number(event.seq)) ? Number(event.seq) : Math.max(0, seq - 40) + events.indexOf(event)
       failure = { kind, code, message, atSeq }
@@ -1068,6 +1068,56 @@ export function createBoardProviders(ctx, options = {}) {
     orchestratorFailureCache.set(sessionId, { seq, failure })
     return failure
   }
+
+  /** In-process `turn/end`, or the headless JSON `status`/`final` lines that stand in for it. */
+  const orchestratorTurnEndOf = event => {
+    if (!isRecord(event)) return null
+    const payload = isRecord(event.data) ? event.data : event
+    const type = textOf(event.type, 40)
+    const headlessEnd = type === 'final' || (type === 'status' && textOf(payload.phase, 40) === 'turn_end')
+    if (type !== 'turn/end' && headlessEnd !== true) return null
+    const reason = isRecord(payload.reason) ? payload.reason : (isRecord(event.reason) ? event.reason : (isRecord(payload.data?.reason) ? payload.data.reason : {}))
+    const kind = textOf(reason.kind, 40) || (type === 'final' ? 'completed' : '')
+    if (kind === '') return null
+    const error = isRecord(reason.error) ? reason.error : {}
+    return { kind, error, atSeq: Number.isFinite(Number(event.seq)) ? Number(event.seq) : -1 }
+  }
+
+  const orchestratorTurnEnd = board => {
+    const sessionId = board?.metaOrchestratorSessionId
+    if (typeof sessionId !== 'string' || sessionId === '') return null
+    const sessionsService = sessionsOf()
+    if (typeof sessionsService?.get !== 'function') return null
+    let session
+    try { session = sessionsService.get(sessionId) } catch { session = undefined }
+    if (session === undefined || session === null) return null
+    const seq = Number(session.seq)
+    if (!Number.isFinite(seq) || seq <= 0) return null
+    let events = []
+    try {
+      events = typeof session.snapshotEvents === 'function'
+        ? session.snapshotEvents(Math.max(0, seq - 40), seq) ?? []
+        : []
+    } catch { events = [] }
+    let ended = null
+    for (const event of events) {
+      const found = orchestratorTurnEndOf(event)
+      if (found !== null) ended = found
+    }
+    return ended
+  }
+
+  const orchestratorContinuePrompt = (workspaceId, board, plan, kind) => [
+    '[Workspace Meta-Orchestrator]',
+    `Workspace: ${workspaceId}`,
+    `Plan: ${plan.planId}`,
+    `Goal: ${plan.goal}`,
+    `The previous planning turn stopped before submit_plan (${kind}). Headless scheduling ends the process at the end of a turn, so this is a continuation.`,
+    'Continue the same plan now. Do not describe kinds again unless a create call failed.',
+    'List the current task cards, create any missing cards for this goal, lock dependency edges, and finish with',
+    `pm({verb:"invoke",uri:"pm://dsh/workspace_board/${workspaceId}",action:"submit_plan",args:{}}).`,
+    'Use only the pm tool. Do not call start, accept_and_merge, approve_plan, or dismiss_plan.',
+  ].join('\n').slice(0, 4000)
 
   /** Failures worth one automatic retry on the live default route. */
   const recoverableOrchestratorFailure = failure => {
@@ -2284,6 +2334,7 @@ export function createBoardProviders(ctx, options = {}) {
       'Task isolation: each task card executes in its own isolated git worktree of this workspace. Write every task goal with repository-relative paths only; never include the workspace base checkout absolute path in a task goal (agents follow literal paths and would bypass their worktrees).',
       `Time policy: ${JSON.stringify(normalizeTimePolicy(board.timePolicy ?? {}))}. Tasks are scheduled earliest-deadline-first; a task that passes its timeoutMs (from start) or deadlineAt is paused and can block resume, and no task starts after timePolicy.deadlineAt. Set timeoutMs (milliseconds) and/or deadlineAt (ISO timestamp) on task cards when the work needs a time bound, and make sure task deadlines are compatible with the board deadline.`,
       'Required steps:',
+      'Work in this same turn. After the two list calls, create the task cards immediately. Do not spend a step only describing kinds, and do not write a long plan before the cards exist.',
       '1. Inspect the existing board with `pm({verb:"list",kind:"dsh/task_card",view:"full",limit:200})` and `pm({verb:"list",kind:"dsh/task_edge",view:"full",limit:200})`.',
       '2. Create backlog task cards with `pm({verb:"create",kind:"dsh/task_card",spec:{workspaceId:"<id>",title:"<semantic name>",goal:"<verifiable outcome>",template:"coding|frontend|research",mode:"orchestrate|direct",role:"<role>",priority:<int>,estimate:<number>,timeoutMs:<int ms, optional>,deadlineAt:"<ISO timestamp, optional>",requires:[...],createdBy:"meta_orchestrator"}})` and capture each `data.id`.',
       '3. For every strong ordering dependency create an edge with `pm({verb:"create",kind:"dsh/task_edge",spec:{workspaceId:"<id>",fromTaskId:"<A>",toTaskId:"<B>",handoffContract:{deliverables:["..."],interfaceSpec:"...",verifyCriteria:["..."]}}})` and capture each `data.id` as the edge id. Dependency cycles are rejected.',
@@ -2363,6 +2414,54 @@ export function createBoardProviders(ctx, options = {}) {
     if (sessionId === '') return false
     const failure = orchestratorFailureOf(board)
     if (failure === null) {
+      const ended = orchestratorTurnEnd(board)
+      const continuedSeq = Number(board.metaOrchestratorContinueSeq)
+      const continuations = Number(board.metaOrchestratorContinueCount) || 0
+      if (ended !== null && (ended.kind === 'max-tokens' || ended.kind === 'completed')
+        && ended.atSeq !== continuedSeq && continuations < 4
+        && typeof controllerOf()?.prompt === 'function') {
+        board.metaOrchestratorContinueSeq = ended.atSeq
+        board.metaOrchestratorContinueCount = continuations + 1
+        board.metaOrchestratorLastError = `orchestrator turn ended (${ended.kind}) before submit_plan; continuing the plan`.slice(0, 500)
+        touchBoard(board)
+        persist()
+        try {
+          const prompted = await controllerOf().prompt({
+            requestId: randomUUID(),
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: orchestratorContinuePrompt(workspaceId, board, board.plan, ended.kind) }],
+          }, new AbortController().signal)
+          const actual = textOf(prompted?.sessionId, 200)
+          if (actual !== '' && actual !== sessionId) {
+            if (!board.orchestratorSessions.includes(sessionId)) board.orchestratorSessions.push(sessionId)
+            board.metaOrchestratorSessionId = actual
+            if (!board.orchestratorSessions.includes(actual)) board.orchestratorSessions.push(actual)
+          }
+          board.metaOrchestratorHeartbeatSeq = orchestratorSeqOf(board)
+          board.metaOrchestratorHeartbeatAt = nowIso()
+          touchBoard(board)
+          persist()
+        } catch (error) {
+          board.plan.status = 'failed'
+          board.plan.decidedAt = nowIso()
+          board.plan.decidedBy = 'system'
+          board.metaOrchestratorLastError = String(error?.message ?? error).slice(0, 500)
+          touchBoard(board)
+          persist()
+        }
+        return true
+      }
+      if (ended !== null && (ended.kind === 'max-tokens' || ended.kind === 'completed') && continuations >= 4 && ended.atSeq !== continuedSeq) {
+        const message = `orchestrator stopped before submit_plan after ${continuations} continuations (${ended.kind})`
+        board.plan.status = 'failed'
+        board.plan.decidedAt = nowIso()
+        board.plan.decidedBy = 'system'
+        board.metaOrchestratorLastError = message
+        touchBoard(board)
+        persist()
+        return true
+      }
       // Progress heartbeat: a live planning turn keeps advancing the session
       // sequence. A turn stalled by a provider quota has no `turn/end` error to
       // read, so the absence of progress is the only failure signal we get.
@@ -2433,7 +2532,13 @@ export function createBoardProviders(ctx, options = {}) {
         } catch { /* select failure surfaces as the next turn error */ }
       }
       try {
-        await controllerOf().prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, board.plan) }] }, new AbortController().signal)
+        const prompted = await controllerOf().prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text: orchestratorPrompt(workspaceId, board, board.plan) }] }, new AbortController().signal)
+        const actual = textOf(prompted?.sessionId, 200)
+        if (actual !== '' && actual !== sessionId) {
+          if (!board.orchestratorSessions.includes(sessionId)) board.orchestratorSessions.push(sessionId)
+          board.metaOrchestratorSessionId = actual
+          if (!board.orchestratorSessions.includes(actual)) board.orchestratorSessions.push(actual)
+        }
       } catch (error) {
         board.plan.status = 'failed'
         board.plan.decidedAt = nowIso()
@@ -2663,6 +2768,8 @@ export function createBoardProviders(ctx, options = {}) {
     board.plan = plan
     board.metaOrchestratorAutoRetry = false
     board.metaOrchestratorRetrySeq = -1
+    board.metaOrchestratorContinueCount = 0
+    board.metaOrchestratorContinueSeq = -1
     board.metaOrchestratorLastGoal = goal
     board.metaOrchestratorLastRequestAt = nowIso()
     board.metaOrchestratorLastError = null

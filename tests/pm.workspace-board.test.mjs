@@ -2195,6 +2195,35 @@ function boardList(h, limit = 50) {
   h.dispose()
 }
 
+{
+  // B67: a headless planning turn can end at max-tokens before submit_plan.
+  // The board must continue that plan instead of leaving it in planning.
+  const root = tempRoot()
+  const repoPath = makeRepo(join(root, 'repo'))
+  const h = createHarness({
+    repoPath,
+    boardOptions: { modelRouting: ROUTING, autoReconcile: true, watchdogIntervalMs: 20 },
+  })
+  const req = await h.boardAction('request_plan', { goal: 'Split the goal into two child cards' })
+  const sessionId = req?.data?.sessionId
+  h.pushEvents(sessionId, [
+    { type: 'status', seq: 0, data: { type: 'status', phase: 'turn_end', turn: 1, reason: { kind: 'max-tokens' } } },
+    { type: 'final', seq: 1, data: { type: 'final', reason: { kind: 'max-tokens' }, text: '' } },
+  ])
+  let st = await h.boardStatus()
+  for (let i = 0; i < 60 && h.prompts.length < 2; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    st = await h.boardStatus()
+  }
+  const continued = h.prompts.at(-1)
+  const continuedText = continued === undefined ? '' : promptTextOf(continued)
+  check('B67', req?.ok === true && h.prompts.length >= 2
+    && st?.plan?.status === 'planning'
+    && continuedText.includes('continuation') && continuedText.includes('submit_plan'),
+  JSON.stringify({ prompts: h.prompts.length, plan: st?.plan?.status, text: continuedText.slice(0, 120) }))
+  h.dispose()
+}
+
 // ── cleanup + summary ───────────────────────────────────────────────────────
 for (const dir of tempRoots) {
   try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ }
