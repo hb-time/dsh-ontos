@@ -7,8 +7,10 @@
  * the next prompt arrives.
  */
 
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
+import { existsSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 
 const POLL_MS = 400
 
@@ -49,6 +51,85 @@ function pushEvent(record, type, data) {
     time: Date.now(),
     data: data ?? {},
   })
+}
+
+function dshHome() {
+  const home = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return home
+}
+
+function findSessionLog(sessionId) {
+  const home = dshHome()
+  if (home === '' || typeof sessionId !== 'string' || sessionId === '') return undefined
+  const root = join(home, 'sessions')
+  if (!existsSync(root)) return undefined
+  const stack = [root]
+  while (stack.length > 0) {
+    const dir = stack.pop()
+    let entries = []
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name === sessionId) {
+          const log = join(path, 'session.v4.jsonl.zstd')
+          if (existsSync(log)) return log
+        }
+        stack.push(path)
+      }
+    }
+  }
+  return undefined
+}
+
+function readSessionLog(sessionId) {
+  const file = findSessionLog(sessionId)
+  if (file === undefined) return []
+  try {
+    const raw = execFileSync('zstd', ['-dc', file], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
+    const events = []
+    for (const line of raw.split('\n')) {
+      if (line.trim() === '') continue
+      try { events.push(JSON.parse(line)) } catch { /* skip a torn line */ }
+    }
+    return events
+  } catch {
+    return []
+  }
+}
+
+/** Headless --json omits tool calls. Copy them from the persisted DSH session. */
+function importPersistedTools(record) {
+  if (typeof record.dshSessionId !== 'string' || record.dshSessionId === '') return
+  if (record.importedCalls === undefined) record.importedCalls = new Set()
+  const events = readSessionLog(record.dshSessionId)
+  for (const event of events) {
+    const type = String(event?.type ?? '')
+    const data = event?.data ?? {}
+    if (type === 'tool/call') {
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      if (callId === '' || record.importedCalls.has(`call:${callId}`)) continue
+      record.importedCalls.add(`call:${callId}`)
+      pushEvent(record, 'tool/call', {
+        callId,
+        name: typeof data.name === 'string' ? data.name : 'tool',
+        turn: data.turn,
+        step: data.step,
+      })
+    } else if (type === 'tool/result') {
+      const callId = typeof data.message?.toolCallId === 'string'
+        ? data.message.toolCallId
+        : typeof data.callId === 'string' ? data.callId : ''
+      if (callId === '' || record.importedCalls.has(`result:${callId}`)) continue
+      record.importedCalls.add(`result:${callId}`)
+      pushEvent(record, 'tool/result', { callId, message: { toolCallId: callId } })
+    } else if (type === 'request/header' && record.model === undefined) {
+      const config = data.header?.config
+      if (typeof config?.provider === 'string' && typeof config?.model === 'string') {
+        record.observedModel = { provider: config.provider, model: config.model }
+      }
+    }
+  }
 }
 
 function transcriptOf(record) {
@@ -102,7 +183,7 @@ export function mountStandaloneHarness(options = {}) {
       get session() { return sessionView(record) },
       inbox: record.inbox,
       model: {
-        current() { return record.model },
+        current() { return record.model ?? record.observedModel },
         select(selection = {}) {
           const provider = textOf(selection.provider, 200)
           const model = textOf(selection.model, 200)
@@ -195,6 +276,7 @@ export function mountStandaloneHarness(options = {}) {
       const collected = scheduler.collect({ jobId })
       if (collected === undefined) break
       absorb(record, collected)
+      importPersistedTools(record)
       if (collected.status !== 'running' && collected.status !== 'stopping') return collected
       await new Promise(resolveWait => setTimeout(resolveWait, POLL_MS))
     }
@@ -217,6 +299,7 @@ export function mountStandaloneHarness(options = {}) {
         cwd: record.header.cwd,
         label: record.title,
         ...record.dshSessionId === undefined ? {} : { sessionId: record.dshSessionId },
+        ...record.model === undefined ? {} : { model: record.model },
       })
     } catch (error) {
       if (record.dshSessionId === undefined) throw error
@@ -228,6 +311,7 @@ export function mountStandaloneHarness(options = {}) {
         prompt: retryPrompt,
         cwd: record.header.cwd,
         label: record.title,
+        ...record.model === undefined ? {} : { model: record.model },
       })
     }
     record.jobId = started.jobId
@@ -238,6 +322,7 @@ export function mountStandaloneHarness(options = {}) {
     }
     const finished = await follow(record, started.jobId)
     if (finished !== undefined) absorb(record, finished)
+    importPersistedTools(record)
     record.running = false
     record.jobId = undefined
     const waiters = record.waiters.splice(0)

@@ -10,14 +10,24 @@ const json = value => {
   try { return JSON.parse(JSON.stringify(value)) } catch { return String(value) }
 }
 
+/** DSH 0.3 can register host services after this plugin applies. Resolve on each call. */
+function hostService(ctx, name) {
+  try {
+    const value = typeof ctx?.get === 'function' ? ctx.get(name) : undefined
+    return value === null ? undefined : value
+  } catch {
+    return undefined
+  }
+}
+
 function agentOf(ctx, sessionId) {
-  const agents = ctx.get('agents')
+  const agents = hostService(ctx, 'agents')
   return agents === undefined ? undefined : agents.get(sessionId)
 }
 
 /** `dsh/plugin` — installed bundles and their enable state. */
 export function pluginsProvider(ctx) {
-  const manager = ctx.get('pluginManager')
+  const managerOf = () => hostService(ctx, 'pluginManager')
   // `listBundles` is a comparatively expensive manager call (manifest reads
   // plus their YAML parses); the roster changes rarely, so a stale snapshot is
   // served immediately and refreshed in the background (stale-while-revalidate).
@@ -26,6 +36,8 @@ export function pluginsProvider(ctx) {
   const BUNDLE_TTL_MS = 60_000
   const bundleCache = { at: 0, bundles: undefined, refreshing: false }
   const refreshBundles = async () => {
+    const manager = managerOf()
+    if (manager === undefined || typeof manager.listBundles !== 'function') return
     try {
       bundleCache.bundles = await manager.listBundles()
       bundleCache.at = Date.now()
@@ -40,7 +52,7 @@ export function pluginsProvider(ctx) {
   }
   try { ctx.on('plugin-manager/changed', invalidateBundles) } catch { /* host without the event */ }
   const bundlesOf = async () => {
-    if (manager === undefined) return []
+    if (managerOf() === undefined) return []
     if (bundleCache.bundles === undefined) {
       await refreshBundles()
       return bundleCache.bundles ?? []
@@ -127,7 +139,7 @@ export function pluginsProvider(ctx) {
 
 /** `dsh/schedule` — durable reminders and recurring tasks. */
 export function scheduleProvider(ctx) {
-  const schedule = ctx.get('schedule')
+  const scheduleOf = () => hostService(ctx, 'schedule')
   const toMatter = entry => ({
     uri: makeUri('schedule', entry.id),
     kind: 'dsh/schedule',
@@ -172,10 +184,12 @@ export function scheduleProvider(ctx) {
       explain: 'Pause scheduled task $title',
     }],
     async list() {
+      const schedule = scheduleOf()
       if (schedule === undefined) return []
       return (await schedule.catalog()).map(toMatter)
     },
     async get(hub, id) {
+      const schedule = scheduleOf()
       if (schedule === undefined) return undefined
       const view = await schedule.view({ id })
       if (view === undefined || view.code === 'schedule_not_found') return undefined
@@ -206,6 +220,7 @@ export function scheduleProvider(ctx) {
       }
     },
     async create(hub, spec, exec) {
+      const schedule = scheduleOf()
       if (schedule === undefined) return fail('NOT_SUPPORTED', 'schedule service is not mounted')
       const { title, prompt, timing, target } = spec ?? {}
       if (typeof title !== 'string' || typeof prompt !== 'string' || timing === undefined) {
@@ -220,14 +235,18 @@ export function scheduleProvider(ctx) {
     },
     actions: {
       async run(hub, m, args, exec) {
+        const schedule = scheduleOf()
+        if (schedule === undefined) return fail('NOT_SUPPORTED', 'schedule service is not mounted')
         try {
           const outcome = await schedule.run({ id: m.id }, exec.signal)
           return ok(json(outcome), { uri: m.uri })
         } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
       },
-      async pause(hub, m) { return editSchedule(schedule, m, { active: false }) },
-      async resume(hub, m) { return editSchedule(schedule, m, { active: true }) },
+      async pause(hub, m) { return editSchedule(scheduleOf(), m, { active: false }) },
+      async resume(hub, m) { return editSchedule(scheduleOf(), m, { active: true }) },
       async delete(hub, m) {
+        const schedule = scheduleOf()
+        if (schedule === undefined) return fail('NOT_SUPPORTED', 'schedule service is not mounted')
         try {
           const outcome = await schedule.edit({ id: m.id, action: 'delete' })
           if (outcome?.code === 'schedule_conflict') return fail('CONFLICT', 'schedule changed since it was read', { retryable: true })
@@ -251,8 +270,8 @@ async function editSchedule(schedule, m, patch) {
 
 /** `dsh/goal` — the persisted same-session goal, per agent. */
 export function goalsProvider(ctx) {
-  const goals = ctx.get('goals')
-  const agents = ctx.get('agents')
+  const goalsOf = () => hostService(ctx, 'goals')
+  const agentsOf = () => hostService(ctx, 'agents')
   const toMatter = (agent, view) => ({
     uri: makeUri('goal', agent.session.id),
     kind: 'dsh/goal',
@@ -285,6 +304,8 @@ export function goalsProvider(ctx) {
       block: { risk: 'R1', idempotent: true, allowedIn: ['busy'], returns: 'result' },
     },
     async list() {
+      const goals = goalsOf()
+      const agents = agentsOf()
       if (goals === undefined || agents === undefined) return []
       const out = []
       for (const agent of agents.list()) {
@@ -296,6 +317,7 @@ export function goalsProvider(ctx) {
       return out
     },
     async get(hub, id) {
+      const goals = goalsOf()
       const agent = agentOf(ctx, id)
       if (agent === undefined || goals === undefined) return undefined
       const view = goals.get(agent)
@@ -341,7 +363,7 @@ export function goalsProvider(ctx) {
 }
 
 function goalOp(ctx, action, m, extra) {
-  const goals = ctx.get('goals')
+  const goals = hostService(ctx, 'goals')
   if (goals === undefined) return fail('NOT_SUPPORTED', 'goal service is not mounted')
   const agent = agentOf(ctx, m.id)
   if (agent === undefined) return fail('NOT_FOUND', `goal owner for ${m.id} is not live`)
@@ -359,8 +381,8 @@ function goalOp(ctx, action, m, extra) {
 
 /** `dsh/cwd` — the agent's working directory, independently of the registry. */
 export function cwdProvider(ctx) {
-  const workingDirectory = ctx.get('workingDirectory')
-  const agents = ctx.get('agents')
+  const cwdOf = () => hostService(ctx, 'workingDirectory')
+  const agentsOf = () => hostService(ctx, 'agents')
   const toMatter = (agent, cwd) => ({
     uri: makeUri('cwd', agent.session.id),
     kind: 'dsh/cwd',
@@ -369,7 +391,7 @@ export function cwdProvider(ctx) {
     tags: ['dsh', 'cwd'],
     traits: ['Describable'],
     spec: { cwd },
-    status: json({ cwd, session: String(agent.session.id), default: workingDirectory?.defaultDirectory }),
+    status: json({ cwd, session: String(agent.session.id), default: cwdOf()?.defaultDirectory }),
     meta: meta('working-directory', { version: 1 }),
     relations: [{ role: 'belongs_to', uri: makeUri('agent', agent.session.id) }],
   })
@@ -380,10 +402,13 @@ export function cwdProvider(ctx) {
     traits: ['Describable'],
     actionSpecs: { set: { risk: 'R1', idempotent: true, allowedIn: ['ready'], returns: 'result' } },
     list() {
+      const workingDirectory = cwdOf()
+      const agents = agentsOf()
       if (workingDirectory === undefined || agents === undefined) return []
       return agents.list().map(agent => toMatter(agent, workingDirectory.get?.(agent.session)))
     },
     get(hub, id) {
+      const workingDirectory = cwdOf()
       const agent = agentOf(ctx, id)
       if (agent === undefined || workingDirectory === undefined) return undefined
       return toMatter(agent, workingDirectory.get?.(agent.session))
@@ -401,6 +426,7 @@ export function cwdProvider(ctx) {
     kindDescribe() { return { reconcile: 'direct', actions: { set: { risk: 'R1' } } } },
     actions: {
       async set(hub, m, args, exec) {
+        const workingDirectory = cwdOf()
         if (workingDirectory === undefined) return fail('NOT_SUPPORTED', 'working-directory service is not mounted')
         const agent = agentOf(ctx, m.id)
         if (agent === undefined) return fail('NOT_FOUND', `agent ${m.id} is not live`)
@@ -422,11 +448,11 @@ export function cwdProvider(ctx) {
  * session-level archived/pinned flags are also mirrored in `dsh/session.status`.
  */
 export function workspaceRegistryProvider(ctx) {
-  const registry = ctx.get('workspaceRegistry')
+  const registryOf = () => hostService(ctx, 'workspaceRegistry')
   const BOARD_ID = 'registry'
-  const archivedIds = () => { try { return [...(registry?.archivedSessionIds ?? [])].map(String) } catch { return [] } }
-  const pinnedIds = () => { try { return [...(registry?.pinnedSessionIds ?? [])].map(String) } catch { return [] } }
-  const workspaces = () => { try { return registry?.list?.() ?? [] } catch { return [] } }
+  const archivedIds = () => { try { return [...(registryOf()?.archivedSessionIds ?? [])].map(String) } catch { return [] } }
+  const pinnedIds = () => { try { return [...(registryOf()?.pinnedSessionIds ?? [])].map(String) } catch { return [] } }
+  const workspaces = () => { try { return registryOf()?.list?.() ?? [] } catch { return [] } }
   const workspaceOf = id => workspaces().find(candidate => String(candidate.id) === String(id))
 
   const boardMatter = () => {
@@ -499,11 +525,11 @@ export function workspaceRegistryProvider(ctx) {
       resolve_path: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result' },
     },
     list() {
-      if (registry === undefined) return []
+      if (registryOf() === undefined) return []
       return [boardMatter(), ...workspaces().map((workspace, index) => rowMatter(workspace, index))]
     },
     get(hub, id) {
-      if (registry === undefined) return undefined
+      if (registryOf() === undefined) return undefined
       if (String(id) === BOARD_ID) return boardMatter()
       const workspace = workspaceOf(id)
       return workspace === undefined ? undefined : rowMatter(workspace, workspaces().indexOf(workspace))
@@ -560,18 +586,18 @@ export function workspaceRegistryProvider(ctx) {
     },
     actions: {
       async create(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const path = typeof args?.path === 'string' ? args.path : undefined
         if (path === undefined || path.trim() === '') return fail('INVALID_ARGUMENT', 'create requires path')
         try {
-          const workspace = await registry.create(path, typeof args?.title === 'string' ? args.title : undefined)
+          const workspace = await registryOf().create(path, typeof args?.title === 'string' ? args.title : undefined)
           return ok({ workspaceId: String(workspace.id), path: workspace.path, title: workspace.title }, { uri: makeUri('workspace', workspace.id) })
         } catch (error) {
           return fail(error?.code === 'ENOENT' ? 'NOT_FOUND' : 'INVALID_ARGUMENT', String(error?.message ?? error))
         }
       },
       async rename(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const workspace = workspaceOf(m.id)
         if (workspace === undefined) return fail('NOT_FOUND', `workspace ${m.id} is not registered`)
         const title = typeof args?.title === 'string' ? args.title.trim() : ''
@@ -585,28 +611,28 @@ export function workspaceRegistryProvider(ctx) {
         } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
       },
       async delete(hub, m) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const workspace = workspaceOf(m.id)
         if (workspace === undefined) return fail('NOT_FOUND', `workspace ${m.id} is not registered`)
         try {
-          const deleted = await registry.delete(workspace.id)
+          const deleted = await registryOf().delete(workspace.id)
           return ok({ deleted: deleted === true, workspaceId: String(workspace.id) }, { uri: m.uri })
         } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
       },
       async reorder(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const workspaceId = typeof args?.workspaceId === 'string' ? args.workspaceId : undefined
         if (workspaceId === undefined) return fail('INVALID_ARGUMENT', 'reorder requires workspaceId')
         if (workspaceOf(workspaceId) === undefined) return fail('NOT_FOUND', `workspace ${workspaceId} is not registered`)
         const beforeId = typeof args?.beforeId === 'string' ? args.beforeId : undefined
         if (beforeId !== undefined && workspaceOf(beforeId) === undefined) return fail('NOT_FOUND', `workspace ${beforeId} is not registered`)
         try {
-          const order = await registry.insertBefore(workspaceId, beforeId)
+          const order = await registryOf().insertBefore(workspaceId, beforeId)
           return ok({ order: [...order].map(String) }, { uri: m.uri })
         } catch (error) { return fail('INVALID_ARGUMENT', String(error?.message ?? error)) }
       },
       async move_session(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const workspace = workspaceOf(m.id)
         if (workspace === undefined) return fail('NOT_FOUND', `workspace ${m.id} is not registered`)
         const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
@@ -617,11 +643,11 @@ export function workspaceRegistryProvider(ctx) {
         } catch (error) { return fail('CONFLICT', String(error?.message ?? error), { retryable: false }) }
       },
       async archive_session(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
         if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'archive_session requires sessionId')
         try {
-          await registry.archiveSession(sessionId, args?.stopActivity === true ? { stopActivity: true } : {})
+          await registryOf().archiveSession(sessionId, args?.stopActivity === true ? { stopActivity: true } : {})
           return ok({ sessionId, archived: true, stopped: args?.stopActivity === true }, { uri: m.uri })
         } catch (error) {
           if (error?.name === 'WorkspaceActiveSessionError') {
@@ -636,20 +662,20 @@ export function workspaceRegistryProvider(ctx) {
         }
       },
       async unarchive_session(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
         if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'unarchive_session requires sessionId')
         try {
-          await registry.unarchiveSession(sessionId)
+          await registryOf().unarchiveSession(sessionId)
           return ok({ sessionId, archived: false }, { uri: m.uri })
         } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
       },
       async pin_session(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
         if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'pin_session requires sessionId')
         try {
-          await registry.pinSession(sessionId)
+          await registryOf().pinSession(sessionId)
           return ok({ sessionId, pinned: true }, { uri: m.uri })
         } catch (error) {
           if (error?.name === 'WorkspaceArchivedSessionPinError') return conflict('an archived session cannot be pinned; unarchive it first', { sessionId })
@@ -658,20 +684,20 @@ export function workspaceRegistryProvider(ctx) {
         }
       },
       async unpin_session(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const sessionId = typeof args?.sessionId === 'string' ? args.sessionId : undefined
         if (sessionId === undefined) return fail('INVALID_ARGUMENT', 'unpin_session requires sessionId')
         try {
-          await registry.unpinSession(sessionId)
+          await registryOf().unpinSession(sessionId)
           return ok({ sessionId, pinned: false }, { uri: m.uri })
         } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error)) }
       },
       async resolve_path(hub, m, args) {
-        if (registry === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
+        if (registryOf() === undefined) return fail('NOT_SUPPORTED', 'workspace registry is not mounted')
         const path = typeof args?.path === 'string' ? args.path : undefined
         if (path === undefined || path.trim() === '') return fail('INVALID_ARGUMENT', 'resolve_path requires path')
         try {
-          const workspace = await registry.resolveByPath(path)
+          const workspace = await registryOf().resolveByPath(path)
           return ok(workspace === undefined ? { workspaceId: null } : { workspaceId: String(workspace.id), title: workspace.title }, { uri: m.uri })
         } catch (error) {
           return fail(error?.code === 'ENOENT' ? 'NOT_FOUND' : 'INVALID_ARGUMENT', String(error?.message ?? error))
@@ -812,8 +838,8 @@ function asRecordish(value) {
 
 /** `dsh/permission` — the session's permission preset. */
 export function permissionsProvider(ctx) {
-  const presets = ctx.get('permissionPresets')
-  const agents = ctx.get('agents')
+  const presetsOf = () => hostService(ctx, 'permissionPresets')
+  const agentsOf = () => hostService(ctx, 'agents')
   const toMatter = (agent, current, catalog) => ({
     uri: makeUri('permission', agent.session.id),
     kind: 'dsh/permission',
@@ -838,11 +864,14 @@ export function permissionsProvider(ctx) {
     traits: ['Describable'],
     actionSpecs: { set: { risk: 'R2', idempotent: true, allowedIn: ['ready'], returns: 'result' } },
     list() {
+      const presets = presetsOf()
+      const agents = agentsOf()
       if (presets === undefined || agents === undefined) return []
       const catalog = presets.catalog()
       return agents.list().map(agent => toMatter(agent, presets.current(agent.session), catalog))
     },
     get(hub, id) {
+      const presets = presetsOf()
       const agent = agentOf(ctx, id)
       if (agent === undefined || presets === undefined) return undefined
       return toMatter(agent, presets.current(agent.session), presets.catalog())
@@ -860,6 +889,7 @@ export function permissionsProvider(ctx) {
     kindDescribe() { return { reconcile: 'direct', actions: { set: { risk: 'R2' } } } },
     actions: {
       async set(hub, m, args) {
+        const presets = presetsOf()
         if (presets === undefined) return fail('NOT_SUPPORTED', 'permission-presets service is not mounted')
         const agent = agentOf(ctx, m.id)
         if (agent === undefined) return fail('NOT_FOUND', `agent ${m.id} is not live`)
@@ -937,8 +967,8 @@ export function webProvider(ctx) {
 
 /** `dsh/subagent` — delegated child agents of the live tree. */
 export function subagentsProvider(ctx) {
-  const subagents = ctx.get('subagents')
-  const agents = ctx.get('agents')
+  const subagentsOf = () => hostService(ctx, 'subagents')
+  const agentsOf = () => hostService(ctx, 'agents')
   // `listDescendants` walks a session tree for every agent, so it must never sit
   // on a hub sync's critical path: the cached snapshot is returned immediately
   // and refreshed in the background once stale (stale-while-revalidate).
@@ -946,7 +976,8 @@ export function subagentsProvider(ctx) {
   const cache = { at: 0, matters: undefined, refreshing: false }
   const refreshDescendants = async () => {
     const out = []
-    for (const agent of agents?.list() ?? []) {
+    const subagents = subagentsOf()
+    for (const agent of agentsOf()?.list() ?? []) {
       try {
         const descendants = await subagents?.listDescendants(agent.session.id)
         for (const entry of descendants ?? []) out.push(toMatter(entry))
@@ -977,7 +1008,7 @@ export function subagentsProvider(ctx) {
     description: 'A delegated descendant agent. Read-only in this projection; continue it with the subagent tools.',
     traits: ['Describable'],
     async list() {
-      if (subagents === undefined || agents === undefined) return []
+      if (subagentsOf() === undefined || agentsOf() === undefined) return []
       if (cache.matters === undefined) {
         await refreshDescendants()
         return cache.matters

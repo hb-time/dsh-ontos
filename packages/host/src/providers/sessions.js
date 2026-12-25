@@ -149,16 +149,19 @@ function toMatter(id, input = {}) {
 }
 
 export function sessionsProvider(ctx) {
-  const sessions = ctx.get('sessions')
+  const read = name => {
+    try { return ctx.get?.(name) } catch { return undefined }
+  }
+  const sessions = read('sessions')
   if (sessions === undefined) return undefined
-  const agents = ctx.get?.('agents')
-  const projections = ctx.get?.('sessionProjections')
-  const projectionCache = ctx.get?.('sessionProjectionCache')
-  const query = ctx.get?.('sessionQuery')
-  const tokenMeter = ctx.get?.('tokenMeter')
-  const goals = ctx.get?.('goals')
-  const commands = ctx.get?.('commands')
-  const registry = ctx.get?.('workspaceRegistry')
+  const agents = read('agents')
+  const projections = read('sessionProjections')
+  const projectionCache = read('sessionProjectionCache')
+  const query = read('sessionQuery')
+  const tokenMeter = read('tokenMeter')
+  const goals = read('goals')
+  const commands = read('commands')
+  const registry = read('workspaceRegistry')
 
   // A persisted listing is a storage read; the live session list is cheap.
   let persistedCache = { at: 0, records: [] }

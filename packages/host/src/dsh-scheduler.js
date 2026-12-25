@@ -8,7 +8,9 @@
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 import { DSH_MISSING_MESSAGE, dshAvailability } from './dsh-cli.js'
 import { dshModelConfig } from './dsh-model.js'
@@ -19,6 +21,29 @@ const MAX_OUTPUT = 256 * 1024
 
 function nowIso() {
   return new Date().toISOString()
+}
+
+/** One-turn overlay so a session model selection reaches the next headless run. */
+function writeModelPatch(model) {
+  const provider = textOf(model?.provider, 200)
+  const name = textOf(model?.model, 200)
+  if (provider.length === 0 || name.length === 0) return undefined
+  const dir = mkdtempSync(join(tmpdir(), 'ontos-model-'))
+  const file = join(dir, 'model.yml')
+  writeFileSync(file, [
+    '- id: agent-default-model',
+    '  config:',
+    `    provider: ${JSON.stringify(provider)}`,
+    `    model: ${JSON.stringify(name)}`,
+    '',
+  ].join('\n'))
+  return { dir, file }
+}
+
+function dropModelPatch(job) {
+  if (typeof job?.modelPatchDir !== 'string' || job.modelPatchDir.length === 0) return
+  try { rmSync(job.modelPatchDir, { recursive: true, force: true }) } catch { /* best effort */ }
+  job.modelPatchDir = undefined
 }
 
 function textOf(value, max = 20_000) {
@@ -195,6 +220,7 @@ export function createDshScheduler(options = {}) {
       job.detail = job.stderr.trim() || `DSH headless exited with code ${exitCode}`
     }
     rememberSession(job)
+    dropModelPatch(job)
     job.ready = true
     job.readyWaiters.splice(0).forEach(resolveReady => resolveReady())
     job.doneWaiters.splice(0).forEach(resolveDone => resolveDone(snapshot(job)))
@@ -226,7 +252,7 @@ export function createDshScheduler(options = {}) {
 
   /**
    * Launch one headless DSH task.
-   * @param {{ prompt: string, cwd?: string, sessionId?: string, taskId?: string, label?: string, wait?: boolean }} request
+   * @param {{ prompt: string, cwd?: string, sessionId?: string, taskId?: string, label?: string, wait?: boolean, model?: { provider?: string, model?: string } }} request
    */
   async function start(request = {}) {
     const prompt = textOf(request.prompt)
@@ -253,6 +279,12 @@ export function createDshScheduler(options = {}) {
     jobs.set(job.id, job)
 
     const args = ['--profile', 'headless', '--json', '--permission-mode', 'workspace-write', '--approval-policy', 'never']
+    // Headless otherwise reapplies the profile default on every turn, including resume.
+    const patch = writeModelPatch(request.model)
+    if (patch !== undefined) {
+      args.push('--patch', patch.file)
+      job.modelPatchDir = patch.dir
+    }
     if (job.sessionId !== undefined) args.push('--session-id', job.sessionId)
     args.push('-')
 
@@ -269,6 +301,7 @@ export function createDshScheduler(options = {}) {
         stdio: ['pipe', 'pipe', 'pipe'],
       })
     } catch (error) {
+      dropModelPatch(job)
       jobs.delete(job.id)
       throw Object.assign(new Error(`failed to start DSH: ${String(error?.message ?? error)}`), { code: 'PRECONDITION_FAILED' })
     }

@@ -8729,8 +8729,8 @@ window.__ModuleLoader__.load({
           const objectCount = Number(stageObject.count)
           const count = ASSIGNABLE_STAGES.includes(stage) && Number.isFinite(objectCount)
             ? objectCount
-            : stage === 'TOOLS'
-              ? asArray(meta.active).length + asArray(meta.servers).length
+              : stage === 'TOOLS'
+              ? asArray(meta.active).length + asArray(meta.servers).length + asArray(meta.recent).length
               : stage === 'HUMAN' ? asArray(meta.pending).length + artifactRows.length : entries.length
           // Compact right-aligned state breakdown instead of the tutorial hint.
           const breakdownCounts = { running: 0, waiting: 0, idle: 0 }
@@ -12254,7 +12254,9 @@ window.__ModuleLoader__.load({
             STAGES.map(stage => {
               const stageInfo = asRecord(asRecord(pipeline.stages)[stage])
               const stageState = asText(stageInfo.state) ?? 'idle'
-              const count = stage === 'TOOLS' ? asArray(stageInfo.active).length : asArray(stageInfo.sessions).length
+              const count = stage === 'TOOLS'
+                ? asArray(stageInfo.active).length + asArray(stageInfo.recent).length
+                : asArray(stageInfo.sessions).length
               return h('button', {
                 key: stage, type: 'button', 'data-pm-mini-node': stage,
                 title: `${stageLabel(stage)} · ${stageStateText(stageState)}`,

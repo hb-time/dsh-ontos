@@ -9,8 +9,18 @@ const json = value => {
 }
 
 /** `dsh/mcp` — managed MCP servers. */
+function hostService(ctx, name) {
+  try {
+    const value = typeof ctx?.get === 'function' ? ctx.get(name) : undefined
+    return value === null ? undefined : value
+  } catch {
+    return undefined
+  }
+}
+
+/** `dsh/mcp` — managed MCP servers. */
 export function mcpProvider(ctx) {
-  const manager = ctx.get('mcpManager')
+  const managerOf = () => hostService(ctx, 'mcpManager')
   const toMatter = view => ({
     uri: makeUri('mcp', view.name),
     kind: 'dsh/mcp',
@@ -37,10 +47,12 @@ export function mcpProvider(ctx) {
       probe: { risk: 'R0', idempotent: true, allowedIn: ['*'], returns: 'result' },
     },
     list() {
+      const manager = managerOf()
       if (manager === undefined) return []
       return manager.list().map(toMatter)
     },
     get(hub, id) {
+      const manager = managerOf()
       if (manager === undefined) return undefined
       const view = manager.list().find(item => String(item.name) === String(id))
       return view === undefined ? undefined : toMatter(view)
@@ -63,6 +75,7 @@ export function mcpProvider(ctx) {
     },
     actions: {
       async restart(hub, m, args, exec) {
+        const manager = managerOf()
         if (manager === undefined) return fail('NOT_SUPPORTED', 'mcp-manager service is not mounted')
         try {
           await manager.restart(m.id)
@@ -70,6 +83,7 @@ export function mcpProvider(ctx) {
         } catch (error) { return fail('UNAVAILABLE', String(error?.message ?? error), { retryable: true }) }
       },
       async probe(hub, m, args, exec) {
+        const manager = managerOf()
         if (manager === undefined) return fail('NOT_SUPPORTED', 'mcp-manager service is not mounted')
         try {
           const outcome = await manager.probe(m.id, { signal: exec.signal })
@@ -82,8 +96,8 @@ export function mcpProvider(ctx) {
 
 /** `dsh/team` — shared Agent Team task board entries. */
 export function teamProvider(ctx) {
-  const teams = ctx.get('agentTeams')
-  const agents = ctx.get('agents')
+  const teamsOf = () => hostService(ctx, 'agentTeams')
+  const agentsOf = () => hostService(ctx, 'agents')
   const toMatter = task => ({
     uri: makeUri('team', task.id),
     kind: 'dsh/team',
@@ -105,6 +119,7 @@ export function teamProvider(ctx) {
     ],
   })
   const tasksFor = (agent) => {
+    const teams = teamsOf()
     if (teams === undefined || agent === undefined) return []
     try { return teams.listTasks(agent) ?? [] } catch { return [] }
   }
@@ -127,13 +142,14 @@ export function teamProvider(ctx) {
     }],
     list(hub, opts = {}) {
       const seen = new Map()
-      for (const agent of opts.agent === undefined ? (agents?.list() ?? []) : [opts.agent]) {
+      for (const agent of opts.agent === undefined ? (agentsOf()?.list() ?? []) : [opts.agent]) {
         for (const task of tasksFor(agent)) seen.set(String(task.id), toMatter(task))
       }
       return [...seen.values()]
     },
     get(hub, id, opts = {}) {
-      const caller = opts.agent ?? agents?.list?.()[0]
+      const teams = teamsOf()
+      const caller = opts.agent ?? agentsOf()?.list?.()[0]
       if (teams === undefined || caller === undefined) return undefined
       try {
         const task = teams.getTask(caller, id)
@@ -167,11 +183,11 @@ export function teamProvider(ctx) {
       }
     },
     actions: {
-      async claim(hub, m, args, exec) { return teamUpdate(teams, m, exec, { action: 'claim' }) },
-      async complete(hub, m, args, exec) { return teamUpdate(teams, m, exec, { action: 'complete' }) },
-      async reopen(hub, m, args, exec) { return teamUpdate(teams, m, exec, { action: 'reopen' }) },
+      async claim(hub, m, args, exec) { return teamUpdate(teamsOf(), m, exec, { action: 'claim' }) },
+      async complete(hub, m, args, exec) { return teamUpdate(teamsOf(), m, exec, { action: 'complete' }) },
+      async reopen(hub, m, args, exec) { return teamUpdate(teamsOf(), m, exec, { action: 'reopen' }) },
       async edit(hub, m, args, exec) {
-        return teamUpdate(teams, m, exec, {
+        return teamUpdate(teamsOf(), m, exec, {
           action: 'edit',
           ...typeof args?.subject === 'string' ? { subject: args.subject } : {},
           ...typeof args?.description === 'string' ? { description: args.description } : {},

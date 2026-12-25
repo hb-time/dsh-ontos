@@ -1735,6 +1735,62 @@ function toolCallRows(events, memberIds) {
   }
 }
 
+/** Headless hosts never emit tools/execute; member session logs still record tool/call. */
+function sessionToolRows(runtime, memberIds) {
+  const sessions = runtime.sessions
+  const starts = new Map()
+  const completed = new Set()
+  if (sessions === undefined || sessions === null || typeof sessions.get !== 'function') {
+    return { running: [], completed: [] }
+  }
+  for (const sessionId of memberIds) {
+    let session
+    try { session = sessions.get(sessionId) } catch { session = undefined }
+    if (session === undefined || session === null) continue
+    let events = []
+    try {
+      const end = Number(session.seq)
+      events = typeof session.snapshotEvents === 'function'
+        ? (session.snapshotEvents(0, Number.isFinite(end) ? end : undefined) ?? [])
+        : (Array.isArray(session.events) ? session.events : [])
+    } catch {
+      events = []
+    }
+    for (const event of events) {
+      const data = event?.data !== null && typeof event?.data === 'object' ? event.data : {}
+      if (event?.type === 'tool/call') {
+        const callId = textOf(data.callId) ?? `${sessionId}:${event.seq ?? starts.size}`
+        starts.set(callId, {
+          seq: Number.isFinite(Number(event.seq)) ? Number(event.seq) : 0,
+          entry: clean({
+            sessionId,
+            toolName: textOf(data.name) ?? null,
+            phase: 'start',
+            at: Number.isFinite(Number(event.time)) ? Number(event.time) : null,
+            callId,
+          }),
+        })
+      } else if (event?.type === 'tool/result') {
+        const callId = textOf(data.callId) ?? textOf(data.message?.toolCallId)
+        if (callId !== undefined) completed.add(callId)
+      }
+    }
+  }
+  const rows = [...starts.values()].sort((left, right) => left.seq - right.seq)
+  return {
+    running: rows.filter(row => !completed.has(row.entry.callId)),
+    completed: rows.filter(row => completed.has(row.entry.callId)),
+  }
+}
+
+function mergeToolRows(primary, extra) {
+  const seen = new Set([...primary.running, ...primary.completed].map(row => row.entry.callId))
+  return {
+    running: [...primary.running, ...extra.running.filter(row => !seen.has(row.entry.callId))],
+    completed: [...primary.completed, ...extra.completed.filter(row => !seen.has(row.entry.callId))],
+  }
+}
+
 function mcpServers(mcps) {
   const servers = []
   for (const matter of mcps) {
@@ -3126,7 +3182,7 @@ function pipelineStatus(runtime, rootSessionId, observation) {
   // A tool start with no end from a retired session is history, not activity:
   // keep only calls whose session is still live (hosts without a session
   // projection keep the event-derived rows).
-  const toolRows = toolCallRows(observation.events, memberIds)
+  const toolRows = mergeToolRows(toolCallRows(observation.events, memberIds), sessionToolRows(runtime, memberIds))
   const sessionIsRunning = sessionId => {
     const session = observation.sessions.get(sessionId)
     if (session === undefined) return false
