@@ -188,6 +188,10 @@ if (isDirectRun()) {
     let pluginLine = 'plugin            bundled DSH install skipped'
     if (process.env.ONTOS_BUNDLE_DSH !== '0') {
       const home = ensureAppHome(defaultAppHome())
+      // Headless DSH children spawned by the scheduler share the app home's
+      // ontos state (registry, board, ledger) with this process; their plugin
+      // instances must not watchdog the shared board (ONTOS_WATCHDOG=0).
+      process.env.ONTOS_STATE_DIR = home
       try {
         const prepared = await prepareBundledDsh({ home })
         process.env.DSH_BIN = prepared.binary

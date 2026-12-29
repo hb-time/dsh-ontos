@@ -132,6 +132,9 @@ export function ensureBundledProfile(options = {}) {
     DSH_HOME: paths.dshHome,
     DSH_BIN: paths.binary,
   }
+  // The bundled web Harness keeps its own ontos state; only the standalone
+  // process and its headless CLI children share the app-home state.
+  delete env.ONTOS_STATE_DIR
   const runner = options.runDsh ?? ((args) => run(paths.binary, args, { env, timeout: 120_000 }))
 
   if (!existsSync(join(paths.profileDir, 'package.json'))) {
@@ -208,6 +211,7 @@ export async function startBundledDsh(options = {}) {
     DSH_HOME: paths.dshHome,
     DSH_BIN: paths.binary,
   }
+  delete env.ONTOS_STATE_DIR
   const child = spawn(paths.binary, [
     '--profile', BUNDLED_PROFILE,
     '--host', host,

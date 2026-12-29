@@ -288,6 +288,12 @@ function defaultControls() {
  * The Host process may not export DSH_HOME, so the Harness default is mirrored.
  */
 function ontosStateDir() {
+  // An explicit override names the state directory itself: the standalone app
+  // points its headless DSH children at the app home so every writer shares
+  // one registry / board / ledger, while a bundled web Harness keeps its own.
+  if (process.env.ONTOS_STATE_DIR !== undefined && process.env.ONTOS_STATE_DIR.length > 0) {
+    return process.env.ONTOS_STATE_DIR
+  }
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   return home.length > 0 ? join(home, 'ontos') : undefined
 }
@@ -501,6 +507,10 @@ export function createBus(ctx, options = {}) {
       control: pipelines.control,
       hub,
       modelRouting,
+      // A headless DSH run that only EXECUTES the orchestrator prompt must not
+      // watchdog or reconcile the shared board: the lightweight host that
+      // spawned it owns plan progress. ONTOS_WATCHDOG=0 opts out safely.
+      autoReconcile: process.env.ONTOS_WATCHDOG !== '0',
       ...options.worktreeRoot === undefined ? {} : { worktreeRoot: options.worktreeRoot },
     })
     const providers = [

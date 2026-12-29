@@ -431,10 +431,16 @@ function emptyState() {
 /** Read/write the board state file atomically; `stateFile: null` is memory-only. */
 function openBoardState(stateFile) {
   let state = emptyState()
+  // Track the exact bytes we last wrote (or loaded) so an external writer —
+  // a headless orchestrator child sharing the same state file — can be
+  // detected and adopted instead of being clobbered by our next persist.
+  let lastKnownText = null
   if (typeof stateFile === 'string' && stateFile !== '') {
     try {
       if (existsSync(stateFile)) {
-        const parsed = JSON.parse(readFileSync(stateFile, 'utf8'))
+        const raw = readFileSync(stateFile, 'utf8')
+        lastKnownText = raw
+        const parsed = JSON.parse(raw)
         const boards = {}
         for (const [key, value] of Object.entries(isRecord(parsed.boards) ? parsed.boards : {})) {
           if (validWorkspaceId(key) && isRecord(value)) boards[key] = value
@@ -463,14 +469,49 @@ function openBoardState(stateFile) {
     try {
       mkdirSync(dirname(stateFile), { recursive: true })
       const tmp = `${stateFile}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(state, null, 2))
+      const text = JSON.stringify(state, null, 2)
+      writeFileSync(tmp, text)
       renameSync(tmp, stateFile)
+      lastKnownText = text
       return { ok: true }
     } catch (error) {
       return { ok: false, message: String(error?.message ?? error) }
     }
   }
-  return { state, write }
+  // Adopt external writes into memory: when another process sharing the state
+  // file (the orchestrator child calling submit_plan) wrote newer content,
+  // reload it wholesale so this instance's next persist cannot clobber it.
+  const syncExternal = () => {
+    if (typeof stateFile !== 'string' || stateFile === '') return false
+    let text
+    try { text = readFileSync(stateFile, 'utf8') } catch { return false }
+    if (text === lastKnownText) return false
+    lastKnownText = text
+    try {
+      const parsed = JSON.parse(text)
+      const boards = {}
+      for (const [key, value] of Object.entries(isRecord(parsed.boards) ? parsed.boards : {})) {
+        if (validWorkspaceId(key) && isRecord(value)) boards[key] = value
+      }
+      const tasks = {}
+      for (const [key, value] of Object.entries(isRecord(parsed.tasks) ? parsed.tasks : {})) {
+        if (isRecord(value) && validWorkspaceId(value.workspaceId)) tasks[key] = value
+      }
+      const edges = {}
+      for (const [key, value] of Object.entries(isRecord(parsed.edges) ? parsed.edges : {})) {
+        if (isRecord(value) && validWorkspaceId(value.workspaceId)) edges[key] = value
+      }
+      if (Object.keys(boards).length > 0 || Object.keys(tasks).length > 0) {
+        state.boards = boards
+        state.tasks = tasks
+        state.edges = edges
+        state.updatedAt = parsed.updatedAt ?? nowIso()
+        return true
+      }
+    } catch { /* unreadable interim write; keep current memory */ }
+    return false
+  }
+  return { state, write, syncExternal }
 }
 
 const execFileAsync = promisify(execFile)
@@ -516,6 +557,12 @@ export function createBoardProviders(ctx, options = {}) {
   const store = openBoardState(options.stateFile === null ? undefined : options.stateFile)
   const state = store.state
   const persist = () => store.write()
+  // Adopt orchestrator-child writes every few seconds so the shared state
+  // file stays the single source of truth across processes.
+  if (typeof store.syncExternal === 'function') {
+    const externalSyncTimer = setInterval(() => { try { store.syncExternal() } catch { /* best effort */ } }, 3000)
+    if (typeof externalSyncTimer.unref === 'function') externalSyncTimer.unref()
+  }
   const worktreeRoot = options.worktreeRoot
     ?? (typeof options.stateFile === 'string' && options.stateFile !== ''
       ? join(dirname(options.stateFile), 'worktrees')
@@ -529,7 +576,7 @@ export function createBoardProviders(ctx, options = {}) {
   // A planning turn proves it is alive by advancing the orchestrator session
   // sequence. Providers that hit a usage limit can stall without ever writing
   // a `turn/end` error event, which used to leave the plan spinning forever.
-  const orchestratorStallMs = Math.max(1000, Number(options.orchestratorStallMs) || 180000)
+  const orchestratorStallMs = Math.max(1000, Number(options.orchestratorStallMs) || 1200000)
   let watchdogHub = options.hub ?? null
   let watchdogTimer = null
   const runtime = {
@@ -564,6 +611,7 @@ export function createBoardProviders(ctx, options = {}) {
         workspaceId: id,
         wipLimit: DEFAULT_WIP,
         autopilot: false,
+        autoRetryFailed: process.env.ONTOS_AUTO_RETRY_FAILED === '1',
         timePolicy: normalizeTimePolicy({}),
         timePaused: false,
         defaults: boardDefaults({}),
@@ -1508,7 +1556,7 @@ export function createBoardProviders(ctx, options = {}) {
       return { started, queued, failed, paused: true, pauseReason: board.pauseReason ?? null, ...(pausedResult === undefined ? {} : { autoPaused: pausedResult }) }
     }
     const sorted = taskList(workspaceId)
-      .filter(task => !task.sessionId && !task.mergedAt && !task.archivedAt && task.starting !== true)
+      .filter(task => !task.mergedAt && !task.archivedAt && task.starting !== true && (!task.sessionId || task.runStatus === 'failed'))
       .sort((a, b) => {
         const dueA = taskTimeOf(a, nowMs).dueMs
         const dueB = taskTimeOf(b, nowMs).dueMs
@@ -1522,6 +1570,25 @@ export function createBoardProviders(ctx, options = {}) {
       const edges = edgeList(workspaceId)
       const deps = depsOf(task, edges)
       if (!deps.allDone) continue
+      // Auto-retry: reset+start failed retryable cards (quota / transport) after a cooldown.
+      if (task.runStatus === 'failed' && !task.mergedAt && !task.archivedAt && board.autoRetryFailed === true) {
+        const resultText = String(task.result ?? '')
+        const retryable = ['Token Plan', '用量上限', 'STREAM_CLOSED', 'TRANSPORT', 'DeepSeek Messages'].some(s => resultText.includes(s))
+        const cooldownMs = Math.max(60000, Number(process.env.ONTOS_RETRY_COOLDOWN_MS) || 1800000)
+        const lastMs = task.lastRetryAt ? Date.parse(task.lastRetryAt) : 0
+        if (retryable && (!Number.isFinite(lastMs) || Date.now() - lastMs >= cooldownMs)) {
+          task.sessionId = null
+          task.runStatus = null
+          task.queued = false
+          task.starting = false
+          task.lastRetryAt = new Date().toISOString()
+          touchTask(task)
+          persist()
+          const retry = await beginStart(hub, workspaceId, task, { auto: true, exec })
+          failed.push({ taskId: task.taskId, code: 'auto_retry', detail: retry.kind })
+          continue
+        }
+      }
       const eligible = board.autopilot === true || task.queued === true || deps.incoming.length > 0 || task.planApproved === true
       if (!eligible) continue
       const result = await beginStart(hub, workspaceId, task, { auto: true, exec })
@@ -1973,6 +2040,53 @@ export function createBoardProviders(ctx, options = {}) {
     let downstream
     try { downstream = await promoteWorkspace(hub, workspaceId, exec) } catch { downstream = { started: [], queued: [], failed: [] } }
     return ok({ ...data, downstream })
+  }
+
+  const resetTask = async (hub, taskId, exec) => {
+    const initial = state.tasks[taskId]
+    if (initial === undefined) return fail('NOT_FOUND', `task ${taskId} does not exist`)
+    const workspaceId = initial.workspaceId
+    const reset = await exclusive(workspaceId, async () => {
+      const task = state.tasks[taskId]
+      const board = ensureBoard(workspaceId)
+      if (task.mergedAt) return { ok: false, code: 'PRECONDITION_FAILED', message: 'task is already merged; reset would falsify the ledger' }
+      const warnings = []
+      let terminated = false
+      if (task.jobId && typeof schedulerOf()?.kill === 'function') {
+        try { schedulerOf().kill(task.jobId, 'reset from workspace board') } catch { /* already settled */ }
+        terminated = true
+      }
+      if (task.sessionId && typeof control?.action === 'function') {
+        try { await hub.sync(exec, { force: true }) } catch { /* inspect best effort */ }
+        const pipe = pipeStatusOf(hub, task.sessionId)
+        if (isRecord(pipe) && pipe.terminated !== true) {
+          try {
+            await control.action(hub, task.sessionId, 'terminate', { reason: 'reset from workspace board', interrupt: true }, exec)
+            terminated = true
+          } catch { /* best effort: a dead session may not terminate cleanly */ }
+        }
+      }
+      if (task.worktree !== undefined) {
+        const wtWarnings = await archiveWorktree(task, 'reset')
+        warnings.push(...wtWarnings)
+      }
+      const wasArchived = Boolean(task.archivedAt)
+      task.archivedAt = null
+      task.archiveReason = null
+      task.sessionId = null
+      task.runStatus = null
+      task.queued = false
+      task.queueReason = null
+      task.starting = false
+      task.result = null
+      task.lastRetryAt = null
+      touchTask(task)
+      persist()
+      return { ok: true, taskId, workspaceId, reset: true, unarchived: wasArchived, terminated, warnings }
+    })
+    if (reset.ok === false) return fail(reset.code, reset.message)
+    const { ok: _ok, ...data } = reset
+    return ok(data)
   }
 
   const archiveTask = async (hub, taskId, args, exec) => {
@@ -2578,7 +2692,12 @@ export function createBoardProviders(ctx, options = {}) {
       persist()
       throw rejected(`orchestrator prompt failed: ${message}`)
     }
-    board.metaOrchestratorHeartbeatSeq = orchestratorSeqOf(board)
+    // Baseline at -1: a restarted orchestrator (fresh headless run under an
+    // existing board binding) replays events from seq 0, so a high-water
+    // baseline inherited from the dead session would suppress every heartbeat
+    // until the new run replays past it — racing the watchdog into a false
+    // "no progress" kill. Any event from the live run counts as progress.
+    board.metaOrchestratorHeartbeatSeq = -1
     board.metaOrchestratorHeartbeatAt = nowIso()
     touchBoard(board)
     persist()
@@ -3129,6 +3248,7 @@ export function createBoardProviders(ctx, options = {}) {
         fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
         actions: {
           start: { risk: 'R2', idempotent: false, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: { action: 'archive' } },
+          reset: { risk: 'R2', idempotent: false, allowedIn: ['ready', 'busy', 'retired'], args: {}, returns: 'result', compensate: 'none' },
           accept_and_merge: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: {}, returns: 'result', compensate: 'none' },
           archive: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           terminate: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
@@ -3139,7 +3259,7 @@ export function createBoardProviders(ctx, options = {}) {
       }
     },
     kindDescribe() {
-      return { reconcile: 'direct', actions: { start: { risk: 'R2' }, accept_and_merge: { risk: 'R2', humanOnly: true }, archive: { risk: 'R1' }, terminate: { risk: 'R1' } } }
+      return { reconcile: 'direct', actions: { start: { risk: 'R2' }, reset: { risk: 'R2' }, accept_and_merge: { risk: 'R2', humanOnly: true }, archive: { risk: 'R1' }, terminate: { risk: 'R1' } } }
     },
     async create(hub, spec, exec) {
       try {
@@ -3191,6 +3311,11 @@ export function createBoardProviders(ctx, options = {}) {
           return ok({ taskId, sessionId: rootId, legacy: true, alreadyStarted: true, message: 'legacy pipeline already has a root session' })
         }
         return startTaskPublic(hub, taskId, exec)
+      },
+      async reset(hub, m, args, exec) {
+        const taskId = String(m.id)
+        if (taskId.startsWith('legacy:')) return fail('NOT_SUPPORTED', 'legacy cards cannot be reset; archive them instead')
+        return resetTask(hub, taskId, exec)
       },
       async accept_and_merge(hub, m, args, exec) {
         const taskId = String(m.id)
@@ -3316,8 +3441,21 @@ export function createBoardProviders(ctx, options = {}) {
     return false
   }
 
+  let watchdogRetryCounter = 0
   const runWatchdog = async () => {
     if (runtime.disposing === true || watchdogHub === null || typeof watchdogHub !== 'object') return
+    // Periodic auto-retry sweep: a failed retryable card gets reset+started after
+    // its cooldown even when nothing else triggers a reconcile (quota resets are
+    // time-based, so a timer is the only reliable trigger).
+    watchdogRetryCounter += 1
+    if (watchdogRetryCounter >= 60) {
+      watchdogRetryCounter = 0
+      for (const workspaceId of Object.keys(state.boards)) {
+        const board = state.boards[workspaceId]
+        if (!isRecord(board) || board.autoRetryFailed !== true || board.paused === true || board.emergencyStopped === true) continue
+        promoteWorkspace(watchdogHub, workspaceId, { actor: 'system' }).catch(() => {})
+      }
+    }
     for (const workspaceId of Object.keys(state.boards)) {
       const board = state.boards[workspaceId]
       const hasPlan = isRecord(board) && isRecord(board.plan) && board.plan.status === 'planning'

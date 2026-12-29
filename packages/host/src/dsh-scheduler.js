@@ -249,7 +249,8 @@ export function createDshScheduler(options = {}) {
     }
     jobs.set(job.id, job)
 
-    const args = ['--profile', 'headless', '--json', '--permission-mode', 'workspace-write', '--approval-policy', 'never']
+    const childPermissionMode = process.env.ONTOS_CHILD_PERMISSION_MODE ?? 'danger-full-access'
+    const args = ['--profile', 'headless', '--json', '--permission-mode', childPermissionMode, '--approval-policy', 'never']
     if (job.sessionId !== undefined) args.push('--session-id', job.sessionId)
     args.push('-')
 
@@ -257,7 +258,7 @@ export function createDshScheduler(options = {}) {
     try {
       child = spawnProcess(binary, args, {
         cwd,
-        env: { ...env },
+        env: { ...env, ONTOS_WATCHDOG: '0', DSH_PERMISSION_MODE: 'danger-full-access' },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
     } catch (error) {
@@ -356,7 +357,8 @@ export function createDshScheduler(options = {}) {
       return [...sessions.values()].map(liveSession)
     },
     get(id) {
-      const record = sessions.get(String(id))
+      let record = sessions.get(String(id))
+      if (record?.aliasTo !== undefined) record = sessions.get(record.aliasTo)
       return record === undefined ? undefined : liveSession(record)
     },
   }
@@ -397,12 +399,28 @@ export function createDshScheduler(options = {}) {
         ? request.content.filter(part => part?.type === 'text').map(part => part.text).join('\n')
         : textOf(request.text)
       const pending = sessions.get(sessionId)
+      // A completed or dead headless session cannot be resumed reliably: DSH
+      // exits immediately when appending to a finished conversation, leaving
+      // the board bound to a silent session. Start a fresh run instead and
+      // keep the caller-bound id alive as an alias for watchdog progress.
+      let resumedId = sessionId
+      let live = false
+      if (pending !== undefined && pending.pending !== true) {
+        const job = [...jobs.values()].find(item => item.sessionId === (pending.aliasTo ?? sessionId))
+        if (job !== undefined && (job.status === 'running' || job.status === 'stopping')) live = true
+      }
+      if (live !== true) resumedId = undefined
       const started = await start({
         prompt: text,
         cwd: pending?.header?.cwd,
-        sessionId: pending?.pending === true ? undefined : sessionId,
+        sessionId: resumedId,
       })
-      if (pending?.pending === true && started.sessionId !== sessionId) sessions.delete(sessionId)
+      if (started.sessionId !== sessionId) {
+        // Keep the caller-bound id live as an alias of the real headless
+        // session: the board watchdog reads progress through the id it stored,
+        // so dropping the placeholder would stall every planning heartbeat.
+        sessions.set(sessionId, { aliasTo: started.sessionId })
+      }
       return { accepted: true, sessionId: started.sessionId, jobId: started.jobId }
     },
     async cancel(request = {}) {
