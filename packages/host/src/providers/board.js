@@ -2197,8 +2197,21 @@ export function createBoardProviders(ctx, options = {}) {
         const time = taskTimeOf(card.task, nowMs)
         return { taskId: card.task.taskId, dueAt: time.dueAt, overdueMs: time.overdueMs, timedOut: time.timedOut }
       })
-    if (overdue.length > 0) {
-      return fail('PRECONDITION_FAILED', `tasks are overdue (${overdue.map(item => item.taskId).join(', ')}); extend timeoutMs/deadlineAt, archive them, or clear timePolicy.deadlineAt before resuming`, { details: { overdue } })
+    if (overdue.length > 0 && args?.force !== true) {
+      return fail('PRECONDITION_FAILED', `tasks are overdue (${overdue.map(item => item.taskId).join(', ')}); extend timeoutMs/deadlineAt, archive them, or clear timePolicy.deadlineAt before resuming — or pass force:true to clear their timeout marks`, { details: { overdue } })
+    }
+    if (overdue.length > 0 && args?.force === true) {
+      // Wall-clock timeouts treat operator debugging time as work time; a human
+      // resume that explicitly forces must win over the stale deadline marks.
+      for (const item of overdue) {
+        const task = state.tasks[item.taskId]
+        if (task === undefined || task.mergedAt || task.archivedAt) continue
+        task.timedOutAt = null
+        task.timedOutDueAt = null
+        task.timedOutKind = null
+        if (Number(task.timeoutMs) > 0) task.timeoutMs = 0
+        touchTask(task)
+      }
     }
     const resumed = []
     const warnings = []
@@ -3081,7 +3094,7 @@ export function createBoardProviders(ctx, options = {}) {
           configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { wipLimit: { type: 'number' }, autopilot: { type: 'bool' }, workspaceBudget: { type: 'object' }, defaults: { type: 'object' }, timePolicy: { type: 'object', description: 'Time constraints: defaultTimeoutMs, defaultDeadlineAt, deadlineAt (ISO overall deadline), pauseOnTimeout.' }, resetBudgetUsed: { type: 'bool' }, metaOrchestratorSessionId: { type: 'string' }, metaOrchestratorModel: { type: 'object' } }, returns: 'result', compensate: 'none' },
           promote_ready: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
           pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
-          resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
+          resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { force: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           emergency_stop_all: { risk: 'R3', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' } }, returns: 'result', compensate: 'none' },
           request_plan: { risk: 'R1', idempotent: false, allowedIn: ['ready'], args: { goal: { type: 'string' }, supersede: { type: 'boolean' } }, returns: 'result', compensate: 'none' },
           submit_plan: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
@@ -3442,6 +3455,53 @@ export function createBoardProviders(ctx, options = {}) {
   }
 
   let watchdogRetryCounter = 0
+  // Headless children can exit without flushing their final runStatus (the
+  // onSettled handler lives in whichever process owns the job, and a child
+  // that exits right after its final turn races its own debounced persist).
+  // The session log on the shared filesystem is the durable truth: read its
+  // tail and converge the card.
+  const sessionTailStatus = sessionId => new Promise(resolve => {
+    const dir = process.env.ONTOS_SESSIONS_DIR ?? join(process.env.DSH_HOME ?? join(process.env.HOME ?? '/tmp', '.dsh'), 'sessions')
+    const probe = sessionId.slice(8, 16)
+    execFile('bash', ['-c', `f=$(find "${dir}" -path "*${probe}*" -name 'session.v4.jsonl.zstd' 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1); [ -n "$f" ] && zstd -dc "$f" 2>/dev/null | tail -3`],
+      { timeout: 20000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+        if (error || typeof stdout !== 'string' || stdout.trim().length === 0) return resolve(null)
+        for (const line of stdout.trim().split('\n').reverse()) {
+          try {
+            const event = JSON.parse(line)
+            if (event?.type !== 'turn/end') continue
+            const reason = event?.data?.reason ?? {}
+            return resolve({ kind: reason.kind ?? null, error: reason.error?.message ?? null, at: event.time ?? null })
+          } catch { /* skip malformed */ }
+        }
+        resolve(null)
+      })
+  })
+  const reconcileRunningCards = async hub => {
+    const running = Object.values(state.tasks).filter(task =>
+      task.runStatus === 'running' && typeof task.sessionId === 'string' && task.sessionId.length > 0 && !task.mergedAt && !task.archivedAt)
+    for (const task of running) {
+      try {
+        const tail = await sessionTailStatus(task.sessionId)
+        if (tail === null || tail.kind === null) continue
+        if (tail.kind === 'completed') {
+          task.runStatus = 'completed'
+          task.result = task.result ?? null
+        } else if (tail.kind === 'error' || tail.kind === 'aborted' || tail.kind === 'killed') {
+          task.runStatus = 'failed'
+          if (task.result === null || task.result === undefined) task.result = tail.error ?? `session ended with ${tail.kind}`
+          if (tail.kind === 'error' && task.launchError == null) task.launchError = tail.error ?? 'session error'
+        } else {
+          continue
+        }
+        task.starting = false
+        touchTask(task)
+        persist()
+        const board = ensureBoard(task.workspaceId)
+        scheduleReconcile(hub, task.workspaceId)
+      } catch { /* best effort */ }
+    }
+  }
   const runWatchdog = async () => {
     if (runtime.disposing === true || watchdogHub === null || typeof watchdogHub !== 'object') return
     // Periodic auto-retry sweep: a failed retryable card gets reset+started after
@@ -3450,6 +3510,7 @@ export function createBoardProviders(ctx, options = {}) {
     watchdogRetryCounter += 1
     if (watchdogRetryCounter >= 60) {
       watchdogRetryCounter = 0
+      await reconcileRunningCards(watchdogHub).catch(() => {})
       for (const workspaceId of Object.keys(state.boards)) {
         const board = state.boards[workspaceId]
         if (!isRecord(board) || board.autoRetryFailed !== true || board.paused === true || board.emergencyStopped === true) continue
