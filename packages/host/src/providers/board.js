@@ -431,10 +431,16 @@ function emptyState() {
 /** Read/write the board state file atomically; `stateFile: null` is memory-only. */
 function openBoardState(stateFile) {
   let state = emptyState()
+  // Track the exact bytes we last wrote (or loaded) so an external writer —
+  // a headless orchestrator child sharing the same state file — can be
+  // detected and adopted instead of being clobbered by our next persist.
+  let lastKnownText = null
   if (typeof stateFile === 'string' && stateFile !== '') {
     try {
       if (existsSync(stateFile)) {
-        const parsed = JSON.parse(readFileSync(stateFile, 'utf8'))
+        const raw = readFileSync(stateFile, 'utf8')
+        lastKnownText = raw
+        const parsed = JSON.parse(raw)
         const boards = {}
         for (const [key, value] of Object.entries(isRecord(parsed.boards) ? parsed.boards : {})) {
           if (validWorkspaceId(key) && isRecord(value)) boards[key] = value
@@ -463,14 +469,49 @@ function openBoardState(stateFile) {
     try {
       mkdirSync(dirname(stateFile), { recursive: true })
       const tmp = `${stateFile}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(state, null, 2))
+      const text = JSON.stringify(state, null, 2)
+      writeFileSync(tmp, text)
       renameSync(tmp, stateFile)
+      lastKnownText = text
       return { ok: true }
     } catch (error) {
       return { ok: false, message: String(error?.message ?? error) }
     }
   }
-  return { state, write }
+  // Adopt external writes into memory: when another process sharing the state
+  // file (the orchestrator child calling submit_plan) wrote newer content,
+  // reload it wholesale so this instance's next persist cannot clobber it.
+  const syncExternal = () => {
+    if (typeof stateFile !== 'string' || stateFile === '') return false
+    let text
+    try { text = readFileSync(stateFile, 'utf8') } catch { return false }
+    if (text === lastKnownText) return false
+    lastKnownText = text
+    try {
+      const parsed = JSON.parse(text)
+      const boards = {}
+      for (const [key, value] of Object.entries(isRecord(parsed.boards) ? parsed.boards : {})) {
+        if (validWorkspaceId(key) && isRecord(value)) boards[key] = value
+      }
+      const tasks = {}
+      for (const [key, value] of Object.entries(isRecord(parsed.tasks) ? parsed.tasks : {})) {
+        if (isRecord(value) && validWorkspaceId(value.workspaceId)) tasks[key] = value
+      }
+      const edges = {}
+      for (const [key, value] of Object.entries(isRecord(parsed.edges) ? parsed.edges : {})) {
+        if (isRecord(value) && validWorkspaceId(value.workspaceId)) edges[key] = value
+      }
+      if (Object.keys(boards).length > 0 || Object.keys(tasks).length > 0) {
+        state.boards = boards
+        state.tasks = tasks
+        state.edges = edges
+        state.updatedAt = parsed.updatedAt ?? nowIso()
+        return true
+      }
+    } catch { /* unreadable interim write; keep current memory */ }
+    return false
+  }
+  return { state, write, syncExternal }
 }
 
 const execFileAsync = promisify(execFile)
@@ -508,6 +549,7 @@ export function createBoardProviders(ctx, options = {}) {
   // (a stale undefined here silently breaks launch / request_plan / model policy).
   const registryOf = () => service('workspaceRegistry')
   const controllerOf = () => service('sessionController') ?? service('sessions')
+  const schedulerOf = () => service('dshScheduler')
   const sessionsOf = () => service('sessions')
   const agentsOf = () => service('agents')
   const modelRouting = normalizeModelRouting(options.modelRouting)
@@ -515,6 +557,12 @@ export function createBoardProviders(ctx, options = {}) {
   const store = openBoardState(options.stateFile === null ? undefined : options.stateFile)
   const state = store.state
   const persist = () => store.write()
+  // Adopt orchestrator-child writes every few seconds so the shared state
+  // file stays the single source of truth across processes.
+  if (typeof store.syncExternal === 'function') {
+    const externalSyncTimer = setInterval(() => { try { store.syncExternal() } catch { /* best effort */ } }, 3000)
+    if (typeof externalSyncTimer.unref === 'function') externalSyncTimer.unref()
+  }
   const worktreeRoot = options.worktreeRoot
     ?? (typeof options.stateFile === 'string' && options.stateFile !== ''
       ? join(dirname(options.stateFile), 'worktrees')
@@ -528,7 +576,7 @@ export function createBoardProviders(ctx, options = {}) {
   // A planning turn proves it is alive by advancing the orchestrator session
   // sequence. Providers that hit a usage limit can stall without ever writing
   // a `turn/end` error event, which used to leave the plan spinning forever.
-  const orchestratorStallMs = Math.max(1000, Number(options.orchestratorStallMs) || 180000)
+  const orchestratorStallMs = Math.max(1000, Number(options.orchestratorStallMs) || 1200000)
   let watchdogHub = options.hub ?? null
   let watchdogTimer = null
   const runtime = {
@@ -563,6 +611,7 @@ export function createBoardProviders(ctx, options = {}) {
         workspaceId: id,
         wipLimit: DEFAULT_WIP,
         autopilot: false,
+        autoRetryFailed: process.env.ONTOS_AUTO_RETRY_FAILED === '1',
         timePolicy: normalizeTimePolicy({}),
         timePaused: false,
         defaults: boardDefaults({}),
@@ -799,6 +848,10 @@ export function createBoardProviders(ctx, options = {}) {
       return task.queued === true && deps.allDone ? 'ready_queued' : 'backlog'
     }
     if (task.starting === true) return 'running'
+    if (task.scheduler === 'dsh-headless') {
+      if (task.runStatus === 'completed' || task.runStatus === 'failed' || task.runStatus === 'killed') return 'human_review'
+      return 'running'
+    }
     if (!isRecord(pipe)) return 'running'
     if (pipe.paused === true) return 'human_review'
     if (pipe.validation?.verdict === 'pass') return 'human_review'
@@ -831,7 +884,11 @@ export function createBoardProviders(ctx, options = {}) {
       queueReason: task.queueReason ?? null,
       sessionId: task.sessionId ?? null,
       rootSessionId: task.legacy === true ? task.rootSessionId : task.sessionId ?? null,
-      pipelineUri: task.sessionId ? makeUri('pipeline', task.sessionId) : null,
+      pipelineUri: task.sessionId && task.scheduler !== 'dsh-headless' ? makeUri('pipeline', task.sessionId) : null,
+      scheduler: task.scheduler ?? null,
+      jobId: task.jobId ?? null,
+      runStatus: task.runStatus ?? null,
+      result: task.result ?? null,
       priority: intOf(task.priority, 0),
       createdBy: task.createdBy ?? 'human',
       estimate: Number(task.estimate) || 0,
@@ -1275,13 +1332,65 @@ export function createBoardProviders(ctx, options = {}) {
       persist()
     }
 
+    const cwd = worktree.mode === 'worktree' ? worktree.path : workspace.path
+    const scheduler = schedulerOf()
+    if (scheduler !== undefined) {
+      if (scheduler.available !== true) {
+        task.starting = false
+        const warnings = await cleanupWorktree(task, { deleteBranch: true })
+        persist()
+        return {
+          kind: 'failed',
+          taskId: task.taskId,
+          code: 'NOT_SUPPORTED',
+          message: scheduler.availability?.().message ?? 'DSH binary is not available',
+          warnings,
+        }
+      }
+      if (typeof cwd !== 'string' || cwd === '') {
+        task.starting = false
+        await cleanupWorktree(task, { deleteBranch: true })
+        persist()
+        return { kind: 'failed', taskId: task.taskId, code: 'PRECONDITION_FAILED', message: 'workspace path is unavailable for the task session' }
+      }
+      let started
+      try {
+        started = await scheduler.start({
+          prompt: task.goal || task.title,
+          cwd,
+          taskId: task.taskId,
+          label: task.title,
+        })
+      } catch (error) {
+        task.starting = false
+        task.worktree = undefined
+        const warnings = await cleanupWorktree({ worktree }, { deleteBranch: true })
+        persist()
+        const code = error?.code === 'INVALID_ARGUMENT'
+          ? 'INVALID_ARGUMENT'
+          : (error?.code === 'DSH_MISSING' || error?.code === 'DSH_MODEL_MISSING' ? 'NOT_SUPPORTED' : 'PRECONDITION_FAILED')
+        return { kind: 'failed', taskId: task.taskId, code, message: code === 'NOT_SUPPORTED' ? String(error?.message ?? error) : `DSH schedule failed: ${String(error?.message ?? error)}`, warnings }
+      }
+      task.sessionId = started.sessionId
+      task.jobId = started.jobId
+      task.scheduler = 'dsh-headless'
+      task.runStatus = started.status
+      task.result = started.result ?? null
+      task.starting = false
+      task.startedAt = nowIso()
+      task.queued = false
+      task.queueReason = null
+      task.launched = true
+      touchTask(task)
+      persist()
+      return { kind: 'started', taskId: task.taskId, sessionId: started.sessionId, jobId: started.jobId, worktree, launched: true, scheduler: 'dsh-headless', warnings: [] }
+    }
     if (typeof controllerOf()?.create !== 'function') {
       task.starting = false
       const warnings = await cleanupWorktree(task, { deleteBranch: true })
       persist()
       return { kind: 'failed', taskId: task.taskId, code: 'NOT_SUPPORTED', message: 'session controller is not mounted', warnings }
     }
-    const cwd = worktree.mode === 'worktree' ? worktree.path : workspace.path
     if (typeof cwd !== 'string' || cwd === '') {
       task.starting = false
       await cleanupWorktree(task, { deleteBranch: true })
@@ -1447,7 +1556,7 @@ export function createBoardProviders(ctx, options = {}) {
       return { started, queued, failed, paused: true, pauseReason: board.pauseReason ?? null, ...(pausedResult === undefined ? {} : { autoPaused: pausedResult }) }
     }
     const sorted = taskList(workspaceId)
-      .filter(task => !task.sessionId && !task.mergedAt && !task.archivedAt && task.starting !== true)
+      .filter(task => !task.mergedAt && !task.archivedAt && task.starting !== true && (!task.sessionId || task.runStatus === 'failed'))
       .sort((a, b) => {
         const dueA = taskTimeOf(a, nowMs).dueMs
         const dueB = taskTimeOf(b, nowMs).dueMs
@@ -1461,6 +1570,25 @@ export function createBoardProviders(ctx, options = {}) {
       const edges = edgeList(workspaceId)
       const deps = depsOf(task, edges)
       if (!deps.allDone) continue
+      // Auto-retry: reset+start failed retryable cards (quota / transport) after a cooldown.
+      if (task.runStatus === 'failed' && !task.mergedAt && !task.archivedAt && board.autoRetryFailed === true) {
+        const resultText = String(task.result ?? '')
+        const retryable = ['Token Plan', '用量上限', 'STREAM_CLOSED', 'TRANSPORT', 'DeepSeek Messages'].some(s => resultText.includes(s))
+        const cooldownMs = Math.max(60000, Number(process.env.ONTOS_RETRY_COOLDOWN_MS) || 1800000)
+        const lastMs = task.lastRetryAt ? Date.parse(task.lastRetryAt) : 0
+        if (retryable && (!Number.isFinite(lastMs) || Date.now() - lastMs >= cooldownMs)) {
+          task.sessionId = null
+          task.runStatus = null
+          task.queued = false
+          task.starting = false
+          task.lastRetryAt = new Date().toISOString()
+          touchTask(task)
+          persist()
+          const retry = await beginStart(hub, workspaceId, task, { auto: true, exec })
+          failed.push({ taskId: task.taskId, code: 'auto_retry', detail: retry.kind })
+          continue
+        }
+      }
       const eligible = board.autopilot === true || task.queued === true || deps.incoming.length > 0 || task.planApproved === true
       if (!eligible) continue
       const result = await beginStart(hub, workspaceId, task, { auto: true, exec })
@@ -1914,6 +2042,53 @@ export function createBoardProviders(ctx, options = {}) {
     return ok({ ...data, downstream })
   }
 
+  const resetTask = async (hub, taskId, exec) => {
+    const initial = state.tasks[taskId]
+    if (initial === undefined) return fail('NOT_FOUND', `task ${taskId} does not exist`)
+    const workspaceId = initial.workspaceId
+    const reset = await exclusive(workspaceId, async () => {
+      const task = state.tasks[taskId]
+      const board = ensureBoard(workspaceId)
+      if (task.mergedAt) return { ok: false, code: 'PRECONDITION_FAILED', message: 'task is already merged; reset would falsify the ledger' }
+      const warnings = []
+      let terminated = false
+      if (task.jobId && typeof schedulerOf()?.kill === 'function') {
+        try { schedulerOf().kill(task.jobId, 'reset from workspace board') } catch { /* already settled */ }
+        terminated = true
+      }
+      if (task.sessionId && typeof control?.action === 'function') {
+        try { await hub.sync(exec, { force: true }) } catch { /* inspect best effort */ }
+        const pipe = pipeStatusOf(hub, task.sessionId)
+        if (isRecord(pipe) && pipe.terminated !== true) {
+          try {
+            await control.action(hub, task.sessionId, 'terminate', { reason: 'reset from workspace board', interrupt: true }, exec)
+            terminated = true
+          } catch { /* best effort: a dead session may not terminate cleanly */ }
+        }
+      }
+      if (task.worktree !== undefined) {
+        const wtWarnings = await archiveWorktree(task, 'reset')
+        warnings.push(...wtWarnings)
+      }
+      const wasArchived = Boolean(task.archivedAt)
+      task.archivedAt = null
+      task.archiveReason = null
+      task.sessionId = null
+      task.runStatus = null
+      task.queued = false
+      task.queueReason = null
+      task.starting = false
+      task.result = null
+      task.lastRetryAt = null
+      touchTask(task)
+      persist()
+      return { ok: true, taskId, workspaceId, reset: true, unarchived: wasArchived, terminated, warnings }
+    })
+    if (reset.ok === false) return fail(reset.code, reset.message)
+    const { ok: _ok, ...data } = reset
+    return ok(data)
+  }
+
   const archiveTask = async (hub, taskId, args, exec) => {
     const initial = state.tasks[taskId]
     if (initial === undefined) return fail('NOT_FOUND', `task ${taskId} does not exist`)
@@ -1925,6 +2100,10 @@ export function createBoardProviders(ctx, options = {}) {
       const warnings = []
       const board = ensureBoard(workspaceId)
       let terminated = false
+      if (task.jobId && typeof schedulerOf()?.kill === 'function') {
+        try { schedulerOf().kill(task.jobId, textOf(args?.reason, 500) || 'archived from workspace board') } catch { /* already settled */ }
+        terminated = true
+      }
       if (task.sessionId && typeof control?.action === 'function') {
         let pipe
         try { await hub.sync(exec, { force: true }) } catch { /* inspect best effort */ }
@@ -2018,8 +2197,21 @@ export function createBoardProviders(ctx, options = {}) {
         const time = taskTimeOf(card.task, nowMs)
         return { taskId: card.task.taskId, dueAt: time.dueAt, overdueMs: time.overdueMs, timedOut: time.timedOut }
       })
-    if (overdue.length > 0) {
-      return fail('PRECONDITION_FAILED', `tasks are overdue (${overdue.map(item => item.taskId).join(', ')}); extend timeoutMs/deadlineAt, archive them, or clear timePolicy.deadlineAt before resuming`, { details: { overdue } })
+    if (overdue.length > 0 && args?.force !== true) {
+      return fail('PRECONDITION_FAILED', `tasks are overdue (${overdue.map(item => item.taskId).join(', ')}); extend timeoutMs/deadlineAt, archive them, or clear timePolicy.deadlineAt before resuming — or pass force:true to clear their timeout marks`, { details: { overdue } })
+    }
+    if (overdue.length > 0 && args?.force === true) {
+      // Wall-clock timeouts treat operator debugging time as work time; a human
+      // resume that explicitly forces must win over the stale deadline marks.
+      for (const item of overdue) {
+        const task = state.tasks[item.taskId]
+        if (task === undefined || task.mergedAt || task.archivedAt) continue
+        task.timedOutAt = null
+        task.timedOutDueAt = null
+        task.timedOutKind = null
+        if (Number(task.timeoutMs) > 0) task.timeoutMs = 0
+        touchTask(task)
+      }
     }
     const resumed = []
     const warnings = []
@@ -2513,7 +2705,12 @@ export function createBoardProviders(ctx, options = {}) {
       persist()
       throw rejected(`orchestrator prompt failed: ${message}`)
     }
-    board.metaOrchestratorHeartbeatSeq = orchestratorSeqOf(board)
+    // Baseline at -1: a restarted orchestrator (fresh headless run under an
+    // existing board binding) replays events from seq 0, so a high-water
+    // baseline inherited from the dead session would suppress every heartbeat
+    // until the new run replays past it — racing the watchdog into a false
+    // "no progress" kill. Any event from the live run counts as progress.
+    board.metaOrchestratorHeartbeatSeq = -1
     board.metaOrchestratorHeartbeatAt = nowIso()
     touchBoard(board)
     persist()
@@ -2897,7 +3094,7 @@ export function createBoardProviders(ctx, options = {}) {
           configure: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: { wipLimit: { type: 'number' }, autopilot: { type: 'bool' }, workspaceBudget: { type: 'object' }, defaults: { type: 'object' }, timePolicy: { type: 'object', description: 'Time constraints: defaultTimeoutMs, defaultDeadlineAt, deadlineAt (ISO overall deadline), pauseOnTimeout.' }, resetBudgetUsed: { type: 'bool' }, metaOrchestratorSessionId: { type: 'string' }, metaOrchestratorModel: { type: 'object' } }, returns: 'result', compensate: 'none' },
           promote_ready: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
           pause_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
-          resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: 'none' },
+          resume_all: { risk: 'R2', idempotent: true, allowedIn: ['ready', 'busy'], args: { force: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           emergency_stop_all: { risk: 'R3', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy'], args: { reason: { type: 'string' } }, returns: 'result', compensate: 'none' },
           request_plan: { risk: 'R1', idempotent: false, allowedIn: ['ready'], args: { goal: { type: 'string' }, supersede: { type: 'boolean' } }, returns: 'result', compensate: 'none' },
           submit_plan: { risk: 'R1', idempotent: true, allowedIn: ['ready'], args: {}, returns: 'result', compensate: 'none' },
@@ -3064,6 +3261,7 @@ export function createBoardProviders(ctx, options = {}) {
         fields: Object.fromEntries(Object.keys(m.status).map(key => [`status.${key}`, { type: 'any', access: 'r' }])),
         actions: {
           start: { risk: 'R2', idempotent: false, allowedIn: ['ready', 'busy'], args: {}, returns: 'result', compensate: { action: 'archive' } },
+          reset: { risk: 'R2', idempotent: false, allowedIn: ['ready', 'busy', 'retired'], args: {}, returns: 'result', compensate: 'none' },
           accept_and_merge: { risk: 'R2', humanOnly: true, idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: {}, returns: 'result', compensate: 'none' },
           archive: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
           terminate: { risk: 'R1', idempotent: true, allowedIn: ['ready', 'busy', 'retired'], args: { reason: { type: 'string' }, interrupt: { type: 'bool' } }, returns: 'result', compensate: 'none' },
@@ -3074,7 +3272,7 @@ export function createBoardProviders(ctx, options = {}) {
       }
     },
     kindDescribe() {
-      return { reconcile: 'direct', actions: { start: { risk: 'R2' }, accept_and_merge: { risk: 'R2', humanOnly: true }, archive: { risk: 'R1' }, terminate: { risk: 'R1' } } }
+      return { reconcile: 'direct', actions: { start: { risk: 'R2' }, reset: { risk: 'R2' }, accept_and_merge: { risk: 'R2', humanOnly: true }, archive: { risk: 'R1' }, terminate: { risk: 'R1' } } }
     },
     async create(hub, spec, exec) {
       try {
@@ -3126,6 +3324,11 @@ export function createBoardProviders(ctx, options = {}) {
           return ok({ taskId, sessionId: rootId, legacy: true, alreadyStarted: true, message: 'legacy pipeline already has a root session' })
         }
         return startTaskPublic(hub, taskId, exec)
+      },
+      async reset(hub, m, args, exec) {
+        const taskId = String(m.id)
+        if (taskId.startsWith('legacy:')) return fail('NOT_SUPPORTED', 'legacy cards cannot be reset; archive them instead')
+        return resetTask(hub, taskId, exec)
       },
       async accept_and_merge(hub, m, args, exec) {
         const taskId = String(m.id)
@@ -3251,8 +3454,69 @@ export function createBoardProviders(ctx, options = {}) {
     return false
   }
 
+  let watchdogRetryCounter = 0
+  // Headless children can exit without flushing their final runStatus (the
+  // onSettled handler lives in whichever process owns the job, and a child
+  // that exits right after its final turn races its own debounced persist).
+  // The session log on the shared filesystem is the durable truth: read its
+  // tail and converge the card.
+  const sessionTailStatus = sessionId => new Promise(resolve => {
+    const dir = process.env.ONTOS_SESSIONS_DIR ?? join(process.env.DSH_HOME ?? join(process.env.HOME ?? '/tmp', '.dsh'), 'sessions')
+    const probe = sessionId.slice(8, 16)
+    execFile('bash', ['-c', `f=$(find "${dir}" -path "*${probe}*" -name 'session.v4.jsonl.zstd' 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1); [ -n "$f" ] && zstd -dc "$f" 2>/dev/null | tail -3`],
+      { timeout: 20000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+        if (error || typeof stdout !== 'string' || stdout.trim().length === 0) return resolve(null)
+        for (const line of stdout.trim().split('\n').reverse()) {
+          try {
+            const event = JSON.parse(line)
+            if (event?.type !== 'turn/end') continue
+            const reason = event?.data?.reason ?? {}
+            return resolve({ kind: reason.kind ?? null, error: reason.error?.message ?? null, at: event.time ?? null })
+          } catch { /* skip malformed */ }
+        }
+        resolve(null)
+      })
+  })
+  const reconcileRunningCards = async hub => {
+    const running = Object.values(state.tasks).filter(task =>
+      task.runStatus === 'running' && typeof task.sessionId === 'string' && task.sessionId.length > 0 && !task.mergedAt && !task.archivedAt)
+    for (const task of running) {
+      try {
+        const tail = await sessionTailStatus(task.sessionId)
+        if (tail === null || tail.kind === null) continue
+        if (tail.kind === 'completed') {
+          task.runStatus = 'completed'
+          task.result = task.result ?? null
+        } else if (tail.kind === 'error' || tail.kind === 'aborted' || tail.kind === 'killed') {
+          task.runStatus = 'failed'
+          if (task.result === null || task.result === undefined) task.result = tail.error ?? `session ended with ${tail.kind}`
+          if (tail.kind === 'error' && task.launchError == null) task.launchError = tail.error ?? 'session error'
+        } else {
+          continue
+        }
+        task.starting = false
+        touchTask(task)
+        persist()
+        const board = ensureBoard(task.workspaceId)
+        scheduleReconcile(hub, task.workspaceId)
+      } catch { /* best effort */ }
+    }
+  }
   const runWatchdog = async () => {
     if (runtime.disposing === true || watchdogHub === null || typeof watchdogHub !== 'object') return
+    // Periodic auto-retry sweep: a failed retryable card gets reset+started after
+    // its cooldown even when nothing else triggers a reconcile (quota resets are
+    // time-based, so a timer is the only reliable trigger).
+    watchdogRetryCounter += 1
+    if (watchdogRetryCounter >= 60) {
+      watchdogRetryCounter = 0
+      await reconcileRunningCards(watchdogHub).catch(() => {})
+      for (const workspaceId of Object.keys(state.boards)) {
+        const board = state.boards[workspaceId]
+        if (!isRecord(board) || board.autoRetryFailed !== true || board.paused === true || board.emergencyStopped === true) continue
+        promoteWorkspace(watchdogHub, workspaceId, { actor: 'system' }).catch(() => {})
+      }
+    }
     for (const workspaceId of Object.keys(state.boards)) {
       const board = state.boards[workspaceId]
       const hasPlan = isRecord(board) && isRecord(board.plan) && board.plan.status === 'planning'
@@ -3297,11 +3561,25 @@ export function createBoardProviders(ctx, options = {}) {
 
   const providers = [boardProvider, taskCardProvider, taskEdgeProvider]
   if (watchdogHub !== null && typeof watchdogHub === 'object' && autoReconcile === true && options.watchdog !== false) startWatchdog()
+  const stopScheduler = typeof schedulerOf()?.onSettled === 'function'
+    ? schedulerOf().onSettled(snapshot => {
+      if (typeof snapshot?.taskId !== 'string' || snapshot.taskId.length === 0) return
+      const task = state.tasks[snapshot.taskId]
+      if (task === undefined) return
+      task.runStatus = snapshot.status
+      task.result = snapshot.result ?? task.result ?? null
+      if (snapshot.status !== 'running' && snapshot.status !== 'stopping') task.starting = false
+      if (snapshot.status === 'failed' && task.launchError == null) task.launchError = snapshot.detail ?? 'DSH run failed'
+      touchTask(task)
+      persist()
+    })
+    : undefined
   return {
     providers,
     flush() { return persist() },
     dispose() {
       runtime.disposing = true
+      try { stopScheduler?.() } catch { /* teardown only */ }
       if (watchdogTimer !== null) { clearInterval(watchdogTimer); watchdogTimer = null }
       for (const timer of timers) clearTimeout(timer)
       timers.clear()

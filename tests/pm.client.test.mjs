@@ -104,6 +104,8 @@ function makeLocaleFace(active) {
   })
   check('K07', module.inject.includes('slots') && typeof module.apply === 'function' && module.__test !== undefined,
     `inject=${module.inject.join(',')}`)
+  check('K07b', source.includes('data-pm-task-result') && source.includes('board.result') && source.includes('dsh-headless'),
+    'headless task cards expose the scheduled result')
 
   const registrations = []
   const localeRegistrations = []

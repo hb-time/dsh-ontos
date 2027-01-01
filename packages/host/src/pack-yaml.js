@@ -8,6 +8,7 @@
  */
 
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { configureYamlParsing } from '@ontos/core/pack.js'
 
@@ -23,7 +24,13 @@ const DSH_PACKAGE_ANCHOR = '/opt/dsh/.npm/_npx/1e7f6d9597241db0/node_modules/@de
  * @returns {string[]} candidate anchor paths, most specific first
  */
 export function dshPackYamlAnchors() {
-  const anchors = [DSH_PACKAGE_ANCHOR]
+  const hostPackage = fileURLToPath(new URL('../package.json', import.meta.url))
+  const anchors = [
+    // Standalone and workspace installs resolve `yaml` from this package first.
+    hostPackage,
+    fileURLToPath(import.meta.url),
+    DSH_PACKAGE_ANCHOR,
+  ]
   const installDir = process.env.DSH_INSTALL_DIR
   if (typeof installDir === 'string' && installDir.length > 0) {
     try {
@@ -44,7 +51,9 @@ export function dshPackYamlAnchors() {
 let configured = false
 
 /**
- * Point the kernel at the Harness installation's `yaml` parser (idempotent).
+ * Point the kernel at a `yaml` parser (idempotent).
+ * Standalone resolves the host package's own dependency; the DSH plugin path
+ * still falls back to the Harness installation anchors.
  * `createBus` calls this before the first manifest is parsed; tests that read
  * manifests directly call it themselves.
  */

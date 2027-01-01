@@ -38,6 +38,9 @@ function fromDshResult(r) {
  */
 export async function invokeDshTool(ctx, name, args = {}, exec = {}) {
   if (typeof name !== 'string' || name.length === 0) return fail('INVALID_ARGUMENT', 'tool name is required')
+  if (ctx?.tools === undefined || typeof ctx.tools.execute !== 'function') {
+    return fail('NOT_SUPPORTED', 'DeepSeek Harness tool service is not available')
+  }
 
   const agent = exec.agent
   const signal = exec.signal ?? new AbortController().signal

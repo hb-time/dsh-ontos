@@ -44,6 +44,7 @@ export function skillsProvider(ctx) {
       explain: 'Load skill $name into this turn',
     }],
     async list(hub, opts = {}) {
+      if (ctx?.skills === undefined || typeof ctx.skills.list !== 'function') return []
       const skills = await ctx.skills.list({
         ...opts.agent === undefined ? {} : { scope: opts.agent },
         ...opts.signal === undefined ? {} : { signal: opts.signal },
@@ -51,6 +52,7 @@ export function skillsProvider(ctx) {
       return skills.map(toMatter)
     },
     async get(hub, id, opts = {}) {
+      if (ctx?.skills === undefined || typeof ctx.skills.get !== 'function') return undefined
       const skill = await ctx.skills.get(id, {
         ...opts.agent === undefined ? {} : { scope: opts.agent },
         ...opts.signal === undefined ? {} : { signal: opts.signal },
@@ -77,6 +79,9 @@ export function skillsProvider(ctx) {
     },
         actions: {
       async load(hub, m, args, exec) {
+        if (ctx?.skills === undefined || typeof ctx.skills.get !== 'function') {
+          return fail('NOT_SUPPORTED', 'skill catalog is unavailable: this action needs DeepSeek Harness or the standalone bundled skill service')
+        }
         const skill = await ctx.skills.get(m.id, {
           ...exec.agent === undefined ? {} : { scope: exec.agent },
           ...exec.signal === undefined ? {} : { signal: exec.signal },
